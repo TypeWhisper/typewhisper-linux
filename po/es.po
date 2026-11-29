@@ -347,6 +347,432 @@ msgstr "Quitar clave de API"
 msgid "{model} (English)"
 msgstr "{model} (inglés)"
 
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/languages.rs
+msgid "{engine} detects the spoken language itself. Your selection stays saved for other engines."
+msgstr "{engine} detecta el idioma hablado por sí mismo. Tu selección se mantiene guardada para otros motores."
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/languages.rs
+msgid "This model transcribes only {language}."
+msgstr "Este modelo solo transcribe {language}."
+
+#: crates/typewhisper/src/languages.rs
+msgid "This model knows none of the selected languages, so it detects the spoken language itself."
+msgstr "Este modelo no admite ninguno de los idiomas seleccionados, así que detecta el idioma hablado por sí mismo."
+
+#: crates/typewhisper/src/languages.rs
+msgid "This engine detects which of the selected languages you speak."
+msgstr "Este motor detecta cuál de los idiomas seleccionados hablas."
+
+#: crates/typewhisper/src/languages.rs
+msgid "This engine does not support multiple language hints. It will use #1 as the spoken language."
+msgstr "Este motor no admite varias sugerencias de idioma. Usará el n.º 1 como idioma hablado."
+
+#: crates/typewhisper/src/languages.rs
+msgid "Afrikaans"
+msgstr "afrikáans"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Amharic"
+msgstr "amárico"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Arabic"
+msgstr "árabe"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Assamese"
+msgstr "asamés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Azerbaijani"
+msgstr "azerbaiyano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bashkir"
+msgstr "baskir"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Belarusian"
+msgstr "bielorruso"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bulgarian"
+msgstr "búlgaro"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bangla"
+msgstr "bengalí"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tibetan"
+msgstr "tibetano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Breton"
+msgstr "bretón"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bosnian"
+msgstr "bosnio"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Catalan"
+msgstr "catalán"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Czech"
+msgstr "checo"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Welsh"
+msgstr "galés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Danish"
+msgstr "danés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "German"
+msgstr "alemán"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Greek"
+msgstr "griego"
+
+#: crates/typewhisper/src/languages.rs
+msgid "English"
+msgstr "inglés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Spanish"
+msgstr "español"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Estonian"
+msgstr "estonio"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Basque"
+msgstr "euskera"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Persian"
+msgstr "persa"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Finnish"
+msgstr "finés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Faroese"
+msgstr "feroés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "French"
+msgstr "francés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Galician"
+msgstr "gallego"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Gujarati"
+msgstr "guyaratí"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hausa"
+msgstr "hausa"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hawaiian"
+msgstr "hawaiano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hebrew"
+msgstr "hebreo"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hindi"
+msgstr "hindi"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Croatian"
+msgstr "croata"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Haitian Creole"
+msgstr "criollo haitiano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hungarian"
+msgstr "húngaro"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Armenian"
+msgstr "armenio"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Indonesian"
+msgstr "indonesio"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Icelandic"
+msgstr "islandés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Italian"
+msgstr "italiano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Japanese"
+msgstr "japonés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Javanese"
+msgstr "javanés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Georgian"
+msgstr "georgiano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Kazakh"
+msgstr "kazajo"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Khmer"
+msgstr "jemer"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Kannada"
+msgstr "canarés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Korean"
+msgstr "coreano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Latin"
+msgstr "latín"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Luxembourgish"
+msgstr "luxemburgués"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Lingala"
+msgstr "lingala"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Lao"
+msgstr "lao"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Lithuanian"
+msgstr "lituano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Latvian"
+msgstr "letón"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Malagasy"
+msgstr "malgache"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Māori"
+msgstr "maorí"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Macedonian"
+msgstr "macedonio"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Malayalam"
+msgstr "malayálam"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Mongolian"
+msgstr "mongol"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Marathi"
+msgstr "maratí"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Malay"
+msgstr "malayo"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Maltese"
+msgstr "maltés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Burmese"
+msgstr "birmano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Nepali"
+msgstr "nepalí"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Dutch"
+msgstr "neerlandés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Norwegian Nynorsk"
+msgstr "noruego nynorsk"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Norwegian"
+msgstr "noruego"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Occitan"
+msgstr "occitano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Punjabi"
+msgstr "panyabí"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Polish"
+msgstr "polaco"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Pashto"
+msgstr "pastún"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Portuguese"
+msgstr "portugués"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Romanian"
+msgstr "rumano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Russian"
+msgstr "ruso"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sanskrit"
+msgstr "sánscrito"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sindhi"
+msgstr "sindi"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sinhala"
+msgstr "cingalés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Slovak"
+msgstr "eslovaco"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Slovenian"
+msgstr "esloveno"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Shona"
+msgstr "shona"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Somali"
+msgstr "somalí"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Albanian"
+msgstr "albanés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Serbian"
+msgstr "serbio"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sundanese"
+msgstr "sundanés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Swedish"
+msgstr "sueco"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Swahili"
+msgstr "suajili"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tamil"
+msgstr "tamil"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Telugu"
+msgstr "telugu"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tajik"
+msgstr "tayiko"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Thai"
+msgstr "tailandés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Turkmen"
+msgstr "turcomano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tagalog"
+msgstr "tagalo"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Turkish"
+msgstr "turco"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tatar"
+msgstr "tártaro"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Ukrainian"
+msgstr "ucraniano"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Urdu"
+msgstr "urdu"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Uzbek"
+msgstr "uzbeko"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Vietnamese"
+msgstr "vietnamita"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Volapük"
+msgstr "volapük"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Yiddish"
+msgstr "yidis"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Yoruba"
+msgstr "yoruba"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Cantonese"
+msgstr "cantonés"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Chinese"
+msgstr "chino"
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "Motor predeterminado"
@@ -483,6 +909,97 @@ msgstr "Motor activo"
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Details"
 msgstr "Detalles"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Auto-detect all languages"
+msgstr "Detectar automáticamente todos los idiomas"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Let the engine detect the spoken language without restrictions."
+msgstr "Deja que el motor detecte el idioma hablado sin restricciones."
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Restrict detection to selected languages"
+msgstr "Limitar la detección a los idiomas seleccionados"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Improve detection by limiting it to one or more expected languages."
+msgstr "Mejora la detección limitándola a uno o varios idiomas esperados."
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "No languages selected yet."
+msgstr "Todavía no hay idiomas seleccionados."
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Add Language…"
+msgstr "Añadir idioma…"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Transcribe"
+msgstr "Transcribir"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Translate to English"
+msgstr "Traducir al inglés"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Task"
+msgstr "Tarea"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Spoken Language"
+msgstr "Idioma hablado"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "This model cannot translate."
+msgstr "Este modelo no puede traducir."
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Not supported by the model"
+msgstr "El modelo no lo admite"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Up"
+msgstr "Subir"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move {language} up"
+msgstr "Subir {language}"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Down"
+msgstr "Bajar"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move {language} down"
+msgstr "Bajar {language}"
+
+#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr "Quitar"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Remove {language}"
+msgstr "Quitar {language}"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Search Languages…"
+msgstr "Buscar idiomas…"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "No languages found"
+msgstr "No se encontraron idiomas"
+
+#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Done"
+msgstr "Listo"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Select Languages"
+msgstr "Seleccionar idiomas"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"
@@ -819,6 +1336,10 @@ msgid "Start Dictation"
 msgstr "Iniciar dictado"
 
 #: crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr "Idioma"
+
+#: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"
 msgstr "Ajustes de dictado…"
 
@@ -838,6 +1359,19 @@ msgstr "Acerca de TypeWhisper"
 msgid "Quit"
 msgstr "Salir"
 
+#: crates/typewhisper/src/status_menu.rs
+msgid "Auto-detect"
+msgstr "Detección automática"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "{language} (not supported by the model)"
+msgstr "{language} (el modelo no lo admite)"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "More Languages…"
+msgstr "Más idiomas…"
+
 #: crates/typewhisper/src/terminals.rs
 msgid "TypeWhisper pastes dictations into terminal apps with Ctrl+Shift+V, because terminals pass Ctrl+V on to the program running in them. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty and other well-known terminals are always included. Add another terminal if dictating into it pastes nothing."
 msgstr "TypeWhisper pega los dictados en las apps de terminal con Ctrl+Mayús+V, porque las terminales pasan Ctrl+V al programa que se ejecuta en ellas. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty y otras terminales conocidas siempre están incluidas. Añade otra terminal si al dictar en ella no se pega nada."
@@ -845,10 +1379,6 @@ msgstr "TypeWhisper pega los dictados en las apps de terminal con Ctrl+Mayús+V,
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps…"
 msgstr "Seleccionar apps…"
-
-#: crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr "Quitar"
 
 #. Leave {app} as it is.
 #: crates/typewhisper/src/terminals.rs
@@ -867,10 +1397,6 @@ msgstr "No se encontraron apps"
 #: crates/typewhisper/src/terminals.rs
 msgid "Add “{app_id}” as App ID"
 msgstr "Añadir «{app_id}» como ID de app"
-
-#: crates/typewhisper/src/terminals.rs
-msgid "Done"
-msgstr "Listo"
 
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps"

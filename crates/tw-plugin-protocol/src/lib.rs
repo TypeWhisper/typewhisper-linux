@@ -24,6 +24,24 @@
 //! the OpenAI-compatible plugin, answers with a `models` list in the format of
 //! `initialize`, and the host uses it instead of the earlier one.
 //!
+//! # Spoken languages
+//!
+//! A transcription plugin says in `initialize` which spoken languages it knows
+//! and what it does with them, in the members of [`SpokenLanguages`]:
+//!
+//! ```json
+//! "supportedLanguages": ["de", "en"], "acceptsLanguageHints": true, "supportsTranslation": true
+//! ```
+//!
+//! A model in `models` may bring its own `supportedLanguages` and
+//! `supportsTranslation`, which take the place of the plugin's, as for
+//! Whisper's English-only models. `transcription.begin` then carries the
+//! user's choice in the members of [`TranscriptionOptions`]: a `language` for
+//! a plugin that lists its languages, unless its `acceptsLanguage` is false,
+//! `languageHints` for one that accepts them, and `translate` for one that
+//! translates. A plugin without these members gets `"language": null` and
+//! nothing else, as before they existed.
+//!
 //! # Errors
 //!
 //! A plugin may put [`ErrorData`] in the `data` member of a JSON-RPC error, so
@@ -81,6 +99,105 @@ impl std::fmt::Debug for PluginSettings {
             .field("secrets", &self.secrets.keys().collect::<Vec<_>>())
             .finish()
     }
+}
+
+/// What a transcription plugin, or one of its models, does with spoken
+/// languages, from the members of its `initialize` answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpokenLanguages {
+    /// The codes of the languages it transcribes, such as `de` or `yue`, as
+    /// Whisper writes them. `None` for a plugin that does not say, which gets
+    /// no language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supported_languages: Option<Vec<String>>,
+    /// False for an engine that always detects the spoken language itself and
+    /// takes none, such as Parakeet. It still lists its languages, so that the
+    /// user can see them.
+    #[serde(default = "accepts_language")]
+    pub accepts_language: bool,
+    /// Takes several languages in `languageHints` and finds the one spoken
+    /// among them. Other plugins get the first of them as `language`.
+    #[serde(default)]
+    pub accepts_language_hints: bool,
+    /// Translates into English when `translate` is true.
+    #[serde(default)]
+    pub supports_translation: bool,
+}
+
+fn accepts_language() -> bool {
+    true
+}
+
+impl Default for SpokenLanguages {
+    /// A plugin that says nothing about spoken languages.
+    fn default() -> Self {
+        Self {
+            supported_languages: None,
+            accepts_language: true,
+            accepts_language_hints: false,
+            supports_translation: false,
+        }
+    }
+}
+
+impl SpokenLanguages {
+    /// The plugin's members in its `initialize` answer. A member of the wrong
+    /// type counts as missing, so that one mistake does not hide the others.
+    pub fn from_json(info: &Value) -> Self {
+        let flag = |name: &str, default: bool| info[name].as_bool().unwrap_or(default);
+        Self {
+            supported_languages: codes(&info["supportedLanguages"]),
+            accepts_language: flag("acceptsLanguage", true),
+            accepts_language_hints: flag("acceptsLanguageHints", false),
+            supports_translation: flag("supportsTranslation", false),
+        }
+    }
+
+    /// What a model of the plugin does: its own languages and translation, where
+    /// it lists them, in place of the plugin's.
+    pub fn for_model(&self, model: &Value) -> Self {
+        Self {
+            supported_languages: codes(&model["supportedLanguages"])
+                .or_else(|| self.supported_languages.clone()),
+            supports_translation: model["supportsTranslation"]
+                .as_bool()
+                .unwrap_or(self.supports_translation),
+            ..self.clone()
+        }
+    }
+}
+
+fn codes(value: &Value) -> Option<Vec<String>> {
+    let codes = value.as_array()?;
+    Some(
+        codes
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// The params of `transcription.begin` besides its `requestId`. The new
+/// members are left out when they are empty, so that a plugin that does not
+/// know them gets what it got before.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionOptions {
+    /// The spoken language, or `None` to let the engine detect it.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Two or more languages to detect the spoken one among, in the user's
+    /// order, for a plugin that accepts language hints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub language_hints: Vec<String>,
+    /// Translate into English, for a plugin that supports translation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub translate: bool,
+    /// Words that help the model spell names and terms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 /// The `data` member of a JSON-RPC error from a plugin.
@@ -266,6 +383,73 @@ mod tests {
         // Both members may be left out.
         let empty: PluginSettings = serde_json::from_value(json!({})).unwrap();
         assert_eq!(empty, PluginSettings::default());
+    }
+
+    #[test]
+    fn reads_spoken_languages_and_lets_a_model_narrow_them() {
+        let info = json!({
+            "supportedLanguages": ["de", "en", 3], "acceptsLanguageHints": true,
+            "supportsTranslation": true
+        });
+        let plugin = SpokenLanguages::from_json(&info);
+        assert_eq!(
+            plugin,
+            SpokenLanguages {
+                supported_languages: Some(vec!["de".into(), "en".into()]),
+                accepts_language: true,
+                accepts_language_hints: true,
+                supports_translation: true,
+            }
+        );
+        let english = plugin.for_model(&json!({
+            "id": "base.en", "supportedLanguages": ["en"], "supportsTranslation": false
+        }));
+        assert_eq!(english.supported_languages, Some(vec!["en".into()]));
+        assert!(!english.supports_translation && english.accepts_language_hints);
+        assert_eq!(plugin.for_model(&json!({"id": "base"})), plugin);
+
+        // A plugin that says nothing, and one with members of the wrong type.
+        assert_eq!(
+            SpokenLanguages::from_json(&json!({})),
+            SpokenLanguages::default()
+        );
+        let wrong = SpokenLanguages::from_json(
+            &json!({"supportedLanguages": "25 European languages", "acceptsLanguage": "no"}),
+        );
+        assert_eq!(wrong, SpokenLanguages::default());
+        // The members a plugin writes read back the same.
+        let parakeet = SpokenLanguages {
+            supported_languages: Some(vec!["de".into()]),
+            accepts_language: false,
+            ..SpokenLanguages::default()
+        };
+        let written = serde_json::to_value(&parakeet).unwrap();
+        assert_eq!(written["acceptsLanguage"], json!(false));
+        assert_eq!(SpokenLanguages::from_json(&written), parakeet);
+    }
+
+    #[test]
+    fn leaves_new_transcription_options_out_when_empty() {
+        let plain = serde_json::to_value(TranscriptionOptions::default()).unwrap();
+        assert_eq!(plain, json!({"language": null}));
+        let all = TranscriptionOptions {
+            language: None,
+            language_hints: vec!["de".into(), "en".into()],
+            translate: true,
+            prompt: Some("TypeWhisper".into()),
+        };
+        let written = serde_json::to_value(&all).unwrap();
+        assert_eq!(
+            written,
+            json!({"language": null, "languageHints": ["de", "en"], "translate": true,
+                   "prompt": "TypeWhisper"})
+        );
+        let read: TranscriptionOptions = serde_json::from_value(written).unwrap();
+        assert_eq!(read, all);
+        let old: TranscriptionOptions =
+            serde_json::from_value(json!({"requestId": "dictation", "language": "de"})).unwrap();
+        assert_eq!(old.language.as_deref(), Some("de"));
+        assert!(old.language_hints.is_empty() && !old.translate);
     }
 
     #[test]

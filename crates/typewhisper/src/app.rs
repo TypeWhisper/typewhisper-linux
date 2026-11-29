@@ -19,7 +19,7 @@ use tw_platform::settings::{self, Settings};
 use tw_platform::shortcuts::{self, BoundShortcut, Command, PressInterpreter};
 use tw_platform::zbus;
 use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess, discover, plugin_dirs};
-use tw_plugin_protocol::{PluginSettings, error_kind};
+use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, error_kind};
 
 use crate::APP_ID;
 use crate::cloud::{self, ApiKeyGroup};
@@ -29,6 +29,7 @@ use crate::engine_setup::{
 };
 use crate::formatting;
 use crate::kwin_script;
+use crate::languages::{self, LanguageSelection, Task};
 use crate::overlay::Overlay;
 use crate::pages::dictation::DictationPage;
 use crate::pages::home::{Hero, HomePage};
@@ -37,7 +38,7 @@ use crate::pages::plugin::{self, PluginPage};
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::server_profiles::{self, ServerProfiles};
 use crate::shell_bridge::ShellBridge;
-use crate::status_menu::{Action, Activity, Choice, Menu, MenuState, Status};
+use crate::status_menu::{Action, Activity, Choice, LanguageChoice, Menu, MenuState, Status};
 use crate::terminals::{self, TerminalApps};
 use crate::tray::{self, Tray};
 use crate::window::{self, SettingsWindow};
@@ -92,9 +93,9 @@ struct State {
     focused_field: Option<Rc<FocusedField>>,
     shortcut: Option<BoundShortcut>,
     interpreter: PressInterpreter,
-    /// The recording that runs, and who transcribes it, for the texts that
-    /// explain a failure.
-    recorder: Option<(Recorder, Source)>,
+    /// The recording that runs, who transcribes it, for the texts that
+    /// explain a failure, and the language and task as they were when it began.
+    recorder: Option<(Recorder, Source, TranscriptionOptions)>,
     /// The desktop's keyring, opened when an engine first needs it.
     secrets: Option<Rc<SecretStore>>,
     /// Every installed plugin, by name, as the sidebar lists them.
@@ -270,6 +271,21 @@ pub fn startup(application: &adw::Application) {
     ] {
         bind_setting(&app, row, key, default);
     }
+    let spoken_language = &dictation.spoken_language;
+    spoken_language.show(&app.language_selection(), app.task());
+    spoken_language.connect_selection(glib::clone!(
+        #[weak]
+        app,
+        move |selection| {
+            save_choice(&app, settings::SELECTED_LANGUAGE, &selection.stored());
+            app.refresh_status_menu();
+        }
+    ));
+    spoken_language.connect_task(glib::clone!(
+        #[weak]
+        app,
+        move |task| save_choice(&app, settings::SELECTED_TASK, task.stored())
+    ));
     let saved = app.settings.borrow().strings(settings::TERMINAL_APPS);
     let terminal_apps = TerminalApps::new(
         &dictation.terminal_apps,
@@ -539,6 +555,35 @@ impl App {
         self.setup.borrow().current_model().cloned()
     }
 
+    /// The spoken language as saved. It stays when the engine changes.
+    fn language_selection(&self) -> LanguageSelection {
+        let stored = self.settings.borrow().string(settings::SELECTED_LANGUAGE);
+        LanguageSelection::from_stored(stored.as_deref())
+    }
+
+    fn task(&self) -> Task {
+        Task::from_stored(
+            self.settings
+                .borrow()
+                .string(settings::SELECTED_TASK)
+                .as_deref(),
+        )
+    }
+
+    /// What the model in use does with spoken languages, once it is known.
+    fn spoken_languages(&self) -> Option<SpokenLanguages> {
+        self.current_model().map(|model| model.languages)
+    }
+
+    /// What the next dictation asks of the engine: the spoken language and the
+    /// task, as far as the model in use takes them.
+    fn transcription_options(&self) -> TranscriptionOptions {
+        match self.spoken_languages() {
+            Some(support) => languages::options(&self.language_selection(), self.task(), &support),
+            None => TranscriptionOptions::default(),
+        }
+    }
+
     /// Opens the page of the engine in use, where its API key or its server
     /// is set up.
     fn open_engine_page(&self) {
@@ -664,6 +709,10 @@ impl App {
         self.ui
             .dictation
             .show_model(&title, &subtitle, &model, button, set_up);
+        self.ui.dictation.spoken_language.show_engine(
+            self.spoken_languages().as_ref(),
+            &engine_name(engine.as_ref()),
+        );
         self.refresh_plugin_pages();
         self.refresh_picker_sensitivity();
         self.refresh_hero();
@@ -870,6 +919,8 @@ impl App {
             engines,
             models,
             choices_enabled: idle && setup.settled(),
+            language: self.language_selection(),
+            languages: languages::choices(&self.spoken_languages().unwrap_or_default()),
             has_last_transcription: state.last_transcription.is_some(),
         }
     }
@@ -972,7 +1023,10 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
                 app.request(request);
             }
         }
-        Action::DictationSettings => app.present(Some(window::DICTATION), token),
+        Action::ChooseLanguage(choice) => choose_language(app, choice),
+        Action::MoreLanguages | Action::DictationSettings => {
+            app.present(Some(window::DICTATION), token);
+        }
         Action::CopyLastTranscription => copy_last_transcription(app),
         Action::Settings => app.present(Some(window::HOME), token),
         Action::About => {
@@ -987,6 +1041,22 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
             }
         }
     }
+}
+
+/// Uses the language chosen in the status menu, as Dictation would.
+fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
+    let selection = match choice {
+        LanguageChoice::Auto => LanguageSelection::Auto,
+        LanguageChoice::Language(code) => LanguageSelection::Exact(code),
+        // The list is in use already.
+        LanguageChoice::Selection => return,
+    };
+    save_choice(app, settings::SELECTED_LANGUAGE, &selection.stored());
+    app.ui
+        .dictation
+        .spoken_language
+        .show(&selection, app.task());
+    app.refresh_status_menu();
 }
 
 /// Starts a dictation from the menu, or stops the one that records. The
@@ -1437,10 +1507,7 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
         let (process, info) =
             PluginProcess::start(&starting, &plugin_data, env!("CARGO_PKG_VERSION"))
                 .map_err(|e| e.to_string())?;
-        let models = info["models"]
-            .as_array()
-            .map(|models| models.iter().filter_map(ModelInfo::from_json).collect())
-            .unwrap_or_default();
+        let models = models(&info, process.spoken_languages()).unwrap_or_default();
         Ok((process, models))
     })
     .await
@@ -1598,22 +1665,34 @@ async fn configure_plugin(
         secrets,
     };
     let source = Source::new(Some(engine), model);
-    let answer = gio::spawn_blocking(move || -> Result<Value, CallError> {
-        let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-        process
-            .configure(&settings)
-            .map_err(|e| CallError::from_plugin(e, &source))
-    })
+    let (answer, models) = gio::spawn_blocking(
+        move || -> Result<(Value, Option<Vec<ModelInfo>>), CallError> {
+            let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
+            let answer = process
+                .configure(&settings)
+                .map_err(|e| CallError::from_plugin(e, &source))?;
+            let models = models(&answer, process.spoken_languages());
+            Ok((answer, models))
+        },
+    )
     .await
     .unwrap_or(Err(CallError::Lost))?;
-    let models = answer["models"]
-        .as_array()
-        .map(|models| models.iter().filter_map(ModelInfo::from_json).collect());
     Ok(Configured {
         configured: answer["configured"].as_bool().unwrap_or(true),
         models,
         saved_model: app.plugin_model(engine),
     })
+}
+
+/// The `models` a plugin lists, each with what it does with spoken languages.
+fn models(answer: &Value, languages: &SpokenLanguages) -> Option<Vec<ModelInfo>> {
+    let models = answer["models"].as_array()?;
+    Some(
+        models
+            .iter()
+            .filter_map(|model| ModelInfo::from_json(model, languages))
+            .collect(),
+    )
 }
 
 /// Saves the API key of the engine with the ID `engine` in the keyring, or
@@ -1737,7 +1816,7 @@ fn start_recording(app: &Rc<App>) {
             let meter = recorder.level_meter();
             // The engine and model that transcribe it stay until it ends, as
             // no setup step starts meanwhile.
-            state.recorder = Some((recorder, app.source()));
+            state.recorder = Some((recorder, app.source(), app.transcription_options()));
             drop(state);
             // No setup step starts until the dictation has ended.
             app.setup.borrow_mut().begin_dictation();
@@ -1769,13 +1848,13 @@ fn report_levels(app: &Rc<App>, meter: LevelMeter) {
 }
 
 fn stop_recording(app: Rc<App>) {
-    let (recorder, source, inserter) = {
+    let (recorder, source, options, inserter) = {
         let mut state = app.state.borrow_mut();
-        let Some((recorder, source)) = state.recorder.take() else {
+        let Some((recorder, source, options)) = state.recorder.take() else {
             return;
         };
         state.busy = true;
-        (recorder, source, state.inserter.clone())
+        (recorder, source, options, state.inserter.clone())
     };
     let plugin = app.setup.borrow().plugin().cloned();
     app.set_phase(Phase::Transcribing);
@@ -1790,7 +1869,7 @@ fn stop_recording(app: Rc<App>) {
                 plugin.ok_or_else(|| CallError::Failed(tr("The speech model is not loaded.")))?;
             let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
             let result = process
-                .transcribe(&samples, None)
+                .transcribe_with(&samples, &options)
                 .map_err(|e| CallError::from_plugin(e, &source))?;
             Ok(result["text"].as_str().unwrap_or_default().to_owned())
         })

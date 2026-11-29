@@ -12,12 +12,17 @@ use serde_json::{Value, json};
 use tw_platform::i18n::{tr, tr_with};
 
 use crate::engine_setup::ModelState;
+use crate::languages::{self, LanguageSelection};
 
 const STATUS: &str = "status";
 const HOTKEY: &str = "hotkey";
 const DICTATION: &str = "dictation";
 const ENGINE: &str = "engine";
 const MODEL: &str = "model";
+const LANGUAGE: &str = "language";
+/// The entry for the user's list of languages, while there are several.
+const LANGUAGE_SELECTION: &str = "language-selection";
+const MORE_LANGUAGES: &str = "more-languages";
 const DICTATION_SETTINGS: &str = "dictation-settings";
 const COPY_LAST: &str = "copy-last-transcription";
 const SETTINGS: &str = "settings";
@@ -26,6 +31,12 @@ const QUIT: &str = "quit";
 /// The prefixes of the IDs of an engine's or a model's entry.
 const ENGINE_PREFIX: &str = "engine:";
 const MODEL_PREFIX: &str = "model:";
+/// The prefix of a language's entry, followed by its code or `auto`.
+const LANGUAGE_PREFIX: &str = "language:";
+const AUTO: &str = "auto";
+/// As many languages as the Mac's menu lists; with more, only those shown
+/// first and those selected are listed.
+const DIRECT_LANGUAGES: usize = 12;
 
 /// What a dictation is doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,7 +113,22 @@ pub struct MenuState {
     pub models: Vec<Choice>,
     /// The engine and the model can change, as in the pickers on Dictation.
     pub choices_enabled: bool,
+    /// The spoken language as saved.
+    pub language: LanguageSelection,
+    /// The languages the engine's model knows, or the Mac's list when it
+    /// does not say.
+    pub languages: Vec<String>,
     pub has_last_transcription: bool,
+}
+
+/// A spoken language chosen in the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LanguageChoice {
+    Auto,
+    /// The user's list of several languages, which is already in use.
+    Selection,
+    /// The language with this code, alone.
+    Language(String),
 }
 
 /// What choosing an entry asks for.
@@ -114,6 +140,9 @@ pub enum Action {
     ChooseEngine(String),
     /// The running engine's model with this ID.
     ChooseModel(String),
+    ChooseLanguage(LanguageChoice),
+    /// Opens Dictation, where all languages can be chosen.
+    MoreLanguages,
     DictationSettings,
     CopyLastTranscription,
     Settings,
@@ -129,7 +158,16 @@ impl Action {
         if let Some(model) = id.strip_prefix(MODEL_PREFIX) {
             return Some(Action::ChooseModel(model.to_owned()));
         }
+        if let Some(code) = id.strip_prefix(LANGUAGE_PREFIX) {
+            return Some(Action::ChooseLanguage(if code == AUTO {
+                LanguageChoice::Auto
+            } else {
+                LanguageChoice::Language(code.to_owned())
+            }));
+        }
         Some(match id {
+            LANGUAGE_SELECTION => Action::ChooseLanguage(LanguageChoice::Selection),
+            MORE_LANGUAGES => Action::MoreLanguages,
             DICTATION => Action::ToggleDictation,
             DICTATION_SETTINGS => Action::DictationSettings,
             COPY_LAST => Action::CopyLastTranscription,
@@ -195,6 +233,10 @@ impl Item {
         Self::new(id, String::new(), Kind::Separator, true)
     }
 
+    fn choice(id: &str, label: String, selected: bool) -> Self {
+        Self::new(id, label, Kind::Choice { selected }, true)
+    }
+
     /// A submenu with one entry per choice, locked with it.
     fn choices(id: &str, label: String, prefix: &str, choices: &[Choice], enabled: bool) -> Self {
         let items = choices
@@ -258,8 +300,8 @@ pub struct Menu {
 
 impl Menu {
     /// The entries from top to bottom. Later blocks of the app add theirs here:
-    /// the microphone, the language, pausing the hotkey, the history, file
-    /// transcription, the recorder and reading back.
+    /// the microphone, pausing the hotkey, the history, file transcription,
+    /// the recorder and reading back.
     pub fn new(state: &MenuState) -> Self {
         let status = state.status.label();
         let hotkey = if state.hotkey.is_empty() {
@@ -296,6 +338,12 @@ impl Menu {
                 state.choices_enabled,
             ));
         }
+        items.push(Item::new(
+            LANGUAGE,
+            tr("Language"),
+            Kind::Submenu(language_items(&state.language, &state.languages)),
+            true,
+        ));
         items.extend([
             Item::window(DICTATION_SETTINGS, tr("Dictation Settings…")),
             Item::separator("separator-transcription"),
@@ -340,6 +388,58 @@ impl Menu {
     }
 }
 
+/// The language submenu, as in the Mac's menu: automatic detection, the
+/// user's list while it holds several languages, the languages shown first and
+/// the selected ones, each to use alone, and the way to all of them. The
+/// selection stays saved when the engine changes, so a language the model does
+/// not know says so.
+fn language_items(selection: &LanguageSelection, supported: &[String]) -> Vec<Item> {
+    let mut items = vec![Item::choice(
+        &format!("{LANGUAGE_PREFIX}{AUTO}"),
+        tr("Auto-detect"),
+        *selection == LanguageSelection::Auto,
+    )];
+    if let LanguageSelection::Hints(codes) = selection {
+        items.push(Item::choice(
+            LANGUAGE_SELECTION,
+            languages::list(codes),
+            true,
+        ));
+    }
+    let selected = selection.codes();
+    let mut codes = supported.to_vec();
+    codes.extend(selected.iter().filter(|c| !supported.contains(c)).cloned());
+    let all = codes.len();
+    let (mut shown, rest): (Vec<String>, Vec<String>) = languages::sorted_by_name(&codes)
+        .into_iter()
+        .partition(|code| languages::featured_rank(code).is_some() || selected.contains(code));
+    // Stable, so that languages of the same rank keep the order of their names.
+    shown.sort_by_key(|code| languages::featured_rank(code).unwrap_or(usize::MAX));
+    if all <= DIRECT_LANGUAGES {
+        shown.extend(rest);
+    }
+    for code in shown {
+        let name = languages::name(&code);
+        let label = if supported.contains(&code) {
+            name
+        } else {
+            tr_with(
+                "{language} (not supported by the model)",
+                &[("language", &name)],
+            )
+        };
+        let alone = *selection == LanguageSelection::Exact(code.clone());
+        items.push(Item::choice(
+            &format!("{LANGUAGE_PREFIX}{code}"),
+            label,
+            alone,
+        ));
+    }
+    items.push(Item::separator("separator-languages"));
+    items.push(Item::window(MORE_LANGUAGES, tr("More Languages…")));
+    items
+}
+
 /// The entry with this ID, in a submenu too. A submenu's entries can be
 /// chosen only while the submenu can.
 fn find<'a>(items: &'a [Item], id: &str) -> Option<&'a Item> {
@@ -378,8 +478,29 @@ mod tests {
             ],
             models: vec![choice("v3", "V3", true)],
             choices_enabled: true,
+            language: LanguageSelection::Auto,
+            languages: codes(&["de", "en"]),
             has_last_transcription: false,
         }
+    }
+
+    fn codes(list: &[&str]) -> Vec<String> {
+        list.iter().map(|c| (*c).to_owned()).collect()
+    }
+
+    /// The language submenu's entries as IDs, labels and whether each is
+    /// marked.
+    fn language_entries(menu: &Menu) -> Vec<(String, String, bool)> {
+        let Kind::Submenu(entries) = &item(menu, LANGUAGE).kind else {
+            panic!("the languages are a submenu");
+        };
+        entries
+            .iter()
+            .map(|e| {
+                let marked = matches!(e.kind, Kind::Choice { selected: true });
+                (e.id.clone(), e.label.clone(), marked)
+            })
+            .collect()
     }
 
     fn ids(items: &[Item]) -> Vec<&str> {
@@ -403,6 +524,7 @@ mod tests {
                 HOTKEY,
                 DICTATION,
                 ENGINE,
+                LANGUAGE,
                 DICTATION_SETTINGS,
                 "separator-transcription",
                 COPY_LAST,
@@ -557,6 +679,110 @@ mod tests {
     }
 
     #[test]
+    fn lists_auto_detect_the_selection_and_the_common_languages() {
+        let whisper = codes(&[
+            "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar",
+        ]);
+        let state = MenuState {
+            language: LanguageSelection::Hints(codes(&["de", "ko"])),
+            languages: whisper.clone(),
+            ..ready()
+        };
+        let menu = Menu::new(&state);
+        let entries = language_entries(&menu);
+        let shown: Vec<(&str, bool)> = entries
+            .iter()
+            .map(|(id, _, marked)| (id.as_str(), *marked))
+            .collect();
+        // More than twelve languages: those shown first in their order, then
+        // the selected Korean, which is not among them.
+        assert_eq!(
+            shown,
+            [
+                ("language:auto", false),
+                (LANGUAGE_SELECTION, true),
+                ("language:de", false),
+                ("language:en", false),
+                ("language:fr", false),
+                ("language:es", false),
+                ("language:zh", false),
+                ("language:ar", false),
+                ("language:pt", false),
+                ("language:ja", false),
+                ("language:ko", false),
+                ("separator-languages", false),
+                (MORE_LANGUAGES, false),
+            ]
+        );
+        assert_eq!(entries[1].1, "German, Korean");
+        assert_eq!(
+            menu.action(LANGUAGE_SELECTION),
+            Some(Action::ChooseLanguage(LanguageChoice::Selection))
+        );
+        assert_eq!(
+            menu.action("language:ko"),
+            Some(Action::ChooseLanguage(LanguageChoice::Language(
+                "ko".into()
+            )))
+        );
+        assert_eq!(
+            menu.action("language:auto"),
+            Some(Action::ChooseLanguage(LanguageChoice::Auto))
+        );
+        assert_eq!(menu.action(MORE_LANGUAGES), Some(Action::MoreLanguages));
+        assert!(
+            find(&menu.items, MORE_LANGUAGES).unwrap().opens_window,
+            "opens Dictation"
+        );
+        // Languages that are neither shown first nor selected wait on Dictation.
+        assert_eq!(menu.action("language:pl"), None);
+    }
+
+    #[test]
+    fn marks_a_single_language_and_one_the_model_does_not_know() {
+        let state = MenuState {
+            language: LanguageSelection::Exact("ja".into()),
+            languages: codes(&["en"]),
+            ..ready()
+        };
+        let entries = language_entries(&Menu::new(&state));
+        assert_eq!(
+            entries,
+            [
+                ("language:auto".into(), "Auto-detect".into(), false),
+                ("language:en".into(), "English".into(), false),
+                (
+                    "language:ja".into(),
+                    "Japanese (not supported by the model)".into(),
+                    true
+                ),
+                ("separator-languages".into(), String::new(), false),
+                (MORE_LANGUAGES.into(), "More Languages…".into(), false),
+            ]
+        );
+        // With few languages, all of them, the common ones first.
+        let state = MenuState {
+            languages: codes(&["sv", "de", "nl"]),
+            ..ready()
+        };
+        let ids: Vec<String> = language_entries(&Menu::new(&state))
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "language:auto",
+                "language:de",
+                "language:nl",
+                "language:sv",
+                "separator-languages",
+                MORE_LANGUAGES
+            ]
+        );
+    }
+
+    #[test]
     fn copies_only_a_transcription_there_is() {
         let menu = Menu::new(&ready());
         assert!(!item(&menu, COPY_LAST).enabled);
@@ -587,6 +813,7 @@ mod tests {
             .filter(|i| i.opens_window)
             .map(|i| i.id.as_str())
             .collect();
+        // "More Languages…" opens it from the language submenu.
         assert_eq!(windows, [DICTATION_SETTINGS, SETTINGS, ABOUT]);
         assert_eq!(
             menu.action(DICTATION_SETTINGS),
@@ -663,14 +890,31 @@ mod tests {
         );
         assert_eq!(
             items[4],
+            json!({
+                "id": "language", "type": "submenu", "label": "Language", "enabled": true,
+                "items": [
+                    {"id": "language:auto", "type": "choice", "label": "Auto-detect",
+                     "enabled": true, "selected": true},
+                    {"id": "language:de", "type": "choice", "label": "German",
+                     "enabled": true, "selected": false},
+                    {"id": "language:en", "type": "choice", "label": "English",
+                     "enabled": true, "selected": false},
+                    {"id": "separator-languages", "type": "separator"},
+                    {"id": "more-languages", "type": "action", "label": "More Languages…",
+                     "enabled": true, "window": true},
+                ],
+            })
+        );
+        assert_eq!(
+            items[5],
             json!({"id": "dictation-settings", "type": "action",
                    "label": "Dictation Settings…", "enabled": true, "window": true})
         );
         assert_eq!(
-            items[5],
+            items[6],
             json!({"id": "separator-transcription", "type": "separator"})
         );
-        assert_eq!(items[6]["enabled"], json!(true));
+        assert_eq!(items[7]["enabled"], json!(true));
         assert_eq!(items.last().unwrap()["id"], json!(QUIT));
     }
 }

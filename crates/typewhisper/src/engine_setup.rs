@@ -16,6 +16,7 @@
 use serde_json::Value;
 use tw_platform::i18n::{tr, tr_with};
 use tw_plugin_host::InstalledPlugin;
+use tw_plugin_protocol::SpokenLanguages;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum ModelState {
@@ -59,10 +60,14 @@ pub struct ModelInfo {
     pub recommended: bool,
     pub size_bytes: u64,
     pub installed: bool,
+    /// What the model does with spoken languages: those of its plugin,
+    /// `plugin`, unless it lists its own.
+    pub languages: SpokenLanguages,
 }
 
 impl ModelInfo {
-    pub fn from_json(value: &Value) -> Option<Self> {
+    /// A model in the list of a plugin that does `plugin` with spoken languages.
+    pub fn from_json(value: &Value, plugin: &SpokenLanguages) -> Option<Self> {
         Some(Self {
             id: value["id"].as_str()?.to_owned(),
             name: value["name"].as_str()?.to_owned(),
@@ -70,6 +75,7 @@ impl ModelInfo {
             recommended: value["recommended"].as_bool().unwrap_or(false),
             size_bytes: value["sizeBytes"].as_u64().unwrap_or(0),
             installed: value["installed"].as_bool().unwrap_or(false),
+            languages: plugin.for_model(value),
         })
     }
 
@@ -946,6 +952,7 @@ mod tests {
             recommended: false,
             size_bytes: 1,
             installed,
+            languages: SpokenLanguages::default(),
         }
     }
 
@@ -1754,20 +1761,38 @@ mod tests {
 
     #[test]
     fn reads_the_models_of_both_plugins() {
-        let whisper = ModelInfo::from_json(&json!({
-            "id": "base.en", "name": "Base", "englishOnly": true,
-            "recommended": false, "sizeBytes": 147_964_211, "installed": false
-        }))
+        let plugin = SpokenLanguages::from_json(&json!({
+            "supportedLanguages": ["de", "en"], "acceptsLanguageHints": true,
+            "supportsTranslation": true
+        }));
+        let whisper = ModelInfo::from_json(
+            &json!({
+                "id": "base.en", "name": "Base", "englishOnly": true,
+                "recommended": false, "sizeBytes": 147_964_211, "installed": false,
+                "supportedLanguages": ["en"], "supportsTranslation": false
+            }),
+            &plugin,
+        )
         .unwrap();
         assert!(whisper.english_only);
         assert_eq!(whisper.label(), "Base (English)");
-        // Parakeet's answer has no flags.
-        let parakeet = ModelInfo::from_json(&json!({
-            "id": "parakeet-tdt-0.6b-v3-int8", "name": "NVIDIA Parakeet TDT 0.6B v3",
-            "languages": "25 European languages", "sizeBytes": 487_211_443, "installed": true
-        }))
+        assert_eq!(
+            whisper.languages.supported_languages,
+            Some(vec!["en".to_owned()])
+        );
+        assert!(!whisper.languages.supports_translation);
+        assert!(whisper.languages.accepts_language_hints);
+        // An older Parakeet's answer has no flags and names its languages in words.
+        let parakeet = ModelInfo::from_json(
+            &json!({
+                "id": "parakeet-tdt-0.6b-v3-int8", "name": "NVIDIA Parakeet TDT 0.6B v3",
+                "languages": "25 European languages", "sizeBytes": 487_211_443, "installed": true
+            }),
+            &SpokenLanguages::default(),
+        )
         .unwrap();
         assert!(parakeet.installed && !parakeet.english_only && !parakeet.recommended);
-        assert!(ModelInfo::from_json(&json!({"id": "x"})).is_none());
+        assert_eq!(parakeet.languages, SpokenLanguages::default());
+        assert!(ModelInfo::from_json(&json!({"id": "x"}), &plugin).is_none());
     }
 }

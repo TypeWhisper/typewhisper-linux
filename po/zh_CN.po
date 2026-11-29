@@ -347,6 +347,432 @@ msgstr "移除 API 密钥"
 msgid "{model} (English)"
 msgstr "{model}（英语）"
 
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/languages.rs
+msgid "{engine} detects the spoken language itself. Your selection stays saved for other engines."
+msgstr "{engine} 会自行识别口语语言。你的选择会为其他引擎保留。"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/languages.rs
+msgid "This model transcribes only {language}."
+msgstr "此模型仅能转录{language}。"
+
+#: crates/typewhisper/src/languages.rs
+msgid "This model knows none of the selected languages, so it detects the spoken language itself."
+msgstr "此模型不支持所选的任何语言，因此会自行识别口语语言。"
+
+#: crates/typewhisper/src/languages.rs
+msgid "This engine detects which of the selected languages you speak."
+msgstr "此引擎会识别你说的是所选语言中的哪一种。"
+
+#: crates/typewhisper/src/languages.rs
+msgid "This engine does not support multiple language hints. It will use #1 as the spoken language."
+msgstr "此引擎不支持多语言提示，将使用列表中的第一种语言作为口语。"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Afrikaans"
+msgstr "南非荷兰语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Amharic"
+msgstr "阿姆哈拉语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Arabic"
+msgstr "阿拉伯语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Assamese"
+msgstr "阿萨姆语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Azerbaijani"
+msgstr "阿塞拜疆语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bashkir"
+msgstr "巴什基尔语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Belarusian"
+msgstr "白俄罗斯语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bulgarian"
+msgstr "保加利亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bangla"
+msgstr "孟加拉语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tibetan"
+msgstr "藏语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Breton"
+msgstr "布列塔尼语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Bosnian"
+msgstr "波斯尼亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Catalan"
+msgstr "加泰罗尼亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Czech"
+msgstr "捷克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Welsh"
+msgstr "威尔士语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Danish"
+msgstr "丹麦语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "German"
+msgstr "德语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Greek"
+msgstr "希腊语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "English"
+msgstr "英语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Spanish"
+msgstr "西班牙语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Estonian"
+msgstr "爱沙尼亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Basque"
+msgstr "巴斯克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Persian"
+msgstr "波斯语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Finnish"
+msgstr "芬兰语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Faroese"
+msgstr "法罗语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "French"
+msgstr "法语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Galician"
+msgstr "加利西亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Gujarati"
+msgstr "古吉拉特语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hausa"
+msgstr "豪萨语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hawaiian"
+msgstr "夏威夷语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hebrew"
+msgstr "希伯来语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hindi"
+msgstr "印地语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Croatian"
+msgstr "克罗地亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Haitian Creole"
+msgstr "海地克里奥尔语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Hungarian"
+msgstr "匈牙利语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Armenian"
+msgstr "亚美尼亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Indonesian"
+msgstr "印度尼西亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Icelandic"
+msgstr "冰岛语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Italian"
+msgstr "意大利语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Japanese"
+msgstr "日语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Javanese"
+msgstr "爪哇语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Georgian"
+msgstr "格鲁吉亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Kazakh"
+msgstr "哈萨克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Khmer"
+msgstr "高棉语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Kannada"
+msgstr "卡纳达语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Korean"
+msgstr "韩语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Latin"
+msgstr "拉丁语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Luxembourgish"
+msgstr "卢森堡语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Lingala"
+msgstr "林加拉语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Lao"
+msgstr "老挝语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Lithuanian"
+msgstr "立陶宛语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Latvian"
+msgstr "拉脱维亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Malagasy"
+msgstr "马拉加斯语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Māori"
+msgstr "毛利语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Macedonian"
+msgstr "马其顿语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Malayalam"
+msgstr "马拉雅拉姆语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Mongolian"
+msgstr "蒙古语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Marathi"
+msgstr "马拉地语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Malay"
+msgstr "马来语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Maltese"
+msgstr "马耳他语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Burmese"
+msgstr "缅甸语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Nepali"
+msgstr "尼泊尔语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Dutch"
+msgstr "荷兰语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Norwegian Nynorsk"
+msgstr "新挪威语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Norwegian"
+msgstr "挪威语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Occitan"
+msgstr "奥克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Punjabi"
+msgstr "旁遮普语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Polish"
+msgstr "波兰语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Pashto"
+msgstr "普什图语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Portuguese"
+msgstr "葡萄牙语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Romanian"
+msgstr "罗马尼亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Russian"
+msgstr "俄语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sanskrit"
+msgstr "梵语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sindhi"
+msgstr "信德语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sinhala"
+msgstr "僧伽罗语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Slovak"
+msgstr "斯洛伐克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Slovenian"
+msgstr "斯洛文尼亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Shona"
+msgstr "绍纳语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Somali"
+msgstr "索马里语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Albanian"
+msgstr "阿尔巴尼亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Serbian"
+msgstr "塞尔维亚语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Sundanese"
+msgstr "巽他语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Swedish"
+msgstr "瑞典语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Swahili"
+msgstr "斯瓦希里语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tamil"
+msgstr "泰米尔语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Telugu"
+msgstr "泰卢固语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tajik"
+msgstr "塔吉克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Thai"
+msgstr "泰语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Turkmen"
+msgstr "土库曼语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tagalog"
+msgstr "他加禄语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Turkish"
+msgstr "土耳其语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Tatar"
+msgstr "鞑靼语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Ukrainian"
+msgstr "乌克兰语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Urdu"
+msgstr "乌尔都语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Uzbek"
+msgstr "乌兹别克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Vietnamese"
+msgstr "越南语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Volapük"
+msgstr "沃拉普克语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Yiddish"
+msgstr "意第绪语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Yoruba"
+msgstr "约鲁巴语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Cantonese"
+msgstr "粤语"
+
+#: crates/typewhisper/src/languages.rs
+msgid "Chinese"
+msgstr "中文"
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "默认引擎"
@@ -483,6 +909,97 @@ msgstr "当前引擎"
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Details"
 msgstr "详细信息"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Auto-detect all languages"
+msgstr "自动检测所有语言"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Let the engine detect the spoken language without restrictions."
+msgstr "让引擎自动检测口语语言，不限制语言范围。"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Restrict detection to selected languages"
+msgstr "限制为仅检测所选语言"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Improve detection by limiting it to one or more expected languages."
+msgstr "限定一种或多种预期语言，以提高检测准确率。"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "No languages selected yet."
+msgstr "尚未选择语言。"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Add Language…"
+msgstr "添加语言…"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Transcribe"
+msgstr "转录"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Translate to English"
+msgstr "翻译为英语"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Task"
+msgstr "任务"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Spoken Language"
+msgstr "口语语言"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "This model cannot translate."
+msgstr "此模型无法翻译。"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Not supported by the model"
+msgstr "模型不支持"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Up"
+msgstr "上移"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move {language} up"
+msgstr "上移 {language}"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Down"
+msgstr "下移"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move {language} down"
+msgstr "下移 {language}"
+
+#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr "移除"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Remove {language}"
+msgstr "移除 {language}"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Search Languages…"
+msgstr "搜索语言…"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "No languages found"
+msgstr "未找到语言"
+
+#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Done"
+msgstr "完成"
+
+#: crates/typewhisper/src/pages/spoken_language.rs
+msgid "Select Languages"
+msgstr "选择语言"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"
@@ -819,6 +1336,10 @@ msgid "Start Dictation"
 msgstr "开始听写"
 
 #: crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr "语言"
+
+#: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"
 msgstr "听写设置…"
 
@@ -838,6 +1359,19 @@ msgstr "关于 TypeWhisper"
 msgid "Quit"
 msgstr "退出"
 
+#: crates/typewhisper/src/status_menu.rs
+msgid "Auto-detect"
+msgstr "自动检测"
+
+#. Leave {language} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "{language} (not supported by the model)"
+msgstr "{language}（模型不支持）"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "More Languages…"
+msgstr "更多语言…"
+
 #: crates/typewhisper/src/terminals.rs
 msgid "TypeWhisper pastes dictations into terminal apps with Ctrl+Shift+V, because terminals pass Ctrl+V on to the program running in them. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty and other well-known terminals are always included. Add another terminal if dictating into it pastes nothing."
 msgstr "终端会把 Ctrl+V 传给其中运行的程序，因此 TypeWhisper 使用 Ctrl+Shift+V 将听写内容粘贴到终端应用中。GNOME Terminal、Ptyxis、Console、Konsole、Alacritty、kitty、WezTerm、foot、Ghostty 等常见终端始终包含在内。如果在某个终端中听写后没有粘贴任何内容，请添加该终端。"
@@ -845,10 +1379,6 @@ msgstr "终端会把 Ctrl+V 传给其中运行的程序，因此 TypeWhisper 使
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps…"
 msgstr "选择应用…"
-
-#: crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr "移除"
 
 #. Leave {app} as it is.
 #: crates/typewhisper/src/terminals.rs
@@ -867,10 +1397,6 @@ msgstr "未找到应用"
 #: crates/typewhisper/src/terminals.rs
 msgid "Add “{app_id}” as App ID"
 msgstr "将“{app_id}”添加为应用 ID"
-
-#: crates/typewhisper/src/terminals.rs
-msgid "Done"
-msgstr "完成"
 
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps"

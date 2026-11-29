@@ -78,7 +78,7 @@ pub fn transcribe(
             // The key goes in the headers, under the key rule.
             api_key: None,
             model,
-            language: options.language.as_deref(),
+            language: spoken_language(options),
             prompt: options.prompt.as_deref(),
             response_format: format,
         };
@@ -93,6 +93,11 @@ pub fn transcribe(
     }
     let answer = http::success(response).map_err(|f| f.explain_withheld_key(withheld))?;
     parse_transcript(&answer)
+}
+
+/// The language for the form. `/audio/translations` gets none, as on the Mac.
+fn spoken_language(options: &Options) -> Option<&str> {
+    options.language.as_deref().filter(|_| !options.translate)
 }
 
 /// A refusal that names the format, as OpenAI's for `gpt-4o-mini-transcribe`:
@@ -158,6 +163,17 @@ mod tests {
         assert!(refuses_verbose_json(400, openai));
         assert!(!refuses_verbose_json(400, r#"{"error":"unknown model"}"#));
         assert!(!refuses_verbose_json(500, openai));
+    }
+
+    #[test]
+    fn sends_the_language_only_with_a_transcription() {
+        let mut options = Options {
+            language: Some("de".into()),
+            ..Options::default()
+        };
+        assert_eq!(spoken_language(&options), Some("de"));
+        options.translate = true;
+        assert_eq!(spoken_language(&options), None);
     }
 
     #[test]

@@ -142,6 +142,7 @@ fn label(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::languages::LanguageSelection;
     use crate::status_menu::{Activity, Choice, MenuState, Status};
 
     fn state() -> MenuState {
@@ -164,6 +165,8 @@ mod tests {
                 choice("ggml-small", "Small", true),
             ],
             choices_enabled: true,
+            language: LanguageSelection::Exact("de".to_owned()),
+            languages: vec!["de".to_owned(), "en".to_owned()],
             has_last_transcription: false,
         }
     }
@@ -188,7 +191,7 @@ mod tests {
             prop(&root, "children-display"),
             Some(&Prop::Str("submenu".into()))
         );
-        assert_eq!(root.children.len(), 12);
+        assert_eq!(root.children.len(), 13);
         assert_eq!(ids.key(root.children[0].id), Some("status"));
         assert_eq!(ids.key(0), None);
         assert_eq!(ids.key(-1), None);
@@ -208,7 +211,7 @@ mod tests {
         };
         let after = layout(&Menu::new(&recording), &mut ids);
         assert_eq!(by_key(&after, &ids, "quit").id, quit);
-        assert_eq!(after.children.len(), 11, "no model submenu");
+        assert_eq!(after.children.len(), 12, "no model submenu");
     }
 
     #[test]
@@ -270,6 +273,14 @@ mod tests {
             prop(&models.children[0], "label"),
             Some(&Prop::Str("base__q5".into())),
             "underscores are doubled"
+        );
+        let german = by_key(&root, &ids, "language:de");
+        assert_eq!(prop(german, "toggle-state"), Some(&Prop::Int(1)));
+        let languages = by_key(&root, &ids, "language");
+        assert_eq!(
+            languages.children.len(),
+            5,
+            "auto, two languages, a separator and more"
         );
     }
 

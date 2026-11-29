@@ -5,6 +5,9 @@
 //! `models.download` fetches one GGML file, checks its size and SHA-256, and
 //! reports progress as `models.progress` notifications. Only one model is loaded
 //! at a time, as the larger ones take more than a gigabyte of memory.
+//!
+//! A dictation takes one language, or several to detect the spoken one among,
+//! and may be translated into English. The English-only models do neither.
 
 mod models;
 
@@ -17,7 +20,7 @@ use std::time::Instant;
 use models::{MODELS, Model};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tw_plugin_protocol::{Frame, PROTOCOL_VERSION, read_frame, write_frame};
+use tw_plugin_protocol::{Frame, PROTOCOL_VERSION, TranscriptionOptions, read_frame, write_frame};
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
 };
@@ -49,7 +52,7 @@ struct Loaded {
 
 struct Pending {
     request_id: Value,
-    language: Option<String>,
+    options: TranscriptionOptions,
     samples: Vec<f32>,
 }
 
@@ -76,20 +79,28 @@ impl Plugin {
                 let models: Vec<Value> = MODELS
                     .iter()
                     .map(|m| {
-                        json!({
+                        let mut model = json!({
                             "id": m.id,
                             "name": m.name,
                             "englishOnly": m.english_only(),
                             "recommended": m.recommended(),
                             "sizeBytes": m.size_bytes,
                             "installed": self.installed(m)
-                        })
+                        });
+                        if m.english_only() {
+                            model["supportedLanguages"] = json!(["en"]);
+                            model["supportsTranslation"] = json!(false);
+                        }
+                        model
                     })
                     .collect();
                 Ok(json!({
                     "protocolVersion": PROTOCOL_VERSION,
                     "pluginId": PLUGIN_ID,
                     "capabilities": ["transcription"],
+                    "supportedLanguages": whisper_languages(),
+                    "acceptsLanguageHints": true,
+                    "supportsTranslation": true,
                     "models": models,
                     // Whisper encodes every 30-second window in full, however little of
                     // it is speech. Large V3 Turbo took up to 72 s for a 4-second clip on
@@ -136,9 +147,11 @@ impl Plugin {
                 Ok(json!({"loadMs": started.elapsed().as_millis() as u64}))
             }
             "transcription.begin" => {
+                let options = serde_json::from_value(params.clone())
+                    .map_err(|e| (-32602, format!("invalid request: {e}")))?;
                 self.pending = Some(Pending {
                     request_id: params["requestId"].clone(),
-                    language: params["language"].as_str().map(str::to_owned),
+                    options,
                     samples: Vec::new(),
                 });
                 Ok(json!({}))
@@ -153,9 +166,8 @@ impl Plugin {
                     .take()
                     .ok_or((-32003, "no open request".to_string()))?;
                 let started = Instant::now();
-                let (text, language) =
-                    transcribe(loaded, &pending.samples, pending.language.as_deref())
-                        .map_err(|e| (-32004, format!("Transcription failed: {e:?}")))?;
+                let (text, language) = transcribe(loaded, &pending.samples, &pending.options)
+                    .map_err(|e| (-32004, format!("Transcription failed: {e:?}")))?;
                 Ok(json!({
                     "requestId": pending.request_id,
                     "text": text,
@@ -181,30 +193,25 @@ fn requested_model(params: &Value) -> Result<&'static Model, (i64, String)> {
     }
 }
 
+/// The codes of the languages whisper.cpp knows, such as `de` or `yue`.
+fn whisper_languages() -> Vec<&'static str> {
+    (0..=whisper_rs::get_lang_max_id())
+        .filter_map(whisper_rs::get_lang_str)
+        .collect()
+}
+
+/// A code whisper.cpp can take: C strings end at a zero byte.
+fn usable(code: &str) -> bool {
+    !code.is_empty() && code != "auto" && !code.contains('\0')
+}
+
 /// Runs the whole recording through Whisper. Returns the text and the language
 /// Whisper heard.
 fn transcribe(
     loaded: &mut Loaded,
     samples: &[f32],
-    language: Option<&str>,
+    options: &TranscriptionOptions,
 ) -> Result<(String, Option<String>), whisper_rs::WhisperError> {
-    // Greedy decoding with whisper.cpp's defaults, as Whisper.net uses on Windows.
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
-    params.set_n_threads(loaded.threads);
-    // Every dictation stands alone; the text of the last one is no prompt.
-    params.set_no_context(true);
-    // No language means detection; the English models need none.
-    let language = if loaded.model.english_only() {
-        Some("en")
-    } else {
-        language.filter(|l| !l.is_empty() && *l != "auto")
-    };
-    params.set_language(language);
-    params.set_print_special(false);
-    params.set_print_progress(false);
-    params.set_print_realtime(false);
-    params.set_print_timestamps(false);
-
     let mut padded = Vec::new();
     let audio = if samples.len() < MIN_SAMPLES {
         padded.extend_from_slice(samples);
@@ -213,6 +220,37 @@ fn transcribe(
     } else {
         samples
     };
+    let english_only = loaded.model.english_only();
+    let hints: Vec<&str> = options
+        .language_hints
+        .iter()
+        .map(String::as_str)
+        .filter(|code| usable(code))
+        .collect();
+    let detected = if !english_only && hints.len() > 1 {
+        detect_among(loaded, audio, &hints)?
+    } else {
+        None
+    };
+    // No language means detection among all; the English models need none.
+    let language = if english_only {
+        Some("en")
+    } else {
+        detected.or_else(|| options.language.as_deref().filter(|l| usable(l)))
+    };
+
+    // Greedy decoding with whisper.cpp's defaults, as Whisper.net uses on Windows.
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
+    params.set_n_threads(loaded.threads);
+    // Every dictation stands alone; the text of the last one is no prompt.
+    params.set_no_context(true);
+    params.set_language(language);
+    params.set_translate(options.translate && !english_only);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+
     let state = &mut loaded.state;
     state.full(params, audio)?;
 
@@ -229,6 +267,40 @@ fn transcribe(
         return Ok((String::new(), heard));
     }
     Ok((text.to_owned(), heard))
+}
+
+/// The one of `hints` that Whisper finds most likely in the first 30 seconds,
+/// from the language probabilities of `whisper_lang_auto_detect`, or `None`
+/// when it knows none of them.
+fn detect_among<'a>(
+    loaded: &mut Loaded,
+    audio: &[f32],
+    hints: &[&'a str],
+) -> Result<Option<&'a str>, whisper_rs::WhisperError> {
+    let threads = loaded.threads as usize;
+    loaded.state.pcm_to_mel(audio, threads)?;
+    let (_, probabilities) = loaded.state.lang_detect(0, threads)?;
+    Ok(most_likely(hints, |code| {
+        let id = whisper_rs::get_lang_id(code)?;
+        probabilities.get(usize::try_from(id).ok()?).copied()
+    }))
+}
+
+/// The hint with the highest probability; of equal ones the first, as the
+/// user ordered them. Hints without a probability are left out.
+fn most_likely<'a>(
+    hints: &[&'a str],
+    probability: impl Fn(&str) -> Option<f32>,
+) -> Option<&'a str> {
+    let mut best: Option<(&'a str, f32)> = None;
+    for &hint in hints {
+        if let Some(p) = probability(hint)
+            && best.is_none_or(|(_, highest)| p > highest)
+        {
+            best = Some((hint, p));
+        }
+    }
+    best.map(|(hint, _)| hint)
 }
 
 /// A result such as `[BLANK_AUDIO]` or `[Music]`, which Whisper writes for
@@ -373,6 +445,51 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_only_among_the_selected_languages() {
+        let probabilities = |code: &str| match code {
+            "en" => Some(0.6),
+            "de" => Some(0.3),
+            "fr" => Some(0.3),
+            _ => None,
+        };
+        // English is likelier overall, but only German and French were selected.
+        assert_eq!(most_likely(&["de", "fr"], probabilities), Some("de"));
+        assert_eq!(most_likely(&["fr", "de"], probabilities), Some("fr"));
+        assert_eq!(most_likely(&["xx", "fr", "en"], probabilities), Some("en"));
+        assert_eq!(most_likely(&["xx", "yy"], probabilities), None);
+        assert_eq!(most_likely(&[], probabilities), None);
+        assert!(usable("de") && !usable("auto") && !usable("") && !usable("d\0e"));
+    }
+
+    #[test]
+    fn lists_whisper_languages_and_the_english_models_own() {
+        let languages = whisper_languages();
+        assert_eq!(languages.len(), 100);
+        assert!(languages.contains(&"yue") && languages.contains(&"de"));
+        let mut plugin = Plugin {
+            data_dir: PathBuf::from("/nonexistent"),
+            loaded: None,
+            pending: None,
+        };
+        let info = plugin
+            .handle(
+                "initialize",
+                &json!({"protocolVersion": PROTOCOL_VERSION}),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        let plugin_languages = tw_plugin_protocol::SpokenLanguages::from_json(&info);
+        assert!(plugin_languages.accepts_language_hints && plugin_languages.supports_translation);
+        let models = info["models"].as_array().unwrap();
+        let english = models.iter().find(|m| m["id"] == "base.en").unwrap();
+        let english = plugin_languages.for_model(english);
+        assert_eq!(english.supported_languages, Some(vec!["en".to_owned()]));
+        assert!(!english.supports_translation);
+        let base = models.iter().find(|m| m["id"] == "base").unwrap();
+        assert_eq!(plugin_languages.for_model(base), plugin_languages);
+    }
 
     #[test]
     fn recognizes_annotations_for_sounds() {

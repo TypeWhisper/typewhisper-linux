@@ -27,6 +27,14 @@ pub const SELECTED_ENGINE: &str = "selectedEngine";
 /// switching back finds the same model. The macOS key.
 pub const SELECTED_MODEL: &str = "selectedModelId";
 
+/// The spoken language of dictations, in the macOS key and format: `auto`, one
+/// code such as `de`, or a JSON list such as `["de","en"]` for detection
+/// among several.
+pub const SELECTED_LANGUAGE: &str = "selectedLanguage";
+/// What dictations do with the speech: `transcribe`, or `translate` into
+/// English. The macOS key.
+pub const SELECTED_TASK: &str = "selectedTask";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {

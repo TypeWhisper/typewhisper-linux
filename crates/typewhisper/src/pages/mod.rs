@@ -5,6 +5,7 @@ pub mod dictation;
 pub mod home;
 pub mod hotkeys;
 pub mod plugin;
+pub mod spoken_language;
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;

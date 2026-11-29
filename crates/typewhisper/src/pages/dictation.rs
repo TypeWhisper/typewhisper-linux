@@ -1,15 +1,20 @@
-//! Dictation, in the order of the macOS app's page: the engine and its model,
-//! the clipboard, terminal apps, output formatting and the permissions.
+//! Dictation, in the order of the macOS app's page: the spoken language, the
+//! engine and its model, the clipboard, terminal apps, output formatting and
+//! the permissions.
+
+use std::rc::Rc;
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
 
+use super::spoken_language::SpokenLanguageGroup;
 use super::{AccessRow, button, granted, row, switch_row};
 use crate::engine_setup::{ModelAction, ModelState};
 use crate::terminals;
 
 pub struct DictationPage {
     pub page: adw::PreferencesPage,
+    pub spoken_language: Rc<SpokenLanguageGroup>,
     pub engine_picker: adw::ComboRow,
     engine_names: gtk::StringList,
     pub model_picker: adw::ComboRow,
@@ -132,7 +137,10 @@ impl DictationPage {
             .build();
         permissions.add(&access.row);
 
+        let spoken_language = SpokenLanguageGroup::new();
+
         let page = adw::PreferencesPage::new();
+        page.add(&spoken_language.group);
         page.add(&engine);
         page.add(&clipboard);
         page.add(&terminal_apps);
@@ -140,6 +148,7 @@ impl DictationPage {
         page.add(&permissions);
         Self {
             page,
+            spoken_language,
             engine_picker,
             engine_names,
             model_picker,

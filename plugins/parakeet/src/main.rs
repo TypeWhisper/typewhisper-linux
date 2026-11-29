@@ -22,6 +22,12 @@ const MODEL_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download
 const MODEL_SHA256: &str = "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9";
 const MODEL_BYTES: u64 = 487_211_443;
 const ARCHIVE_ROOT: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+/// The 25 European languages of Parakeet TDT v3, as the Mac plugin lists them.
+/// The model detects which one it hears and takes no language.
+const LANGUAGES: &[&str] = &[
+    "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
+    "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+];
 const MODEL_FILES: &[&str] = &[
     "encoder.int8.onnx",
     "decoder.int8.onnx",
@@ -61,10 +67,11 @@ impl Plugin {
                     "protocolVersion": PROTOCOL_VERSION,
                     "pluginId": PLUGIN_ID,
                     "capabilities": ["transcription"],
+                    "supportedLanguages": LANGUAGES,
+                    "acceptsLanguage": false,
                     "models": [{
                         "id": MODEL_ID,
                         "name": "NVIDIA Parakeet TDT 0.6B v3",
-                        "languages": "25 European languages",
                         "sizeBytes": MODEL_BYTES,
                         "installed": self.model_installed()
                     }]
@@ -244,4 +251,29 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tw_plugin_protocol::SpokenLanguages;
+
+    #[test]
+    fn lists_its_languages_and_takes_none() {
+        let mut plugin = Plugin {
+            data_dir: PathBuf::from("/nonexistent"),
+            recognizer: None,
+            pending: None,
+        };
+        let info = plugin
+            .handle(
+                "initialize",
+                &json!({"protocolVersion": PROTOCOL_VERSION}),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        let languages = SpokenLanguages::from_json(&info);
+        assert_eq!(languages.supported_languages.map(|l| l.len()), Some(25));
+        assert!(!languages.accepts_language && !languages.supports_translation);
+    }
 }

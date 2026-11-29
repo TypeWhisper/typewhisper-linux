@@ -15,6 +15,18 @@ use tw_plugin_protocol::error_kind;
 
 /// Sample rate of the audio the plugin protocol carries.
 pub const SAMPLE_RATE: u32 = 16_000;
+
+/// The language codes of OpenAI's Whisper, which Whisper-style services take
+/// as `language`, as the Windows plugins list them.
+pub const WHISPER_LANGUAGES: &[&str] = &[
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
+    "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
+    "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn",
+    "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si",
+    "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
+    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln",
+    "ha", "ba", "jw", "su", "yue",
+];
 const WAV_HEADER_BYTES: usize = 44;
 
 /// What went wrong, in the terms of the plugin protocol.
@@ -389,6 +401,14 @@ fn is_thank_you(text: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn lists_each_whisper_language_once() {
+        assert_eq!(WHISPER_LANGUAGES.len(), 100);
+        for (index, code) in WHISPER_LANGUAGES.iter().enumerate() {
+            assert!(!WHISPER_LANGUAGES[index + 1..].contains(code), "{code}");
+        }
+    }
 
     #[test]
     fn encodes_a_wav_header_and_pcm16_samples() {

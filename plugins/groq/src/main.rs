@@ -3,7 +3,8 @@
 //! The plugin keeps nothing on disk. The host gives it the API key and the
 //! chosen model with `settings.update`, after `initialize` and whenever the user
 //! changes them. Each dictation goes to Groq's OpenAI-style endpoint as a 16 kHz
-//! WAV file, as in the Windows app.
+//! WAV file, as in the Windows app, or to its translation endpoint for a
+//! translation into English.
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use tw_openai_transcription::{self as openai, ErrorKind};
 use tw_plugin_protocol::{
     CAPABILITY_SETTINGS, ErrorData, Frame, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE,
-    error_kind, read_frame, write_frame,
+    TranscriptionOptions, error_kind, read_frame, write_frame,
 };
 
 const PLUGIN_ID: &str = "com.typewhisper.groq";
@@ -30,6 +31,8 @@ const REQUEST_TIME: Duration = Duration::from_secs(25);
 struct Model {
     id: &'static str,
     name: &'static str,
+    /// Groq translates with Large V3 only; its model table says no for Turbo.
+    translates: bool,
 }
 
 /// The models of the macOS and Windows plugins, in their order. The first is
@@ -38,18 +41,14 @@ const MODELS: &[Model] = &[
     Model {
         id: "whisper-large-v3",
         name: "Whisper Large V3",
+        translates: true,
     },
     Model {
         id: "whisper-large-v3-turbo",
         name: "Whisper Large V3 Turbo",
+        translates: false,
     },
 ];
-
-/// The Whisper language codes both models know, as the Windows plugin lists them.
-const LANGUAGES: &str = "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs \
-    ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs \
-    kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo \
-    tl mg as tt haw ln ha ba jw su yue";
 
 /// JSON-RPC error code of a failed transcription; `data.kind` says why.
 const TRANSCRIPTION_FAILED: i64 = -32020;
@@ -67,8 +66,7 @@ struct Plugin {
 
 struct Pending {
     request_id: Value,
-    language: Option<String>,
-    prompt: Option<String>,
+    options: TranscriptionOptions,
     samples: Vec<f32>,
 }
 
@@ -98,16 +96,19 @@ impl Plugin {
                     .map(|(i, m)| {
                         json!({
                             "id": m.id, "name": m.name, "recommended": i == 0,
-                            "languages": LANGUAGES.split_whitespace().collect::<Vec<_>>(),
+                            "supportsTranslation": m.translates,
                             // A cloud model needs no download.
                             "sizeBytes": 0, "installed": true
                         })
                     })
                     .collect();
+                // Both models know Whisper's languages and take one of them.
                 Ok(json!({
                     "protocolVersion": PROTOCOL_VERSION,
                     "pluginId": PLUGIN_ID,
                     "capabilities": ["transcription", CAPABILITY_SETTINGS],
+                    "supportedLanguages": openai::WHISPER_LANGUAGES,
+                    "supportsTranslation": true,
                     "models": models
                 }))
             }
@@ -134,11 +135,11 @@ impl Plugin {
                 Ok(json!({"loadMs": 0}))
             }
             "transcription.begin" => {
-                let text = |name: &str| params[name].as_str().map(str::to_owned);
+                let options = serde_json::from_value(params.clone())
+                    .map_err(|e| (-32602, format!("invalid request: {e}"), None))?;
                 self.pending = Some(Pending {
                     request_id: params["requestId"].clone(),
-                    language: text("language"),
-                    prompt: text("prompt"),
+                    options,
                     samples: Vec::new(),
                 });
                 Ok(json!({}))
@@ -175,12 +176,20 @@ impl Plugin {
         let audio = Duration::from_millis(
             pending.samples.len() as u64 * 1000 / u64::from(openai::SAMPLE_RATE),
         );
+        let options = &pending.options;
+        // A translation goes to its own endpoint and, as on the Mac, without
+        // the spoken language.
+        let (url, language) = if options.translate {
+            (translation_url(&self.endpoint), None)
+        } else {
+            (self.endpoint.clone(), options.language.as_deref())
+        };
         let request = openai::Request {
-            url: &self.endpoint,
+            url: &url,
             api_key: Some(api_key),
             model: self.model.id,
-            language: pending.language.as_deref(),
-            prompt: pending.prompt.as_deref(),
+            language,
+            prompt: options.prompt.as_deref(),
             response_format: "verbose_json",
         };
         let mut transcript =
@@ -194,6 +203,14 @@ impl Plugin {
             "audioMs": audio.as_millis() as u64,
             "decodeMs": started.elapsed().as_millis() as u64
         }))
+    }
+}
+
+/// Groq's translation endpoint next to its transcription endpoint.
+fn translation_url(transcription: &str) -> String {
+    match transcription.strip_suffix("/transcriptions") {
+        Some(base) => format!("{base}/translations"),
+        None => transcription.to_owned(),
     }
 }
 
@@ -295,10 +312,12 @@ mod tests {
         assert_eq!(ids, ["whisper-large-v3", "whisper-large-v3-turbo"]);
         assert_eq!(info["models"][0]["recommended"], true);
         assert_eq!(info["models"][1]["installed"], true);
-        assert_eq!(
-            info["models"][0]["languages"].as_array().unwrap().len(),
-            100
-        );
+        let languages = tw_plugin_protocol::SpokenLanguages::from_json(&info);
+        assert_eq!(languages.supported_languages.unwrap().len(), 100);
+        assert!(languages.accepts_language && !languages.accepts_language_hints);
+        assert!(languages.supports_translation);
+        assert_eq!(info["models"][0]["supportsTranslation"], true);
+        assert_eq!(info["models"][1]["supportsTranslation"], false);
 
         let answer = configure(
             &mut plugin,
@@ -407,14 +426,19 @@ mod tests {
 
     /// Runs one dictation through the plugin's own loop, as the host would.
     fn dictate(plugin: &mut Plugin, language: Option<&str>, prompt: Option<&str>) -> Value {
-        let mut input = Vec::new();
-        let request = |id: u64, method: &str, params: Value| {
-            Frame::Json(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-        };
         let mut begin = json!({"requestId": "dictation", "language": language});
         if let Some(prompt) = prompt {
             begin["prompt"] = json!(prompt);
         }
+        dictate_with(plugin, begin)
+    }
+
+    /// Runs one dictation with the params of `transcription.begin`.
+    fn dictate_with(plugin: &mut Plugin, begin: Value) -> Value {
+        let mut input = Vec::new();
+        let request = |id: u64, method: &str, params: Value| {
+            Frame::Json(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+        };
         for frame in [
             request(1, "transcription.begin", begin),
             Frame::Pcm(vec![0.25; 1600]),
@@ -470,6 +494,31 @@ mod tests {
         ] {
             assert!(content.contains(field), "{field}");
         }
+    }
+
+    #[test]
+    fn translates_through_the_translation_endpoint_without_a_language() {
+        let (url, received) = fake_groq(
+            "200 OK",
+            r#"{"text":" Hello world.","segments":[{"text":" Hello world.","start":0,"end":0.2,"no_speech_prob":0.01}]}"#,
+        );
+        let mut plugin = Plugin::new(&url);
+        initialize(&mut plugin);
+        configure(&mut plugin, json!({"secrets": {"api-key": "gsk_test"}}));
+        let reply = dictate_with(
+            &mut plugin,
+            json!({"requestId": "dictation", "language": "de", "translate": true}),
+        );
+        assert_eq!(reply["result"]["text"], "Hello world.");
+        let (head, content) = received.recv().unwrap();
+        assert!(head.starts_with("POST /openai/v1/audio/translations HTTP/1.1\r\n"));
+        let content = String::from_utf8_lossy(&content);
+        assert!(content.contains("name=\"model\"\r\n\r\nwhisper-large-v3\r\n"));
+        assert!(!content.contains("name=\"language\""));
+        assert_eq!(
+            translation_url(ENDPOINT),
+            "https://api.groq.com/openai/v1/audio/translations"
+        );
     }
 
     #[test]

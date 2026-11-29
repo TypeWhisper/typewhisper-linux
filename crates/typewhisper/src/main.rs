@@ -4,6 +4,7 @@ mod dbusmenu;
 mod engine_setup;
 mod formatting;
 mod kwin_script;
+mod languages;
 mod overlay;
 mod pages;
 mod server_profiles;

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tw_plugin_protocol::{
     CAPABILITY_SETTINGS, Frame, Manifest, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE,
-    read_frame, write_frame,
+    SpokenLanguages, TranscriptionOptions, read_frame, write_frame,
 };
 
 /// Mount point of the `com.typewhisper.TypeWhisper.Plugin` extension point.
@@ -295,6 +295,8 @@ pub struct PluginProcess {
     watchdog: Watchdog,
     /// The `capabilities` the plugin returned from `initialize`.
     capabilities: Vec<String>,
+    /// What the plugin said in `initialize` about spoken languages.
+    spoken_languages: SpokenLanguages,
 }
 
 impl PluginProcess {
@@ -335,6 +337,7 @@ impl PluginProcess {
             limits,
             watchdog,
             capabilities: Vec::new(),
+            spoken_languages: SpokenLanguages::default(),
         };
         let info = process.call(
             "initialize",
@@ -349,7 +352,14 @@ impl PluginProcess {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
+        process.spoken_languages = SpokenLanguages::from_json(&info);
         Ok((process, info))
+    }
+
+    /// What the plugin does with spoken languages, as it said in `initialize`.
+    /// Its models may narrow it, see [`SpokenLanguages::for_model`].
+    pub fn spoken_languages(&self) -> &SpokenLanguages {
+        &self.spoken_languages
     }
 
     /// True when the plugin takes [`PluginSettings`].
@@ -405,22 +415,24 @@ impl PluginProcess {
         samples: &[f32],
         language: Option<&str>,
     ) -> Result<Value, PluginError> {
-        self.transcribe_with_prompt(samples, language, None)
+        let options = TranscriptionOptions {
+            language: language.map(str::to_owned),
+            ..TranscriptionOptions::default()
+        };
+        self.transcribe_with(samples, &options)
     }
 
-    /// Transcribes like [`Self::transcribe`] and passes `prompt`, words that
-    /// help the model spell names and terms, to a plugin that uses one.
-    pub fn transcribe_with_prompt(
+    /// Transcribes like [`Self::transcribe`] with the spoken language, the
+    /// language hints, the translation and the prompt in `options`. The caller
+    /// gives a plugin only those it said it takes.
+    pub fn transcribe_with(
         &mut self,
         samples: &[f32],
-        language: Option<&str>,
-        prompt: Option<&str>,
+        options: &TranscriptionOptions,
     ) -> Result<Value, PluginError> {
         let limit = Limit::Total(self.limits.transcription(samples.len()));
-        let mut begin = json!({"requestId": "dictation", "language": language});
-        if let Some(prompt) = prompt {
-            begin["prompt"] = json!(prompt);
-        }
+        let mut begin = serde_json::to_value(options).map_err(io::Error::from)?;
+        begin["requestId"] = json!("dictation");
         self.within("transcription", limit, |process| {
             process.request("transcription.begin", begin, limit, &mut |_, _| {})?;
             for chunk in samples.chunks(1600) {
@@ -938,7 +950,12 @@ mod tests {
             process.configure(&settings).unwrap(),
             json!({"configured": true})
         );
-        let failed = process.transcribe_with_prompt(&[0.0; 1600], Some("de"), Some("TypeWhisper"));
+        let options = TranscriptionOptions {
+            language: Some("de".into()),
+            prompt: Some("TypeWhisper".into()),
+            ..TranscriptionOptions::default()
+        };
+        let failed = process.transcribe_with(&[0.0; 1600], &options);
         assert!(matches!(
             failed,
             Err(PluginError::Plugin { code: -32020, kind: Some(k), .. }) if k == "authentication"
@@ -955,6 +972,54 @@ mod tests {
         assert_eq!(sent[2]["method"], "transcription.begin");
         assert_eq!(sent[2]["params"]["language"], "de");
         assert_eq!(sent[2]["params"]["prompt"], "TypeWhisper");
+        assert_eq!(sent[2]["params"]["requestId"], "dictation");
+        // Nothing the plugin did not ask for.
+        assert!(sent[2]["params"].get("languageHints").is_none());
+        assert!(sent[2]["params"].get("translate").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sends_language_hints_and_translation() {
+        let root = temp_root("hints");
+        let plugin = fake_plugin(
+            &root,
+            "cat initialize.frame begin.frame end.frame\nexec cat > input",
+            &[
+                (
+                    "initialize.frame",
+                    response(
+                        1,
+                        json!({"supportedLanguages": ["de", "en"], "acceptsLanguageHints": true}),
+                    ),
+                ),
+                ("begin.frame", response(2, json!({}))),
+                ("end.frame", response(3, json!({"text": "Hello"}))),
+            ],
+        );
+        let (mut process, _) = start_fake(&plugin, &root, FAST).unwrap();
+        let languages = process.spoken_languages();
+        assert!(languages.accepts_language_hints && !languages.supports_translation);
+        assert_eq!(
+            languages.supported_languages.as_deref(),
+            Some(&["de".to_owned(), "en".to_owned()][..])
+        );
+        let options = TranscriptionOptions {
+            language_hints: vec!["de".into(), "en".into()],
+            translate: true,
+            ..TranscriptionOptions::default()
+        };
+        let transcribed = process.transcribe_with(&[0.0; 1600], &options).unwrap();
+        assert_eq!(transcribed["text"], "Hello");
+        drop(process);
+
+        let begin = &requests(&plugin)[1];
+        assert_eq!(begin["method"], "transcription.begin");
+        assert_eq!(
+            begin["params"],
+            json!({"requestId": "dictation", "language": null,
+                   "languageHints": ["de", "en"], "translate": true})
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
