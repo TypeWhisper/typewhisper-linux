@@ -13,6 +13,7 @@
     "--share=network",
     "--device=dri",
     "--talk-name=org.a11y.Bus",
+    "--talk-name=org.kde.StatusNotifierWatcher",
     "--filesystem=xdg-run/at-spi"
   ],
   "add-extensions": {

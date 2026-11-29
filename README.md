@@ -20,11 +20,17 @@ extension reports it on GNOME, and on KDE Plasma the app loads a small KWin scri
 while it runs. The Flatpak may not talk to KWin, so on KDE it recognizes only
 terminals that show up in AT-SPI.
 
+The status menu of the macOS menu bar and the Windows tray opens from a button in
+GNOME's top bar, which the GNOME Shell extension adds. On other desktops, and on
+GNOME while the extension is off, the app shows it from a tray icon
+(StatusNotifierItem), as KDE Plasma, XFCE, Cinnamon and GNOME's AppIndicator
+extension display it.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `crates/typewhisper` | The GTK 4 and libadwaita app, the indicator overlay on KDE Plasma and other compositors with wlr-layer-shell, and the KWin script that reports the focused app |
+| `crates/typewhisper` | The GTK 4 and libadwaita app, the indicator overlay on KDE Plasma and other compositors with wlr-layer-shell, the tray icon, and the KWin script that reports the focused app |
 | `crates/tw-platform` | Desktop services: microphone capture, global shortcut, pasting through the portals, plugin secrets in the desktop's keyring |
 | `crates/tw-formats` | Formats shared with the macOS, Windows and iOS apps, with conformance tests against fixtures written by the Mac app |
 | `crates/tw-plugin-protocol` | Wire protocol between the app and plugin processes |
@@ -35,7 +41,7 @@ terminals that show up in AT-SPI.
 | `plugins/whisper-cpp` | OpenAI Whisper through whisper.cpp, as a plugin process |
 | `plugins/groq` | Groq's hosted Whisper models, as a plugin process |
 | `plugins/openai-compatible` | Any server with OpenAI's API (LM Studio, Ollama, vLLM, OpenAI, Azure): transcription in batch or over the Realtime WebSocket, and language models |
-| `gnome-shell-extension` | Indicator overlay and focused-app reporting on GNOME |
+| `gnome-shell-extension` | Indicator overlay, status menu and focused-app reporting on GNOME |
 | `packaging` | Flatpak manifest, desktop file, AppStream metadata |
 | `tools` | Headless VM sessions, probes for portal behaviour, Flatpak helpers |
 

@@ -1,5 +1,6 @@
 mod app;
 mod cloud;
+mod dbusmenu;
 mod engine_setup;
 mod formatting;
 mod kwin_script;
@@ -7,7 +8,9 @@ mod overlay;
 mod pages;
 mod server_profiles;
 mod shell_bridge;
+mod status_menu;
 mod terminals;
+mod tray;
 mod waveform;
 mod window;
 

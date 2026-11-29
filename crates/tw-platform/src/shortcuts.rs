@@ -220,6 +220,15 @@ impl PressInterpreter {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+
+    /// Call when a recording started another way, for example from a menu.
+    /// The next press ends it, as after a tap.
+    pub fn started_elsewhere(&mut self) {
+        *self = Self {
+            recording: true,
+            ..Self::default()
+        };
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +272,22 @@ mod tests {
         assert_eq!(readable_trigger("Ctrl+Alt+D"), "Ctrl+Alt+D");
         assert_eq!(readable_trigger("Press <Unknown>d"), "Press <Unknown>d");
         assert_eq!(readable_trigger(""), "");
+    }
+
+    #[test]
+    fn a_press_ends_a_recording_started_elsewhere() {
+        let t = Instant::now();
+        let mut p = PressInterpreter::default();
+        p.started_elsewhere();
+        assert_eq!(p.on_event(ShortcutEvent::Pressed, t), Some(Command::Stop));
+        assert_eq!(
+            p.on_event(ShortcutEvent::Released, t + Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(
+            p.on_event(ShortcutEvent::Pressed, t + Duration::from_secs(2)),
+            Some(Command::Start)
+        );
     }
 
     #[test]

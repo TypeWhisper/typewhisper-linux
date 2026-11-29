@@ -1,9 +1,12 @@
 // TypeWhisper GNOME Shell extension.
 //
-// GNOME gives apps no always-on-top overlay and no way to learn the focused app.
-// This extension does both for the TypeWhisper app and nothing else:
+// GNOME gives apps no always-on-top overlay, no way to learn the focused app and no
+// tray. This extension does all three for the TypeWhisper app and nothing else:
 // - it draws the dictation indicator from the app's StateChanged and Level signals;
-// - it reports focus changes to the app with FocusChanged, only while the app runs.
+// - it reports focus changes to the app with FocusChanged, only while the app runs;
+// - it shows the app's status menu from a button in the top bar while the app runs.
+//   The app sends the menu with its texts in the user's language, and shows a tray
+//   icon instead while this extension does not own EXTENSION_NAME.
 // It only talks to the current owner of com.typewhisper.TypeWhisper.
 
 import Atk from 'gi://Atk';
@@ -15,12 +18,16 @@ import St from 'gi://St';
 
 import * as Animation from 'resource:///org/gnome/shell/ui/animation.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const APP_NAME = 'com.typewhisper.TypeWhisper';
 const APP_PATH = '/com/typewhisper/TypeWhisper';
 const SHELL_IFACE = 'com.typewhisper.TypeWhisper.Shell';
 const PROTOCOL_VERSION = 1;
+// Owned while the extension shows the status menu, so that the app shows no tray icon.
+const EXTENSION_NAME = 'com.typewhisper.TypeWhisper.ShellExtension';
 
 // Distance from the bottom of the work area, and the pulse of the recording dot.
 const EDGE_INSET = 20;
@@ -52,6 +59,12 @@ function barShape(index) {
 function barDrift(index, now) {
     const rate = 2.2 + 0.65 * index;
     return 0.8 + 0.2 * Math.sin(now * rate + index * 2.1);
+}
+
+// The IDs and types of the entries, nested like the menu. While it stays the same,
+// a new state of the menu changes the entries in place, so an open menu stays as it is.
+function menuShape(items) {
+    return JSON.stringify(items.map(entry => [entry.id, entry.type, menuShape(entry.items ?? [])]));
 }
 
 // Heights from 0 to 1 that follow the level with attack and release smoothing,
@@ -124,15 +137,33 @@ export default class TypeWhisperExtension extends Extension {
         // Top chrome stays above normal windows, like the shell's own OSDs.
         Main.layoutManager.addTopChrome(this._indicator);
 
+        this._menuButton = null;
+        this._menuIcon = null;
+        this._menuEntries = new Map();
+        this._menuShape = '';
+        this._pendingMenu = null;
+        this._nameId = Gio.bus_own_name(Gio.BusType.SESSION, EXTENSION_NAME,
+            Gio.BusNameOwnerFlags.NONE, null, null, null);
+
         this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, APP_NAME,
             Gio.BusNameWatcherFlags.NONE,
             (_c, _name, owner) => {
                 this._appOwner = owner;
                 this._reportFocus();
+                this._fetchMenu();
             },
             () => {
                 this._appOwner = null;
                 this._setState('idle', '');
+                this._removeMenu();
+            });
+
+        this._menuSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'MenuChanged',
+            APP_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [version, menu] = params.deep_unpack();
+                if (version === PROTOCOL_VERSION)
+                    this._showMenu(menu);
             });
 
         // Passing the well-known name as sender makes GDBus accept only signals
@@ -165,7 +196,11 @@ export default class TypeWhisperExtension extends Extension {
         global.display.disconnect(this._focusId);
         Gio.DBus.session.signal_unsubscribe(this._stateSub);
         Gio.DBus.session.signal_unsubscribe(this._levelSub);
+        Gio.DBus.session.signal_unsubscribe(this._menuSub);
         Gio.bus_unwatch_name(this._watchId);
+        Gio.bus_unown_name(this._nameId);
+        this._removeMenu();
+        this._menuEntries = null;
         this._stopTimer();
         this._indicator.destroy();
         this._indicator = null;
@@ -313,6 +348,156 @@ export default class TypeWhisperExtension extends Extension {
         const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
         if (this._timer.text !== text)
             this._timer.text = text;
+    }
+
+    _fetchMenu() {
+        const owner = this._appOwner;
+        Gio.DBus.session.call(owner, APP_PATH, SHELL_IFACE, 'GetMenu',
+            new GLib.Variant('(u)', [PROTOCOL_VERSION]), new GLib.VariantType('(s)'),
+            Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
+            (connection, result) => {
+                let menu;
+                try {
+                    [menu] = connection.call_finish(result).deep_unpack();
+                } catch {
+                    // An older app has no menu. One that is just starting sends
+                    // MenuChanged once it is ready.
+                    return;
+                }
+                if (owner === this._appOwner)
+                    this._showMenu(menu);
+            });
+    }
+
+    // Adds the button on the first menu and shows the menu's new state.
+    //
+    // A closed menu takes the new state only when it opens again. Changing an entry
+    // of a hidden menu, such as locking the one just clicked, makes it take the
+    // keyboard focus from the window, and typing and pasting there stop working.
+    _showMenu(json) {
+        let menu;
+        try {
+            menu = JSON.parse(json);
+        } catch {
+            return;
+        }
+        if (!this._menuEntries || !Array.isArray(menu.items))
+            return;
+        if (!this._menuButton) {
+            this._menuButton = new PanelMenu.Button(0.0, 'TypeWhisper');
+            this._menuIcon = new St.Icon({
+                gicon: Gio.icon_new_for_string(`${this.path}/icons/typewhisper-symbolic.svg`),
+                style_class: 'system-status-icon',
+            });
+            this._menuButton.add_child(this._menuIcon);
+            this._menuButton.menu.connect('open-state-changed', (_menu, open) => {
+                if (open && this._pendingMenu) {
+                    this._applyMenu(this._pendingMenu);
+                    this._pendingMenu = null;
+                }
+            });
+            Main.panel.addToStatusArea(this.uuid, this._menuButton);
+        }
+        // Red while a dictation records, as the tray icon on other desktops.
+        if (menu.recording)
+            this._menuIcon.add_style_class_name('tw-recording');
+        else
+            this._menuIcon.remove_style_class_name('tw-recording');
+
+        // An empty menu does not open, so the first state goes in at once.
+        if (this._menuButton.menu.isOpen || this._menuEntries.size === 0) {
+            this._pendingMenu = null;
+            this._applyMenu(menu);
+        } else {
+            this._pendingMenu = menu;
+        }
+    }
+
+    _applyMenu(menu) {
+        const shape = menuShape(menu.items);
+        if (shape !== this._menuShape) {
+            this._menuShape = shape;
+            this._menuEntries.clear();
+            this._menuButton.menu.removeAll();
+            this._addMenuItems(this._menuButton.menu, menu.items);
+        } else {
+            this._updateMenuItems(menu.items);
+        }
+    }
+
+    _addMenuItems(menu, entries) {
+        for (const entry of entries) {
+            let item;
+            if (entry.type === 'separator') {
+                item = new PopupMenu.PopupSeparatorMenuItem();
+            } else if (entry.type === 'info') {
+                item = new PopupMenu.PopupMenuItem(entry.label ?? '', {reactive: false});
+            } else if (entry.type === 'submenu') {
+                item = new PopupMenu.PopupSubMenuMenuItem(entry.label ?? '');
+                this._addMenuItems(item.menu, entry.items ?? []);
+            } else {
+                // An action or a choice; a newer app's types count as actions.
+                item = new PopupMenu.PopupMenuItem(entry.label ?? '');
+                item.connect('activate', () => this._activateMenuItem(entry.id));
+            }
+            this._menuEntries.set(entry.id, {item, entry});
+            this._updateMenuItem(item, entry);
+            menu.addMenuItem(item);
+        }
+    }
+
+    _updateMenuItems(entries) {
+        for (const entry of entries) {
+            const known = this._menuEntries.get(entry.id);
+            if (!known)
+                continue;
+            known.entry = entry;
+            this._updateMenuItem(known.item, entry);
+            this._updateMenuItems(entry.items ?? []);
+        }
+    }
+
+    _updateMenuItem(item, entry) {
+        if (entry.type === 'separator')
+            return;
+        item.label.text = entry.label ?? '';
+        if (entry.type === 'info')
+            return;
+        item.setSensitive(entry.enabled !== false);
+        if (entry.type === 'submenu' && entry.enabled === false)
+            item.menu.close();
+        if (entry.type === 'choice')
+            item.setOrnament(entry.selected ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NO_DOT);
+    }
+
+    _activateMenuItem(id) {
+        const entry = this._menuEntries?.get(id)?.entry;
+        const platformData = {};
+        // On Wayland, a window takes the focus only with a token from the shell.
+        if (entry?.window) {
+            const context = global.create_app_launch_context(global.get_current_time(), -1);
+            platformData['activation-token'] =
+                new GLib.Variant('s', context.get_startup_notify_id(null, []));
+        }
+        Gio.DBus.session.call(APP_NAME, APP_PATH, SHELL_IFACE, 'ActivateMenuItem',
+            new GLib.Variant('(usa{sv})', [PROTOCOL_VERSION, id, platformData]), null,
+            Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
+            (connection, result) => {
+                try {
+                    connection.call_finish(result);
+                } catch {
+                    // The app may have quit meanwhile.
+                }
+            });
+    }
+
+    _removeMenu() {
+        this._menuButton?.destroy();
+        this._menuButton = null;
+        this._menuIcon = null;
+        this._menuEntries?.clear();
+        this._menuShape = '';
+        this._pendingMenu = null;
     }
 
     _reportFocus() {

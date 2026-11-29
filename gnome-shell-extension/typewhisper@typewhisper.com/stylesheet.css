@@ -60,3 +60,8 @@
   width: 23px;
   height: 16px;
 }
+
+/* The top bar button turns red while a dictation records, like the dot above. */
+.tw-recording {
+  color: #ff453a;
+}

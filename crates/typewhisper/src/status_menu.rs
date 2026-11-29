@@ -1,0 +1,676 @@
+//! The status menu, as in the macOS menu bar and the Windows tray: the GNOME
+//! Shell extension shows it from its panel button, other desktops from the
+//! tray icon.
+//!
+//! The menu is built from the app's state alone, without GTK, so that both
+//! show the same entries in the same state and the tests can check them. Each
+//! entry has an ID that stays the same from one menu to the next, so that a
+//! click that arrives after the menu changed still finds its entry, and only
+//! an entry that can be chosen in the current menu does anything.
+
+use serde_json::{Value, json};
+use tw_platform::i18n::{tr, tr_with};
+
+use crate::engine_setup::ModelState;
+
+const STATUS: &str = "status";
+const HOTKEY: &str = "hotkey";
+const DICTATION: &str = "dictation";
+const ENGINE: &str = "engine";
+const MODEL: &str = "model";
+const DICTATION_SETTINGS: &str = "dictation-settings";
+const COPY_LAST: &str = "copy-last-transcription";
+const SETTINGS: &str = "settings";
+const ABOUT: &str = "about";
+const QUIT: &str = "quit";
+/// The prefixes of the IDs of an engine's or a model's entry.
+const ENGINE_PREFIX: &str = "engine:";
+const MODEL_PREFIX: &str = "model:";
+
+/// What a dictation is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activity {
+    #[default]
+    Idle,
+    Recording,
+    Transcribing,
+}
+
+/// What the status line says. It follows the Home status card: what a
+/// dictation is doing first, then the model, without the setup steps, which
+/// the hotkey line and Home show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    NoConnection,
+    Recording,
+    Transcribing,
+    LoadingModel,
+    DownloadingModel,
+    Ready,
+    NoModel,
+}
+
+impl Status {
+    /// `connection_failed` is true when the desktop portals cannot be reached.
+    pub fn new(connection_failed: bool, activity: Activity, model: &ModelState) -> Self {
+        if connection_failed {
+            return Status::NoConnection;
+        }
+        match (activity, model) {
+            (Activity::Recording, _) => Status::Recording,
+            (Activity::Transcribing, _) => Status::Transcribing,
+            (_, ModelState::Searching | ModelState::Loading) => Status::LoadingModel,
+            (_, ModelState::Downloading(_)) => Status::DownloadingModel,
+            (_, ModelState::Ready) => Status::Ready,
+            _ => Status::NoModel,
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Status::NoConnection => tr("No connection to the desktop"),
+            Status::Recording => tr("Recording…"),
+            Status::Transcribing => tr("Transcribing…"),
+            Status::LoadingModel => tr("Loading model…"),
+            Status::DownloadingModel => tr("Downloading model…"),
+            Status::Ready => tr("Ready"),
+            Status::NoModel => tr("No model loaded"),
+        }
+    }
+}
+
+/// An engine or a model to choose from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    /// The one in use.
+    pub selected: bool,
+}
+
+/// The app's state, as far as the menu shows it.
+#[derive(Clone, Debug)]
+pub struct MenuState {
+    pub status: Status,
+    /// The dictation hotkey, such as Ctrl+Alt+D; empty while none is set.
+    pub hotkey: String,
+    pub activity: Activity,
+    /// A dictation can start now.
+    pub can_start: bool,
+    pub engines: Vec<Choice>,
+    /// The running engine's models.
+    pub models: Vec<Choice>,
+    /// The engine and the model can change, as in the pickers on Dictation.
+    pub choices_enabled: bool,
+    pub has_last_transcription: bool,
+}
+
+/// What choosing an entry asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Starts a dictation, or stops the one that records.
+    ToggleDictation,
+    /// The engine with this plugin ID.
+    ChooseEngine(String),
+    /// The running engine's model with this ID.
+    ChooseModel(String),
+    DictationSettings,
+    CopyLastTranscription,
+    Settings,
+    About,
+    Quit,
+}
+
+impl Action {
+    fn from_id(id: &str) -> Option<Self> {
+        if let Some(engine) = id.strip_prefix(ENGINE_PREFIX) {
+            return Some(Action::ChooseEngine(engine.to_owned()));
+        }
+        if let Some(model) = id.strip_prefix(MODEL_PREFIX) {
+            return Some(Action::ChooseModel(model.to_owned()));
+        }
+        Some(match id {
+            DICTATION => Action::ToggleDictation,
+            DICTATION_SETTINGS => Action::DictationSettings,
+            COPY_LAST => Action::CopyLastTranscription,
+            SETTINGS => Action::Settings,
+            ABOUT => Action::About,
+            QUIT => Action::Quit,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    /// A line of text that cannot be chosen, such as the status.
+    Info,
+    Action,
+    /// One of several, marked while it is in use.
+    Choice {
+        selected: bool,
+    },
+    Submenu(Vec<Item>),
+    Separator,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub id: String,
+    pub label: String,
+    pub kind: Kind,
+    pub enabled: bool,
+    /// Choosing it opens the window, which takes the focus. The desktop
+    /// allows that only with the token the click gives.
+    pub opens_window: bool,
+}
+
+impl Item {
+    fn new(id: &str, label: String, kind: Kind, enabled: bool) -> Self {
+        Self {
+            id: id.to_owned(),
+            label,
+            kind,
+            enabled,
+            opens_window: false,
+        }
+    }
+
+    fn info(id: &str, label: String) -> Self {
+        Self::new(id, label, Kind::Info, true)
+    }
+
+    fn action(id: &str, label: String, enabled: bool) -> Self {
+        Self::new(id, label, Kind::Action, enabled)
+    }
+
+    fn window(id: &str, label: String) -> Self {
+        Self {
+            opens_window: true,
+            ..Self::action(id, label, true)
+        }
+    }
+
+    fn separator(id: &str) -> Self {
+        Self::new(id, String::new(), Kind::Separator, true)
+    }
+
+    /// A submenu with one entry per choice, locked with it.
+    fn choices(id: &str, label: String, prefix: &str, choices: &[Choice], enabled: bool) -> Self {
+        let items = choices
+            .iter()
+            .map(|choice| {
+                Item::new(
+                    &format!("{prefix}{}", choice.id),
+                    choice.label.clone(),
+                    Kind::Choice {
+                        selected: choice.selected,
+                    },
+                    enabled,
+                )
+            })
+            .collect();
+        Self::new(id, label, Kind::Submenu(items), enabled)
+    }
+
+    /// The format the GNOME Shell extension reads.
+    fn to_json(&self) -> Value {
+        let mut entry = json!({ "id": self.id });
+        let fields = entry.as_object_mut().expect("an object");
+        let kind = match &self.kind {
+            Kind::Info => "info",
+            Kind::Action => "action",
+            Kind::Choice { .. } => "choice",
+            Kind::Submenu(_) => "submenu",
+            Kind::Separator => "separator",
+        };
+        fields.insert("type".into(), json!(kind));
+        if self.kind != Kind::Separator {
+            fields.insert("label".into(), json!(self.label));
+        }
+        if !matches!(self.kind, Kind::Info | Kind::Separator) {
+            fields.insert("enabled".into(), json!(self.enabled));
+        }
+        if let Kind::Choice { selected } = self.kind {
+            fields.insert("selected".into(), json!(selected));
+        }
+        if self.opens_window {
+            fields.insert("window".into(), json!(true));
+        }
+        if let Kind::Submenu(items) = &self.kind {
+            fields.insert(
+                "items".into(),
+                Value::Array(items.iter().map(Item::to_json).collect()),
+            );
+        }
+        entry
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Menu {
+    pub items: Vec<Item>,
+    /// The status line, for a tray icon's tooltip.
+    pub status: String,
+    /// The icon turns red while a dictation records.
+    pub recording: bool,
+}
+
+impl Menu {
+    /// The entries from top to bottom. Later blocks of the app add theirs here:
+    /// the microphone, the language, pausing the hotkey, the history, file
+    /// transcription, the recorder and reading back.
+    pub fn new(state: &MenuState) -> Self {
+        let status = state.status.label();
+        let hotkey = if state.hotkey.is_empty() {
+            tr("No dictation hotkey set")
+        } else {
+            tr_with("Dictation Hotkey: {key}", &[("key", &state.hotkey)])
+        };
+        let mut items = vec![
+            Item::info(STATUS, status.clone()),
+            Item::info(HOTKEY, hotkey),
+            match state.activity {
+                Activity::Recording => Item::action(DICTATION, tr("Stop Dictation"), true),
+                Activity::Transcribing => Item::action(DICTATION, tr("Start Dictation"), false),
+                Activity::Idle => Item::action(DICTATION, tr("Start Dictation"), state.can_start),
+            },
+        ];
+        // As the pickers on Dictation: the engines once they are found, the
+        // models only when there is a choice.
+        if !state.engines.is_empty() {
+            items.push(Item::choices(
+                ENGINE,
+                tr("Engine"),
+                ENGINE_PREFIX,
+                &state.engines,
+                state.choices_enabled,
+            ));
+        }
+        if state.models.len() > 1 {
+            items.push(Item::choices(
+                MODEL,
+                tr("Model"),
+                MODEL_PREFIX,
+                &state.models,
+                state.choices_enabled,
+            ));
+        }
+        items.extend([
+            Item::window(DICTATION_SETTINGS, tr("Dictation Settings…")),
+            Item::separator("separator-transcription"),
+            Item::action(
+                COPY_LAST,
+                tr("Copy Last Transcription"),
+                state.has_last_transcription,
+            ),
+            Item::separator("separator-app"),
+            Item::window(SETTINGS, tr("Settings…")),
+            Item::window(ABOUT, tr("About TypeWhisper")),
+            Item::action(QUIT, tr("Quit"), true),
+        ]);
+        Self {
+            items,
+            status,
+            recording: state.activity == Activity::Recording,
+        }
+    }
+
+    /// What the entry with this ID asks for, if it can be chosen now.
+    pub fn action(&self, id: &str) -> Option<Action> {
+        let item = find(&self.items, id)?;
+        let clickable = matches!(item.kind, Kind::Action | Kind::Choice { .. });
+        if !clickable || !item.enabled {
+            return None;
+        }
+        Action::from_id(id)
+    }
+
+    /// The menu in the format the GNOME Shell extension reads: the entries in
+    /// order, each with an `id`, a `type` (`info`, `action`, `choice`,
+    /// `submenu` or `separator`), its `label`, whether it is `enabled`,
+    /// whether a choice is `selected`, `window` for an entry that opens the
+    /// window, and a submenu's `items`.
+    pub fn to_json(&self) -> String {
+        json!({
+            "recording": self.recording,
+            "items": self.items.iter().map(Item::to_json).collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+}
+
+/// The entry with this ID, in a submenu too. A submenu's entries can be
+/// chosen only while the submenu can.
+fn find<'a>(items: &'a [Item], id: &str) -> Option<&'a Item> {
+    items.iter().find_map(|item| {
+        if item.id == id {
+            return Some(item);
+        }
+        match &item.kind {
+            Kind::Submenu(children) if item.enabled => find(children, id),
+            _ => None,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn choice(id: &str, label: &str, selected: bool) -> Choice {
+        Choice {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            selected,
+        }
+    }
+
+    fn ready() -> MenuState {
+        MenuState {
+            status: Status::Ready,
+            hotkey: "Ctrl+Alt+D".to_owned(),
+            activity: Activity::Idle,
+            can_start: true,
+            engines: vec![
+                choice("com.typewhisper.parakeet", "NVIDIA Parakeet", true),
+                choice("com.typewhisper.whisper-cpp", "Whisper", false),
+            ],
+            models: vec![choice("v3", "V3", true)],
+            choices_enabled: true,
+            has_last_transcription: false,
+        }
+    }
+
+    fn ids(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|i| i.id.as_str()).collect()
+    }
+
+    fn item<'a>(menu: &'a Menu, id: &str) -> &'a Item {
+        menu.items
+            .iter()
+            .find(|i| i.id == id)
+            .unwrap_or_else(|| panic!("no entry {id}"))
+    }
+
+    #[test]
+    fn lists_the_entries_in_order() {
+        let menu = Menu::new(&ready());
+        assert_eq!(
+            ids(&menu.items),
+            [
+                STATUS,
+                HOTKEY,
+                DICTATION,
+                ENGINE,
+                DICTATION_SETTINGS,
+                "separator-transcription",
+                COPY_LAST,
+                "separator-app",
+                SETTINGS,
+                ABOUT,
+                QUIT
+            ]
+        );
+        assert_eq!(item(&menu, STATUS).label, "Ready");
+        assert_eq!(item(&menu, STATUS).kind, Kind::Info);
+        assert_eq!(item(&menu, HOTKEY).label, "Dictation Hotkey: Ctrl+Alt+D");
+        assert_eq!(item(&menu, DICTATION).label, "Start Dictation");
+        assert!(item(&menu, DICTATION).enabled);
+        assert_eq!(menu.status, "Ready");
+        assert!(!menu.recording);
+    }
+
+    #[test]
+    fn says_when_no_hotkey_is_set() {
+        let state = MenuState {
+            hotkey: String::new(),
+            ..ready()
+        };
+        let menu = Menu::new(&state);
+        assert_eq!(item(&menu, HOTKEY).label, "No dictation hotkey set");
+        // Dictating from the menu needs no hotkey.
+        assert_eq!(menu.action(DICTATION), Some(Action::ToggleDictation));
+    }
+
+    #[test]
+    fn follows_the_dictation() {
+        let recording = Menu::new(&MenuState {
+            status: Status::Recording,
+            activity: Activity::Recording,
+            can_start: false,
+            choices_enabled: false,
+            ..ready()
+        });
+        assert_eq!(item(&recording, STATUS).label, "Recording…");
+        assert_eq!(item(&recording, DICTATION).label, "Stop Dictation");
+        assert_eq!(
+            recording.action(DICTATION),
+            Some(Action::ToggleDictation),
+            "stops the recording"
+        );
+        assert!(recording.recording);
+
+        let transcribing = Menu::new(&MenuState {
+            status: Status::Transcribing,
+            activity: Activity::Transcribing,
+            can_start: false,
+            choices_enabled: false,
+            ..ready()
+        });
+        assert_eq!(item(&transcribing, DICTATION).label, "Start Dictation");
+        assert_eq!(transcribing.action(DICTATION), None);
+        assert!(!transcribing.recording);
+
+        let loading = Menu::new(&MenuState {
+            status: Status::LoadingModel,
+            can_start: false,
+            choices_enabled: false,
+            ..ready()
+        });
+        assert!(!item(&loading, DICTATION).enabled);
+        assert_eq!(loading.action(DICTATION), None);
+    }
+
+    #[test]
+    fn marks_the_engine_in_use() {
+        let menu = Menu::new(&ready());
+        let Kind::Submenu(engines) = &item(&menu, ENGINE).kind else {
+            panic!("the engines are a submenu");
+        };
+        assert_eq!(
+            ids(engines),
+            [
+                "engine:com.typewhisper.parakeet",
+                "engine:com.typewhisper.whisper-cpp"
+            ]
+        );
+        assert_eq!(engines[0].kind, Kind::Choice { selected: true });
+        assert_eq!(engines[1].kind, Kind::Choice { selected: false });
+        assert_eq!(engines[1].label, "Whisper");
+        assert_eq!(
+            menu.action("engine:com.typewhisper.whisper-cpp"),
+            Some(Action::ChooseEngine("com.typewhisper.whisper-cpp".into()))
+        );
+    }
+
+    #[test]
+    fn shows_models_only_when_there_is_a_choice() {
+        let menu = Menu::new(&ready());
+        assert!(menu.items.iter().all(|i| i.id != MODEL));
+
+        let state = MenuState {
+            models: vec![
+                choice("base", "Base", false),
+                choice("small", "Small", true),
+            ],
+            ..ready()
+        };
+        let menu = Menu::new(&state);
+        let Kind::Submenu(models) = &item(&menu, MODEL).kind else {
+            panic!("the models are a submenu");
+        };
+        assert_eq!(ids(models), ["model:base", "model:small"]);
+        assert_eq!(models[1].kind, Kind::Choice { selected: true });
+        assert_eq!(
+            menu.action("model:base"),
+            Some(Action::ChooseModel("base".into()))
+        );
+        // The model submenu follows the engines.
+        let position = |id| menu.items.iter().position(|i| i.id == id);
+        assert_eq!(position(MODEL), position(ENGINE).map(|p| p + 1));
+    }
+
+    #[test]
+    fn hides_the_engines_until_they_are_found() {
+        let state = MenuState {
+            engines: Vec::new(),
+            models: Vec::new(),
+            ..ready()
+        };
+        let menu = Menu::new(&state);
+        assert!(menu.items.iter().all(|i| i.id != ENGINE && i.id != MODEL));
+    }
+
+    #[test]
+    fn locks_the_choices_like_the_pickers() {
+        let state = MenuState {
+            status: Status::LoadingModel,
+            models: vec![
+                choice("base", "Base", true),
+                choice("small", "Small", false),
+            ],
+            choices_enabled: false,
+            ..ready()
+        };
+        let menu = Menu::new(&state);
+        for id in [ENGINE, MODEL] {
+            let submenu = item(&menu, id);
+            assert!(!submenu.enabled, "{id} is locked");
+            let Kind::Submenu(choices) = &submenu.kind else {
+                panic!("{id} is a submenu");
+            };
+            assert!(choices.iter().all(|c| !c.enabled));
+        }
+        assert_eq!(menu.action("engine:com.typewhisper.whisper-cpp"), None);
+        assert_eq!(menu.action("model:small"), None);
+    }
+
+    #[test]
+    fn copies_only_a_transcription_there_is() {
+        let menu = Menu::new(&ready());
+        assert!(!item(&menu, COPY_LAST).enabled);
+        assert_eq!(menu.action(COPY_LAST), None);
+        let menu = Menu::new(&MenuState {
+            has_last_transcription: true,
+            ..ready()
+        });
+        assert_eq!(menu.action(COPY_LAST), Some(Action::CopyLastTranscription));
+    }
+
+    #[test]
+    fn info_lines_and_unknown_ids_do_nothing() {
+        let menu = Menu::new(&ready());
+        assert_eq!(menu.action(STATUS), None);
+        assert_eq!(menu.action(HOTKEY), None);
+        assert_eq!(menu.action("separator-app"), None);
+        assert_eq!(menu.action("engine:com.example.missing"), None);
+        assert_eq!(menu.action("nothing"), None);
+    }
+
+    #[test]
+    fn opens_the_window_from_three_entries() {
+        let menu = Menu::new(&ready());
+        let windows: Vec<&str> = menu
+            .items
+            .iter()
+            .filter(|i| i.opens_window)
+            .map(|i| i.id.as_str())
+            .collect();
+        assert_eq!(windows, [DICTATION_SETTINGS, SETTINGS, ABOUT]);
+        assert_eq!(
+            menu.action(DICTATION_SETTINGS),
+            Some(Action::DictationSettings)
+        );
+        assert_eq!(menu.action(SETTINGS), Some(Action::Settings));
+        assert_eq!(menu.action(ABOUT), Some(Action::About));
+        assert_eq!(menu.action(QUIT), Some(Action::Quit));
+    }
+
+    #[test]
+    fn derives_the_status_like_the_home_card() {
+        use Activity::{Idle, Recording, Transcribing};
+        assert_eq!(
+            Status::new(true, Recording, &ModelState::Ready),
+            Status::NoConnection
+        );
+        assert_eq!(
+            Status::new(false, Recording, &ModelState::Ready),
+            Status::Recording
+        );
+        assert_eq!(
+            Status::new(false, Transcribing, &ModelState::Ready),
+            Status::Transcribing
+        );
+        for (model, status) in [
+            (ModelState::Searching, Status::LoadingModel),
+            (ModelState::Loading, Status::LoadingModel),
+            (ModelState::Downloading(Some(0.5)), Status::DownloadingModel),
+            (ModelState::Downloading(None), Status::DownloadingModel),
+            (ModelState::Ready, Status::Ready),
+            (ModelState::NotDownloaded, Status::NoModel),
+            (ModelState::NeedsKey, Status::NoModel),
+            (ModelState::Lost, Status::NoModel),
+            (ModelState::Failed("x".into()), Status::NoModel),
+            (ModelState::Unavailable("x".into()), Status::NoModel),
+        ] {
+            assert_eq!(Status::new(false, Idle, &model), status, "{model:?}");
+        }
+        assert_eq!(Status::Recording.label(), "Recording…");
+        assert_eq!(Status::NoModel.label(), "No model loaded");
+    }
+
+    #[test]
+    fn writes_the_format_of_the_extension() {
+        let state = MenuState {
+            status: Status::Recording,
+            activity: Activity::Recording,
+            has_last_transcription: true,
+            ..ready()
+        };
+        let menu: Value = serde_json::from_str(&Menu::new(&state).to_json()).unwrap();
+        assert_eq!(menu["recording"], json!(true));
+        let items = menu["items"].as_array().unwrap();
+        assert_eq!(
+            items[0],
+            json!({"id": "status", "type": "info", "label": "Recording…"})
+        );
+        assert_eq!(
+            items[2],
+            json!({"id": "dictation", "type": "action", "label": "Stop Dictation", "enabled": true})
+        );
+        assert_eq!(
+            items[3],
+            json!({
+                "id": "engine", "type": "submenu", "label": "Engine", "enabled": true,
+                "items": [
+                    {"id": "engine:com.typewhisper.parakeet", "type": "choice",
+                     "label": "NVIDIA Parakeet", "enabled": true, "selected": true},
+                    {"id": "engine:com.typewhisper.whisper-cpp", "type": "choice",
+                     "label": "Whisper", "enabled": true, "selected": false},
+                ],
+            })
+        );
+        assert_eq!(
+            items[4],
+            json!({"id": "dictation-settings", "type": "action",
+                   "label": "Dictation Settings…", "enabled": true, "window": true})
+        );
+        assert_eq!(
+            items[5],
+            json!({"id": "separator-transcription", "type": "separator"})
+        );
+        assert_eq!(items[6]["enabled"], json!(true));
+        assert_eq!(items.last().unwrap()["id"], json!(QUIT));
+    }
+}

@@ -38,6 +38,10 @@ msgstr "クリップボードを設定できませんでした: {error}"
 msgid "The text did not reach the clipboard, so nothing was pasted."
 msgstr "テキストがクリップボードに届かなかったため、何も貼り付けられませんでした。"
 
+#: crates/tw-platform/src/insert.rs
+msgid "The text did not reach the clipboard."
+msgstr "テキストがクリップボードに届きませんでした。"
+
 #. Leave {error} as it is.
 #: crates/tw-platform/src/insert.rs
 msgid "The desktop refused the insertion: {error}"
@@ -114,7 +118,7 @@ msgstr "ダウンロード中…"
 msgid "Unpacking…"
 msgstr "展開中…"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Loading model…"
 msgstr "モデルを読み込み中…"
 
@@ -131,7 +135,7 @@ msgstr "文字起こしにはAPIキーが必要です。"
 msgid "Sends recordings to {server}."
 msgstr "録音を{server}に送信します。"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "デスクトップに接続できません"
 
@@ -139,7 +143,7 @@ msgstr "デスクトップに接続できません"
 msgid "Recording"
 msgstr "録音"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "文字起こし中…"
 
@@ -159,11 +163,11 @@ msgstr "ホットキーなし"
 msgid "A hotkey still needs to be set before dictation can start."
 msgstr "音声入力を開始するには、ホットキーを設定する必要があります。"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Downloading model…"
 msgstr "モデルをダウンロード中…"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/status_menu.rs
 msgid "No model loaded"
 msgstr "モデルが読み込まれていません"
 
@@ -201,6 +205,10 @@ msgstr "任意のアプリで {key} を押して開始してください。"
 #: crates/typewhisper/src/app.rs
 msgid "Ready to start dictating?"
 msgstr "音声入力準備完了？"
+
+#: crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
+msgstr "デスクトップポータルに接続できません。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
@@ -252,10 +260,6 @@ msgstr "音声モデルが読み込まれていません。"
 #: crates/typewhisper/src/app.rs
 msgid "No speech detected"
 msgstr "音声が検出されませんでした"
-
-#: crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
-msgstr "デスクトップポータルに接続できません。"
 
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
@@ -347,7 +351,7 @@ msgstr "{model}（英語）"
 msgid "Default Engine"
 msgstr "デフォルトエンジン"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
 msgid "Model"
 msgstr "モデル"
 
@@ -363,11 +367,11 @@ msgstr "設定する"
 msgid "Loading"
 msgstr "読み込み中"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Ready"
 msgstr "準備完了"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
 msgstr "エンジン"
 
@@ -793,6 +797,47 @@ msgstr "サーバープロファイルが未完成です。サーバーURLと音
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "OpenAI互換プラグインが停止しました: {error}"
 
+#: crates/typewhisper/src/status_menu.rs
+msgid "Recording…"
+msgstr "録音中…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "No dictation hotkey set"
+msgstr "音声入力のショートカットキーが設定されていません"
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Hotkey: {key}"
+msgstr "音声入力のショートカットキー: {key}"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Stop Dictation"
+msgstr "音声入力を停止"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Start Dictation"
+msgstr "音声入力を開始"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Settings…"
+msgstr "ディクテーションの設定…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Copy Last Transcription"
+msgstr "最後の文字起こしをコピー"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Settings…"
+msgstr "設定…"
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "About TypeWhisper"
+msgstr "TypeWhisperについて"
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "Quit"
+msgstr "終了"
+
 #: crates/typewhisper/src/terminals.rs
 msgid "TypeWhisper pastes dictations into terminal apps with Ctrl+Shift+V, because terminals pass Ctrl+V on to the program running in them. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty and other well-known terminals are always included. Add another terminal if dictating into it pastes nothing."
 msgstr "ターミナルは Ctrl+V を中で動いているプログラムにそのまま渡すため、TypeWhisper はターミナルアプリには Ctrl+Shift+V で音声入力を貼り付けます。GNOME Terminal、Ptyxis、Console、Konsole、Alacritty、kitty、WezTerm、foot、Ghostty などのよく知られたターミナルは常に含まれます。音声入力しても何も貼り付けられないターミナルがあれば追加してください。"
@@ -906,14 +951,6 @@ msgstr "このページは今後のバージョンで追加されます。"
 #: crates/typewhisper/src/window.rs
 msgid "Settings"
 msgstr "設定"
-
-#: crates/typewhisper/src/window.rs
-msgid "About TypeWhisper"
-msgstr "TypeWhisperについて"
-
-#: crates/typewhisper/src/window.rs
-msgid "Quit"
-msgstr "終了"
 
 #: crates/typewhisper/src/window.rs
 msgid "Main Menu"

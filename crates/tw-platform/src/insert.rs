@@ -17,6 +17,10 @@
 //! Where the compositor offers Wayland data-control (KDE Plasma, wlroots), the
 //! clipboard goes through that instead, see [`crate::data_control`], and the
 //! portal session only presses the keys.
+//!
+//! [`TextInserter::copy`] only puts text on the clipboard, the same way. A menu
+//! in the panel or the tray leaves the app without a focused window, and
+//! Wayland lets only the app in front set the clipboard on its own.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -62,6 +66,8 @@ const LATE_REPORT_WAIT: Duration = Duration::from_secs(1);
 const RESTORE_WAIT: Duration = Duration::from_millis(500);
 /// The restore is done when no further type was fetched for this long.
 const RESTORE_QUIET: Duration = Duration::from_millis(150);
+/// Longest wait for the desktop to fetch copied text.
+const COPY_WAIT: Duration = Duration::from_secs(1);
 
 /// The clipboard content before a paste, one entry per MIME type.
 type Snapshot = Vec<(String, Vec<u8>)>;
@@ -83,6 +89,8 @@ pub enum InsertError {
     NotAllowed(&'static str),
     /// No clipboard request was answered, so the text cannot have arrived.
     NotDelivered,
+    /// The desktop did not fetch copied text.
+    NotCopied,
     Portal(ashpd::Error),
 }
 
@@ -97,6 +105,7 @@ impl std::fmt::Display for InsertError {
             InsertError::NotDelivered => f.write_str(&tr(
                 "The text did not reach the clipboard, so nothing was pasted.",
             )),
+            InsertError::NotCopied => f.write_str(&tr("The text did not reach the clipboard.")),
             InsertError::Portal(error) => f.write_str(&tr_with(
                 "The desktop refused the insertion: {error}",
                 &[("error", &error.to_string())],
@@ -186,6 +195,22 @@ impl TextInserter {
                 .await
             }
         };
+        let _ = session.close().await;
+        result
+    }
+
+    /// Puts `text` on the clipboard, without pasting it. Through the portal,
+    /// the session stays open until the desktop has fetched the text, which it
+    /// keeps after the session closes.
+    pub async fn copy(&self, text: &str) -> Result<(), InsertError> {
+        if crate::data_control::available().await {
+            return crate::data_control::offer_text(text, false)
+                .await
+                .map(drop)
+                .map_err(InsertError::Clipboard);
+        }
+        let (_remote, clipboard, session) = self.open().await?;
+        let result = offer(&clipboard, &session, text.as_bytes()).await;
         let _ = session.close().await;
         result
     }
@@ -465,6 +490,57 @@ async fn paste(
         Ok(())
     } else {
         Err(InsertError::NotDelivered)
+    }
+}
+
+/// Offers `bytes` as the clipboard's text and serves them until the desktop
+/// has fetched every type it wants, or until [`COPY_WAIT`] has passed.
+async fn offer(
+    clipboard: &Clipboard,
+    session: &Session<RemoteDesktop>,
+    bytes: &[u8],
+) -> Result<(), InsertError> {
+    let mut transfers = std::pin::pin!(
+        clipboard
+            .receive_selection_transfer::<RemoteDesktop>()
+            .await?
+    );
+    clipboard
+        .set_selection(
+            session,
+            SetSelectionOptions::default().set_mime_types(MIME_TYPES),
+        )
+        .await?;
+    let served = Restored::default();
+    let serve = async {
+        while let Some((_, mime, serial)) = transfers.next().await {
+            let written = match clipboard.selection_write(session, serial).await {
+                Ok(fd) => std::fs::File::from(std::os::fd::OwnedFd::from(fd))
+                    .write_all(bytes)
+                    .is_ok(),
+                Err(_) => false,
+            };
+            if written {
+                served.served(mime);
+            }
+            let _ = clipboard
+                .selection_write_done(session, serial, written)
+                .await;
+        }
+    };
+    let wait = async {
+        let started = std::time::Instant::now();
+        while !served.done(MIME_TYPES.len()) && started.elapsed() < COPY_WAIT {
+            Timer::after(Duration::from_millis(20)).await;
+        }
+    };
+    pin_mut!(serve, wait);
+    future::select(wait, serve).await;
+    // Without a fetch, the text cannot be on the clipboard.
+    if served.types.borrow().is_empty() {
+        Err(InsertError::NotCopied)
+    } else {
+        Ok(())
     }
 }
 

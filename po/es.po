@@ -38,6 +38,10 @@ msgstr "No se pudo configurar el portapapeles: {error}"
 msgid "The text did not reach the clipboard, so nothing was pasted."
 msgstr "El texto no llegó al portapapeles, así que no se pegó nada."
 
+#: crates/tw-platform/src/insert.rs
+msgid "The text did not reach the clipboard."
+msgstr "El texto no llegó al portapapeles."
+
 #. Leave {error} as it is.
 #: crates/tw-platform/src/insert.rs
 msgid "The desktop refused the insertion: {error}"
@@ -114,7 +118,7 @@ msgstr "Descargando…"
 msgid "Unpacking…"
 msgstr "Descomprimiendo…"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Loading model…"
 msgstr "Cargando modelo…"
 
@@ -131,7 +135,7 @@ msgstr "Se requiere una clave de API para la transcripción."
 msgid "Sends recordings to {server}."
 msgstr "Envía las grabaciones a {server}."
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "Sin conexión con el escritorio"
 
@@ -139,7 +143,7 @@ msgstr "Sin conexión con el escritorio"
 msgid "Recording"
 msgstr "Grabación"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "Transcribiendo…"
 
@@ -159,11 +163,11 @@ msgstr "Sin atajo de teclado"
 msgid "A hotkey still needs to be set before dictation can start."
 msgstr "Todavía hay que configurar un atajo de teclado para poder empezar a dictar."
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Downloading model…"
 msgstr "Descargando el modelo…"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/status_menu.rs
 msgid "No model loaded"
 msgstr "Ningún modelo cargado"
 
@@ -201,6 +205,10 @@ msgstr "Presiona {key} en cualquier app para empezar."
 #: crates/typewhisper/src/app.rs
 msgid "Ready to start dictating?"
 msgstr "¿Todo listo para empezar a dictar?"
+
+#: crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
+msgstr "Sin conexión con los portales del escritorio."
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
@@ -252,10 +260,6 @@ msgstr "El modelo de voz no está cargado."
 #: crates/typewhisper/src/app.rs
 msgid "No speech detected"
 msgstr "No se detectó voz"
-
-#: crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
-msgstr "Sin conexión con los portales del escritorio."
 
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
@@ -347,7 +351,7 @@ msgstr "{model} (inglés)"
 msgid "Default Engine"
 msgstr "Motor predeterminado"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
 msgid "Model"
 msgstr "Modelo"
 
@@ -363,11 +367,11 @@ msgstr "Configurar"
 msgid "Loading"
 msgstr "Cargando"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Ready"
 msgstr "Listo"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
 msgstr "Motor"
 
@@ -793,6 +797,47 @@ msgstr "El perfil del servidor no está completo. Introduce su URL del servidor 
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "El plugin compatible con OpenAI se detuvo: {error}"
 
+#: crates/typewhisper/src/status_menu.rs
+msgid "Recording…"
+msgstr "Grabando…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "No dictation hotkey set"
+msgstr "No hay ningún atajo de dictado"
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Hotkey: {key}"
+msgstr "Atajo de dictado: {key}"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Stop Dictation"
+msgstr "Detener dictado"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Start Dictation"
+msgstr "Iniciar dictado"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Settings…"
+msgstr "Ajustes de dictado…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Copy Last Transcription"
+msgstr "Copiar la última transcripción"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Settings…"
+msgstr "Ajustes…"
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "About TypeWhisper"
+msgstr "Acerca de TypeWhisper"
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "Quit"
+msgstr "Salir"
+
 #: crates/typewhisper/src/terminals.rs
 msgid "TypeWhisper pastes dictations into terminal apps with Ctrl+Shift+V, because terminals pass Ctrl+V on to the program running in them. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty and other well-known terminals are always included. Add another terminal if dictating into it pastes nothing."
 msgstr "TypeWhisper pega los dictados en las apps de terminal con Ctrl+Mayús+V, porque las terminales pasan Ctrl+V al programa que se ejecuta en ellas. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty y otras terminales conocidas siempre están incluidas. Añade otra terminal si al dictar en ella no se pega nada."
@@ -906,14 +951,6 @@ msgstr "Esta página llegará en una versión posterior."
 #: crates/typewhisper/src/window.rs
 msgid "Settings"
 msgstr "Ajustes"
-
-#: crates/typewhisper/src/window.rs
-msgid "About TypeWhisper"
-msgstr "Acerca de TypeWhisper"
-
-#: crates/typewhisper/src/window.rs
-msgid "Quit"
-msgstr "Salir"
 
 #: crates/typewhisper/src/window.rs
 msgid "Main Menu"

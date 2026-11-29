@@ -38,6 +38,10 @@ msgstr ""
 msgid "The text did not reach the clipboard, so nothing was pasted."
 msgstr ""
 
+#: crates/tw-platform/src/insert.rs
+msgid "The text did not reach the clipboard."
+msgstr ""
+
 #. Leave {error} as it is.
 #: crates/tw-platform/src/insert.rs
 msgid "The desktop refused the insertion: {error}"
@@ -114,7 +118,7 @@ msgstr ""
 msgid "Unpacking…"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Loading model…"
 msgstr ""
 
@@ -131,7 +135,7 @@ msgstr ""
 msgid "Sends recordings to {server}."
 msgstr ""
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr ""
 
@@ -139,7 +143,7 @@ msgstr ""
 msgid "Recording"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr ""
 
@@ -159,11 +163,11 @@ msgstr ""
 msgid "A hotkey still needs to be set before dictation can start."
 msgstr ""
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Downloading model…"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/status_menu.rs
 msgid "No model loaded"
 msgstr ""
 
@@ -200,6 +204,10 @@ msgstr ""
 
 #: crates/typewhisper/src/app.rs
 msgid "Ready to start dictating?"
+msgstr ""
+
+#: crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
@@ -251,10 +259,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app.rs
 msgid "No speech detected"
-msgstr ""
-
-#: crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
@@ -347,7 +351,7 @@ msgstr ""
 msgid "Default Engine"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
 msgid "Model"
 msgstr ""
 
@@ -363,11 +367,11 @@ msgstr ""
 msgid "Loading"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Ready"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
 msgstr ""
 
@@ -793,6 +797,47 @@ msgstr ""
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr ""
 
+#: crates/typewhisper/src/status_menu.rs
+msgid "Recording…"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "No dictation hotkey set"
+msgstr ""
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Hotkey: {key}"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Stop Dictation"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Start Dictation"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Settings…"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Copy Last Transcription"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Settings…"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "About TypeWhisper"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "Quit"
+msgstr ""
+
 #: crates/typewhisper/src/terminals.rs
 msgid "TypeWhisper pastes dictations into terminal apps with Ctrl+Shift+V, because terminals pass Ctrl+V on to the program running in them. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty and other well-known terminals are always included. Add another terminal if dictating into it pastes nothing."
 msgstr ""
@@ -905,14 +950,6 @@ msgstr ""
 
 #: crates/typewhisper/src/window.rs
 msgid "Settings"
-msgstr ""
-
-#: crates/typewhisper/src/window.rs
-msgid "About TypeWhisper"
-msgstr ""
-
-#: crates/typewhisper/src/window.rs
-msgid "Quit"
 msgstr ""
 
 #: crates/typewhisper/src/window.rs

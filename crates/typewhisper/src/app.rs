@@ -37,7 +37,9 @@ use crate::pages::plugin::{self, PluginPage};
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::server_profiles::{self, ServerProfiles};
 use crate::shell_bridge::ShellBridge;
+use crate::status_menu::{Action, Activity, Choice, Menu, MenuState, Status};
 use crate::terminals::{self, TerminalApps};
+use crate::tray::{self, Tray};
 use crate::window::{self, SettingsWindow};
 
 /// The default engine, and its name while no engine is found.
@@ -113,6 +115,11 @@ struct State {
     server_profiles: Option<Rc<ServerProfiles>>,
     /// True while KWin runs the script that reports the active window.
     kwin_script: bool,
+    /// The text of the last dictation, for "Copy Last Transcription".
+    last_transcription: Option<String>,
+    /// The status menu's tray icon, while the GNOME Shell extension does not
+    /// show the menu.
+    tray: Option<Tray>,
 }
 
 struct App {
@@ -131,6 +138,10 @@ struct App {
     setup: RefCell<EngineSetup<Plugin>>,
     /// Requests and step outcomes for `drive_setup`, in the order they come.
     setup_inputs: async_channel::Sender<Input<Plugin>>,
+    /// The status menu as the extension and the tray icon show it.
+    status_menu: RefCell<Menu>,
+    /// What the user does with the tray icon, for `handle_tray`.
+    tray_events: async_channel::Sender<tray::Event>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -167,6 +178,7 @@ pub fn startup(application: &adw::Application) {
         .dbus_connection()
         .and_then(|c| ShellBridge::register(c).ok());
     let (setup_inputs, inputs) = async_channel::unbounded();
+    let (tray_events, tray_inputs) = async_channel::unbounded();
     let app = Rc::new(App {
         ui,
         plugin_pages: RefCell::default(),
@@ -181,6 +193,8 @@ pub fn startup(application: &adw::Application) {
         filling_pickers: Cell::new(false),
         setup: RefCell::default(),
         setup_inputs,
+        status_menu: RefCell::default(),
+        tray_events,
     });
     app.refresh_model();
     app.refresh_typing_row();
@@ -293,6 +307,8 @@ pub fn startup(application: &adw::Application) {
         glib::spawn_future_local(start_kwin_script(Rc::clone(&app), connection));
     }
     glib::spawn_future_local(drive_setup(Rc::clone(&app), inputs));
+    glib::spawn_future_local(handle_tray(Rc::clone(&app), tray_inputs));
+    show_status_menu(&app);
     // The window shows the engines while the portals answer.
     app.request(Request::FindEngines);
     glib::spawn_future_local(initialize(app));
@@ -806,7 +822,219 @@ impl App {
         self.ui
             .home
             .show_steps(open && !approved, open && no_hotkey);
+        drop((state, setup));
+        self.refresh_status_menu();
     }
+
+    /// The app's state as the status menu shows it. The status line follows
+    /// the Home card, the engine and model the pickers on Dictation.
+    fn menu_state(&self) -> MenuState {
+        let state = self.state.borrow();
+        let setup = self.setup.borrow();
+        let activity = match state.phase {
+            Phase::Idle => Activity::Idle,
+            Phase::Recording => Activity::Recording,
+            Phase::Transcribing => Activity::Transcribing,
+        };
+        let hotkey = state
+            .shortcut
+            .as_ref()
+            .map(|s| key_label(&shortcuts::readable_trigger(&s.trigger_description)).to_owned())
+            .unwrap_or_default();
+        let engines = setup
+            .engines()
+            .iter()
+            .enumerate()
+            .map(|(index, engine)| Choice {
+                id: engine.manifest.id.clone(),
+                label: engine.manifest.name.clone(),
+                selected: setup.engine_index() == Some(index),
+            })
+            .collect();
+        let models = setup
+            .models()
+            .iter()
+            .enumerate()
+            .map(|(index, model)| Choice {
+                id: model.id.clone(),
+                label: model.label(),
+                selected: setup.model_index() == Some(index),
+            })
+            .collect();
+        let idle = state.phase == Phase::Idle && !state.busy;
+        MenuState {
+            status: Status::new(state.portal_error.is_some(), activity, setup.state()),
+            hotkey,
+            activity,
+            can_start: idle && state.portal_error.is_none() && setup.can_dictate(),
+            engines,
+            models,
+            choices_enabled: idle && setup.settled(),
+            has_last_transcription: state.last_transcription.is_some(),
+        }
+    }
+
+    /// Hands the extension and the tray icon the menu, when it changed.
+    fn refresh_status_menu(&self) {
+        let menu = Menu::new(&self.menu_state());
+        if *self.status_menu.borrow() == menu {
+            return;
+        }
+        let state = self.state.borrow();
+        if let Some(bridge) = state.bridge.as_ref() {
+            bridge.set_menu(menu.to_json());
+        }
+        if let Some(tray) = state.tray.as_ref() {
+            tray.update(menu.clone());
+        }
+        drop(state);
+        *self.status_menu.borrow_mut() = menu;
+    }
+
+    /// Shows the tray icon, or removes it while the extension shows the menu.
+    fn show_tray(&self, shown: bool) {
+        let mut state = self.state.borrow_mut();
+        if !shown {
+            state.tray = None;
+        } else if state.tray.is_none() {
+            let menu = self.status_menu.borrow().clone();
+            state.tray = Some(Tray::start(menu, self.tray_events.clone()));
+        }
+    }
+
+    /// Opens the window, on `page` if given. `token` comes with the click in
+    /// a menu or on the tray icon and lets the window take the focus, which
+    /// Wayland refuses an app in the background otherwise.
+    fn present(&self, page: Option<&str>, token: Option<String>) {
+        if let Some(page) = page {
+            self.ui.window.show(page);
+        }
+        let window = &self.ui.window.window;
+        if let Some(token) = token {
+            window.set_startup_id(&token);
+        }
+        window.present();
+    }
+}
+
+/// On GNOME, the extension shows the status menu from its panel button. On
+/// other desktops, and while the extension is off, the tray icon shows it.
+/// The extension tells the app that it is there by owning a bus name, so the
+/// tray icon comes and goes with it.
+fn show_status_menu(app: &Rc<App>) {
+    let state = app.state.borrow();
+    let Some(bridge) = state.bridge.as_ref() else {
+        drop(state);
+        app.show_tray(true);
+        return;
+    };
+    bridge.connect_menu_item(glib::clone!(
+        #[weak]
+        app,
+        move |id, token| choose_from_menu(&app, id, token)
+    ));
+    bridge.watch_extension(glib::clone!(
+        #[weak]
+        app,
+        move |shown| app.show_tray(!shown)
+    ));
+}
+
+/// Carries out what the user does with the tray icon.
+async fn handle_tray(app: Rc<App>, events: async_channel::Receiver<tray::Event>) {
+    while let Ok(event) = events.recv().await {
+        match event {
+            // A click on the icon opens the window, as on Windows.
+            tray::Event::Activate { token } => app.present(None, token),
+            tray::Event::Chosen { id, token } => choose_from_menu(&app, &id, token),
+        }
+    }
+}
+
+/// Carries out an entry of the status menu, if it can be chosen now. The
+/// engine and model go the way of the pickers on Dictation, a dictation the
+/// way of the hotkey.
+fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
+    let action = app.status_menu.borrow().action(id);
+    let Some(action) = action else {
+        return;
+    };
+    match action {
+        Action::ToggleDictation => toggle_dictation(app),
+        Action::ChooseEngine(engine) => app.request(Request::ChooseEngine(engine)),
+        Action::ChooseModel(model) => {
+            let request = {
+                let setup = app.setup.borrow();
+                let index = setup.models().iter().position(|m| m.id == model);
+                index.and_then(|index| setup.choose_model(index))
+            };
+            if let Some(request) = request {
+                app.request(request);
+            }
+        }
+        Action::DictationSettings => app.present(Some(window::DICTATION), token),
+        Action::CopyLastTranscription => copy_last_transcription(app),
+        Action::Settings => app.present(Some(window::HOME), token),
+        Action::About => {
+            app.present(None, token);
+            if let Some(application) = app.ui.window.window.application() {
+                application.activate_action("about", None);
+            }
+        }
+        Action::Quit => {
+            if let Some(application) = app.ui.window.window.application() {
+                application.quit();
+            }
+        }
+    }
+}
+
+/// Starts a dictation from the menu, or stops the one that records. The
+/// hotkey's next press ends a recording that the menu started.
+fn toggle_dictation(app: &Rc<App>) {
+    let phase = app.state.borrow().phase;
+    match phase {
+        Phase::Idle => {
+            start_recording(app);
+            let mut state = app.state.borrow_mut();
+            if state.phase == Phase::Recording {
+                state.interpreter.started_elsewhere();
+            }
+        }
+        Phase::Recording => {
+            app.state.borrow_mut().interpreter.reset();
+            stop_recording(Rc::clone(app));
+        }
+        Phase::Transcribing => {}
+    }
+}
+
+/// Puts the last dictation on the clipboard. The menu leaves the app without
+/// a focused window, so the clipboard goes the way of the insertion.
+fn copy_last_transcription(app: &Rc<App>) {
+    let (text, inserter) = {
+        let state = app.state.borrow();
+        (state.last_transcription.clone(), state.inserter.clone())
+    };
+    let Some(text) = text else {
+        return;
+    };
+    let Some(inserter) = inserter else {
+        app.dictation_failed(&tr("No connection to the desktop portals."));
+        return;
+    };
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            let copied = inserter.copy(&text).await;
+            // The portal may have asked for access.
+            app.refresh_typing_row();
+            if let Err(error) = copied {
+                app.dictation_failed(&error.to_string());
+            }
+        }
+    ));
 }
 
 /// Saves the server profiles in the settings and hands a running
@@ -1579,6 +1807,8 @@ fn stop_recording(app: Rc<App>) {
             Ok(text) if text.is_empty() => Err(tr("No speech detected")),
             Ok(text) => {
                 app.ui.home.show_last(&text);
+                app.state.borrow_mut().last_transcription = Some(text.clone());
+                app.refresh_status_menu();
                 match inserter {
                     Some(inserter) => {
                         let (preserve, app_formatting, standalone_value_period) = {

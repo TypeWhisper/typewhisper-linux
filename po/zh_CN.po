@@ -38,6 +38,10 @@ msgstr "无法设置剪贴板：{error}"
 msgid "The text did not reach the clipboard, so nothing was pasted."
 msgstr "文本未能进入剪贴板，因此没有粘贴任何内容。"
 
+#: crates/tw-platform/src/insert.rs
+msgid "The text did not reach the clipboard."
+msgstr "文本未能进入剪贴板。"
+
 #. Leave {error} as it is.
 #: crates/tw-platform/src/insert.rs
 msgid "The desktop refused the insertion: {error}"
@@ -114,7 +118,7 @@ msgstr "正在下载…"
 msgid "Unpacking…"
 msgstr "正在解压…"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Loading model…"
 msgstr "正在加载模型…"
 
@@ -131,7 +135,7 @@ msgstr "转录需要 API 密钥。"
 msgid "Sends recordings to {server}."
 msgstr "将录音发送到 {server}。"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "未连接到桌面"
 
@@ -139,7 +143,7 @@ msgstr "未连接到桌面"
 msgid "Recording"
 msgstr "录音"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "正在转录…"
 
@@ -159,11 +163,11 @@ msgstr "未设置快捷键"
 msgid "A hotkey still needs to be set before dictation can start."
 msgstr "开始听写前，还需要设置快捷键。"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Downloading model…"
 msgstr "正在下载模型…"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/status_menu.rs
 msgid "No model loaded"
 msgstr "未加载模型"
 
@@ -201,6 +205,10 @@ msgstr "在任意应用中按下 {key} 即可开始。"
 #: crates/typewhisper/src/app.rs
 msgid "Ready to start dictating?"
 msgstr "准备开始听写了吗？"
+
+#: crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
+msgstr "未连接到桌面门户。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
@@ -252,10 +260,6 @@ msgstr "语音模型尚未加载。"
 #: crates/typewhisper/src/app.rs
 msgid "No speech detected"
 msgstr "未检测到语音"
-
-#: crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
-msgstr "未连接到桌面门户。"
 
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
@@ -347,7 +351,7 @@ msgstr "{model}（英语）"
 msgid "Default Engine"
 msgstr "默认引擎"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
 msgid "Model"
 msgstr "模型"
 
@@ -363,11 +367,11 @@ msgstr "设置"
 msgid "Loading"
 msgstr "加载中"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Ready"
 msgstr "已就绪"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
 msgstr "引擎"
 
@@ -793,6 +797,47 @@ msgstr "服务器配置文件不完整。请输入其服务器 URL 和转录模�
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "OpenAI 兼容插件已停止：{error}"
 
+#: crates/typewhisper/src/status_menu.rs
+msgid "Recording…"
+msgstr "录音中…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "No dictation hotkey set"
+msgstr "未设置听写快捷键"
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Hotkey: {key}"
+msgstr "听写快捷键：{key}"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Stop Dictation"
+msgstr "停止听写"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Start Dictation"
+msgstr "开始听写"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Dictation Settings…"
+msgstr "听写设置…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Copy Last Transcription"
+msgstr "复制上次转录"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Settings…"
+msgstr "设置…"
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "About TypeWhisper"
+msgstr "关于 TypeWhisper"
+
+#: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "Quit"
+msgstr "退出"
+
 #: crates/typewhisper/src/terminals.rs
 msgid "TypeWhisper pastes dictations into terminal apps with Ctrl+Shift+V, because terminals pass Ctrl+V on to the program running in them. GNOME Terminal, Ptyxis, Console, Konsole, Alacritty, kitty, WezTerm, foot, Ghostty and other well-known terminals are always included. Add another terminal if dictating into it pastes nothing."
 msgstr "终端会把 Ctrl+V 传给其中运行的程序，因此 TypeWhisper 使用 Ctrl+Shift+V 将听写内容粘贴到终端应用中。GNOME Terminal、Ptyxis、Console、Konsole、Alacritty、kitty、WezTerm、foot、Ghostty 等常见终端始终包含在内。如果在某个终端中听写后没有粘贴任何内容，请添加该终端。"
@@ -906,14 +951,6 @@ msgstr "此页面将在后续版本中提供。"
 #: crates/typewhisper/src/window.rs
 msgid "Settings"
 msgstr "设置"
-
-#: crates/typewhisper/src/window.rs
-msgid "About TypeWhisper"
-msgstr "关于 TypeWhisper"
-
-#: crates/typewhisper/src/window.rs
-msgid "Quit"
-msgstr "退出"
 
 #: crates/typewhisper/src/window.rs
 msgid "Main Menu"
