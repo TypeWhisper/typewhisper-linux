@@ -89,6 +89,8 @@ impl Plugin {
                         });
                         if m.english_only() {
                             model["supportedLanguages"] = json!(["en"]);
+                        }
+                        if !m.translates() {
                             model["supportsTranslation"] = json!(false);
                         }
                         model
@@ -245,7 +247,7 @@ fn transcribe(
     // Every dictation stands alone; the text of the last one is no prompt.
     params.set_no_context(true);
     params.set_language(language);
-    params.set_translate(options.translate && !english_only);
+    params.set_translate(options.translate && loaded.model.translates());
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
@@ -489,6 +491,9 @@ mod tests {
         assert!(!english.supports_translation);
         let base = models.iter().find(|m| m["id"] == "base").unwrap();
         assert_eq!(plugin_languages.for_model(base), plugin_languages);
+        let turbo = models.iter().find(|m| m["id"] == "large-v3-turbo").unwrap();
+        let turbo = plugin_languages.for_model(turbo);
+        assert!(!turbo.supports_translation && turbo.supported_languages.is_some());
     }
 
     #[test]

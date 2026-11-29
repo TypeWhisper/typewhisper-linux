@@ -203,8 +203,11 @@ pub fn hint(
         LanguageSelection::Hints(_) if support.accepts_language_hints => Some(tr(
             "This engine detects which of the selected languages you speak.",
         )),
-        LanguageSelection::Hints(_) => Some(tr(
-            "This engine does not support multiple language hints. It will use #1 as the spoken language.",
+        // Named rather than "#1", because the page numbers the saved
+        // selection, whose first language the engine may not know.
+        LanguageSelection::Hints(codes) => Some(tr_with(
+            "This engine does not support multiple language hints. It will use {language} as the spoken language.",
+            &[("language", &name(&codes[0]))],
         )),
     }
 }
@@ -666,7 +669,14 @@ mod tests {
         assert_eq!(
             hint(&both, &groq, "Groq").as_deref(),
             Some(
-                "This engine does not support multiple language hints. It will use #1 as the spoken language."
+                "This engine does not support multiple language hints. It will use German as the spoken language."
+            )
+        );
+        // A first language the engine does not know is skipped.
+        assert_eq!(
+            hint(&hints(&["vo", "en", "de"]), &groq, "Groq").as_deref(),
+            Some(
+                "This engine does not support multiple language hints. It will use English as the spoken language."
             )
         );
         // Only the languages the engine knows count.

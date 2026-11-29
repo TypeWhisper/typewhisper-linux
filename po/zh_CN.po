@@ -365,9 +365,10 @@ msgstr "此模型不支持所选的任何语言，因此会自行识别口语语
 msgid "This engine detects which of the selected languages you speak."
 msgstr "此引擎会识别你说的是所选语言中的哪一种。"
 
+#. Leave {language} as it is.
 #: crates/typewhisper/src/languages.rs
-msgid "This engine does not support multiple language hints. It will use #1 as the spoken language."
-msgstr "此引擎不支持多语言提示，将使用列表中的第一种语言作为口语。"
+msgid "This engine does not support multiple language hints. It will use {language} as the spoken language."
+msgstr "此引擎不支持多语言提示，将使用{language}作为口语。"
 
 #: crates/typewhisper/src/languages.rs
 msgid "Afrikaans"

@@ -365,9 +365,10 @@ msgstr "このモデルは選択した言語のどれにも対応していない
 msgid "This engine detects which of the selected languages you speak."
 msgstr "このエンジンは、選択した言語のうちどれを話しているかを判別します。"
 
+#. Leave {language} as it is.
 #: crates/typewhisper/src/languages.rs
-msgid "This engine does not support multiple language hints. It will use #1 as the spoken language."
-msgstr "このエンジンは複数の言語ヒントに対応していません。1番目を話す言語として使います。"
+msgid "This engine does not support multiple language hints. It will use {language} as the spoken language."
+msgstr "このエンジンは複数の言語ヒントに対応していません。{language}を話す言語として使います。"
 
 #: crates/typewhisper/src/languages.rs
 msgid "Afrikaans"

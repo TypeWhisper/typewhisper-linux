@@ -27,6 +27,13 @@ impl Model {
         self.id.ends_with(".en")
     }
 
+    /// Translates into English. The `.en` models know nothing else, and Large
+    /// V3 Turbo was not trained to translate: it returns the spoken language.
+    /// <https://github.com/openai/whisper#available-models-and-languages>
+    pub fn translates(&self) -> bool {
+        !self.english_only() && self.id != "large-v3-turbo"
+    }
+
     pub fn recommended(&self) -> bool {
         self.id == RECOMMENDED
     }
@@ -138,6 +145,8 @@ mod tests {
         let model = find("base.en").unwrap();
         assert!(model.english_only());
         assert!(!find("large-v3-turbo").unwrap().english_only());
+        assert!(!model.translates() && !find("large-v3-turbo").unwrap().translates());
+        assert!(find("medium").unwrap().translates() && find("base").unwrap().translates());
         assert_eq!(
             model.url(),
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin"

@@ -173,10 +173,12 @@ impl SpokenLanguageGroup {
     }
 
     /// Shows the saved selection and task, such as one the status menu chose.
+    /// A choice from elsewhere also ends a restriction that still waits for
+    /// its first language, even when the saved selection stays auto.
     pub fn show(self: &Rc<Self>, selection: &LanguageSelection, task: Task) {
         {
             let mut state = self.state.borrow_mut();
-            if state.selection == *selection && state.task == task {
+            if state.selection == *selection && state.task == task && !state.pending {
                 return;
             }
             state.selection = selection.clone();

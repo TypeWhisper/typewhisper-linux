@@ -365,9 +365,10 @@ msgstr "Este modelo no admite ninguno de los idiomas seleccionados, así que det
 msgid "This engine detects which of the selected languages you speak."
 msgstr "Este motor detecta cuál de los idiomas seleccionados hablas."
 
+#. Leave {language} as it is.
 #: crates/typewhisper/src/languages.rs
-msgid "This engine does not support multiple language hints. It will use #1 as the spoken language."
-msgstr "Este motor no admite varias sugerencias de idioma. Usará el n.º 1 como idioma hablado."
+msgid "This engine does not support multiple language hints. It will use {language} as the spoken language."
+msgstr "Este motor no admite varias sugerencias de idioma. Usará {language} como idioma hablado."
 
 #: crates/typewhisper/src/languages.rs
 msgid "Afrikaans"
