@@ -418,7 +418,7 @@ msgstr "Kopiere deine letzte Transkription in die Zwischenablage."
 msgid "Insert your latest transcription into the focused app."
 msgstr "Füge deine letzte Transkription in die fokussierte App ein."
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/kglobalaccel.rs
 msgid "Cancel dictation with Esc while it runs"
 msgstr "Laufendes Diktat mit Esc abbrechen"
 
@@ -487,6 +487,10 @@ msgstr "Drücke Esc erneut, um die Aufnahme abzubrechen"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
 msgstr "Drücke Esc erneut, um die Transkription abzubrechen"
+
+#: crates/typewhisper/src/kglobalaccel.rs
+msgid "TypeWhisper: Cancel dictation (Esc)"
+msgstr "TypeWhisper: Diktat abbrechen (Esc)"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/languages.rs
@@ -930,6 +934,10 @@ msgstr "Esc braucht die TypeWhisper-Erweiterung für GNOME Shell. Ohne sie brich
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
 msgstr "Die Arbeitsumgebung hat dem Abbrechen mit Esc keine Taste zugewiesen. Weise in ihren Tastatureinstellungen eine zu; das Tastenkürzel „Abbrechen“ bricht weiterhin ab."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
+msgstr "Ein anderes Tastenkürzel in den Tastatureinstellungen der Arbeitsumgebung nutzt Esc. Gib Esc dort frei, um damit abzubrechen; das Tastenkürzel „Abbrechen“ bricht weiterhin ab."
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"

@@ -418,7 +418,7 @@ msgstr ""
 msgid "Insert your latest transcription into the focused app."
 msgstr ""
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/kglobalaccel.rs
 msgid "Cancel dictation with Esc while it runs"
 msgstr ""
 
@@ -486,6 +486,10 @@ msgstr ""
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
+msgstr ""
+
+#: crates/typewhisper/src/kglobalaccel.rs
+msgid "TypeWhisper: Cancel dictation (Esc)"
 msgstr ""
 
 #. Leave {engine} as it is.
@@ -929,6 +933,10 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs

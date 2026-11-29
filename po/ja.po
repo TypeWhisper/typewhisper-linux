@@ -418,7 +418,7 @@ msgstr "最新の文字起こしをクリップボードにコピーします。
 msgid "Insert your latest transcription into the focused app."
 msgstr "最新の文字起こしをフォーカス中のアプリに挿入します。"
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/kglobalaccel.rs
 msgid "Cancel dictation with Esc while it runs"
 msgstr "実行中の音声入力を Esc でキャンセル"
 
@@ -487,6 +487,10 @@ msgstr "Escを再度押して録音をキャンセル"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
 msgstr "Escを再度押して文字起こしをキャンセル"
+
+#: crates/typewhisper/src/kglobalaccel.rs
+msgid "TypeWhisper: Cancel dictation (Esc)"
+msgstr "TypeWhisper: 音声入力をキャンセル（Esc）"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/languages.rs
@@ -930,6 +934,10 @@ msgstr "Esc を使うには GNOME Shell 用の TypeWhisper 拡張機能が必要
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
 msgstr "デスクトップが Esc でのキャンセルにキーを割り当てていません。キーボード設定で割り当ててください。「キャンセル」のホットキーでは引き続きキャンセルできます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
+msgstr "デスクトップのキーボード設定で別のショートカットが Esc を使っています。そこで Esc を解除すると Esc でキャンセルできます。「キャンセル」のホットキーでは引き続きキャンセルできます。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"

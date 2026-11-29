@@ -117,8 +117,8 @@ pub fn new_bindings(actions: &[Action]) -> Vec<NewBinding> {
         .collect()
 }
 
-/// The ID of the one shortcut of the second session, which takes Esc on
-/// desktops without the GNOME Shell extension while a dictation runs.
+/// The ID of the one shortcut of the second session, which takes Esc while
+/// a dictation runs on desktops other than GNOME and KDE Plasma.
 pub const ESCAPE: &str = "escape";
 
 /// The Esc session's shortcut.
@@ -713,20 +713,119 @@ impl Runs {
 pub enum EscapeRoute {
     /// The GNOME Shell extension takes it.
     Extension,
+    /// KDE Plasma's KGlobalAccel, in a component of the app's own. See
+    /// [`crate::kglobalaccel`].
+    KGlobalAccel,
     /// A second portal session binds only Esc. GNOME stores exactly the list
-    /// a session binds, so this would make it forget the other hotkeys.
+    /// a session binds, so this would make it forget the other hotkeys, and
+    /// KDE Plasma 6.0.5 to 6.7.3 deletes them.
     Portal,
-    /// GNOME without the extension.
+    /// GNOME without the extension, or no portal.
     None,
 }
 
+/// What the desktop offers for taking Esc.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EscapeMeans {
+    pub gnome: bool,
+    /// The GNOME Shell extension runs and can take Esc.
+    pub extension: bool,
+    /// Someone owns `org.kde.kglobalaccel` on the session bus.
+    pub kglobalaccel: bool,
+    /// The app reaches the portals.
+    pub portal: bool,
+}
+
 impl EscapeRoute {
-    pub fn new(gnome: bool, extension_takes_escape: bool) -> Self {
-        match (gnome, extension_takes_escape) {
-            (_, true) => EscapeRoute::Extension,
-            (true, false) => EscapeRoute::None,
-            (false, false) => EscapeRoute::Portal,
+    /// The first that works of the extension, KGlobalAccel and a portal
+    /// session. GNOME takes Esc only through the extension.
+    pub fn new(means: EscapeMeans) -> Self {
+        if means.extension {
+            EscapeRoute::Extension
+        } else if means.gnome {
+            EscapeRoute::None
+        } else if means.kglobalaccel {
+            EscapeRoute::KGlobalAccel
+        } else if means.portal {
+            EscapeRoute::Portal
+        } else {
+            EscapeRoute::None
         }
+    }
+}
+
+/// What to tell KGlobalAccel next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrabStep {
+    /// Take Esc; the answer comes back with this number.
+    Grab(u64),
+    /// Give Esc back and remove the shortcut.
+    Release,
+    Nothing,
+}
+
+/// How KGlobalAccel answered a grab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrabAnswer {
+    Taken,
+    /// Another global shortcut has Esc.
+    Refused,
+    /// The call failed.
+    Failed,
+}
+
+/// Esc through KGlobalAccel while a dictation runs. The calls go out in
+/// order on one connection, so the daemon ends up as the last one says; this
+/// remembers what was asked last and what went wrong.
+#[derive(Debug, Default)]
+pub struct EscapeGrab {
+    held: bool,
+    /// Counts the grabs, so that the answer to an earlier one is ignored.
+    grabs: u64,
+    /// The last grab did not take Esc. It is not tried again until Esc is no
+    /// longer wanted, so one dictation does not ask over and over.
+    failed: bool,
+    /// Another shortcut had Esc at the last answer; Advanced says so.
+    refused: bool,
+}
+
+impl EscapeGrab {
+    /// The app wants Esc now, or no longer.
+    pub fn want(&mut self, wanted: bool) -> GrabStep {
+        if !wanted {
+            self.failed = false;
+            if !self.held {
+                return GrabStep::Nothing;
+            }
+            self.held = false;
+            return GrabStep::Release;
+        }
+        if self.held || self.failed {
+            return GrabStep::Nothing;
+        }
+        self.held = true;
+        self.grabs += 1;
+        GrabStep::Grab(self.grabs)
+    }
+
+    /// KGlobalAccel answered grab `grab`. A grab that did not take Esc is
+    /// released, which removes the shortcut it left without a key.
+    pub fn answered(&mut self, grab: u64, answer: GrabAnswer) -> GrabStep {
+        if !self.held || grab != self.grabs {
+            return GrabStep::Nothing;
+        }
+        self.refused = answer == GrabAnswer::Refused;
+        if answer == GrabAnswer::Taken {
+            return GrabStep::Nothing;
+        }
+        self.held = false;
+        self.failed = true;
+        GrabStep::Release
+    }
+
+    /// Another shortcut had Esc when the app last asked.
+    pub fn refused(&self) -> bool {
+        self.refused
     }
 }
 
@@ -1135,9 +1234,73 @@ mod tests {
     }
 
     #[test]
-    fn escape_goes_through_the_extension_or_a_portal_session_but_never_on_gnome_alone() {
-        assert_eq!(EscapeRoute::new(true, true), EscapeRoute::Extension);
-        assert_eq!(EscapeRoute::new(true, false), EscapeRoute::None);
-        assert_eq!(EscapeRoute::new(false, false), EscapeRoute::Portal);
+    fn escape_goes_through_the_extension_then_kglobalaccel_then_a_portal_session() {
+        let route = |gnome, extension, kglobalaccel, portal| {
+            EscapeRoute::new(EscapeMeans {
+                gnome,
+                extension,
+                kglobalaccel,
+                portal,
+            })
+        };
+        // GNOME: only the extension, whatever else runs.
+        assert_eq!(route(true, true, true, true), EscapeRoute::Extension);
+        assert_eq!(route(true, false, true, true), EscapeRoute::None);
+        assert_eq!(route(true, false, false, true), EscapeRoute::None);
+        // KDE Plasma: KGlobalAccel, also without the portals.
+        assert_eq!(route(false, false, true, true), EscapeRoute::KGlobalAccel);
+        assert_eq!(route(false, false, true, false), EscapeRoute::KGlobalAccel);
+        // Flatpak without the bus name, and other desktops: the portal.
+        assert_eq!(route(false, false, false, true), EscapeRoute::Portal);
+        assert_eq!(route(false, false, false, false), EscapeRoute::None);
+        // The extension wins elsewhere too.
+        assert_eq!(route(false, true, true, true), EscapeRoute::Extension);
+    }
+
+    #[test]
+    fn esc_is_grabbed_once_per_dictation_and_released_at_its_end() {
+        let mut grab = EscapeGrab::default();
+        assert_eq!(grab.want(false), GrabStep::Nothing, "nothing to give back");
+        assert_eq!(grab.want(true), GrabStep::Grab(1));
+        // Recording, then processing: still the same grab.
+        assert_eq!(grab.want(true), GrabStep::Nothing);
+        assert_eq!(grab.answered(1, GrabAnswer::Taken), GrabStep::Nothing);
+        assert_eq!(grab.want(true), GrabStep::Nothing);
+        assert_eq!(grab.want(false), GrabStep::Release);
+        assert_eq!(grab.want(false), GrabStep::Nothing, "only once");
+        assert_eq!(grab.want(true), GrabStep::Grab(2), "the next dictation");
+        assert!(!grab.refused());
+    }
+
+    #[test]
+    fn a_grab_that_fails_is_removed_and_not_retried_until_the_next_dictation() {
+        for answer in [GrabAnswer::Refused, GrabAnswer::Failed] {
+            let mut grab = EscapeGrab::default();
+            assert_eq!(grab.want(true), GrabStep::Grab(1));
+            // The shortcut was registered without a key, or maybe not at all.
+            assert_eq!(grab.answered(1, answer), GrabStep::Release);
+            assert_eq!(grab.refused(), answer == GrabAnswer::Refused);
+            assert_eq!(grab.want(true), GrabStep::Nothing, "no loop");
+            assert_eq!(grab.want(false), GrabStep::Nothing, "already given back");
+            assert_eq!(grab.want(true), GrabStep::Grab(2));
+            // Advanced keeps the note until a grab takes Esc.
+            assert_eq!(grab.refused(), answer == GrabAnswer::Refused);
+            assert_eq!(grab.answered(2, GrabAnswer::Taken), GrabStep::Nothing);
+            assert!(!grab.refused());
+        }
+    }
+
+    #[test]
+    fn a_late_answer_to_a_grab_given_back_meanwhile_is_ignored() {
+        let mut grab = EscapeGrab::default();
+        assert_eq!(grab.want(true), GrabStep::Grab(1));
+        assert_eq!(grab.want(false), GrabStep::Release);
+        assert_eq!(grab.answered(1, GrabAnswer::Refused), GrabStep::Nothing);
+        assert!(!grab.refused());
+        assert_eq!(grab.want(true), GrabStep::Grab(2));
+        assert_eq!(grab.answered(1, GrabAnswer::Failed), GrabStep::Nothing);
+        assert_eq!(grab.want(true), GrabStep::Nothing, "grab 2 still holds");
+        assert_eq!(grab.answered(2, GrabAnswer::Taken), GrabStep::Nothing);
+        assert_eq!(grab.want(false), GrabStep::Release);
     }
 }

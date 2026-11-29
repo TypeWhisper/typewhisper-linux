@@ -418,7 +418,7 @@ msgstr "Copia tu última transcripción en el portapapeles."
 msgid "Insert your latest transcription into the focused app."
 msgstr "Inserta tu última transcripción en la app activa."
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/kglobalaccel.rs
 msgid "Cancel dictation with Esc while it runs"
 msgstr "Cancelar el dictado en curso con Esc"
 
@@ -487,6 +487,10 @@ msgstr "Presiona Esc otra vez para cancelar la grabación"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
 msgstr "Presiona Esc otra vez para cancelar la transcripción"
+
+#: crates/typewhisper/src/kglobalaccel.rs
+msgid "TypeWhisper: Cancel dictation (Esc)"
+msgstr "TypeWhisper: cancelar el dictado (Esc)"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/languages.rs
@@ -930,6 +934,10 @@ msgstr "Esc necesita la extensión de TypeWhisper para GNOME Shell. Sin ella, el
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
 msgstr "El escritorio no asignó ninguna tecla para cancelar con Esc. Asigna una en sus ajustes de teclado; el atajo Cancelar sigue cancelando."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
+msgstr "Otro atajo de los ajustes de teclado del escritorio usa Esc. Libera Esc allí para cancelar con ella; el atajo Cancelar sigue cancelando."
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"

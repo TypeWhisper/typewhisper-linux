@@ -14,6 +14,8 @@ pub enum EscapeNote {
     NeedsExtension,
     /// The desktop bound Esc without a key.
     NoKey,
+    /// Another global shortcut of KDE Plasma has Esc.
+    Taken,
 }
 
 pub struct AdvancedPage {
@@ -74,6 +76,9 @@ impl AdvancedPage {
             ),
             EscapeNote::NoKey => tr(
                 "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels.",
+            ),
+            EscapeNote::Taken => tr(
+                "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels.",
             ),
         };
         self.cancellation.set_subtitle(&format!("{note} {choices}"));

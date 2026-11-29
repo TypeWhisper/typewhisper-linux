@@ -31,9 +31,11 @@ use crate::engine_setup::{
 };
 use crate::formatting;
 use crate::hotkeys::{
-    self, Action as Hotkey, CancelTarget, CancellationBehavior, EscapeConfirmation, EscapeOutcome,
-    EscapeRoute, Hotkeys, Notice, PasteOnRelease, Runs, Stored,
+    self, Action as Hotkey, CancelTarget, CancellationBehavior, EscapeConfirmation, EscapeGrab,
+    EscapeMeans, EscapeOutcome, EscapeRoute, GrabStep, Hotkeys, Notice, PasteOnRelease, Runs,
+    Stored,
 };
+use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task};
 use crate::overlay::Overlay;
@@ -108,7 +110,7 @@ struct State {
     session: Option<Rc<ShortcutSession>>,
     listener: Option<glib::JoinHandle<()>>,
     /// The session that binds only Esc while a dictation runs, on desktops
-    /// without the GNOME Shell extension, and the task that hears it.
+    /// other than GNOME and KDE Plasma, and the task that hears it.
     escape_session: Option<(Rc<ShortcutSession>, glib::JoinHandle<()>)>,
     escape_opening: bool,
     /// Binding Esc failed or the user declined it; it is not asked for again
@@ -117,6 +119,10 @@ struct State {
     /// The desktop bound Esc without a key, so it cannot cancel; Advanced
     /// says so. Checked again at each dictation.
     escape_unassigned: bool,
+    /// kglobalacceld on KDE Plasma, which takes Esc while a dictation runs,
+    /// and what the app asked it for.
+    kglobalaccel: Option<Rc<KGlobalAccel>>,
+    escape_grab: EscapeGrab,
     /// Counts what the app learned of the hotkeys' keys, so that a list
     /// that was asked for earlier does not undo a newer change.
     keys_generation: u64,
@@ -393,6 +399,9 @@ pub fn startup(application: &adw::Application) {
             {
                 kwin_script::unload(&connection);
             }
+            if let Some(kglobalaccel) = app.state.borrow().kglobalaccel.as_ref() {
+                kglobalaccel.release_now();
+            }
         }
     ));
     if let Some(connection) = application.dbus_connection() {
@@ -403,7 +412,8 @@ pub fn startup(application: &adw::Application) {
     show_status_menu(&app);
     // The window shows the engines while the portals answer.
     app.request(Request::FindEngines);
-    glib::spawn_future_local(initialize(app));
+    let bus = application.dbus_connection();
+    glib::spawn_future_local(initialize(app, bus));
 }
 
 /// On KDE Plasma, has KWin report the active window, so that terminals without
@@ -658,20 +668,25 @@ impl App {
     /// How Esc reaches the app while a dictation runs.
     fn escape_route(&self) -> EscapeRoute {
         let state = self.state.borrow();
-        let extension = state.bridge.as_ref().is_some_and(|b| b.takes_cancel_key());
-        match EscapeRoute::new(is_gnome(), extension) {
-            EscapeRoute::Portal if state.connection.is_none() => EscapeRoute::None,
-            route => route,
-        }
+        EscapeRoute::new(EscapeMeans {
+            gnome: is_gnome(),
+            extension: state.bridge.as_ref().is_some_and(|b| b.takes_cancel_key()),
+            kglobalaccel: state.kglobalaccel.is_some(),
+            portal: state.connection.is_some(),
+        })
     }
 
     /// Advanced says when the desktop gives the app no Esc.
     fn refresh_escape_note(&self) {
-        let note = match self.escape_route() {
+        let route = self.escape_route();
+        let state = self.state.borrow();
+        let note = match route {
             EscapeRoute::None => EscapeNote::NeedsExtension,
-            EscapeRoute::Portal if self.state.borrow().escape_unassigned => EscapeNote::NoKey,
+            EscapeRoute::Portal if state.escape_unassigned => EscapeNote::NoKey,
+            EscapeRoute::KGlobalAccel if state.escape_grab.refused() => EscapeNote::Taken,
             _ => EscapeNote::None,
         };
+        drop(state);
         self.ui.advanced.show_escape(note);
     }
 
@@ -700,14 +715,15 @@ impl App {
     }
 
     /// Takes Esc from the other apps while a dictation can be cancelled, and
-    /// gives it back afterwards: through the GNOME Shell extension, or a
-    /// second portal session elsewhere.
+    /// gives it back afterwards: through the GNOME Shell extension, KDE
+    /// Plasma's KGlobalAccel, or a second portal session elsewhere.
     fn refresh_cancel_key(self: &Rc<Self>) {
         let wanted = self.cancel_target().is_some() && self.cancellation_behavior().takes_escape();
         let route = self.escape_route();
         if let Some(bridge) = self.state.borrow().bridge.as_ref() {
             bridge.set_cancel_key(wanted && route == EscapeRoute::Extension);
         }
+        grab_escape(self, wanted && route == EscapeRoute::KGlobalAccel);
         if route == EscapeRoute::Portal && wanted {
             open_escape_session(self);
         } else {
@@ -1768,7 +1784,11 @@ fn is_gnome() -> bool {
         .is_ok_and(|desktops| desktops.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")))
 }
 
-async fn initialize(app: Rc<App>) {
+async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
+    // Known before the hotkeys bind, which asks a portal for Esc elsewhere.
+    if let Some(bus) = bus {
+        find_kglobalaccel(&app, &bus).await;
+    }
     match tw_platform::portal::connection(APP_ID).await {
         Ok(connection) => {
             let token = tw_platform::state_dir()
@@ -1805,6 +1825,20 @@ async fn initialize(app: Rc<App>) {
     app.state.borrow_mut().starting = false;
     app.refresh_hero();
     app.request(Request::Start);
+}
+
+/// On KDE Plasma, Esc goes through KGlobalAccel. A shortcut that a run that
+/// crashed left behind is removed first, so Esc does not stay taken.
+async fn find_kglobalaccel(app: &Rc<App>, bus: &gio::DBusConnection) {
+    let pressed = glib::clone!(
+        #[weak]
+        app,
+        move || escape_pressed(&app)
+    );
+    if let Some(kglobalaccel) = KGlobalAccel::find(bus, pressed).await {
+        kglobalaccel.release();
+        app.state.borrow_mut().kglobalaccel = Some(Rc::new(kglobalaccel));
+    }
 }
 
 /// Connects to the accessibility bus for app-aware formatting and terminals.
@@ -2017,6 +2051,37 @@ fn escape_has_key(bindings: &[tw_platform::shortcuts::Binding]) -> bool {
     bindings
         .iter()
         .any(|b| b.id == hotkeys::ESCAPE && !b.trigger_description.is_empty())
+}
+
+/// Takes Esc through KGlobalAccel while `wanted` and gives it back
+/// afterwards, on KDE Plasma.
+fn grab_escape(app: &Rc<App>, wanted: bool) {
+    let (kglobalaccel, step) = {
+        let mut state = app.state.borrow_mut();
+        let Some(kglobalaccel) = state.kglobalaccel.clone() else {
+            return;
+        };
+        (kglobalaccel, state.escape_grab.want(wanted))
+    };
+    take_grab_step(app, &kglobalaccel, step);
+}
+
+fn take_grab_step(app: &Rc<App>, kglobalaccel: &Rc<KGlobalAccel>, step: GrabStep) {
+    match step {
+        GrabStep::Grab(grab) => kglobalaccel.grab(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            kglobalaccel,
+            move |answer| {
+                let step = app.state.borrow_mut().escape_grab.answered(grab, answer);
+                take_grab_step(&app, &kglobalaccel, step);
+                app.refresh_escape_note();
+            }
+        )),
+        GrabStep::Release => kglobalaccel.release(),
+        GrabStep::Nothing => {}
+    }
 }
 
 /// Gives Esc back to the other apps.

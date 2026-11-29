@@ -4,6 +4,7 @@ mod dbusmenu;
 mod engine_setup;
 mod formatting;
 mod hotkeys;
+mod kglobalaccel;
 mod kwin_script;
 mod languages;
 mod overlay;
