@@ -39,9 +39,10 @@ const FEATURES = ['cancel-key'];
 // Distance from the bottom of the work area, and the pulse of the recording dot.
 const EDGE_INSET = 20;
 const PULSE_MS = 1000;
-const STATES = ['recording', 'processing', 'inserting', 'error', 'cancelled'];
+const STATES = ['recording', 'processing', 'inserting', 'copied', 'error', 'cancelled'];
 const ICONS = {
     inserting: 'object-select-symbolic',
+    copied: 'edit-copy-symbolic',
     error: 'dialog-error-symbolic',
     cancelled: 'window-close-symbolic',
 };
@@ -304,7 +305,8 @@ export default class TypeWhisperExtension extends Extension {
         const working = state === 'processing';
         const warned = this._warning !== '' && (recording || working);
         const text = warned ? this._warning : this._text;
-        const message = state === 'error' || state === 'cancelled' || (warned && recording);
+        const message = state === 'copied' || state === 'error' || state === 'cancelled' ||
+            (warned && recording);
 
         this._indicator.style_class = `tw-indicator tw-state-${state}`;
         this._indicator.accessible_name = text;

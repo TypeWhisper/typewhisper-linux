@@ -41,6 +41,16 @@ pub const DICTATION_HOTKEYS_PAUSED: &str = "dictationHotkeysPaused";
 /// `singleEscape`, `instant` or `disabled`. The macOS key and values.
 pub const CANCELLATION_BEHAVIOR: &str = "cancellationBehavior";
 
+/// What happens with a dictation's text, in the Windows app's keys. With
+/// `autoPaste` on (the default), it is pasted into the focused field. With it
+/// off, it goes on the clipboard if `copyInsteadOfReview` is on, and otherwise
+/// (the default) into a window for review.
+pub const AUTO_PASTE: &str = "autoPaste";
+pub const COPY_INSTEAD_OF_REVIEW: &str = "copyInsteadOfReview";
+/// Paste only into the field or window that had the focus when the recording
+/// began. Off by default, as on Windows.
+pub const LOCK_PASTE_TO_FOCUSED_FIELD: &str = "lockPasteToFocusedField";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {
@@ -131,6 +141,14 @@ impl Settings {
     /// Changes one value and writes the file right away.
     pub fn set_bool(&mut self, key: &str, value: bool) -> std::io::Result<()> {
         self.values.insert(key.to_owned(), Value::Bool(value));
+        self.save()
+    }
+
+    /// Changes several values and writes the file once, so they change together.
+    pub fn set_bools(&mut self, values: &[(&str, bool)]) -> std::io::Result<()> {
+        for (key, value) in values {
+            self.values.insert((*key).to_owned(), Value::Bool(*value));
+        }
         self.save()
     }
 

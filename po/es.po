@@ -268,6 +268,14 @@ msgstr "No se detectó voz"
 msgid "The speech model stopped. Starting it again…"
 msgstr "El modelo de voz se detuvo. Reiniciándolo…"
 
+#: crates/typewhisper/src/app.rs
+msgid "Copied to clipboard"
+msgstr "Copiado en el portapapeles"
+
+#: crates/typewhisper/src/app.rs
+msgid "Not inserted. Copy the text from the review window."
+msgstr "No se insertó. Copia el texto de la ventana de revisión."
+
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
 msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. The API key is stored in the desktop's keyring."
@@ -919,6 +927,46 @@ msgstr "cantonés"
 msgid "Chinese"
 msgstr "chino"
 
+#: crates/typewhisper/src/output.rs
+msgid "Insert directly"
+msgstr "Insertar directamente"
+
+#: crates/typewhisper/src/output.rs
+msgid "Copy to clipboard"
+msgstr "Copiar al portapapeles"
+
+#: crates/typewhisper/src/output.rs
+msgid "Review first"
+msgstr "Revisar primero"
+
+#: crates/typewhisper/src/output.rs
+msgid "Paste the finished text into the original app."
+msgstr "Pegar el texto terminado en la app original."
+
+#: crates/typewhisper/src/output.rs
+msgid "Copy the finished text to the clipboard. Paste it yourself with Ctrl+V. No review window."
+msgstr "Copiar el texto terminado al portapapeles. Lo pegas tú con Ctrl+V. Sin ventana de revisión."
+
+#: crates/typewhisper/src/output.rs
+msgid "Open the result for review and copying. No automatic paste."
+msgstr "Abrir el resultado para revisarlo y copiarlo. Sin pegado automático."
+
+#: crates/typewhisper/src/output.rs
+msgid "Your dictation"
+msgstr "Tu dictado"
+
+#: crates/typewhisper/src/output.rs
+msgid "Text could not be inserted"
+msgstr "No se pudo insertar el texto"
+
+#: crates/typewhisper/src/output.rs
+msgid "Automatic insertion is off. Copy the text, then paste it into the field you want to use."
+msgstr "La inserción automática está desactivada. Copia el texto y pégalo en el campo que quieras usar."
+
+#: crates/typewhisper/src/output.rs
+msgid "TypeWhisper could not complete automatic insertion. Copy the text, check the intended field, and paste any missing text there."
+msgstr "TypeWhisper no pudo completar la inserción automática. Copia el texto, revisa el campo de destino y pega allí el texto que falte."
+
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
 msgstr "Comportamiento de cancelación"
@@ -974,6 +1022,22 @@ msgstr "Restaura tu portapapeles después de insertar el texto. Sin esta opción
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Clipboard"
 msgstr "Portapapeles"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "After recording"
+msgstr "Después de grabar"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Paste only into the original field"
+msgstr "Pegar solo en el campo original"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Pastes only while the text field that was active when recording started still has the focus. If the app does not expose that field, its window counts instead. Otherwise the result opens for review instead of being pasted elsewhere."
+msgstr "Solo pega mientras el campo de texto que estaba activo al empezar la grabación siga teniendo el foco. Si la app no expone ese campo, cuenta su ventana. Si no, el resultado se abre para revisarlo en lugar de pegarse en otro sitio."
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Output"
+msgstr "Salida"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Terminal Apps"
@@ -1174,6 +1238,22 @@ msgstr "Listo"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "Seleccionar idiomas"
+
+#: crates/typewhisper/src/review.rs
+msgid "Dictation result"
+msgstr "Resultado del dictado"
+
+#: crates/typewhisper/src/review.rs
+msgid "Close"
+msgstr "Cerrar"
+
+#: crates/typewhisper/src/review.rs
+msgid "Copy text"
+msgstr "Copiar texto"
+
+#: crates/typewhisper/src/review.rs
+msgid "Copied. Switch to the field you want to use and paste the text."
+msgstr "Copiado. Cambia al campo que quieras usar y pega el texto."
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"

@@ -8,6 +8,9 @@
 //! is neither, TypeWhisper's own window, or an app that does not answer in time
 //! gives no context, and the dictation is then inserted unchanged.
 //!
+//! The focused field or terminal also comes with its [`FieldId`], so that a
+//! dictation can tell whether the field it began in still has the focus.
+//!
 //! The search asks the apps for their objects instead of listening for focus
 //! events: registering an event listener switches on the desktop's
 //! accessibility support (`org.a11y.Status.IsEnabled`) for every app, which
@@ -56,6 +59,15 @@ pub struct InsertionContext {
     pub selection: Range<usize>,
 }
 
+/// A focused field or terminal as an object on the accessibility bus: the
+/// app's unique name on the bus and the object's path. Both stay the same
+/// while the field exists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldId {
+    pub bus_name: String,
+    pub path: String,
+}
+
 /// What has the keyboard focus in the active window, as far as AT-SPI shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -64,13 +76,30 @@ pub enum Focus {
     Unknown,
     /// An editable field, with the text around its selection when that was
     /// asked for and could be read.
-    Field(Option<InsertionContext>),
+    Field(FieldId, Option<InsertionContext>),
     /// A terminal. Its text is the screen, not a field, so there is no context.
-    Terminal,
+    Terminal(FieldId),
+}
+
+impl Focus {
+    /// The focused field or terminal, if one shows.
+    pub fn id(&self) -> Option<&FieldId> {
+        match self {
+            Focus::Unknown => None,
+            Focus::Field(id, _) | Focus::Terminal(id) => Some(id),
+        }
+    }
 }
 
 /// An accessible object: the app's name on the bus and the object's path.
 type Object = (String, zbus::OwnedObjectPath);
+
+fn field_id(object: &Object) -> FieldId {
+    FieldId {
+        bus_name: object.0.clone(),
+        path: object.1.to_string(),
+    }
+}
 
 pub struct FocusedField {
     connection: zbus::Connection,
@@ -95,7 +124,7 @@ impl FocusedField {
             return Focus::Unknown;
         };
         if terminal {
-            return Focus::Terminal;
+            return Focus::Terminal(field_id(&object));
         }
         let context = if with_context {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -103,7 +132,7 @@ impl FocusedField {
         } else {
             None
         };
-        Focus::Field(context)
+        Focus::Field(field_id(&object), context)
     }
 }
 

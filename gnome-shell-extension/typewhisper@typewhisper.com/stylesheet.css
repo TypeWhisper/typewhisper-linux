@@ -28,7 +28,8 @@
   icon-size: 16px;
 }
 
-.tw-icon.tw-inserting {
+.tw-icon.tw-inserting,
+.tw-icon.tw-copied {
   color: #32d74b;
 }
 

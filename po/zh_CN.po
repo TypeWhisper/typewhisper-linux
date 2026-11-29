@@ -268,6 +268,14 @@ msgstr "未检测到语音"
 msgid "The speech model stopped. Starting it again…"
 msgstr "语音模型已停止，正在重新启动…"
 
+#: crates/typewhisper/src/app.rs
+msgid "Copied to clipboard"
+msgstr "已复制到剪贴板"
+
+#: crates/typewhisper/src/app.rs
+msgid "Not inserted. Copy the text from the review window."
+msgstr "未插入。请从审阅窗口复制文本。"
+
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
 msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. The API key is stored in the desktop's keyring."
@@ -919,6 +927,46 @@ msgstr "粤语"
 msgid "Chinese"
 msgstr "中文"
 
+#: crates/typewhisper/src/output.rs
+msgid "Insert directly"
+msgstr "直接插入"
+
+#: crates/typewhisper/src/output.rs
+msgid "Copy to clipboard"
+msgstr "复制到剪贴板"
+
+#: crates/typewhisper/src/output.rs
+msgid "Review first"
+msgstr "先检查"
+
+#: crates/typewhisper/src/output.rs
+msgid "Paste the finished text into the original app."
+msgstr "将完成的文本粘贴到原应用中。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Copy the finished text to the clipboard. Paste it yourself with Ctrl+V. No review window."
+msgstr "将完成的文本复制到剪贴板。用 Ctrl+V 自行粘贴。不打开审阅窗口。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Open the result for review and copying. No automatic paste."
+msgstr "打开结果以便检查和复制。不自动粘贴。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Your dictation"
+msgstr "你的听写"
+
+#: crates/typewhisper/src/output.rs
+msgid "Text could not be inserted"
+msgstr "无法插入文本"
+
+#: crates/typewhisper/src/output.rs
+msgid "Automatic insertion is off. Copy the text, then paste it into the field you want to use."
+msgstr "自动插入已关闭。请复制文本，然后粘贴到你要使用的输入框中。"
+
+#: crates/typewhisper/src/output.rs
+msgid "TypeWhisper could not complete automatic insertion. Copy the text, check the intended field, and paste any missing text there."
+msgstr "TypeWhisper 无法完成自动插入。请复制文本，检查目标输入框，并将缺失的文本粘贴到其中。"
+
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
 msgstr "取消方式"
@@ -974,6 +1022,22 @@ msgstr "在文本插入后恢复你的剪贴板。如果不启用此选项，听
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Clipboard"
 msgstr "剪贴板"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "After recording"
+msgstr "录音后"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Paste only into the original field"
+msgstr "仅粘贴到原输入框"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Pastes only while the text field that was active when recording started still has the focus. If the app does not expose that field, its window counts instead. Otherwise the result opens for review instead of being pasted elsewhere."
+msgstr "仅当开始录音时所在的文本输入框仍有焦点时才粘贴。如果应用没有公开该输入框，则改为以它的窗口为准。否则，结果会打开供检查，而不会粘贴到别处。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Output"
+msgstr "输出"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Terminal Apps"
@@ -1174,6 +1238,22 @@ msgstr "完成"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "选择语言"
+
+#: crates/typewhisper/src/review.rs
+msgid "Dictation result"
+msgstr "听写结果"
+
+#: crates/typewhisper/src/review.rs
+msgid "Close"
+msgstr "关闭"
+
+#: crates/typewhisper/src/review.rs
+msgid "Copy text"
+msgstr "复制文本"
+
+#: crates/typewhisper/src/review.rs
+msgid "Copied. Switch to the field you want to use and paste the text."
+msgstr "已复制。请切换到要使用的输入框并粘贴文本。"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"

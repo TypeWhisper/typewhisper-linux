@@ -85,7 +85,7 @@ const XML: &str = r#"<node>
   </interface>
 </node>"#;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FocusedApp {
     pub app_id: String,
     pub title: String,
@@ -333,9 +333,9 @@ impl ShellBridge {
         *self.kwin.borrow_mut() = Some(sender);
     }
 
-    /// `state` is `idle`, `recording`, `processing`, `inserting`, `error` or
-    /// `cancelled`. `text` names the state in words; for `error` and
-    /// `cancelled` the indicator shows it. A new state ends a warning. An
+    /// `state` is `idle`, `recording`, `processing`, `inserting`, `copied`,
+    /// `error` or `cancelled`. `text` names the state in words; for `copied`,
+    /// `error` and `cancelled` the indicator shows it. A new state ends a warning. An
     /// extension that does not know a state shows `text` until `idle` follows.
     pub fn set_state(&self, state: &str, text: &str) {
         let _ = self.connection.emit_signal(

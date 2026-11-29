@@ -38,6 +38,7 @@ use crate::hotkeys::{
 use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task};
+use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
 use crate::pages::dictation::DictationPage;
@@ -46,8 +47,9 @@ use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
+use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
-use crate::shell_bridge::ShellBridge;
+use crate::shell_bridge::{FocusedApp, ShellBridge};
 use crate::status_menu::{Action, Activity, Choice, LanguageChoice, Menu, MenuState, Status};
 use crate::terminals::{self, TerminalApps};
 use crate::tray::{self, Tray};
@@ -66,6 +68,8 @@ const SERVER_SUMMARY: &str = n_("Runs on a server of your choice.");
 const SELECTED_PLUGIN_MODEL: &str = "selectedModel";
 /// How long the indicator keeps the result of a dictation on screen.
 const INSERTED_FEEDBACK: Duration = Duration::from_millis(900);
+/// Long enough to read "Copied to clipboard".
+const COPIED_FEEDBACK: Duration = Duration::from_secs(2);
 const ERROR_FEEDBACK: Duration = Duration::from_secs(3);
 /// How often the indicator gets the input level while recording, as on macOS.
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
@@ -134,10 +138,7 @@ struct State {
     warning_generation: u64,
     /// The dictation that runs, by number, until its text is back.
     runs: Runs,
-    /// The recording that runs, who transcribes it, for the texts that
-    /// explain a failure, the language and task as they were when it began,
-    /// and its dictation's number.
-    recorder: Option<(Recorder, Source, TranscriptionOptions, u64)>,
+    recorder: Option<Recording>,
     /// The desktop's keyring, opened when an engine first needs it.
     secrets: Option<Rc<SecretStore>>,
     /// Every installed plugin, by name, as the sidebar lists them.
@@ -192,6 +193,29 @@ struct App {
 
 /// A running plugin, shared with the worker threads that call it.
 type Plugin = Arc<Mutex<PluginProcess>>;
+
+/// The recording that runs.
+struct Recording {
+    recorder: Recorder,
+    /// Who transcribes it, for the texts that explain a failure.
+    source: Source,
+    /// The language and task as they were when it began.
+    options: TranscriptionOptions,
+    /// Its dictation's number.
+    run: u64,
+    /// The output settings as they were when it began.
+    output: Preferences,
+    /// For a paste locked to the field the recording began in, that field
+    /// and its window, while AT-SPI is asked for them.
+    target: Option<glib::JoinHandle<Target>>,
+}
+
+/// How a dictation's text left the app.
+enum Delivered {
+    Inserted,
+    Copied,
+    Review(ReviewReason),
+}
 
 pub fn startup(application: &adw::Application) {
     // The shortcut keeps working after the window is closed.
@@ -351,9 +375,30 @@ pub fn startup(application: &adw::Application) {
             settings::STRIP_STANDALONE_VALUE_PERIOD,
             true,
         ),
+        (
+            &dictation.lock_paste,
+            settings::LOCK_PASTE_TO_FOCUSED_FIELD,
+            Preferences::default().lock_paste_to_focused_field,
+        ),
     ] {
         bind_setting(&app, row, key, default);
     }
+    dictation.show_output_mode(Preferences::load(&app.settings.borrow()).mode());
+    dictation.output_mode.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            let mode = app.ui.dictation.output_mode();
+            let saved = Preferences::save_mode(&mut app.settings.borrow_mut(), mode);
+            if let Err(error) = saved {
+                app.toast(&tr_with(
+                    "The setting could not be saved: {error}",
+                    &[("error", &error.to_string())],
+                ));
+            }
+            app.ui.dictation.show_output_mode(mode);
+        }
+    ));
     let spoken_language = &dictation.spoken_language;
     spoken_language.show(&app.language_selection(), app.task());
     spoken_language.connect_selection(glib::clone!(
@@ -455,7 +500,12 @@ fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default:
 }
 
 pub fn activate(application: &adw::Application) {
-    if let Some(window) = application.windows().first() {
+    // Review windows belong to the app as well; activating it opens the settings.
+    let settings = application
+        .windows()
+        .into_iter()
+        .find(|window| window.is::<adw::ApplicationWindow>());
+    if let Some(window) = settings {
         window.present();
     }
 }
@@ -552,6 +602,16 @@ impl App {
     fn dictation_failed(self: &Rc<Self>, text: &str) {
         self.toast(text);
         self.indicator_feedback("error", text, ERROR_FEEDBACK);
+    }
+
+    /// The window the desktop reports as focused, if it reports one.
+    fn focused_window(&self) -> FocusedApp {
+        let state = self.state.borrow();
+        state
+            .bridge
+            .as_ref()
+            .map(|b| b.focused_app())
+            .unwrap_or_default()
     }
 
     /// True when the app the desktop reports as focused is a terminal.
@@ -1449,7 +1509,7 @@ fn cancel_dictation(app: &Rc<App>) {
         state.interpreter.reset();
         state.recorder.take()
     };
-    if let Some((recorder, ..)) = recorder {
+    if let Some(Recording { recorder, .. }) = recorder {
         // Stopping waits for the recording thread, so it happens off the
         // main thread.
         drop(gio::spawn_blocking(move || drop(recorder)));
@@ -1529,8 +1589,38 @@ fn paste_last_transcription(app: &Rc<App>) {
     ));
 }
 
-/// Pastes `text` into the focused field: fitted to the text around the
-/// cursor, with the paste keys of a terminal where one has the focus.
+/// What has the focus right before a paste.
+struct PasteTarget {
+    /// While TypeWhisper's own window is active, the paste goes there.
+    own_window: bool,
+    /// The field or terminal as AT-SPI shows it, with the text around the
+    /// cursor for app-aware formatting.
+    focus: Focus,
+}
+
+async fn paste_target(app: &App) -> PasteTarget {
+    let app_formatting = app.settings.borrow().bool(settings::APP_FORMATTING, true);
+    let own_window = app.ui.window.window.is_active();
+    let field = app.state.borrow().focused_field.clone();
+    let focus = match field {
+        Some(field) if !own_window => field.focus(app_formatting).await,
+        _ => Focus::Unknown,
+    };
+    PasteTarget { own_window, focus }
+}
+
+/// The field and the window with the focus, for a paste locked to them.
+async fn current_target(app: Rc<App>) -> Target {
+    let window = app.focused_window();
+    let field = app.state.borrow().focused_field.clone();
+    let field = match field {
+        Some(field) if !app.ui.window.window.is_active() => field.focus(false).await.id().cloned(),
+        _ => None,
+    };
+    Target::new(field, window)
+}
+
+/// Pastes `text` into the focused field, as a dictation's text goes in.
 /// Returns the reason when it fails.
 async fn insert_text(
     app: &Rc<App>,
@@ -1540,6 +1630,69 @@ async fn insert_text(
     let Some(inserter) = inserter else {
         return Err(tr("No connection to the desktop portals."));
     };
+    let target = paste_target(app).await;
+    paste(app, text, &inserter, target).await
+}
+
+/// Pastes, copies or shows a dictation's text, as the output settings from
+/// the start of its recording and since say. `original` is where a locked
+/// paste must still have the focus, while it is looked up.
+async fn deliver(
+    app: &Rc<App>,
+    text: &str,
+    inserter: Option<Rc<TextInserter>>,
+    at_start: Preferences,
+    original: Option<glib::JoinHandle<Target>>,
+) -> Result<Delivered, String> {
+    let current = Preferences::load(&app.settings.borrow());
+    match at_start.restricted_by(current).delivery() {
+        Delivery::Insert { locked } => {
+            let Some(inserter) = inserter else {
+                return Err(tr("No connection to the desktop portals."));
+            };
+            let target = paste_target(app).await;
+            if locked {
+                // Without a lock when the recording began, nothing was looked up.
+                let original = match original {
+                    Some(original) => original.await.unwrap_or_default(),
+                    None => Target::default(),
+                };
+                let now = Target::new(target.focus.id().cloned(), app.focused_window());
+                if !output::may_paste(&original, &now) {
+                    return Ok(Delivered::Review(ReviewReason::PasteBlocked));
+                }
+            }
+            paste(app, text, &inserter, target).await?;
+            Ok(Delivered::Inserted)
+        }
+        Delivery::Copy => {
+            let copied = match inserter {
+                Some(inserter) => inserter.copy(text).await.map_err(|e| e.to_string()),
+                None => Err(tr("No connection to the desktop portals.")),
+            };
+            // The portal may have asked for access.
+            app.refresh_typing_row();
+            match copied {
+                Ok(()) => Ok(Delivered::Copied),
+                // The text must not be lost, so it opens for review, as on Windows.
+                Err(error) => {
+                    eprintln!("typewhisper: the dictation could not be copied: {error}");
+                    Ok(Delivered::Review(ReviewReason::AutomaticPasteOff))
+                }
+            }
+        }
+        Delivery::Review => Ok(Delivered::Review(ReviewReason::AutomaticPasteOff)),
+    }
+}
+
+/// Pastes `text` where `target` says: fitted to the text around the cursor,
+/// with the paste keys of a terminal where one has the focus.
+async fn paste(
+    app: &Rc<App>,
+    text: &str,
+    inserter: &TextInserter,
+    target: PasteTarget,
+) -> Result<(), String> {
     let (preserve, app_formatting, standalone_value_period) = {
         let stored = app.settings.borrow();
         (
@@ -1548,22 +1701,16 @@ async fn insert_text(
             stored.bool(settings::STRIP_STANDALONE_VALUE_PERIOD, true),
         )
     };
-    // While TypeWhisper's own window is active, the paste goes there.
-    let own_window = app.ui.window.window.is_active();
-    let field = app.state.borrow().focused_field.clone();
-    let focus = match field {
-        Some(field) if !own_window => field.focus(app_formatting).await,
-        _ => Focus::Unknown,
-    };
+    let PasteTarget { own_window, focus } = target;
     let terminal = match &focus {
-        Focus::Terminal => true,
-        Focus::Field(_) => false,
+        Focus::Terminal(_) => true,
+        Focus::Field(..) => false,
         // The app shows nothing over AT-SPI: ask the desktop.
         Focus::Unknown => !own_window && app.focused_app_is_terminal(),
     };
     let context = match focus {
-        Focus::Field(context) => context,
-        Focus::Terminal | Focus::Unknown => None,
+        Focus::Field(_, context) => context,
+        Focus::Terminal(_) | Focus::Unknown => None,
     };
     let formatted = formatting::text_for_insertion(
         text,
@@ -2547,7 +2694,18 @@ fn start_recording(app: &Rc<App>) {
             // The engine and model that transcribe it stay until it ends, as
             // no setup step starts meanwhile.
             let run = state.runs.begin();
-            state.recorder = Some((recorder, app.source(), app.transcription_options(), run));
+            let output = Preferences::load(&app.settings.borrow());
+            // Only a locked paste needs to know where the recording began.
+            let target = (output.delivery() == Delivery::Insert { locked: true })
+                .then(|| glib::spawn_future_local(current_target(Rc::clone(app))));
+            state.recorder = Some(Recording {
+                recorder,
+                source: app.source(),
+                options: app.transcription_options(),
+                run,
+                output,
+                target,
+            });
             drop(state);
             // No setup step starts until the dictation has ended.
             app.setup.borrow_mut().begin_dictation();
@@ -2578,14 +2736,22 @@ fn report_levels(app: &Rc<App>, meter: LevelMeter) {
 }
 
 fn stop_recording(app: Rc<App>) {
-    let (recorder, source, options, run, inserter) = {
+    let (recording, inserter) = {
         let mut state = app.state.borrow_mut();
-        let Some((recorder, source, options, run)) = state.recorder.take() else {
+        let Some(recording) = state.recorder.take() else {
             return;
         };
         state.busy = true;
-        (recorder, source, options, run, state.inserter.clone())
+        (recording, state.inserter.clone())
     };
+    let Recording {
+        recorder,
+        source,
+        options,
+        run,
+        output,
+        target,
+    } = recording;
     let (plugin, plugin_id) = {
         let setup = app.setup.borrow();
         (setup.plugin().cloned(), setup.plugin_id())
@@ -2626,14 +2792,17 @@ fn stop_recording(app: Rc<App>) {
             _ => Ending::Done,
         };
 
-        // What the indicator ends on: `Ok` for inserted text, `Err` with the reason otherwise.
+        // What the indicator ends on: how the text left, or `Err` with the
+        // reason it did not.
         let outcome = match transcribed {
             Ok(text) if text.is_empty() => Err(tr("No speech detected")),
             Ok(text) => {
                 app.ui.home.show_last(&text);
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
-                insert_text(&app, &text, inserter).await
+                deliver(&app, &text, inserter, output, target)
+                    .await
+                    .map(|delivered| (delivered, text))
             }
             Err(CallError::Failed(error)) => Err(error),
             Err(CallError::NeedsKey) => Err(tr("An API key is required for transcription.")),
@@ -2646,7 +2815,24 @@ fn stop_recording(app: Rc<App>) {
         // meanwhile follows now.
         app.request(Request::DictationEnded(ending));
         match outcome {
-            Ok(()) => app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK),
+            Ok((Delivered::Inserted, _)) => {
+                app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK);
+            }
+            Ok((Delivered::Copied, _)) => {
+                app.indicator_feedback("copied", &tr("Copied to clipboard"), COPIED_FEEDBACK);
+            }
+            Ok((Delivered::Review(reason), text)) => {
+                // The window may open behind the app in front, so the
+                // indicator says where the text is when it was not pasted.
+                if reason == ReviewReason::PasteBlocked {
+                    app.dictation_failed(&tr(
+                        "Not inserted. Copy the text from the review window.",
+                    ));
+                } else {
+                    app.indicator("idle", "");
+                }
+                review::show(app.ui.window.window.application().as_ref(), &text, reason);
+            }
             Err(error) => app.dictation_failed(&error),
         }
     });

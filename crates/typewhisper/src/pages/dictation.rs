@@ -1,6 +1,7 @@
 //! Dictation, in the order of the macOS app's page: the spoken language, the
 //! engine and its model, the clipboard, terminal apps, output formatting and
-//! the permissions.
+//! the permissions. The output after recording follows the clipboard, as on
+//! Windows; the macOS app has no such choice.
 
 use std::rc::Rc;
 
@@ -10,6 +11,7 @@ use tw_platform::i18n::tr;
 use super::spoken_language::SpokenLanguageGroup;
 use super::{AccessRow, button, granted, row, switch_row};
 use crate::engine_setup::{ModelAction, ModelState};
+use crate::output::Mode;
 use crate::terminals;
 
 pub struct DictationPage {
@@ -30,6 +32,9 @@ pub struct DictationPage {
     model_spinner: adw::Spinner,
     model_ready: gtk::Box,
     pub preserve_clipboard: adw::SwitchRow,
+    /// "After recording", with the modes in the order of `Mode::ALL`.
+    pub output_mode: adw::ComboRow,
+    pub lock_paste: adw::SwitchRow,
     /// Filled once the settings are loaded, see `TerminalApps`.
     pub terminal_apps: adw::PreferencesGroup,
     pub app_formatting: adw::SwitchRow,
@@ -103,6 +108,27 @@ impl DictationPage {
             .build();
         clipboard.add(&preserve_clipboard);
 
+        let titles: Vec<String> = Mode::ALL.iter().map(|m| m.title()).collect();
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let output_mode = adw::ComboRow::builder()
+            .title(tr("After recording"))
+            .model(&gtk::StringList::new(&titles))
+            .build();
+        output_mode.add_prefix(&gtk::Image::from_icon_name("document-send-symbolic"));
+        let lock_paste = switch_row(
+            &tr("Paste only into the original field"),
+            &tr(
+                "Pastes only while the text field that was active when recording started \
+                 still has the focus. If the app does not expose that field, its window counts \
+                 instead. Otherwise the result opens for review instead of being pasted \
+                 elsewhere.",
+            ),
+            "find-location-symbolic",
+        );
+        let output = adw::PreferencesGroup::builder().title(tr("Output")).build();
+        output.add(&output_mode);
+        output.add(&lock_paste);
+
         let terminal_apps = adw::PreferencesGroup::builder()
             .title(tr("Terminal Apps"))
             .description(tr(terminals::DESCRIPTION))
@@ -143,6 +169,7 @@ impl DictationPage {
         page.add(&spoken_language.group);
         page.add(&engine);
         page.add(&clipboard);
+        page.add(&output);
         page.add(&terminal_apps);
         page.add(&formatting);
         page.add(&permissions);
@@ -162,11 +189,33 @@ impl DictationPage {
             model_spinner,
             model_ready,
             preserve_clipboard,
+            output_mode,
+            lock_paste,
             terminal_apps,
             app_formatting,
             standalone_value_period,
             access,
         }
+    }
+
+    /// Selects `mode` and explains it. The field only matters while text is
+    /// pasted, so the lock shows only then, as on Windows.
+    pub fn show_output_mode(&self, mode: Mode) {
+        let index = Mode::ALL
+            .iter()
+            .position(|m| *m == mode)
+            .unwrap_or_default();
+        self.output_mode.set_selected(index as u32);
+        self.output_mode.set_subtitle(&mode.description());
+        self.lock_paste.set_visible(mode == Mode::Insert);
+    }
+
+    /// The mode the user picked.
+    pub fn output_mode(&self) -> Mode {
+        Mode::ALL
+            .get(self.output_mode.selected() as usize)
+            .copied()
+            .unwrap_or(Mode::Insert)
     }
 
     /// Fills the pickers and selects the engine and the model in use. The

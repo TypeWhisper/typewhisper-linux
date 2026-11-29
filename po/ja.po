@@ -268,6 +268,14 @@ msgstr "音声が検出されませんでした"
 msgid "The speech model stopped. Starting it again…"
 msgstr "音声モデルが停止しました。再起動しています…"
 
+#: crates/typewhisper/src/app.rs
+msgid "Copied to clipboard"
+msgstr "クリップボードにコピーしました"
+
+#: crates/typewhisper/src/app.rs
+msgid "Not inserted. Copy the text from the review window."
+msgstr "挿入されませんでした。確認ウィンドウからテキストをコピーしてください。"
+
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
 msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. The API key is stored in the desktop's keyring."
@@ -919,6 +927,46 @@ msgstr "広東語"
 msgid "Chinese"
 msgstr "中国語"
 
+#: crates/typewhisper/src/output.rs
+msgid "Insert directly"
+msgstr "直接挿入"
+
+#: crates/typewhisper/src/output.rs
+msgid "Copy to clipboard"
+msgstr "クリップボードにコピー"
+
+#: crates/typewhisper/src/output.rs
+msgid "Review first"
+msgstr "先に確認"
+
+#: crates/typewhisper/src/output.rs
+msgid "Paste the finished text into the original app."
+msgstr "完成したテキストを元のアプリに貼り付けます。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Copy the finished text to the clipboard. Paste it yourself with Ctrl+V. No review window."
+msgstr "完成したテキストをクリップボードにコピーします。Ctrl+V で自分で貼り付けます。確認ウィンドウは開きません。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Open the result for review and copying. No automatic paste."
+msgstr "結果を開いて確認・コピーします。自動貼り付けは行いません。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Your dictation"
+msgstr "ディクテーションの結果"
+
+#: crates/typewhisper/src/output.rs
+msgid "Text could not be inserted"
+msgstr "テキストを挿入できませんでした"
+
+#: crates/typewhisper/src/output.rs
+msgid "Automatic insertion is off. Copy the text, then paste it into the field you want to use."
+msgstr "自動挿入はオフです。テキストをコピーして、使用したいフィールドに貼り付けてください。"
+
+#: crates/typewhisper/src/output.rs
+msgid "TypeWhisper could not complete automatic insertion. Copy the text, check the intended field, and paste any missing text there."
+msgstr "TypeWhisperは自動挿入を完了できませんでした。テキストをコピーし、挿入先のフィールドを確認して、不足しているテキストを貼り付けてください。"
+
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
 msgstr "キャンセル方法"
@@ -974,6 +1022,22 @@ msgstr "貼り付け後、クリップボードを復元します。このオプ
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Clipboard"
 msgstr "クリップボード"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "After recording"
+msgstr "録音後"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Paste only into the original field"
+msgstr "元の入力欄にのみ貼り付け"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Pastes only while the text field that was active when recording started still has the focus. If the app does not expose that field, its window counts instead. Otherwise the result opens for review instead of being pasted elsewhere."
+msgstr "録音開始時にアクティブだったテキスト入力欄にフォーカスがある間だけ貼り付けます。アプリがその入力欄を公開していない場合は、代わりにそのウィンドウで判断します。それ以外の場合は、別の場所に貼り付けずに結果を確認用に開きます。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Output"
+msgstr "出力"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Terminal Apps"
@@ -1174,6 +1238,22 @@ msgstr "完了"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "言語を選択"
+
+#: crates/typewhisper/src/review.rs
+msgid "Dictation result"
+msgstr "ディクテーションの結果"
+
+#: crates/typewhisper/src/review.rs
+msgid "Close"
+msgstr "閉じる"
+
+#: crates/typewhisper/src/review.rs
+msgid "Copy text"
+msgstr "テキストをコピー"
+
+#: crates/typewhisper/src/review.rs
+msgid "Copied. Switch to the field you want to use and paste the text."
+msgstr "コピーしました。使用したいフィールドに切り替えて、テキストを貼り付けてください。"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"

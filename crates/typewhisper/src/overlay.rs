@@ -59,7 +59,7 @@ window.tw-overlay { background: none; }
   animation: tw-pulse 1s ease-in-out infinite alternate;
 }
 
-.tw-icon.tw-inserting { color: #32d74b; }
+.tw-icon.tw-inserting, .tw-icon.tw-copied { color: #32d74b; }
 .tw-icon.tw-error { color: #ff453a; }
 .tw-icon.tw-cancelled { color: rgba(255, 255, 255, 0.8); }
 
@@ -83,7 +83,14 @@ window.tw-overlay { background: none; }
 ";
 
 /// The states the app sends; see `ShellBridge::set_state`.
-const STATES: [&str; 5] = ["recording", "processing", "inserting", "error", "cancelled"];
+const STATES: [&str; 6] = [
+    "recording",
+    "processing",
+    "inserting",
+    "copied",
+    "error",
+    "cancelled",
+];
 
 /// What the pill shows in a state, as in the GNOME Shell extension. Left:
 /// what is happening (dot, spinner or icon) and, while recording, the elapsed
@@ -115,6 +122,7 @@ impl Parts {
             class: match state {
                 "recording" => "tw-state-recording",
                 "inserting" => "tw-state-inserting",
+                "copied" => "tw-state-copied",
                 "error" => "tw-state-error",
                 "cancelled" => "tw-state-cancelled",
                 _ => "tw-state-processing",
@@ -123,11 +131,12 @@ impl Parts {
             working: state == "processing",
             icon: match state {
                 "inserting" => Some(("object-select-symbolic", "tw-inserting")),
+                "copied" => Some(("edit-copy-symbolic", "tw-copied")),
                 "error" => Some(("dialog-error-symbolic", "tw-error")),
                 "cancelled" => Some(("window-close-symbolic", "tw-cancelled")),
                 _ => None,
             },
-            message: matches!(state, "error" | "cancelled"),
+            message: matches!(state, "copied" | "error" | "cancelled"),
         }
     }
 }
@@ -462,6 +471,20 @@ mod tests {
                 recording: false,
                 working: false,
                 icon: Some(("window-close-symbolic", "tw-cancelled")),
+                message: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_copy_shows_its_text_with_an_icon() {
+        assert_eq!(
+            Parts::for_state("copied"),
+            Parts {
+                class: "tw-state-copied",
+                recording: false,
+                working: false,
+                icon: Some(("edit-copy-symbolic", "tw-copied")),
                 message: true,
             }
         );

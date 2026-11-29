@@ -14,6 +14,12 @@ through whisper.cpp, with the model sizes of the Windows app. There are a few
 settings, but no workflows yet. The groundwork comes from a [platform spike](docs/spike-2026-11.md) on GNOME 51 and
 Plasma 6.8.
 
+After a dictation, the text is pasted into the focused app, put on the clipboard,
+or shown in a window to edit and copy, as in the Windows app. Pasting can be
+limited to the field that had the focus when the recording began. Wayland lets no
+app give the focus back to another, so when a different field or window has it by
+then, the text opens in that window instead.
+
 Terminals get Ctrl+Shift+V instead of Ctrl+V. The app recognizes them through
 AT-SPI and through the app that the desktop reports as focused: the GNOME Shell
 extension reports it on GNOME, and on KDE Plasma the app loads a small KWin script
