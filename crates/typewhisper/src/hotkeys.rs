@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tw_platform::i18n::{n_, tr, tr_with};
-use tw_platform::shortcuts::{self, Binding, NewBinding, Trigger};
+use tw_platform::shortcuts::{self, Binding, NewBinding, ShortcutEvent, Trigger};
 
 /// What a hotkey does. Each one is its own portal shortcut, all bound in one
 /// session.
@@ -194,6 +194,31 @@ impl Stored {
     }
 }
 
+/// Paste Last Transcription goes in once its keys are up. Pasting while the
+/// shortcut's modifiers are still held would reach the app as, for example,
+/// Ctrl+Alt+V, and the portal cannot lift keys that are physically down.
+#[derive(Debug, Default)]
+pub struct PasteOnRelease {
+    armed: bool,
+}
+
+impl PasteOnRelease {
+    /// True when the paste should go in now, after the release.
+    pub fn on_event(&mut self, event: ShortcutEvent) -> bool {
+        match event {
+            ShortcutEvent::Pressed => {
+                self.armed = true;
+                false
+            }
+            ShortcutEvent::Released => std::mem::take(&mut self.armed),
+        }
+    }
+}
+
+/// How long the paste waits after the release, for modifiers that come up a
+/// moment after the key, as on macOS.
+pub const PASTE_AFTER_RELEASE: Duration = Duration::from_millis(150);
+
 /// What the hotkey rows on Home and on the Hotkeys page say needs doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -309,8 +334,17 @@ impl Hotkeys {
     }
 
     /// Pausing and resuming need a session to close or a list to bind again.
-    pub fn can_pause(&self) -> bool {
-        !self.binding && (self.open || (self.paused && !self.stored.bound.is_empty()))
+    /// Pausing waits while a recording runs: closing the session would lose
+    /// the release of a held push-to-talk key, and the recording would go on.
+    pub fn can_pause(&self, recording: bool) -> bool {
+        if self.binding {
+            return false;
+        }
+        if self.paused {
+            !self.stored.bound.is_empty()
+        } else {
+            self.open && !recording
+        }
     }
 
     /// What to bind at startup, if anything. A list that misses actions of
@@ -733,12 +767,25 @@ mod tests {
     }
 
     #[test]
+    fn paste_last_waits_for_the_release() {
+        use ShortcutEvent::{Pressed, Released};
+        let mut paste = PasteOnRelease::default();
+        // A tap, and a long hold: GNOME's repeats are filtered before.
+        assert!(!paste.on_event(Pressed));
+        assert!(paste.on_event(Released));
+        assert!(!paste.on_event(Pressed));
+        assert!(paste.on_event(Released));
+        // A release without its press, such as after resuming, does nothing.
+        assert!(!paste.on_event(Released));
+    }
+
+    #[test]
     fn a_new_user_sets_up_every_action() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
         assert_eq!(hotkeys.startup_list(), None);
         assert_eq!(hotkeys.notice(), Notice::NotSetUp);
         assert!(hotkeys.blocks_dictation());
-        assert!(!hotkeys.can_pause());
+        assert!(!hotkeys.can_pause(false));
 
         hotkeys.begin_bind();
         assert_eq!(hotkeys.notice(), Notice::None);
@@ -754,7 +801,9 @@ mod tests {
             }
         );
         assert!(hotkeys.can_configure());
-        assert!(hotkeys.can_pause());
+        assert!(hotkeys.can_pause(false));
+        // Not while a recording runs; a held key's release would be lost.
+        assert!(!hotkeys.can_pause(true));
         // The next start binds the same list, without a dialog.
         assert_eq!(hotkeys.startup_list(), Some(Action::ALL.to_vec()));
     }
@@ -817,7 +866,8 @@ mod tests {
         assert_eq!(hotkeys.notice(), Notice::Paused(None));
         assert!(!hotkeys.notice().is_step());
         assert!(!hotkeys.can_configure());
-        assert!(hotkeys.can_pause(), "resuming is possible");
+        assert!(hotkeys.can_pause(false), "resuming is possible");
+        assert!(hotkeys.can_pause(true), "also while recording");
         assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
         assert_eq!(hotkeys.resume_list(), Action::ALL.to_vec());
 

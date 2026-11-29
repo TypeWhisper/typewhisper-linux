@@ -32,7 +32,7 @@ use crate::engine_setup::{
 use crate::formatting;
 use crate::hotkeys::{
     self, Action as Hotkey, CancelTarget, CancellationBehavior, EscapeConfirmation, EscapeOutcome,
-    EscapeRoute, Hotkeys, Notice, Runs, Stored,
+    EscapeRoute, Hotkeys, Notice, PasteOnRelease, Runs, Stored,
 };
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task};
@@ -121,6 +121,7 @@ struct State {
     /// that was asked for earlier does not undo a newer change.
     keys_generation: u64,
     interpreter: PressInterpreter,
+    paste: PasteOnRelease,
     escape: EscapeConfirmation,
     /// Counts warnings in the indicator, so that a timer only removes its own.
     warning_generation: u64,
@@ -1141,7 +1142,8 @@ impl App {
             languages: languages::choices(&self.spoken_languages().unwrap_or_default()),
             has_last_transcription: state.last_transcription.is_some(),
             hotkeys_paused: hotkeys.is_paused(),
-            can_pause: state.connection.is_some() && hotkeys.can_pause(),
+            can_pause: state.connection.is_some()
+                && hotkeys.can_pause(state.phase == Phase::Recording),
         }
     }
 
@@ -1313,8 +1315,12 @@ fn toggle_dictation(app: &Rc<App>) {
 /// session, so every TypeWhisper key reaches the other apps again; resuming
 /// binds the same list, which needs no dialog.
 fn toggle_pause(app: &Rc<App>) {
+    let recording = app.state.borrow().phase == Phase::Recording;
     let (paused, list) = {
         let hotkeys = app.hotkeys.borrow();
+        if !hotkeys.can_pause(recording) {
+            return;
+        }
         (hotkeys.is_paused(), hotkeys.resume_list())
     };
     if paused {
@@ -1362,14 +1368,23 @@ fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
         }
         return;
     }
+    if action == Hotkey::PasteLast {
+        let paste = app.state.borrow_mut().paste.on_event(event);
+        if paste {
+            let app = Rc::clone(app);
+            glib::timeout_add_local_once(hotkeys::PASTE_AFTER_RELEASE, move || {
+                paste_last_transcription(&app);
+            });
+        }
+        return;
+    }
     if event != ShortcutEvent::Pressed {
         return;
     }
     match action {
         Hotkey::Cancel => cancel_dictation(app),
         Hotkey::CopyLast => copy_last_transcription(app),
-        Hotkey::PasteLast => paste_last_transcription(app),
-        Hotkey::Hybrid | Hotkey::PushToTalk | Hotkey::Toggle => {}
+        Hotkey::Hybrid | Hotkey::PushToTalk | Hotkey::Toggle | Hotkey::PasteLast => {}
     }
 }
 
