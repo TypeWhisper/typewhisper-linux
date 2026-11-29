@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tw_platform::accessibility::{Focus, FocusedField};
 use tw_platform::audio::{LevelMeter, Recorder, SAMPLE_RATE};
 use tw_platform::i18n::{n_, tr, tr_with};
-use tw_platform::insert::{PasteKeys, TextInserter};
+use tw_platform::insert::{KeyInput, PasteKeys, TextInserter};
 use tw_platform::secrets::{SecretError, SecretStore};
 use tw_platform::settings::{self, Settings};
 use tw_platform::shortcuts::{
@@ -45,6 +45,7 @@ use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
 use crate::pages::{AccessRow, ShortcutRow};
+use crate::paste_key;
 use crate::server_profiles::{self, ServerProfiles};
 use crate::shell_bridge::ShellBridge;
 use crate::status_menu::{Action, Activity, Choice, LanguageChoice, Menu, MenuState, Status};
@@ -1575,7 +1576,16 @@ async fn insert_text(
     } else {
         PasteKeys::ControlV
     };
-    let inserted = inserter.insert(&formatted, preserve, keys).await;
+    // Plasma 6.6 loses Ctrl and Shift with keysyms, see `paste_key`.
+    let kde = app.state.borrow().kglobalaccel.is_some();
+    let input = if kde {
+        KeyInput::Keycodes {
+            v: paste_key::keycode_v().await,
+        }
+    } else {
+        KeyInput::Keysyms
+    };
+    let inserted = inserter.insert(&formatted, preserve, keys, input).await;
     app.refresh_typing_row();
     match inserted {
         Ok(()) => {

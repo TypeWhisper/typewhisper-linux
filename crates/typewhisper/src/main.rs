@@ -9,6 +9,7 @@ mod kwin_script;
 mod languages;
 mod overlay;
 mod pages;
+mod paste_key;
 mod server_profiles;
 mod shell_bridge;
 mod status_menu;
