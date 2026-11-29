@@ -129,8 +129,9 @@ impl ApiKeyGroup {
         self.remove.set_visible(key.is_some());
     }
 
-    /// True the first time the page opens while the field does not show the
-    /// keyring's key yet; the key is then read once.
+    /// True when the page opens while the field does not show the keyring's
+    /// key yet and no read is under way; the key is then read. After a
+    /// successful read it is not read again.
     pub fn should_read(&self) -> bool {
         !self.known.get() && !self.asked.replace(true)
     }
@@ -139,6 +140,12 @@ impl ApiKeyGroup {
     /// need not read it as well.
     pub fn expect_key(&self) {
         self.asked.set(true);
+    }
+
+    /// The read when the page opened failed, for example because the user
+    /// cancelled the unlock dialog, so the next visit tries again.
+    pub fn read_failed(&self) {
+        self.asked.set(false);
     }
 
     /// Shows a key read when the page opened, unless the field got the key

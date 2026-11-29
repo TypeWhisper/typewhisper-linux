@@ -966,10 +966,17 @@ fn read_api_key(app: &Rc<App>, engine: &str) {
                         }
                     }
                 }
-                Err(error) => app.toast(&tr_with(
-                    "The keyring could not be read: {error}",
-                    &[("error", &error.to_string())],
-                )),
+                Err(error) => {
+                    for group in app.api_keys.borrow().iter() {
+                        if group.engine() == engine {
+                            group.read_failed();
+                        }
+                    }
+                    app.toast(&tr_with(
+                        "The keyring could not be read: {error}",
+                        &[("error", &error.to_string())],
+                    ));
+                }
             }
         }
     ));
