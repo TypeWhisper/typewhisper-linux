@@ -46,10 +46,6 @@ use futures_util::{AsyncReadExt, FutureExt, Stream, StreamExt, future, pin_mut};
 const KEYSYM_CONTROL_L: i32 = 0xffe3;
 const KEYSYM_SHIFT_L: i32 = 0xffe1;
 const KEYSYM_V: i32 = 0x76;
-/// `KEY_LEFTCTRL` and `KEY_LEFTSHIFT` of `linux/input-event-codes.h`. Unlike
-/// V, the modifiers sit on the same keys in every layout.
-const KEYCODE_CONTROL_L: i32 = 29;
-const KEYCODE_SHIFT_L: i32 = 42;
 const MIME_TYPES: &[&str] = &[
     "text/plain;charset=utf-8",
     "text/plain",
@@ -94,10 +90,11 @@ pub enum KeyInput {
     /// Keysyms: the desktop finds the keys in the active layout.
     #[default]
     Keysyms,
-    /// Evdev keycodes, with `v` the key that types v in the active layout.
+    /// Evdev keycodes of the keys that type Control, Shift and v in the
+    /// keymap, which options such as swapping Ctrl and Caps Lock change.
     /// KWin 6.6.0 to 6.6.5 needs them: a keysym clears the modifiers held
     /// at that moment, so Ctrl+V as keysyms arrives as "v" alone.
-    Keycodes { v: i32 },
+    Keycodes { control: i32, shift: i32, v: i32 },
 }
 
 /// A key on the virtual keyboard.
@@ -616,11 +613,9 @@ fn key_events(keys: PasteKeys, input: KeyInput) -> Vec<(Key, KeyState)> {
             Key::Keysym(KEYSYM_SHIFT_L),
             Key::Keysym(KEYSYM_V),
         ),
-        KeyInput::Keycodes { v } => (
-            Key::Keycode(KEYCODE_CONTROL_L),
-            Key::Keycode(KEYCODE_SHIFT_L),
-            Key::Keycode(v),
-        ),
+        KeyInput::Keycodes { control, shift, v } => {
+            (Key::Keycode(control), Key::Keycode(shift), Key::Keycode(v))
+        }
     };
     let modifiers = match keys {
         PasteKeys::ControlV => vec![control],
@@ -734,14 +729,20 @@ mod tests {
         );
     }
 
-    /// KEY_LEFTCTRL 29 and KEY_LEFTSHIFT 42, and V where the layout has it:
-    /// 47 on QWERTY, QWERTZ and AZERTY, the period key 52 on Dvorak.
+    /// The keys the keymap names: KEY_LEFTCTRL 29 and KEY_LEFTSHIFT 42 by
+    /// default, and V at 47 on QWERTY, QWERTZ and AZERTY, the period key 52
+    /// on Dvorak.
     #[test]
     fn keycodes_press_v_where_the_layout_has_it() {
         use Key::Keycode;
         use KeyState::{Pressed, Released};
+        let keycodes = |v| KeyInput::Keycodes {
+            control: 29,
+            shift: 42,
+            v,
+        };
         assert_eq!(
-            key_events(PasteKeys::ControlV, KeyInput::Keycodes { v: 47 }),
+            key_events(PasteKeys::ControlV, keycodes(47)),
             [
                 (Keycode(29), Pressed),
                 (Keycode(47), Pressed),
@@ -750,7 +751,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            key_events(PasteKeys::ControlShiftV, KeyInput::Keycodes { v: 52 }),
+            key_events(PasteKeys::ControlShiftV, keycodes(52)),
             [
                 (Keycode(29), Pressed),
                 (Keycode(42), Pressed),

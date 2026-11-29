@@ -1579,9 +1579,7 @@ async fn insert_text(
     // Plasma 6.6 loses Ctrl and Shift with keysyms, see `paste_key`.
     let kde = app.state.borrow().kglobalaccel.is_some();
     let input = if kde {
-        KeyInput::Keycodes {
-            v: paste_key::keycode_v().await,
-        }
+        paste_key::keycodes().await
     } else {
         KeyInput::Keysyms
     };
