@@ -12,7 +12,7 @@ use gtk::glib::{self, prelude::ToVariant};
 
 use crate::shell_bridge;
 
-const KWIN: &str = "org.kde.KWin";
+pub const KWIN: &str = "org.kde.KWin";
 const SCRIPTING_PATH: &str = "/Scripting";
 const SCRIPTING: &str = "org.kde.kwin.Scripting";
 /// The name KWin knows the script by.
@@ -23,9 +23,10 @@ fn source() -> String {
     format!(
         r#"// Reports the active window to TypeWhisper, which loaded this script.
 function report(window) {{
-    callDBus("{service}", "{path}", "{interface}", "WindowActivated",
+    callDBus("{service}", "{path}", "{interface}", "WindowActivatedWithId",
         window ? String(window.desktopFileName || window.resourceClass || "") : "",
-        window ? String(window.caption || "") : "");
+        window ? String(window.caption || "") : "",
+        window ? String(window.internalId) : "");
 }}
 workspace.windowActivated.connect(report);
 report(workspace.activeWindow);
@@ -159,6 +160,7 @@ mod tests {
     #[test]
     fn script_calls_the_bridge() {
         let source = source();
-        assert!(source.contains(r#"callDBus("com.typewhisper.TypeWhisper", "/com/typewhisper/TypeWhisper", "com.typewhisper.TypeWhisper.Shell", "WindowActivated","#));
+        assert!(source.contains(r#"callDBus("com.typewhisper.TypeWhisper", "/com/typewhisper/TypeWhisper", "com.typewhisper.TypeWhisper.Shell", "WindowActivatedWithId","#));
+        assert!(source.contains("String(window.internalId)"));
     }
 }

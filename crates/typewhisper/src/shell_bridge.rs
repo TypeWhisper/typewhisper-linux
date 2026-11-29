@@ -4,6 +4,10 @@
 //! the focused app with `FocusChanged`. It only talks to the owner of the app's
 //! bus name, which GApplication claims at startup. On KDE Plasma, the script
 //! from [`crate::kwin_script`] reports the active window with `WindowActivated`.
+//! `FocusChangedWithId` and `WindowActivatedWithId` add an ID that tells apart
+//! two windows of one app with the same title; reports without it leave the
+//! window unknown. An extension calls `FocusChanged` when the app does not
+//! know the newer method.
 //!
 //! The extension also shows the status menu from its panel button: it reads the
 //! menu with `GetMenu` and from `MenuChanged`, and passes a chosen entry back with
@@ -41,9 +45,20 @@ const XML: &str = r#"<node>
       <arg type="s" name="app_id" direction="in"/>
       <arg type="s" name="title" direction="in"/>
     </method>
+    <method name="FocusChangedWithId">
+      <arg type="u" name="version" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="s" name="window_id" direction="in"/>
+    </method>
     <method name="WindowActivated">
       <arg type="s" name="app_id" direction="in"/>
       <arg type="s" name="title" direction="in"/>
+    </method>
+    <method name="WindowActivatedWithId">
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="title" direction="in"/>
+      <arg type="s" name="window_id" direction="in"/>
     </method>
     <signal name="StateChanged">
       <arg type="u" name="version"/>
@@ -89,6 +104,37 @@ const XML: &str = r#"<node>
 pub struct FocusedApp {
     pub app_id: String,
     pub title: String,
+    /// The window's ID from GNOME Shell or KWin, unique while the desktop
+    /// runs. `None` when the report had none.
+    pub window_id: Option<String>,
+}
+
+/// A focus report from the extension, or from the KWin script if
+/// `from_kwin`. Other calls give `None`.
+fn focus_report(method: &str, params: &glib::Variant, from_kwin: bool) -> Option<FocusedApp> {
+    let (app_id, title, window_id) = match method {
+        "FocusChanged" => params
+            .get::<(u32, String, String)>()
+            .filter(|(version, _, _)| *version == PROTOCOL_VERSION)
+            .map(|(_, app_id, title)| (app_id, title, None))?,
+        "FocusChangedWithId" => params
+            .get::<(u32, String, String, String)>()
+            .filter(|(version, ..)| *version == PROTOCOL_VERSION)
+            .map(|(_, app_id, title, id)| (app_id, title, Some(id)))?,
+        "WindowActivated" if from_kwin => params
+            .get::<(String, String)>()
+            .map(|(app_id, title)| (app_id, title, None))?,
+        "WindowActivatedWithId" if from_kwin => params
+            .get::<(String, String, String)>()
+            .map(|(app_id, title, id)| (app_id, title, Some(id)))?,
+        _ => return None,
+    };
+    Some(FocusedApp {
+        app_id,
+        title,
+        // KWin reports no window with empty strings.
+        window_id: window_id.filter(|id| !id.is_empty()),
+    })
 }
 
 /// Called with the ID of an entry the extension's menu passes back, and the
@@ -209,20 +255,9 @@ impl ShellBridge {
                     }
                     _ => {}
                 }
-                let report = match method {
-                    "FocusChanged" => params
-                        .get::<(u32, String, String)>()
-                        .filter(|(version, _, _)| *version == PROTOCOL_VERSION)
-                        .map(|(_, app_id, title)| (app_id, title)),
-                    "WindowActivated"
-                        if sender.is_some() && sender == script_sender.borrow().as_deref() =>
-                    {
-                        params.get::<(String, String)>()
-                    }
-                    _ => None,
-                };
-                if let Some((app_id, title)) = report {
-                    *target.borrow_mut() = FocusedApp { app_id, title };
+                let from_kwin = sender.is_some() && sender == script_sender.borrow().as_deref();
+                if let Some(report) = focus_report(method, &params, from_kwin) {
+                    *target.borrow_mut() = report;
                 }
                 invocation.return_value(None);
             })
@@ -268,6 +303,7 @@ impl ShellBridge {
         let cancel_key = Rc::clone(&self.cancel_key);
         let appeared = Rc::clone(&self.extension);
         let vanished = Rc::clone(&self.extension);
+        let focused = Rc::clone(&self.focused);
         let changed = Rc::clone(&self.extension_changed);
         let gone = Rc::clone(&self.extension_changed);
         gio::bus_watch_name_on_connection(
@@ -285,6 +321,12 @@ impl ShellBridge {
                 }
             },
             move |_, _| {
+                // Its last focus report no longer follows the focus. GIO also
+                // calls this at once when no extension runs, and a report from
+                // KWin must stay then.
+                if vanished.borrow().owner.is_some() {
+                    *focused.borrow_mut() = FocusedApp::default();
+                }
                 *vanished.borrow_mut() = Extension::default();
                 if let Some(handler) = gone.borrow().as_ref() {
                     handler();
@@ -331,6 +373,21 @@ impl ShellBridge {
     /// Accepts `WindowActivated` from this unique bus name, KWin's.
     pub fn accept_kwin_reports(&self, sender: String) {
         *self.kwin.borrow_mut() = Some(sender);
+        // A KWin that quits or is replaced takes the script along, so its last
+        // report no longer follows the focus, and a new KWin is another sender.
+        let kwin = Rc::clone(&self.kwin);
+        let focused = Rc::clone(&self.focused);
+        gio::bus_watch_name_on_connection(
+            &self.connection,
+            crate::kwin_script::KWIN,
+            gio::BusNameWatcherFlags::NONE,
+            |_, _, _| {},
+            move |_, _| {
+                if kwin.borrow_mut().take().is_some() {
+                    *focused.borrow_mut() = FocusedApp::default();
+                }
+            },
+        );
     }
 
     /// `state` is `idle`, `recording`, `processing`, `inserting`, `copied`,
@@ -385,4 +442,51 @@ fn emit_menu(connection: &gio::DBusConnection, menu: &str) {
         "MenuChanged",
         Some(&(PROTOCOL_VERSION, menu).to_variant()),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notes(window_id: Option<&str>) -> FocusedApp {
+        FocusedApp {
+            app_id: "org.example.Notes".to_owned(),
+            title: "Notes".to_owned(),
+            window_id: window_id.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn reads_the_extension_reports_with_and_without_a_window_id() {
+        let old = (PROTOCOL_VERSION, "org.example.Notes", "Notes").to_variant();
+        assert_eq!(focus_report("FocusChanged", &old, false), Some(notes(None)));
+        let new = (PROTOCOL_VERSION, "org.example.Notes", "Notes", "42").to_variant();
+        assert_eq!(
+            focus_report("FocusChangedWithId", &new, false),
+            Some(notes(Some("42")))
+        );
+        let newer = (PROTOCOL_VERSION + 1, "org.example.Notes", "Notes", "42").to_variant();
+        assert_eq!(focus_report("FocusChangedWithId", &newer, false), None);
+    }
+
+    #[test]
+    fn takes_window_reports_only_from_kwin() {
+        let report = ("org.example.Notes", "Notes", "{a1}").to_variant();
+        assert_eq!(focus_report("WindowActivatedWithId", &report, false), None);
+        assert_eq!(
+            focus_report("WindowActivatedWithId", &report, true),
+            Some(notes(Some("{a1}")))
+        );
+        let old = ("org.example.Notes", "Notes").to_variant();
+        assert_eq!(
+            focus_report("WindowActivated", &old, true),
+            Some(notes(None))
+        );
+        // KWin reports that no window is active with empty strings.
+        let nothing = ("", "", "").to_variant();
+        assert_eq!(
+            focus_report("WindowActivatedWithId", &nothing, true),
+            Some(FocusedApp::default())
+        );
+    }
 }

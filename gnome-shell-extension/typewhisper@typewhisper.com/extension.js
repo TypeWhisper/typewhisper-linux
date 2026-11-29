@@ -3,7 +3,7 @@
 // GNOME gives apps no always-on-top overlay, no way to learn the focused app and no
 // tray. This extension does all three for the TypeWhisper app and nothing else:
 // - it draws the dictation indicator from the app's StateChanged and Level signals;
-// - it reports focus changes to the app with FocusChanged, only while the app runs;
+// - it reports focus changes to the app with FocusChangedWithId, only while the app runs;
 // - it shows the app's status menu from a button in the top bar while the app runs.
 //   The app sends the menu with its texts in the user's language, and shows a tray
 //   icon instead while this extension does not own EXTENSION_NAME.
@@ -186,9 +186,10 @@ export default class TypeWhisperExtension extends Extension {
                 if (version !== PROTOCOL_VERSION)
                     return;
                 this._showMenu(menu);
-                // An app that was still starting missed the first announcement; it sends
-                // the menu once it is ready.
+                // An app that was still starting missed the first announcement and focus
+                // report; it sends the menu once it is ready.
                 this._announceFeatures();
+                this._reportFocus();
             });
 
         this._cancelKeySub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'CancelKey',
@@ -632,22 +633,32 @@ export default class TypeWhisperExtension extends Extension {
         this._pendingMenu = null;
     }
 
+    // The window's stable sequence number tells apart two windows of one app with
+    // the same title, and no other window gets it while the shell runs. An app that
+    // does not know FocusChangedWithId gets FocusChanged instead.
     _reportFocus() {
-        if (!this._appOwner)
+        const owner = this._appOwner;
+        if (!owner)
             return;
         const window = global.display.focus_window;
         const app = window ? Shell.WindowTracker.get_default().get_window_app(window) : null;
         const appId = app?.get_id() ?? window?.get_wm_class() ?? '';
         const title = window?.get_title() ?? '';
-        Gio.DBus.session.call(this._appOwner, APP_PATH, SHELL_IFACE, 'FocusChanged',
-            new GLib.Variant('(uss)', [PROTOCOL_VERSION, appId, title]), null,
-            Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
-            (connection, result) => {
-                try {
-                    connection.call_finish(result);
-                } catch {
-                    // The app may have quit between the check and the call.
-                }
-            });
+        const windowId = window ? String(window.get_stable_sequence()) : '';
+        const report = (method, params, failed) => {
+            Gio.DBus.session.call(owner, APP_PATH, SHELL_IFACE, method, params, null,
+                Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
+                (connection, result) => {
+                    try {
+                        connection.call_finish(result);
+                    } catch {
+                        // The app may have quit meanwhile, or not know the method.
+                        failed?.();
+                    }
+                });
+        };
+        report('FocusChangedWithId',
+            new GLib.Variant('(usss)', [PROTOCOL_VERSION, appId, title, windowId]),
+            () => report('FocusChanged', new GLib.Variant('(uss)', [PROTOCOL_VERSION, appId, title])));
     }
 }

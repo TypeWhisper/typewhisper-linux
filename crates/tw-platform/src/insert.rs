@@ -18,6 +18,10 @@
 //! clipboard goes through that instead, see [`crate::data_control`], and the
 //! portal session only presses the keys.
 //!
+//! [`TextInserter::insert_checked`] asks the caller once more right before the
+//! paste keys go down, after the desktop's approval and with the text on the
+//! clipboard, so that a paste locked to a field can still be called off.
+//!
 //! [`TextInserter::copy`] only puts text on the clipboard, the same way. A menu
 //! in the panel or the tray leaves the app without a focused window, and
 //! Wayland lets only the app in front set the clipboard on its own.
@@ -95,6 +99,14 @@ pub enum KeyInput {
     /// KWin 6.6.0 to 6.6.5 needs them: a keysym clears the modifiers held
     /// at that moment, so Ctrl+V as keysyms arrives as "v" alone.
     Keycodes { control: i32, shift: i32, v: i32 },
+}
+
+/// Whether [`TextInserter::insert_checked`] pressed the paste keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paste {
+    Sent,
+    /// The check right before the keys failed, so none were pressed.
+    Withheld,
 }
 
 /// A key on the virtual keyboard.
@@ -178,10 +190,29 @@ impl TextInserter {
         keys: PasteKeys,
         input: KeyInput,
     ) -> Result<(), InsertError> {
+        self.insert_checked(text, preserve_clipboard, keys, input, async || true)
+            .await
+            .map(drop)
+    }
+
+    /// Pastes like [`Self::insert`], but asks `still_wanted` right before the
+    /// keys go down: after the desktop's approval, which may wait for the
+    /// user, and with the text on the clipboard. When it answers false, no
+    /// key is pressed, and the clipboard ends as after a paste: with
+    /// `preserve_clipboard` its previous content returns, otherwise the text
+    /// stays.
+    pub async fn insert_checked(
+        &self,
+        text: &str,
+        preserve_clipboard: bool,
+        keys: PasteKeys,
+        input: KeyInput,
+        still_wanted: impl AsyncFnOnce() -> bool,
+    ) -> Result<Paste, InsertError> {
         let keys = key_events(keys, input);
         if crate::data_control::available().await {
             return self
-                .insert_with_data_control(text, preserve_clipboard, &keys)
+                .insert_with_data_control(text, preserve_clipboard, &keys, still_wanted)
                 .await;
         }
         // Subscribed before the session starts, so the first report is not missed.
@@ -204,6 +235,7 @@ impl TextInserter {
                     &keys,
                     saved.as_ref(),
                     owners,
+                    still_wanted,
                 )
                 .await
             }
@@ -216,6 +248,7 @@ impl TextInserter {
                     &keys,
                     None,
                     futures_util::stream::pending(),
+                    still_wanted,
                 )
                 .await
             }
@@ -248,7 +281,8 @@ impl TextInserter {
         text: &str,
         preserve_clipboard: bool,
         keys: &[(Key, KeyState)],
-    ) -> Result<(), InsertError> {
+        still_wanted: impl AsyncFnOnce() -> bool,
+    ) -> Result<Paste, InsertError> {
         use crate::data_control;
         // The portal comes first: if it refuses, the clipboard stays untouched.
         let (remote, _clipboard, session) = self.open().await?;
@@ -268,9 +302,12 @@ impl TextInserter {
             }
         };
         let pressed = async {
+            if !still_wanted().await {
+                return Ok(Paste::Withheld);
+            }
             press(&remote, &session, keys).await?;
             Timer::after(PASTE_GRACE).await;
-            Ok::<(), InsertError>(())
+            Ok::<Paste, InsertError>(Paste::Sent)
         }
         .await;
         let _ = session.close().await;
@@ -290,8 +327,8 @@ impl TextInserter {
                 None => {}
             }
         }
-        pressed?;
-        restored
+        let pasted = pressed?;
+        restored.map(|()| pasted)
     }
 
     async fn open(
@@ -437,6 +474,7 @@ async fn read_selection(
     (complete && bytes.len() as u64 <= limit).then_some(bytes)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn paste(
     remote: &RemoteDesktop,
     clipboard: &Clipboard,
@@ -445,7 +483,8 @@ async fn paste(
     keys: &[(Key, KeyState)],
     saved: Option<&Snapshot>,
     owners: impl Stream<Item = (Session<RemoteDesktop>, SelectionOwnerChanged)>,
-) -> Result<(), InsertError> {
+    still_wanted: impl AsyncFnOnce() -> bool,
+) -> Result<Paste, InsertError> {
     let mut transfers = std::pin::pin!(
         clipboard
             .receive_selection_transfer::<RemoteDesktop>()
@@ -495,24 +534,31 @@ async fn paste(
         }
     };
     let press = async {
-        press(remote, session, keys).await?;
-        Timer::after(PASTE_GRACE).await;
+        // Asked while the transfers are served, so the desktop gets the text
+        // meanwhile; a withheld paste then restores like any other.
+        let pasted = if still_wanted().await {
+            press(remote, session, keys).await?;
+            Timer::after(PASTE_GRACE).await;
+            Paste::Sent
+        } else {
+            Paste::Withheld
+        };
         if let Some(saved) = saved
             && !taken_by_another_app(owners)
         {
             restore(clipboard, session, saved, &restoring, &restored).await?;
         }
-        Ok::<(), InsertError>(())
+        Ok::<Paste, InsertError>(pasted)
     };
     pin_mut!(serve, press);
-    match future::select(press, serve).await {
+    let pasted = match future::select(press, serve).await {
         future::Either::Left((result, _)) => result?,
         future::Either::Right(((), press)) => press.await?,
-    }
+    };
     // A served transfer shows that a reader got the text, not that the target
     // inserted it. Without one, the paste certainly failed.
-    if delivered.get() {
-        Ok(())
+    if pasted == Paste::Withheld || delivered.get() {
+        Ok(pasted)
     } else {
         Err(InsertError::NotDelivered)
     }

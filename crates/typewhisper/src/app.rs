@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tw_platform::accessibility::{Focus, FocusedField};
 use tw_platform::audio::{LevelMeter, Recorder, SAMPLE_RATE};
 use tw_platform::i18n::{n_, tr, tr_with};
-use tw_platform::insert::{KeyInput, PasteKeys, TextInserter};
+use tw_platform::insert::{KeyInput, Paste, PasteKeys, TextInserter};
 use tw_platform::secrets::{SecretError, SecretStore};
 use tw_platform::settings::{self, Settings};
 use tw_platform::shortcuts::{
@@ -1610,14 +1610,14 @@ async fn paste_target(app: &App) -> PasteTarget {
 }
 
 /// The field and the window with the focus, for a paste locked to them.
-async fn current_target(app: Rc<App>) -> Target {
+async fn current_target(app: &App) -> Target {
     let window = app.focused_window();
     let field = app.state.borrow().focused_field.clone();
     let field = match field {
         Some(field) if !app.ui.window.window.is_active() => field.focus(false).await.id().cloned(),
         _ => None,
     };
-    Target::new(field, window)
+    Target::observed(field, window, &app.focused_window())
 }
 
 /// Pastes `text` into the focused field, as a dictation's text goes in.
@@ -1631,7 +1631,7 @@ async fn insert_text(
         return Err(tr("No connection to the desktop portals."));
     };
     let target = paste_target(app).await;
-    paste(app, text, &inserter, target).await
+    paste(app, text, &inserter, target, None).await.map(drop)
 }
 
 /// Pastes, copies or shows a dictation's text, as the output settings from
@@ -1650,20 +1650,30 @@ async fn deliver(
             let Some(inserter) = inserter else {
                 return Err(tr("No connection to the desktop portals."));
             };
+            let window = app.focused_window();
             let target = paste_target(app).await;
-            if locked {
+            let original = if locked {
                 // Without a lock when the recording began, nothing was looked up.
                 let original = match original {
                     Some(original) => original.await.unwrap_or_default(),
                     None => Target::default(),
                 };
-                let now = Target::new(target.focus.id().cloned(), app.focused_window());
+                // Checked here too, so that no portal session opens for nothing.
+                let now =
+                    Target::observed(target.focus.id().cloned(), window, &app.focused_window());
                 if !output::may_paste(&original, &now) {
                     return Ok(Delivered::Review(ReviewReason::PasteBlocked));
                 }
-            }
-            paste(app, text, &inserter, target).await?;
-            Ok(Delivered::Inserted)
+                Some(original)
+            } else {
+                None
+            };
+            Ok(
+                match paste(app, text, &inserter, target, original.as_ref()).await? {
+                    Paste::Sent => Delivered::Inserted,
+                    Paste::Withheld => Delivered::Review(ReviewReason::PasteBlocked),
+                },
+            )
         }
         Delivery::Copy => {
             let copied = match inserter {
@@ -1686,13 +1696,17 @@ async fn deliver(
 }
 
 /// Pastes `text` where `target` says: fitted to the text around the cursor,
-/// with the paste keys of a terminal where one has the focus.
+/// with the paste keys of a terminal where one has the focus. With
+/// `locked_to`, the field or window must still have the focus right before
+/// the paste keys go down, after the desktop's approval, which may have
+/// waited for the user.
 async fn paste(
     app: &Rc<App>,
     text: &str,
     inserter: &TextInserter,
     target: PasteTarget,
-) -> Result<(), String> {
+    locked_to: Option<&Target>,
+) -> Result<Paste, String> {
     let (preserve, app_formatting, standalone_value_period) = {
         let stored = app.settings.borrow();
         (
@@ -1730,13 +1744,25 @@ async fn paste(
     } else {
         KeyInput::Keysyms
     };
-    let inserted = inserter.insert(&formatted, preserve, keys, input).await;
+    let inserted = match locked_to {
+        Some(original) => {
+            let still_there = async || output::may_paste(original, &current_target(app).await);
+            inserter
+                .insert_checked(&formatted, preserve, keys, input, still_there)
+                .await
+        }
+        None => inserter
+            .insert(&formatted, preserve, keys, input)
+            .await
+            .map(|()| Paste::Sent),
+    };
     app.refresh_typing_row();
     match inserted {
-        Ok(()) => {
+        Ok(Paste::Sent) => {
             app.ui.home.show_last_target(&app.focused_target());
-            Ok(())
+            Ok(Paste::Sent)
         }
+        Ok(Paste::Withheld) => Ok(Paste::Withheld),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -2696,8 +2722,10 @@ fn start_recording(app: &Rc<App>) {
             let run = state.runs.begin();
             let output = Preferences::load(&app.settings.borrow());
             // Only a locked paste needs to know where the recording began.
-            let target = (output.delivery() == Delivery::Insert { locked: true })
-                .then(|| glib::spawn_future_local(current_target(Rc::clone(app))));
+            let target = (output.delivery() == Delivery::Insert { locked: true }).then(|| {
+                let app = Rc::clone(app);
+                glib::spawn_future_local(async move { current_target(&app).await })
+            });
             state.recorder = Some(Recording {
                 recorder,
                 source: app.source(),

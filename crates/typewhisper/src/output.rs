@@ -5,7 +5,9 @@
 //!
 //! Windows gives the focus back to that field before it pastes. Wayland lets no
 //! app move the focus to another, so here the text is pasted only while the
-//! field still has the focus, and opens for review otherwise.
+//! field still has the focus, and opens for review otherwise. The check runs
+//! before the paste and again right before the paste keys, since the desktop
+//! may ask for permission in between.
 
 use tw_platform::accessibility::FieldId;
 use tw_platform::i18n::{n_, tr};
@@ -134,22 +136,34 @@ pub enum Delivery {
 }
 
 /// Where the text was meant to go when the recording began, or would go now:
-/// the focused field as AT-SPI shows it and the active window as the GNOME
-/// Shell extension or KWin reports it. Either may be unknown.
+/// the focused field as AT-SPI shows it and the active window by the ID the
+/// GNOME Shell extension or KWin reports. Either may be unknown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Target {
     pub field: Option<FieldId>,
-    pub window: Option<FocusedApp>,
+    pub window: Option<String>,
 }
 
 impl Target {
-    /// A report without an app ID or a title names no window.
+    /// App ID and title do not tell apart two windows of one app with the same
+    /// title, so a report without a window ID leaves the window unknown.
     pub fn new(field: Option<FieldId>, window: FocusedApp) -> Self {
-        let known = !window.app_id.is_empty() || !window.title.is_empty();
         Self {
             field,
-            window: known.then_some(window),
+            window: window.window_id,
         }
+    }
+
+    /// The target from one look at the focus: the window reported `before`
+    /// and `after` AT-SPI was asked for the `field`. When the report changed
+    /// meanwhile, the field may lie in either window, so the whole target
+    /// counts as unknown. A field from another window must not stand in for
+    /// the one the recording began in.
+    pub fn observed(field: Option<FieldId>, before: FocusedApp, after: &FocusedApp) -> Self {
+        if before.window_id != after.window_id {
+            return Self::default();
+        }
+        Self::new(field, before)
     }
 }
 
@@ -234,10 +248,12 @@ mod tests {
         })
     }
 
-    fn window(app_id: &str) -> FocusedApp {
+    /// A window of an app that shows "Notes" in every title bar.
+    fn window(window_id: &str) -> FocusedApp {
         FocusedApp {
-            app_id: app_id.to_owned(),
+            app_id: "org.example.Notes".to_owned(),
             title: "Notes".to_owned(),
+            window_id: Some(window_id.to_owned()),
         }
     }
 
@@ -250,9 +266,9 @@ mod tests {
 
     #[test]
     fn each_mode_does_its_own_thing_wherever_the_focus_is() {
-        let original = Target::new(field("/a"), window("org.example.Notes"));
+        let original = Target::new(field("/a"), window("1"));
         let same = original.clone();
-        let other = Target::new(field("/b"), window("org.example.Mail"));
+        let other = Target::new(field("/b"), window("2"));
         let unknown = Target::default();
         for now in [&same, &other, &unknown] {
             for locked in [false, true] {
@@ -275,19 +291,19 @@ mod tests {
     #[test]
     fn a_locked_paste_needs_the_same_field() {
         let locked = preferences(Mode::Insert, true);
-        let original = Target::new(field("/a"), window("org.example.Notes"));
+        let original = Target::new(field("/a"), window("1"));
         assert_eq!(
             outcome(locked, &original, &original.clone()),
             Outcome::Inserted
         );
         // Another field in the same window counts as elsewhere.
-        let other_field = Target::new(field("/b"), window("org.example.Notes"));
+        let other_field = Target::new(field("/b"), window("1"));
         assert_eq!(
             outcome(locked, &original, &other_field),
             Outcome::Review(ReviewReason::PasteBlocked)
         );
         // A field that no longer shows may have lost the focus.
-        let no_field = Target::new(None, window("org.example.Notes"));
+        let no_field = Target::new(None, window("1"));
         assert_eq!(
             outcome(locked, &original, &no_field),
             Outcome::Review(ReviewReason::PasteBlocked)
@@ -301,32 +317,72 @@ mod tests {
     #[test]
     fn a_locked_paste_without_a_field_needs_the_same_window() {
         let locked = preferences(Mode::Insert, true);
-        let original = Target::new(None, window("org.example.Notes"));
+        let original = Target::new(None, window("1"));
         assert_eq!(
             outcome(locked, &original, &original.clone()),
             Outcome::Inserted
         );
         // The app may show its field only once asked again.
-        let field_now = Target::new(field("/a"), window("org.example.Notes"));
+        let field_now = Target::new(field("/a"), window("1"));
         assert_eq!(outcome(locked, &original, &field_now), Outcome::Inserted);
-        let other = Target::new(None, window("org.example.Mail"));
+        // Another window of the same app, with the same title.
+        let twin = Target::new(None, window("2"));
         assert_eq!(
-            outcome(locked, &original, &other),
+            outcome(locked, &original, &twin),
             Outcome::Review(ReviewReason::PasteBlocked)
         );
+        // The title may change while the window stays the same.
         let retitled = Target::new(
             None,
             FocusedApp {
                 title: "Other notes".to_owned(),
-                ..window("org.example.Notes")
+                ..window("1")
             },
         );
-        assert_eq!(
-            outcome(locked, &original, &retitled),
-            Outcome::Review(ReviewReason::PasteBlocked)
-        );
+        assert_eq!(outcome(locked, &original, &retitled), Outcome::Inserted);
         assert_eq!(
             outcome(locked, &original, &Target::default()),
+            Outcome::Review(ReviewReason::PasteBlocked)
+        );
+    }
+
+    #[test]
+    fn a_focus_that_moved_during_the_look_is_unknown() {
+        let steady = Target::observed(field("/a"), window("1"), &window("1"));
+        assert_eq!(steady, Target::new(field("/a"), window("1")));
+        // The title may change without the window changing.
+        let retitled = FocusedApp {
+            title: "Other notes".to_owned(),
+            ..window("1")
+        };
+        assert_eq!(
+            Target::observed(field("/a"), window("1"), &retitled),
+            steady
+        );
+        assert_eq!(
+            Target::observed(field("/b"), window("1"), &window("2")),
+            Target::default()
+        );
+        // Without window IDs there is nothing to compare, and the field stands.
+        let unreported = FocusedApp::default();
+        assert_eq!(
+            Target::observed(field("/a"), unreported.clone(), &unreported),
+            Target::new(field("/a"), FocusedApp::default())
+        );
+    }
+
+    #[test]
+    fn a_window_reported_without_an_id_is_unknown() {
+        let locked = preferences(Mode::Insert, true);
+        // An older extension reports only the app ID and the title.
+        let report = FocusedApp {
+            window_id: None,
+            ..window("1")
+        };
+        let original = Target::new(None, report.clone());
+        assert_eq!(original, Target::default());
+        assert_eq!(
+            outcome(locked, &original, &Target::new(None, report)),
             Outcome::Review(ReviewReason::PasteBlocked)
         );
     }
@@ -336,7 +392,7 @@ mod tests {
         let locked = preferences(Mode::Insert, true);
         let nothing = Target::new(None, FocusedApp::default());
         assert_eq!(nothing, Target::default());
-        let now = Target::new(field("/a"), window("org.example.Notes"));
+        let now = Target::new(field("/a"), window("1"));
         assert_eq!(
             outcome(locked, &nothing, &now),
             Outcome::Review(ReviewReason::PasteBlocked)
