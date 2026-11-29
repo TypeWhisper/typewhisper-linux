@@ -207,8 +207,9 @@ pub enum Notice {
     Missing,
     /// Bound, but no dictation hotkey has a key.
     NoKey,
-    /// Paused from the status menu.
-    Paused,
+    /// Paused from the status menu, with the reason resuming failed, if it
+    /// did.
+    Paused(Option<String>),
 }
 
 impl Notice {
@@ -236,9 +237,12 @@ impl Notice {
                 tr("No key assigned. Assign one in the desktop's keyboard settings."),
                 None,
             ),
-            Notice::Paused => (
+            Notice::Paused(error) => (
                 tr("Dictation hotkeys paused"),
-                tr("The keys reach other apps until the hotkeys are resumed."),
+                match error {
+                    Some(error) => tr_with("Resuming failed: {error}", &[("error", error)]),
+                    None => tr("The keys reach other apps until the hotkeys are resumed."),
+                },
                 Some(tr("Resume")),
             ),
         }
@@ -247,12 +251,7 @@ impl Notice {
     /// A step Home lists while it is open. Pausing is not a step: the
     /// status card shows it.
     pub fn is_step(&self) -> bool {
-        !matches!(self, Notice::None | Notice::Paused)
-    }
-
-    /// No hotkey can start a dictation.
-    pub fn blocks_dictation(&self) -> bool {
-        matches!(self, Notice::NotSetUp | Notice::Failed(_) | Notice::NoKey)
+        !matches!(self, Notice::None | Notice::Paused(_))
     }
 }
 
@@ -267,6 +266,9 @@ pub struct Hotkeys {
     binding: bool,
     paused: bool,
     error: Option<String>,
+    /// The user closed the desktop's dialog, and no other list could bind
+    /// instead, so the session stays closed until "Set Up".
+    declined: bool,
     /// The desktop can show its settings for the session's shortcuts.
     configurable: bool,
 }
@@ -343,6 +345,7 @@ impl Hotkeys {
         self.binding = true;
         self.open = false;
         self.error = None;
+        self.declined = false;
     }
 
     /// `list` bound in a new session, and the desktop answered with
@@ -365,6 +368,7 @@ impl Hotkeys {
         let fallback = self.stored.bound.clone();
         if fallback.is_empty() || fallback == list {
             self.binding = false;
+            self.declined = true;
             return None;
         }
         Some(fallback)
@@ -444,13 +448,14 @@ impl Hotkeys {
 
     pub fn notice(&self) -> Notice {
         if self.paused {
-            Notice::Paused
+            // A failed resume says why until the next attempt.
+            Notice::Paused(self.error.clone())
         } else if self.binding {
             Notice::None
         } else if let Some(error) = &self.error {
             Notice::Failed(error.clone())
         } else if !self.open {
-            if self.stored.bound.is_empty() {
+            if self.stored.bound.is_empty() || self.declined {
                 Notice::NotSetUp
             } else {
                 // Starting: the stored list binds in a moment.
@@ -462,6 +467,17 @@ impl Hotkeys {
             Notice::NoKey
         } else {
             Notice::None
+        }
+    }
+
+    /// No hotkey can start a dictation now, so Home does not invite the
+    /// user to press one. Pausing is shown on its own.
+    pub fn blocks_dictation(&self) -> bool {
+        match self.notice() {
+            Notice::NotSetUp | Notice::Failed(_) | Notice::NoKey => true,
+            // The list that bound again may have no key either.
+            Notice::Missing => self.dictation_key().is_empty(),
+            Notice::None | Notice::Paused(_) => false,
         }
     }
 
@@ -721,7 +737,7 @@ mod tests {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
         assert_eq!(hotkeys.startup_list(), None);
         assert_eq!(hotkeys.notice(), Notice::NotSetUp);
-        assert!(hotkeys.notice().blocks_dictation());
+        assert!(hotkeys.blocks_dictation());
         assert!(!hotkeys.can_pause());
 
         hotkeys.begin_bind();
@@ -782,7 +798,7 @@ mod tests {
             true,
         );
         assert_eq!(hotkeys.notice(), Notice::Missing);
-        assert!(!hotkeys.notice().blocks_dictation());
+        assert!(!hotkeys.blocks_dictation());
         assert!(hotkeys.notice().is_step());
         assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
         assert_eq!(hotkeys.row(Action::Toggle).missing, "Not set up");
@@ -798,7 +814,7 @@ mod tests {
         hotkeys.bound(&Action::ALL, &all_bound(), true);
         hotkeys.pause();
         assert!(hotkeys.is_paused());
-        assert_eq!(hotkeys.notice(), Notice::Paused);
+        assert_eq!(hotkeys.notice(), Notice::Paused(None));
         assert!(!hotkeys.notice().is_step());
         assert!(!hotkeys.can_configure());
         assert!(hotkeys.can_pause(), "resuming is possible");
@@ -808,7 +824,7 @@ mod tests {
         // Paused across a restart: nothing binds until the user resumes.
         let restarted = Hotkeys::new(hotkeys.stored().clone(), true);
         assert_eq!(restarted.startup_list(), None);
-        assert_eq!(restarted.notice(), Notice::Paused);
+        assert_eq!(restarted.notice(), Notice::Paused(None));
         assert_eq!(restarted.dictation_key(), "Ctrl+Alt+D");
 
         hotkeys.begin_bind();
@@ -834,6 +850,56 @@ mod tests {
     }
 
     #[test]
+    fn a_declined_startup_bind_offers_set_up_again() {
+        // The stored list itself brought the dialog back, and the user
+        // closed it: there is nothing else to bind.
+        let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
+        hotkeys.begin_bind();
+        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.begin_bind();
+        assert_eq!(hotkeys.declined(&Action::ALL), None);
+        assert_eq!(hotkeys.notice(), Notice::NotSetUp);
+        assert!(hotkeys.blocks_dictation());
+        let (_, _, button) = hotkeys.notice().texts();
+        assert_eq!(button.as_deref(), Some("Set Up"));
+        // "Set Up" starts over.
+        hotkeys.begin_bind();
+        assert_eq!(hotkeys.notice(), Notice::None);
+        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        assert_eq!(hotkeys.notice(), Notice::None);
+    }
+
+    #[test]
+    fn a_failed_resume_says_why() {
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        hotkeys.begin_bind();
+        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.pause();
+        hotkeys.begin_bind();
+        hotkeys.failed("no portal".into());
+        assert!(hotkeys.is_paused());
+        assert_eq!(hotkeys.notice(), Notice::Paused(Some("no portal".into())));
+        let (title, text, button) = hotkeys.notice().texts();
+        assert_eq!(title, "Dictation hotkeys paused");
+        assert_eq!(text, "Resuming failed: no portal");
+        assert_eq!(button.as_deref(), Some("Resume"));
+        // The next attempt clears it.
+        hotkeys.begin_bind();
+        assert_eq!(hotkeys.notice(), Notice::Paused(None));
+    }
+
+    #[test]
+    fn a_fallback_without_a_dictation_key_blocks_dictation() {
+        let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
+        hotkeys.begin_bind();
+        hotkeys.declined(&Action::ALL);
+        hotkeys.bound(&[Action::Hybrid], &[binding("dictate", "")], true);
+        assert_eq!(hotkeys.notice(), Notice::Missing);
+        assert!(hotkeys.blocks_dictation());
+        assert_eq!(hotkeys.dictation_key(), "");
+    }
+
+    #[test]
     fn follows_changes_from_the_desktop() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
         hotkeys.begin_bind();
@@ -854,7 +920,7 @@ mod tests {
         // The user removed every dictation key in the desktop's settings.
         hotkeys.changed(&[binding("copy_last", "Press <Control><Alt>c")]);
         assert_eq!(hotkeys.notice(), Notice::NoKey);
-        assert!(hotkeys.notice().blocks_dictation());
+        assert!(hotkeys.blocks_dictation());
         assert_eq!(hotkeys.keys(Action::CopyLast), ["Ctrl+Alt+C"]);
         // Unknown IDs are ignored.
         hotkeys.changed(&[binding("escape", "Esc")]);

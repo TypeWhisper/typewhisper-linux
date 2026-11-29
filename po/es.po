@@ -443,6 +443,11 @@ msgstr "El diálogo del escritorio se cerró antes de añadirlos."
 msgid "No key assigned. Assign one in the desktop's keyboard settings."
 msgstr "No hay ninguna tecla asignada. Asigna una en los ajustes de teclado del escritorio."
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Resuming failed: {error}"
+msgstr "No se pudo reanudar: {error}"
+
 #: crates/typewhisper/src/hotkeys.rs
 msgid "The keys reach other apps until the hotkeys are resumed."
 msgstr "Las teclas llegan a otras apps hasta que se reanuden los atajos."
@@ -921,6 +926,10 @@ msgstr "Doble: presiona Esc dos veces para cancelar. Simple: presiona Esc una ve
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels."
 msgstr "Esc necesita la extensión de TypeWhisper para GNOME Shell. Sin ella, el atajo Cancelar sigue cancelando."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
+msgstr "El escritorio no asignó ninguna tecla para cancelar con Esc. Asigna una en sus ajustes de teclado; el atajo Cancelar sigue cancelando."
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"

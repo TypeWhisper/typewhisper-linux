@@ -37,7 +37,7 @@ use crate::hotkeys::{
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task};
 use crate::overlay::Overlay;
-use crate::pages::advanced::AdvancedPage;
+use crate::pages::advanced::{AdvancedPage, EscapeNote};
 use crate::pages::dictation::DictationPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
@@ -114,6 +114,12 @@ struct State {
     /// Binding Esc failed or the user declined it; it is not asked for again
     /// until the dictation ends, so a dismissed dialog does not come back.
     escape_failed: bool,
+    /// The desktop bound Esc without a key, so it cannot cancel; Advanced
+    /// says so. Checked again at each dictation.
+    escape_unassigned: bool,
+    /// Counts what the app learned of the hotkeys' keys, so that a list
+    /// that was asked for earlier does not undo a newer change.
+    keys_generation: u64,
     interpreter: PressInterpreter,
     escape: EscapeConfirmation,
     /// Counts warnings in the indicator, so that a timer only removes its own.
@@ -270,11 +276,8 @@ pub fn startup(application: &adw::Application) {
         move |_| {
             let behavior = app.ui.advanced.behavior();
             save_choice(&app, settings::CANCELLATION_BEHAVIOR, behavior.value());
-            if !behavior.takes_escape() {
-                // Esc can no longer cancel, so the warning would lie.
-                app.state.borrow_mut().escape.clear();
-                app.warning("");
-            }
+            // A warning from the first of two presses no longer holds.
+            app.clear_escape_warning();
             app.refresh_cancel_key();
         }
     ));
@@ -653,8 +656,23 @@ impl App {
 
     /// Advanced says when the desktop gives the app no Esc.
     fn refresh_escape_note(&self) {
-        let available = self.escape_route() != EscapeRoute::None;
-        self.ui.advanced.show_escape(available);
+        let note = match self.escape_route() {
+            EscapeRoute::None => EscapeNote::NeedsExtension,
+            EscapeRoute::Portal if self.state.borrow().escape_unassigned => EscapeNote::NoKey,
+            _ => EscapeNote::None,
+        };
+        self.ui.advanced.show_escape(note);
+    }
+
+    /// Removes the warning after the first of two Esc presses, and forgets
+    /// that press.
+    fn clear_escape_warning(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.escape.clear();
+            state.warning_generation += 1;
+        }
+        self.warning("");
     }
 
     /// What Esc and the Cancel hotkey would cancel now, if anything.
@@ -960,7 +978,7 @@ impl App {
         let hotkeys = self.hotkeys.borrow();
         let key = hotkeys.dictation_key();
         let notice = hotkeys.notice();
-        let no_hotkey = notice.blocks_dictation();
+        let no_hotkey = hotkeys.blocks_dictation();
         let hero = if let Some(error) = state.portal_error.as_deref() {
             Hero::new(
                 Some("dialog-error-symbolic"),
@@ -1282,6 +1300,8 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
 /// hotkey's next press ends a recording that the menu started.
 fn toggle_dictation(app: &Rc<App>) {
     let phase = app.state.borrow().phase;
+    // A hotkey still held from an earlier recording must not end this one.
+    app.state.borrow_mut().interpreter.reset();
     match phase {
         Phase::Idle => start_recording(app),
         Phase::Recording => stop_recording(Rc::clone(app)),
@@ -1383,6 +1403,8 @@ fn cancel_dictation(app: &Rc<App>) {
         state.escape.clear();
         state.warning_generation += 1;
         state.busy = false;
+        // A hotkey still held from this recording must not end the next one.
+        state.interpreter.reset();
         state.recorder.take()
     };
     if let Some((recorder, ..)) = recorder {
@@ -1448,6 +1470,7 @@ fn paste_last_transcription(app: &Rc<App>) {
     // No dictation starts while the text goes in.
     app.state.borrow_mut().busy = true;
     app.refresh_picker_sensitivity();
+    app.refresh_status_menu();
     glib::spawn_future_local(glib::clone!(
         #[strong]
         app,
@@ -1795,6 +1818,7 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
                     .bound(&list, &bindings, configurable);
                 let listener = glib::spawn_future_local(hear_hotkeys(Rc::clone(&app), signals));
                 let mut state = app.state.borrow_mut();
+                state.keys_generation += 1;
                 state.session = Some(Rc::new(session));
                 state.listener = Some(listener);
                 break;
@@ -1831,11 +1855,7 @@ async fn hear_hotkeys(app: Rc<App>, mut signals: impl futures_util::Stream<Item 
                     hotkey_event(&app, action, event);
                 }
             }
-            Signal::Changed(bindings) => {
-                app.hotkeys.borrow_mut().changed(&bindings);
-                app.save_hotkeys();
-                app.refresh_hotkeys();
-            }
+            Signal::Changed(bindings) => note_keys(&app, &bindings),
         }
     }
 }
@@ -1843,17 +1863,38 @@ async fn hear_hotkeys(app: Rc<App>, mut signals: impl futures_util::Stream<Item 
 /// Reads the keys again when Hotkeys opens, in case a change passed
 /// unnoticed.
 async fn list_hotkeys(app: Rc<App>) {
-    let Some(session) = app.state.borrow().session.clone() else {
-        return;
+    let (session, generation) = {
+        let state = app.state.borrow();
+        let Some(session) = state.session.clone() else {
+            return;
+        };
+        (session, state.keys_generation)
     };
     match session.list().await {
         Ok(bindings) => {
-            app.hotkeys.borrow_mut().changed(&bindings);
-            app.save_hotkeys();
-            app.refresh_hotkeys();
+            // A change or another session that came meanwhile is newer.
+            let current = {
+                let state = app.state.borrow();
+                state.keys_generation == generation
+                    && state
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| Rc::ptr_eq(s, &session))
+            };
+            if current {
+                note_keys(&app, &bindings);
+            }
         }
         Err(error) => eprintln!("typewhisper: listing the hotkeys: {error}"),
     }
+}
+
+/// Takes the keys the desktop reports for the open session.
+fn note_keys(app: &App, bindings: &[tw_platform::shortcuts::Binding]) {
+    app.state.borrow_mut().keys_generation += 1;
+    app.hotkeys.borrow_mut().changed(bindings);
+    app.save_hotkeys();
+    app.refresh_hotkeys();
 }
 
 /// "Change…": the desktop's settings for the hotkeys. Changes come back as
@@ -1908,7 +1949,16 @@ fn open_escape_session(app: &Rc<App>) {
             let bound = ShortcutSession::bind(&connection, &[hotkeys::escape_binding()]).await;
             app.state.borrow_mut().escape_opening = false;
             match bound {
+                Ok((session, bindings, _)) if !escape_has_key(&bindings) => {
+                    // The user cleared Esc in the dialog or in the desktop's
+                    // settings; the next dictation looks again.
+                    let _ = session.close().await;
+                    let mut state = app.state.borrow_mut();
+                    state.escape_unassigned = true;
+                    state.escape_failed = true;
+                }
                 Ok((session, _, mut signals)) => {
+                    app.state.borrow_mut().escape_unassigned = false;
                     let heard = glib::clone!(
                         #[strong]
                         app,
@@ -1930,10 +1980,18 @@ fn open_escape_session(app: &Rc<App>) {
                     eprintln!("typewhisper: no Esc while dictating: {error}");
                 }
             }
+            app.refresh_escape_note();
             // The dictation may have ended meanwhile, or not have started.
             app.refresh_cancel_key();
         }
     ));
+}
+
+/// The desktop gave the Esc session's shortcut a key.
+fn escape_has_key(bindings: &[tw_platform::shortcuts::Binding]) -> bool {
+    bindings
+        .iter()
+        .any(|b| b.id == hotkeys::ESCAPE && !b.trigger_description.is_empty())
 }
 
 /// Gives Esc back to the other apps.
@@ -2460,7 +2518,9 @@ fn stop_recording(app: Rc<App>) {
             }
             return;
         }
-        // Esc reaches the other apps again while the text goes in.
+        // From here on the dictation cannot be cancelled: a warning from a
+        // first Esc goes, and Esc reaches the other apps again.
+        app.clear_escape_warning();
         app.refresh_cancel_key();
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
@@ -2529,6 +2589,20 @@ mod tests {
             dir: id.into(),
             is_system: false,
         }
+    }
+
+    #[test]
+    fn esc_counts_only_with_a_key() {
+        let binding = |id: &str, key: &str| tw_platform::shortcuts::Binding {
+            id: id.to_owned(),
+            trigger_description: key.to_owned(),
+        };
+        assert!(escape_has_key(&[binding("escape", "Esc")]));
+        // KDE registers a shortcut without a key when the user clears it.
+        assert!(!escape_has_key(&[binding("escape", "")]));
+        // The desktop may leave it out altogether.
+        assert!(!escape_has_key(&[]));
+        assert!(!escape_has_key(&[binding("dictate", "Ctrl+Alt+D")]));
     }
 
     #[test]

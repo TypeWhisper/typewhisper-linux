@@ -443,6 +443,11 @@ msgstr "Der Dialog der Arbeitsumgebung wurde geschlossen, bevor sie hinzugefügt
 msgid "No key assigned. Assign one in the desktop's keyboard settings."
 msgstr "Keine Taste zugewiesen. Weise in den Tastatureinstellungen der Arbeitsumgebung eine zu."
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Resuming failed: {error}"
+msgstr "Fortsetzen fehlgeschlagen: {error}"
+
 #: crates/typewhisper/src/hotkeys.rs
 msgid "The keys reach other apps until the hotkeys are resumed."
 msgstr "Bis die Tastenkürzel fortgesetzt werden, kommen die Tasten bei anderen Apps an."
@@ -921,6 +926,10 @@ msgstr "Doppelt: Esc zweimal drücken. Einfach: Esc einmal drücken. Beide zeige
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels."
 msgstr "Esc braucht die TypeWhisper-Erweiterung für GNOME Shell. Ohne sie bricht weiterhin das Tastenkürzel „Abbrechen“ ab."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
+msgstr "Die Arbeitsumgebung hat dem Abbrechen mit Esc keine Taste zugewiesen. Weise in ihren Tastatureinstellungen eine zu; das Tastenkürzel „Abbrechen“ bricht weiterhin ab."
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"

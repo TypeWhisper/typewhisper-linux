@@ -6,6 +6,16 @@ use tw_platform::i18n::tr;
 
 use crate::hotkeys::CancellationBehavior;
 
+/// Why Esc cannot cancel, if it cannot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EscapeNote {
+    None,
+    /// GNOME without the TypeWhisper extension.
+    NeedsExtension,
+    /// The desktop bound Esc without a key.
+    NoKey,
+}
+
 pub struct AdvancedPage {
     pub page: adw::PreferencesPage,
     pub cancellation: adw::ComboRow,
@@ -29,7 +39,7 @@ impl AdvancedPage {
         let page = adw::PreferencesPage::new();
         page.add(&recording);
         let page = Self { page, cancellation };
-        page.show_escape(true);
+        page.show_escape(EscapeNote::None);
         page
     }
 
@@ -49,19 +59,23 @@ impl AdvancedPage {
             .unwrap_or_default()
     }
 
-    /// Explains the choices and, where the desktop gives the app no Esc,
-    /// says so first.
-    pub fn show_escape(&self, available: bool) {
+    /// Explains the choices and, where Esc cannot cancel, says why first.
+    pub fn show_escape(&self, note: EscapeNote) {
         let choices = tr(
             "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing.",
         );
-        self.cancellation.set_subtitle(&if available {
-            choices
-        } else {
-            format!(
-                "{} {choices}",
-                tr("Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels.")
-            )
-        });
+        let note = match note {
+            EscapeNote::None => {
+                self.cancellation.set_subtitle(&choices);
+                return;
+            }
+            EscapeNote::NeedsExtension => tr(
+                "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels.",
+            ),
+            EscapeNote::NoKey => tr(
+                "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels.",
+            ),
+        };
+        self.cancellation.set_subtitle(&format!("{note} {choices}"));
     }
 }

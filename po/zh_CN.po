@@ -443,6 +443,11 @@ msgstr "添加之前，桌面的对话框已被关闭。"
 msgid "No key assigned. Assign one in the desktop's keyboard settings."
 msgstr "未分配按键。请在桌面的键盘设置中分配一个。"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Resuming failed: {error}"
+msgstr "恢复失败：{error}"
+
 #: crates/typewhisper/src/hotkeys.rs
 msgid "The keys reach other apps until the hotkeys are resumed."
 msgstr "恢复快捷键之前，按键会传给其他应用。"
@@ -921,6 +926,10 @@ msgstr "双次：按两次 Esc 取消。单次：按一次 Esc 取消。这两�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels."
 msgstr "Esc 需要 GNOME Shell 的 TypeWhisper 扩展。没有该扩展时，仍可用“取消”快捷键取消。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
+msgstr "桌面没有为用 Esc 取消分配按键。请在其键盘设置中分配一个；“取消”快捷键仍可取消。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"

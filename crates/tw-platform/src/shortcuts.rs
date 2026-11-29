@@ -410,6 +410,13 @@ pub struct PressInterpreter {
 }
 
 impl PressInterpreter {
+    /// Forgets the shortcut that started a recording. Call when a recording
+    /// ends or starts without a dictation shortcut, such as from the menu or
+    /// by a cancel, so that a key still held does not end the next one.
+    pub fn reset(&mut self) {
+        self.holder = None;
+    }
+
     pub fn on_event(
         &mut self,
         trigger: Trigger,
@@ -600,6 +607,26 @@ mod tests {
             None
         );
         assert_eq!(p.on_event(Toggle, Pressed, false, t), Some(Start));
+    }
+
+    #[test]
+    fn a_key_held_past_a_cancel_does_not_end_the_next_recording() {
+        let t = Instant::now();
+        let mut p = PressInterpreter::default();
+        assert_eq!(p.on_event(PushToTalk, Pressed, false, t), Some(Start));
+        // The recording is cancelled while the key stays down, and the menu
+        // starts the next one.
+        p.reset();
+        assert_eq!(
+            p.on_event(PushToTalk, Released, true, t + Duration::from_secs(3)),
+            None
+        );
+        // Without the cancel, the release ends the recording it started.
+        assert_eq!(p.on_event(PushToTalk, Pressed, false, t), Some(Start));
+        assert_eq!(
+            p.on_event(PushToTalk, Released, true, t + Duration::from_secs(1)),
+            Some(Stop)
+        );
     }
 
     #[test]

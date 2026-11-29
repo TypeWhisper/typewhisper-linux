@@ -443,6 +443,11 @@ msgstr "追加する前にデスクトップのダイアログが閉じられま
 msgid "No key assigned. Assign one in the desktop's keyboard settings."
 msgstr "キーが割り当てられていません。デスクトップのキーボード設定で割り当ててください。"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Resuming failed: {error}"
+msgstr "再開できませんでした: {error}"
+
 #: crates/typewhisper/src/hotkeys.rs
 msgid "The keys reach other apps until the hotkeys are resumed."
 msgstr "ホットキーを再開するまで、キーはほかのアプリに届きます。"
@@ -921,6 +926,10 @@ msgstr "2回：Escキーを2回押してキャンセルします。1回：Escキ
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels."
 msgstr "Esc を使うには GNOME Shell 用の TypeWhisper 拡張機能が必要です。拡張機能がなくても、「キャンセル」のホットキーでキャンセルできます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "The desktop gave cancelling with Esc no key. Assign one in its keyboard settings; the Cancel hotkey still cancels."
+msgstr "デスクトップが Esc でのキャンセルにキーを割り当てていません。キーボード設定で割り当ててください。「キャンセル」のホットキーでは引き続きキャンセルできます。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
