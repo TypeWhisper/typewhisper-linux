@@ -2,6 +2,8 @@
 //! settings the plugin gets, and the app's own words for what went wrong at the
 //! service, as the Windows app explains it.
 
+use std::cell::Cell;
+
 use adw::prelude::*;
 use tw_platform::i18n::{n_, tr, tr_with};
 use tw_plugin_host::PluginError;
@@ -71,16 +73,23 @@ pub fn explain(error: &PluginError, engine: &str) -> String {
     tr_with(text, &[("engine", engine)])
 }
 
-/// The API key of the engine in use, below the engine picker. It shows only
-/// for an engine that needs one.
+/// The API key of a cloud engine, on the engine's page. It shows whether or
+/// not the engine is in use, so a key can be entered before choosing it.
 pub struct ApiKeyGroup {
     pub group: adw::PreferencesGroup,
+    /// The ID of the engine the key is for.
+    engine: String,
     entry: adw::PasswordEntryRow,
     remove: gtk::Button,
+    /// The field shows the keyring's key, read or saved.
+    known: Cell<bool>,
+    /// Opening the page has asked the keyring for the key.
+    asked: Cell<bool>,
 }
 
 impl ApiKeyGroup {
-    pub fn new() -> Self {
+    /// `engine` is the engine's ID, `name` its name.
+    pub fn new(engine: &str, name: &str) -> Self {
         let entry = adw::PasswordEntryRow::builder()
             .title(tr("API Key"))
             .show_apply_button(true)
@@ -94,34 +103,50 @@ impl ApiKeyGroup {
             .visible(false)
             .build();
         entry.add_suffix(&remove);
-        let group = adw::PreferencesGroup::builder().visible(false).build();
+        let group = adw::PreferencesGroup::builder()
+            .title(tr("API Key"))
+            .description(tr_with(PRIVACY, &[("engine", name)]))
+            .build();
         group.add(&entry);
         Self {
             group,
+            engine: engine.to_owned(),
             entry,
             remove,
+            known: Cell::new(false),
+            asked: Cell::new(false),
         }
     }
 
-    /// Shows the group for `engine` with its saved key, or hides it when the
-    /// engine needs no key.
-    pub fn show(&self, engine: Option<&str>, key: Option<&str>) {
-        let Some(engine) = engine else {
-            self.group.set_visible(false);
-            self.show_key(None);
-            return;
-        };
-        self.group.set_title(engine);
-        self.group
-            .set_description(Some(&tr_with(PRIVACY, &[("engine", engine)])));
-        self.show_key(key);
-        self.group.set_visible(true);
+    pub fn engine(&self) -> &str {
+        &self.engine
     }
 
     /// Puts the saved key in the field, hidden behind dots as on macOS.
     pub fn show_key(&self, key: Option<&str>) {
+        self.known.set(true);
         self.entry.set_text(key.unwrap_or_default());
         self.remove.set_visible(key.is_some());
+    }
+
+    /// True the first time the page opens while the field does not show the
+    /// keyring's key yet; the key is then read once.
+    pub fn should_read(&self) -> bool {
+        !self.known.get() && !self.asked.replace(true)
+    }
+
+    /// The setup reads the key of the engine that starts, so opening the page
+    /// need not read it as well.
+    pub fn expect_key(&self) {
+        self.asked.set(true);
+    }
+
+    /// Shows a key read when the page opened, unless the field got the key
+    /// another way meanwhile or the user typed one.
+    pub fn show_read_key(&self, key: Option<&str>) {
+        if !self.known.get() && self.entry.text().is_empty() {
+            self.show_key(key);
+        }
     }
 
     /// The key can be changed only while nothing else runs.

@@ -1,4 +1,4 @@
-//! The app: a setup window, the dictation shortcut, and the flow from
+//! The app: the settings window, the dictation shortcut, and the flow from
 //! recording to transcription to insertion.
 
 use std::cell::{Cell, RefCell};
@@ -24,15 +24,21 @@ use tw_plugin_protocol::{PluginSettings, error_kind};
 use crate::APP_ID;
 use crate::cloud::{self, ApiKeyGroup};
 use crate::engine_setup::{
-    CallError, Configured, Effect, Ending, EngineSetup, Found, Input, ModelAction, ModelInfo,
-    ModelState, Outcome, Request, Started, Step,
+    CallError, Configured, Effect, Ending, EngineSetup, Found, Input, ModelInfo, ModelState,
+    Outcome, Request, Started, Step,
 };
 use crate::formatting;
 use crate::kwin_script;
 use crate::overlay::Overlay;
+use crate::pages::dictation::DictationPage;
+use crate::pages::home::{Hero, HomePage};
+use crate::pages::hotkeys::HotkeysPage;
+use crate::pages::plugin::{self, PluginPage};
+use crate::pages::{AccessRow, ShortcutRow};
 use crate::server_profiles::{self, ServerProfiles};
 use crate::shell_bridge::ShellBridge;
 use crate::terminals::{self, TerminalApps};
+use crate::window::{self, SettingsWindow};
 
 /// The default engine, and its name while no engine is found.
 const PARAKEET: &str = "com.typewhisper.parakeet";
@@ -43,6 +49,7 @@ const MIN_SAMPLES: usize = SAMPLE_RATE as usize / 4;
 
 const MODEL_SUMMARY: &str = n_("Runs offline with no API key.");
 const CLOUD_MODEL_SUMMARY: &str = n_("Runs in the cloud with your API key.");
+const SERVER_SUMMARY: &str = n_("Runs on a server of your choice.");
 /// The macOS plugins' setting for the model a cloud engine uses.
 const SELECTED_PLUGIN_MODEL: &str = "selectedModel";
 /// How long the indicator keeps the result of a dictation on screen.
@@ -51,41 +58,12 @@ const ERROR_FEEDBACK: Duration = Duration::from_secs(3);
 /// How often the indicator gets the input level while recording, as on macOS.
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
 
+/// The window and the pages whose content the app keeps up to date.
 struct Ui {
-    window: adw::ApplicationWindow,
-    toasts: adw::ToastOverlay,
-    hero_icon: gtk::Image,
-    hero_spinner: adw::Spinner,
-    hero_title: gtk::Label,
-    hero_text: gtk::Label,
-    hero_key: gtk::Label,
-    hero_text_after: gtk::Label,
-    typing_row: adw::ActionRow,
-    typing_button: gtk::Button,
-    typing_granted: gtk::Box,
-    shortcut_row: adw::ActionRow,
-    shortcut_button: gtk::Button,
-    shortcut_key: gtk::Label,
-    engine_picker: adw::ComboRow,
-    engine_names: gtk::StringList,
-    model_picker: adw::ComboRow,
-    model_names: gtk::StringList,
-    /// The model in use: its download, loading and errors.
-    model_row: adw::ActionRow,
-    model_button: gtk::Button,
-    model_progress: gtk::Box,
-    model_progress_bar: gtk::ProgressBar,
-    model_progress_label: gtk::Label,
-    model_spinner: adw::Spinner,
-    model_ready: gtk::Box,
-    api_key: ApiKeyGroup,
-    last_group: adw::PreferencesGroup,
-    last_row: adw::ActionRow,
-    preserve_clipboard: adw::SwitchRow,
-    terminal_apps: adw::PreferencesGroup,
-    servers: adw::PreferencesGroup,
-    app_formatting: adw::SwitchRow,
-    standalone_value_period: adw::SwitchRow,
+    window: Rc<SettingsWindow>,
+    home: HomePage,
+    dictation: DictationPage,
+    hotkeys: HotkeysPage,
 }
 
 /// Transcription plugins, NVIDIA Parakeet first as the default, then by name.
@@ -117,9 +95,8 @@ struct State {
     recorder: Option<(Recorder, Source)>,
     /// The desktop's keyring, opened when an engine first needs it.
     secrets: Option<Rc<SecretStore>>,
-    /// The engine whose API key group shows. A key typed there is saved for
-    /// it, even if the engine changes while the keyring asks to be unlocked.
-    api_key_engine: Option<String>,
+    /// Every installed plugin, by name, as the sidebar lists them.
+    plugins: Vec<InstalledPlugin>,
     phase: Phase,
     busy: bool,
     /// True until the portals have answered at startup.
@@ -140,6 +117,10 @@ struct State {
 
 struct App {
     ui: Ui,
+    /// The plugins' pages, added once the plugins are found.
+    plugin_pages: RefCell<Vec<PluginPage>>,
+    /// The API keys of the cloud engines, each on its engine's page.
+    api_keys: RefCell<Vec<ApiKeyGroup>>,
     state: RefCell<State>,
     settings: RefCell<Settings>,
     /// Set while the app itself fills the pickers, so that only the user's
@@ -188,6 +169,8 @@ pub fn startup(application: &adw::Application) {
     let (setup_inputs, inputs) = async_channel::unbounded();
     let app = Rc::new(App {
         ui,
+        plugin_pages: RefCell::default(),
+        api_keys: RefCell::default(),
         state: RefCell::new(State {
             bridge,
             overlay: Overlay::new(),
@@ -203,28 +186,26 @@ pub fn startup(application: &adw::Application) {
     app.refresh_typing_row();
     app.refresh_shortcut_row(None);
 
-    app.ui.shortcut_button.connect_clicked(glib::clone!(
-        #[strong]
-        app,
-        move |_| {
-            glib::spawn_future_local(bind_shortcut(Rc::clone(&app)));
-        }
-    ));
-    let about = gio::SimpleAction::new("about", None);
-    about.connect_activate(glib::clone!(
-        #[weak]
-        app,
-        move |_, _| show_about(&app.ui.window)
-    ));
-    application.add_action(&about);
-    app.ui.typing_button.connect_clicked(glib::clone!(
-        #[strong]
-        app,
-        move |_| {
-            glib::spawn_future_local(approve_typing(Rc::clone(&app)));
-        }
-    ));
-    app.ui.model_button.connect_clicked(glib::clone!(
+    for shortcut in app.shortcut_rows() {
+        shortcut.button.connect_clicked(glib::clone!(
+            #[strong]
+            app,
+            move |_| {
+                glib::spawn_future_local(bind_shortcut(Rc::clone(&app)));
+            }
+        ));
+    }
+    for access in app.access_rows() {
+        access.button.connect_clicked(glib::clone!(
+            #[strong]
+            app,
+            move |_| {
+                glib::spawn_future_local(approve_typing(Rc::clone(&app)));
+            }
+        ));
+    }
+    let dictation = &app.ui.dictation;
+    dictation.model_button.connect_clicked(glib::clone!(
         #[weak]
         app,
         move |_| {
@@ -234,35 +215,41 @@ pub fn startup(application: &adw::Application) {
             }
         }
     ));
-    app.ui.engine_picker.connect_selected_notify(glib::clone!(
+    dictation.set_up_button.connect_clicked(glib::clone!(
         #[weak]
         app,
-        move |picker| choose_engine(&app, picker.selected())
+        move |_| app.open_engine_page()
     ));
-    app.ui.model_picker.connect_selected_notify(glib::clone!(
+    dictation
+        .engine_picker
+        .connect_selected_notify(glib::clone!(
+            #[weak]
+            app,
+            move |picker| choose_engine(&app, picker.selected())
+        ));
+    dictation.model_picker.connect_selected_notify(glib::clone!(
         #[weak]
         app,
         move |picker| choose_model(&app, picker.selected())
     ));
-    app.ui.api_key.connect_save(glib::clone!(
+    app.ui.window.connect_shown(glib::clone!(
         #[weak]
         app,
-        move |key| save_api_key(&app, Some(key))
-    ));
-    app.ui.api_key.connect_remove(glib::clone!(
-        #[weak]
-        app,
-        move || save_api_key(&app, None)
+        move |page| {
+            if let Some(engine) = window::plugin_of(page) {
+                read_api_key(&app, engine);
+            }
+        }
     ));
     for (row, key, default) in [
         (
-            &app.ui.preserve_clipboard,
+            &dictation.preserve_clipboard,
             settings::PRESERVE_CLIPBOARD,
             false,
         ),
-        (&app.ui.app_formatting, settings::APP_FORMATTING, true),
+        (&dictation.app_formatting, settings::APP_FORMATTING, true),
         (
-            &app.ui.standalone_value_period,
+            &dictation.standalone_value_period,
             settings::STRIP_STANDALONE_VALUE_PERIOD,
             true,
         ),
@@ -271,7 +258,7 @@ pub fn startup(application: &adw::Application) {
     }
     let saved = app.settings.borrow().strings(settings::TERMINAL_APPS);
     let terminal_apps = TerminalApps::new(
-        &app.ui.terminal_apps,
+        &dictation.terminal_apps,
         saved,
         glib::clone!(
             #[weak]
@@ -330,64 +317,6 @@ async fn start_kwin_script(app: Rc<App>, connection: gio::DBusConnection) {
     }
 }
 
-/// The About dialog. Like the macOS app's About panel, it names the app and
-/// its version; the links and the license are the ones GNOME apps show. Legal
-/// names the speech models and the libraries that run them, see issue #17.
-fn show_about(window: &adw::ApplicationWindow) {
-    let dialog = adw::AboutDialog::builder()
-        .application_name("TypeWhisper")
-        .application_icon(APP_ID)
-        .version(env!("CARGO_PKG_VERSION"))
-        .website("https://typewhisper.com")
-        .issue_url("https://github.com/TypeWhisper/typewhisper-linux/issues")
-        .license_type(gtk::License::Gpl30)
-        .build();
-    dialog.add_link(
-        &tr("Source Code"),
-        "https://github.com/TypeWhisper/typewhisper-linux",
-    );
-    // The speech model and the libraries the Parakeet plugin runs it with.
-    // CC BY asks for credit, a link to the license and a note on changes.
-    dialog.add_legal_section(
-        "NVIDIA Parakeet TDT 0.6B v3",
-        Some("© NVIDIA Corporation"),
-        gtk::License::Custom,
-        Some(&tr_with(
-            "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx.",
-            &[(
-                "license",
-                "<a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>",
-            )],
-        )),
-    );
-    dialog.add_legal_section(
-        "sherpa-onnx",
-        Some("© Xiaomi Corporation"),
-        gtk::License::Apache20,
-        None,
-    );
-    dialog.add_legal_section(
-        "ONNX Runtime",
-        Some("© Microsoft Corporation"),
-        gtk::License::MitX11,
-        None,
-    );
-    // The Whisper plugin's models and the library it runs them with.
-    dialog.add_legal_section(
-        "OpenAI Whisper",
-        Some("© OpenAI"),
-        gtk::License::MitX11,
-        None,
-    );
-    dialog.add_legal_section(
-        "whisper.cpp",
-        Some("© The ggml authors"),
-        gtk::License::MitX11,
-        None,
-    );
-    dialog.present(Some(window));
-}
-
 /// Shows a setting in a switch row and saves every change right away.
 fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default: bool) {
     row.set_active(app.settings.borrow().bool(key, default));
@@ -412,336 +341,25 @@ pub fn activate(application: &adw::Application) {
     }
 }
 
+/// Builds the pages with content and the window around them; the plugins'
+/// pages follow once the plugins are found.
 fn build_ui(application: &adw::Application) -> Ui {
-    // Titles and subtitles show text from the desktop, from errors and from
-    // dictations, none of which is markup.
-    let row = |title: &str, subtitle: &str, icon: &str| {
-        let row = adw::ActionRow::builder()
-            .title(title)
-            .subtitle(subtitle)
-            .use_markup(false)
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name(icon));
-        row
-    };
-    let button = |label: &str| {
-        gtk::Button::builder()
-            .label(label)
-            .valign(gtk::Align::Center)
-            .build()
-    };
-    let granted = |text: &str| {
-        let pill = gtk::Box::builder()
-            .spacing(6)
-            .valign(gtk::Align::Center)
-            .css_classes(["success"])
-            .visible(false)
-            .build();
-        pill.append(&gtk::Image::from_icon_name("object-select-symbolic"));
-        pill.append(&gtk::Label::new(Some(text)));
-        pill
-    };
-    let keycap = || {
-        gtk::Label::builder()
-            .css_classes(["tw-key"])
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .build()
-    };
-
-    // What the app is doing and what is still missing, in one place.
-    let hero_icon = gtk::Image::builder().pixel_size(48).build();
-    let hero_spinner = adw::Spinner::builder()
-        .width_request(48)
-        .height_request(48)
-        .halign(gtk::Align::Center)
-        .build();
-    let hero_title = gtk::Label::builder()
-        .css_classes(["title-2"])
-        .wrap(true)
-        .justify(gtk::Justification::Center)
-        .build();
-    let hero_label = || {
-        gtk::Label::builder()
-            .css_classes(["dim-label"])
-            .wrap(true)
-            .justify(gtk::Justification::Center)
-            .build()
-    };
-    let hero_text = hero_label();
-    let hero_key = keycap();
-    let hero_text_after = hero_label();
-    // The line keeps its height when it is empty, so the rows below stay put.
-    let hero_line = gtk::Box::builder()
-        .spacing(6)
-        .height_request(28)
-        .halign(gtk::Align::Center)
-        .build();
-    hero_line.append(&hero_text);
-    hero_line.append(&hero_key);
-    hero_line.append(&hero_text_after);
-    let hero = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
-        .margin_top(24)
-        .margin_bottom(24)
-        .margin_start(18)
-        .margin_end(18)
-        .build();
-    hero.append(&hero_icon);
-    hero.append(&hero_spinner);
-    hero.append(&hero_title);
-    hero.append(&hero_line);
-    let hero_card = adw::Bin::builder()
-        .css_classes(["card"])
-        .child(&hero)
-        .build();
-    let status = adw::PreferencesGroup::new();
-    status.add(&hero_card);
-
-    let typing_row = row(
-        &tr("Keyboard and Clipboard Access"),
-        "",
-        "edit-paste-symbolic",
+    let home = HomePage::new();
+    let dictation = DictationPage::new();
+    let hotkeys = HotkeysPage::new();
+    let window = SettingsWindow::new(
+        application,
+        &[
+            (window::HOME, home.page.clone().upcast()),
+            (window::DICTATION, dictation.page.clone().upcast()),
+            (window::HOTKEYS, hotkeys.page.clone().upcast()),
+        ],
     );
-    let typing_button = button(&tr("Grant Access"));
-    let typing_granted = granted(&tr("Granted"));
-    typing_row.add_suffix(&typing_button);
-    typing_row.add_suffix(&typing_granted);
-    let permissions = adw::PreferencesGroup::builder()
-        .title(tr("Permissions"))
-        .build();
-    permissions.add(&typing_row);
-
-    let shortcut_row = row(&tr("Dictation Hotkey"), "", "input-keyboard-symbolic");
-    let shortcut_key = keycap();
-    let shortcut_button = button(&tr("Set Up"));
-    shortcut_row.add_suffix(&shortcut_key);
-    shortcut_row.add_suffix(&shortcut_button);
-    let hotkey = adw::PreferencesGroup::builder().title(tr("Hotkey")).build();
-    hotkey.add(&shortcut_row);
-
-    // Filled once the plugins are found; the model picker shows only for an
-    // engine with a choice of models, as on macOS and Windows.
-    let engine_names = gtk::StringList::new(&[]);
-    let engine_picker = adw::ComboRow::builder()
-        .title(tr("Default Engine"))
-        .model(&engine_names)
-        .visible(false)
-        .build();
-    engine_picker.add_prefix(&gtk::Image::from_icon_name(
-        "audio-input-microphone-symbolic",
-    ));
-    let model_names = gtk::StringList::new(&[]);
-    let model_picker = adw::ComboRow::builder()
-        .title(tr("Model"))
-        .model(&model_names)
-        .visible(false)
-        .build();
-    model_picker.add_prefix(&gtk::Image::from_icon_name("view-list-symbolic"));
-    let model_row = row("", "", "package-x-generic-symbolic");
-    let model_button = button(&tr("Download"));
-    let model_progress_bar = gtk::ProgressBar::builder()
-        .valign(gtk::Align::Center)
-        .width_request(96)
-        .build();
-    let model_progress_label = gtk::Label::builder()
-        .css_classes(["numeric", "dim-label"])
-        .width_chars(4)
-        .xalign(1.0)
-        .build();
-    let model_progress = gtk::Box::builder()
-        .spacing(8)
-        .valign(gtk::Align::Center)
-        .build();
-    model_progress.append(&model_progress_bar);
-    model_progress.append(&model_progress_label);
-    let model_spinner = adw::Spinner::builder()
-        .valign(gtk::Align::Center)
-        .tooltip_text(tr("Loading"))
-        .build();
-    let model_ready = granted(&tr("Ready"));
-    model_row.add_suffix(&model_button);
-    model_row.add_suffix(&model_progress);
-    model_row.add_suffix(&model_spinner);
-    model_row.add_suffix(&model_ready);
-    let engine = adw::PreferencesGroup::builder().title(tr("Engine")).build();
-    engine.add(&engine_picker);
-    engine.add(&model_picker);
-    engine.add(&model_row);
-    // Below the engine, for an engine that needs an API key.
-    let api_key = ApiKeyGroup::new();
-
-    let last_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title_lines(0)
-        .title_selectable(true)
-        .build();
-    let last_group = adw::PreferencesGroup::builder()
-        .title(tr("Last Transcription"))
-        .visible(false)
-        .build();
-    last_group.add(&last_row);
-
-    let switch_row = |title: &str, subtitle: &str, icon: &str| {
-        let row = adw::SwitchRow::builder()
-            .title(title)
-            .subtitle(subtitle)
-            .build();
-        row.add_prefix(&gtk::Image::from_icon_name(icon));
-        row
-    };
-    let preserve_clipboard = switch_row(
-        &tr("Preserve clipboard content"),
-        &tr(
-            "Restores your clipboard after text insertion. Without this, your clipboard \
-             contains the transcribed text after dictation.",
-        ),
-        "edit-copy-symbolic",
-    );
-    let clipboard = adw::PreferencesGroup::builder()
-        .title(tr("Clipboard"))
-        .build();
-    clipboard.add(&preserve_clipboard);
-
-    // Filled once the settings are loaded, see `TerminalApps`.
-    let terminal_apps = adw::PreferencesGroup::builder()
-        .title(tr("Terminal Apps"))
-        .description(tr(terminals::DESCRIPTION))
-        .build();
-
-    let app_formatting = switch_row(
-        &tr("App-aware formatting"),
-        &tr(
-            "When enabled, TypeWhisper uses target-app rules and available cursor context \
-             for smarter insertion.",
-        ),
-        "insert-text-symbolic",
-    );
-    let standalone_value_period = switch_row(
-        &tr("Strip final period from standalone values"),
-        &tr(
-            "Removes a model-added period when a dictated email address, URL, number, or \
-         version string is inserted on its own, keeping the value usable in form fields. \
-         Abbreviations, dates, and sentences are left alone.",
-        ),
-        "format-text-plaintext-symbolic",
-    );
-    let formatting = adw::PreferencesGroup::builder()
-        .title(tr("Output Formatting"))
-        .build();
-    formatting.add(&app_formatting);
-    formatting.add(&standalone_value_period);
-
-    // Filled once the plugin is found, see `ServerProfiles`.
-    let servers = adw::PreferencesGroup::builder()
-        .title("OpenAI Compatible")
-        .description(tr(
-            "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. \
-             Each profile has its own URL, API key and models.",
-        ))
-        .visible(false)
-        .build();
-
-    let page = adw::PreferencesPage::new();
-    page.add(&status);
-    page.add(&last_group);
-    page.add(&permissions);
-    page.add(&hotkey);
-    page.add(&engine);
-    page.add(&api_key.group);
-    page.add(&servers);
-    page.add(&clipboard);
-    page.add(&terminal_apps);
-    page.add(&formatting);
-    let toasts = adw::ToastOverlay::new();
-    toasts.set_child(Some(&page));
-
-    let menu = gio::Menu::new();
-    menu.append(Some(&tr("About TypeWhisper")), Some("app.about"));
-    menu.append(Some(&tr("Quit")), Some("app.quit"));
-    let header = adw::HeaderBar::new();
-    header.pack_end(
-        &gtk::MenuButton::builder()
-            .icon_name("open-menu-symbolic")
-            .tooltip_text(tr("Main Menu"))
-            .primary(true)
-            .menu_model(&menu)
-            .build(),
-    );
-    let view = adw::ToolbarView::new();
-    view.add_top_bar(&header);
-    view.set_content(Some(&toasts));
-
-    // The application keeps the window; activate() presents it again.
-    let window = adw::ApplicationWindow::builder()
-        .application(application)
-        .title("TypeWhisper")
-        .default_width(560)
-        .default_height(700)
-        .hide_on_close(true)
-        .content(&view)
-        .build();
     Ui {
         window,
-        toasts,
-        hero_icon,
-        hero_spinner,
-        hero_title,
-        hero_text,
-        hero_key,
-        hero_text_after,
-        typing_row,
-        typing_button,
-        typing_granted,
-        shortcut_row,
-        shortcut_button,
-        shortcut_key,
-        engine_picker,
-        engine_names,
-        model_picker,
-        model_names,
-        model_row,
-        model_button,
-        model_progress,
-        model_progress_bar,
-        model_progress_label,
-        model_spinner,
-        model_ready,
-        api_key,
-        last_group,
-        last_row,
-        preserve_clipboard,
-        terminal_apps,
-        servers,
-        app_formatting,
-        standalone_value_period,
-    }
-}
-
-/// What the status card shows, translated.
-struct Hero {
-    /// `None` shows a spinner instead.
-    icon: Option<&'static str>,
-    /// Style class of the icon: `accent`, `error`, `warning` or `dim-label`.
-    tone: &'static str,
-    title: String,
-    text: String,
-    /// A key shown after `text`, followed by `text_after`.
-    key: String,
-    text_after: String,
-}
-
-impl Hero {
-    fn new(icon: Option<&'static str>, tone: &'static str, title: String, text: String) -> Self {
-        Self {
-            icon,
-            tone,
-            title,
-            text,
-            key: String::new(),
-            text_after: String::new(),
-        }
+        home,
+        dictation,
+        hotkeys,
     }
 }
 
@@ -762,9 +380,17 @@ impl App {
     }
 
     fn toast(&self, text: &str) {
-        self.ui
-            .toasts
-            .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+        self.ui.window.toast(text);
+    }
+
+    /// Dictation always shows the access row, Home while access is missing.
+    fn access_rows(&self) -> [&AccessRow; 2] {
+        [&self.ui.dictation.access, &self.ui.home.access]
+    }
+
+    /// Hotkeys always shows the hotkey, Home while none is set.
+    fn shortcut_rows(&self) -> [&ShortcutRow; 2] {
+        [&self.ui.hotkeys.shortcut, &self.ui.home.shortcut]
     }
 
     /// Sends a state to the indicator; `idle` hides it. The GNOME Shell
@@ -847,13 +473,9 @@ impl App {
 
     fn refresh_typing_row(&self) {
         let approved = self.typing_approved();
-        self.ui.typing_row.set_subtitle(&if approved {
-            tr("Pastes text into other apps.")
-        } else {
-            tr("Pastes text into other apps. In the desktop's dialog, switch on remote interaction and clipboard access.")
-        });
-        self.ui.typing_button.set_visible(!approved);
-        self.ui.typing_granted.set_visible(approved);
+        for access in self.access_rows() {
+            access.show(approved);
+        }
         self.refresh_hero();
     }
 
@@ -865,19 +487,17 @@ impl App {
             .shortcut
             .as_ref()
             .map(|s| shortcuts::readable_trigger(&s.trigger_description));
-        let ui = &self.ui;
         let key = trigger.as_deref().map(key_label).unwrap_or_default();
-        ui.shortcut_key.set_label(key);
-        ui.shortcut_key.set_visible(!key.is_empty());
-        ui.shortcut_button.set_visible(trigger.is_none());
-        ui.shortcut_row
-            .set_subtitle(&match (error, trigger.as_deref()) {
-                (Some(error), _) => tr_with("Not set: {error}", &[("error", error)]),
-                (None, Some("")) => {
-                    tr("No key assigned. Assign one in the desktop's keyboard settings.")
-                }
-                _ => tr("Short press to toggle, hold to push-to-talk."),
-            });
+        let subtitle = match (error, trigger.as_deref()) {
+            (Some(error), _) => tr_with("Not set: {error}", &[("error", error)]),
+            (None, Some("")) => {
+                tr("No key assigned. Assign one in the desktop's keyboard settings.")
+            }
+            _ => tr("Short press to toggle, hold to push-to-talk."),
+        };
+        for shortcut in self.shortcut_rows() {
+            shortcut.show(key, trigger.is_some(), &subtitle);
+        }
         self.refresh_hero();
     }
 
@@ -903,45 +523,69 @@ impl App {
         self.setup.borrow().current_model().cloned()
     }
 
+    /// Opens the page of the engine in use, where its API key or its server
+    /// is set up.
+    fn open_engine_page(&self) {
+        if let Some(engine) = self.engine() {
+            self.ui
+                .window
+                .show(&window::plugin_page(&engine.manifest.id));
+        }
+    }
+
+    /// A cloud engine that starts reads its key from the keyring and shows
+    /// it on its page; opening the page does not read it a second time.
+    fn expect_api_key(&self, engine: &InstalledPlugin) {
+        for group in self.api_keys.borrow().iter() {
+            if group.engine() == engine.manifest.id {
+                group.expect_key();
+            }
+        }
+    }
+
+    /// Shows the API key of the engine with the ID `engine` on its page.
+    fn show_api_key(&self, engine: &str, key: Option<&str>) {
+        for group in self.api_keys.borrow().iter() {
+            if group.engine() == engine {
+                group.show_key(key);
+            }
+        }
+    }
+
     /// Shows the engines and the running engine's models in the pickers.
     fn refresh_pickers(&self) {
         let setup = self.setup.borrow();
-        let ui = &self.ui;
-        self.filling_pickers.set(true);
         let engines: Vec<&str> = setup
             .engines()
             .iter()
             .map(|e| e.manifest.name.as_str())
             .collect();
-        ui.engine_names
-            .splice(0, ui.engine_names.n_items(), &engines);
-        ui.engine_picker.set_selected(
-            setup
-                .engine_index()
-                .map_or(gtk::INVALID_LIST_POSITION, |i| i as u32),
-        );
-        ui.engine_picker.set_visible(!engines.is_empty());
         let models: Vec<String> = setup.models().iter().map(ModelInfo::label).collect();
         let models: Vec<&str> = models.iter().map(String::as_str).collect();
-        ui.model_names.splice(0, ui.model_names.n_items(), &models);
-        ui.model_picker.set_selected(
-            setup
-                .model_index()
-                .map_or(gtk::INVALID_LIST_POSITION, |i| i as u32),
+        self.filling_pickers.set(true);
+        self.ui.dictation.show_pickers(
+            &engines,
+            setup.engine_index(),
+            &models,
+            setup.model_index(),
         );
-        ui.model_picker.set_visible(models.len() > 1);
         self.filling_pickers.set(false);
     }
 
-    /// The pickers and the API key work while nothing runs: no dictation,
-    /// download, start or keyring access. The setup does not depend on it,
-    /// but a choice that cannot take effect at once would only confuse.
+    /// The pickers, "Use as Engine" and the API keys work while nothing runs:
+    /// no dictation, download, start or keyring access. The setup does not
+    /// depend on it, but a choice that cannot take effect at once would only
+    /// confuse.
     fn refresh_picker_sensitivity(&self) {
         let state = self.state.borrow();
         let sensitive = self.setup.borrow().settled() && state.phase == Phase::Idle && !state.busy;
-        self.ui.engine_picker.set_sensitive(sensitive);
-        self.ui.model_picker.set_sensitive(sensitive);
-        self.ui.api_key.set_sensitive(sensitive);
+        self.ui.dictation.set_pickers_sensitive(sensitive);
+        for page in self.plugin_pages.borrow().iter() {
+            page.set_use_sensitive(sensitive);
+        }
+        for group in self.api_keys.borrow().iter() {
+            group.set_sensitive(sensitive);
+        }
     }
 
     fn refresh_model(&self) {
@@ -954,18 +598,18 @@ impl App {
             )
         };
         let current = self.current_model();
-        let ui = &self.ui;
-        let title = match (&current, self.engine()) {
+        let engine = self.engine();
+        let server = engine.as_ref().is_some_and(is_server_engine);
+        let title = match (&current, &engine) {
             // The picker lists the models by their own names, such as "Base";
             // the row names the engine too.
             (Some(current), Some(engine)) if several => {
                 format!("{} {}", engine.manifest.name, current.label())
             }
             (Some(current), _) => current.label(),
-            (None, Some(engine)) => engine.manifest.name,
+            (None, Some(engine)) => engine.manifest.name.clone(),
             (None, None) => PARAKEET_NAME.to_owned(),
         };
-        ui.model_row.set_title(&title);
         let subtitle = match &model {
             ModelState::Searching => tr("Starting…"),
             ModelState::Unavailable(error) | ModelState::Failed(error) => error.clone(),
@@ -977,56 +621,45 @@ impl App {
                     "Connect to the internet to download it ({size}).",
                     &[(
                         "size",
-                        &glib::format_size(current.map_or(0, |m| m.size_bytes)),
+                        &glib::format_size(current.as_ref().map_or(0, |m| m.size_bytes)),
                     )],
                 )
             ),
             ModelState::Downloading(Some(_)) => tr("Downloading…"),
             ModelState::Downloading(None) => tr("Unpacking…"),
             ModelState::Loading => tr("Loading model…"),
-            ModelState::NeedsKey => tr("Enter an API key below."),
-            ModelState::Ready if self.engine().is_some_and(|e| is_server_engine(&e)) => {
+            // "Set Up" next to it opens the engine's page.
+            ModelState::NeedsKey if server => {
+                tr("This server profile still needs a server URL and a transcription model.")
+            }
+            ModelState::NeedsKey => tr("An API key is required for transcription."),
+            ModelState::Ready if server => {
                 // Says where the audio goes, as the profile editor does.
                 tr_with(
                     "Sends recordings to {server}.",
                     &[("server", &self.server_url().unwrap_or_default())],
                 )
             }
-            ModelState::Ready if self.engine().is_some_and(|e| is_cloud(&e)) => {
-                tr(CLOUD_MODEL_SUMMARY)
-            }
+            ModelState::Ready if engine.as_ref().is_some_and(is_cloud) => tr(CLOUD_MODEL_SUMMARY),
             ModelState::Ready => tr(MODEL_SUMMARY),
         };
-        ui.model_row.set_subtitle(&subtitle);
-        ui.model_button.set_visible(button.is_some());
-        ui.model_button.set_label(&match button {
-            Some(ModelAction::Restart) => tr("Restart"),
-            Some(ModelAction::TryAgain) => tr("Try Again"),
-            Some(ModelAction::Download) | None => tr("Download"),
-        });
-        if let ModelState::Downloading(Some(fraction)) = model {
-            ui.model_progress_bar.set_fraction(fraction);
-            ui.model_progress_label
-                .set_label(&format!("{:.0}%", 100.0 * fraction));
-        }
-        ui.model_progress
-            .set_visible(matches!(model, ModelState::Downloading(Some(_))));
-        ui.model_spinner.set_visible(matches!(
-            model,
-            ModelState::Searching | ModelState::Downloading(None) | ModelState::Loading
-        ));
-        ui.model_ready.set_visible(model == ModelState::Ready);
+        let set_up =
+            model == ModelState::NeedsKey && engine.as_ref().is_some_and(|e| server || is_cloud(e));
+        self.ui
+            .dictation
+            .show_model(&title, &subtitle, &model, button, set_up);
+        self.refresh_plugin_pages();
         self.refresh_picker_sensitivity();
         self.refresh_hero();
     }
 
-    /// Shows the API key group for a cloud engine, empty until the key is
-    /// read from the keyring, and hides it for others.
-    fn show_api_key_group(&self, engine: &InstalledPlugin) {
-        let cloud = is_cloud(engine);
-        self.state.borrow_mut().api_key_engine = cloud.then(|| engine.manifest.id.clone());
-        let name = cloud.then_some(engine.manifest.name.as_str());
-        self.ui.api_key.show(name, None);
+    /// Marks the engine's page as the one in use, with the model it runs.
+    fn refresh_plugin_pages(&self) {
+        let engine = self.engine().map(|e| e.manifest.id);
+        let model = self.current_model().map(|m| m.label());
+        for page in self.plugin_pages.borrow().iter() {
+            page.show_engine(engine.as_deref() == Some(&page.id), model.as_deref());
+        }
     }
 
     /// The model a cloud engine saved, under its macOS key.
@@ -1060,6 +693,7 @@ impl App {
 
     /// Picks the one thing the status card says: an activity first, then the
     /// first setup step that is still open, then the invitation to dictate.
+    /// Below it, Home lists the setup steps that are still open.
     fn refresh_hero(&self) {
         let approved = self.typing_approved();
         let state = self.state.borrow();
@@ -1069,6 +703,7 @@ impl App {
             .as_ref()
             .map(|s| shortcuts::readable_trigger(&s.trigger_description));
         let key = trigger.as_deref().map(key_label);
+        let no_hotkey = key.is_none_or(str::is_empty);
         let hero = if let Some(error) = state.portal_error.as_deref() {
             Hero::new(
                 Some("dialog-error-symbolic"),
@@ -1094,7 +729,7 @@ impl App {
                 tr("Needs Access"),
                 tr("Access is still needed before text can be pasted into other apps."),
             )
-        } else if key.is_none_or(str::is_empty) {
+        } else if no_hotkey {
             Hero::new(
                 Some("input-keyboard-symbolic"),
                 "dim-label",
@@ -1125,14 +760,23 @@ impl App {
                     Some("dialog-warning-symbolic"),
                     "warning",
                     tr("No model loaded"),
-                    tr("The speech model stopped unexpectedly. Restart it below."),
+                    tr("The speech model stopped unexpectedly. Restart it on the Dictation page."),
+                ),
+                ModelState::NeedsKey if setup.engine().is_some_and(is_server_engine) => Hero::new(
+                    Some("network-server-symbolic"),
+                    "dim-label",
+                    tr("No server set up"),
+                    tr_with(
+                        "A server profile still needs to be set up on the {engine} page before dictation can run.",
+                        &[("engine", &engine_name(setup.engine()))],
+                    ),
                 ),
                 ModelState::NeedsKey => Hero::new(
                     Some("dialog-password-symbolic"),
                     "dim-label",
                     tr("API key required"),
                     tr_with(
-                        "An API key for {engine} still needs to be entered below before dictation can run.",
+                        "An API key still needs to be entered on the {engine} page before dictation can run.",
                         &[("engine", &engine_name(setup.engine()))],
                     ),
                 ),
@@ -1155,23 +799,13 @@ impl App {
                 }
             }
         };
-
-        let ui = &self.ui;
-        ui.hero_icon.set_visible(hero.icon.is_some());
-        ui.hero_spinner.set_visible(hero.icon.is_none());
-        if let Some(icon) = hero.icon {
-            ui.hero_icon.set_icon_name(Some(icon));
-            ui.hero_icon.set_css_classes(&[hero.tone]);
-        }
-        ui.hero_title.set_label(&hero.title);
-        for (label, text) in [
-            (&ui.hero_text, &hero.text),
-            (&ui.hero_key, &hero.key),
-            (&ui.hero_text_after, &hero.text_after),
-        ] {
-            label.set_label(text);
-            label.set_visible(!text.is_empty());
-        }
+        self.ui.home.show_hero(&hero);
+        // Once the portals have answered, so that the steps do not flash up
+        // at every start.
+        let open = !state.starting;
+        self.ui
+            .home
+            .show_steps(open && !approved, open && no_hotkey);
     }
 }
 
@@ -1201,35 +835,144 @@ impl server_profiles::Host for ServerHost {
     }
 }
 
-/// Shows the server profiles when the OpenAI-compatible plugin is among the
-/// engines.
-fn show_server_profiles(app: &Rc<App>) {
-    let plugin = app
+/// Adds a page for each installed plugin once the plugins are found. A cloud
+/// engine's page holds its API key, the OpenAI-compatible engine's page its
+/// server profiles.
+fn show_plugin_pages(app: &Rc<App>) {
+    if !app.plugin_pages.borrow().is_empty() {
+        return;
+    }
+    let plugins = app.state.borrow().plugins.clone();
+    let engines: Vec<String> = app
         .setup
         .borrow()
         .engines()
         .iter()
-        .find(|e| is_server_engine(e))
-        .cloned();
-    let Some(plugin) = plugin else {
-        return;
-    };
-    if app.state.borrow().server_profiles.is_some() {
-        return;
+        .map(|e| e.manifest.id.clone())
+        .collect();
+    for plugin in plugins {
+        let id = plugin.manifest.id.clone();
+        let settings = if is_server_engine(&plugin) {
+            Some(show_server_profiles(app, &plugin))
+        } else if is_cloud(&plugin) {
+            Some(show_api_key_group(app, &plugin))
+        } else {
+            None
+        };
+        let page = PluginPage::new(
+            &plugin,
+            engines.contains(&id),
+            &tr(plugin_summary(&plugin)),
+            settings.as_ref(),
+        );
+        // The same request as the engine picker's.
+        page.connect_use(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            id,
+            move || app.request(Request::ChooseEngine(id.clone()))
+        ));
+        app.ui.window.add_plugin_page(
+            &id,
+            &plugin.manifest.name,
+            plugin::icon(&plugin),
+            page.page.upcast_ref(),
+        );
+        app.plugin_pages.borrow_mut().push(page);
     }
+}
+
+/// What using a plugin means, for its page.
+fn plugin_summary(plugin: &InstalledPlugin) -> &'static str {
+    match plugin.manifest.locality.as_str() {
+        "cloud" => CLOUD_MODEL_SUMMARY,
+        "configurable" => SERVER_SUMMARY,
+        _ => MODEL_SUMMARY,
+    }
+}
+
+/// The API key group of a cloud engine, for its page.
+fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::PreferencesGroup {
+    let id = plugin.manifest.id.clone();
+    let group = ApiKeyGroup::new(&id, &plugin.manifest.name);
+    group.connect_save(glib::clone!(
+        #[weak]
+        app,
+        #[strong]
+        id,
+        move |key| save_api_key(&app, &id, Some(key))
+    ));
+    group.connect_remove(glib::clone!(
+        #[weak]
+        app,
+        move || save_api_key(&app, &id, None)
+    ));
+    let widget = group.group.clone();
+    app.api_keys.borrow_mut().push(group);
+    widget
+}
+
+/// The server profiles of the OpenAI-compatible engine, for its page.
+fn show_server_profiles(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title(tr("Servers"))
+        .description(tr(
+            "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. \
+             Each profile has its own URL, API key and models.",
+        ))
+        .build();
     let values = app
         .settings
         .borrow()
         .plugin_values(tw_openai_compatible::PLUGIN_ID);
     let profiles = ServerProfiles::new(
-        &app.ui.servers,
-        &app.ui.window,
-        plugin,
+        &group,
+        &app.ui.window.window,
+        plugin.clone(),
         &values,
         ServerHost(Rc::downgrade(app)),
     );
-    app.ui.servers.set_visible(true);
     app.state.borrow_mut().server_profiles = Some(profiles);
+    group
+}
+
+/// Reads a cloud engine's key the first time its page opens, so that the
+/// field shows a saved key while another engine is in use. A locked keyring
+/// asks to be unlocked only then.
+fn read_api_key(app: &Rc<App>, engine: &str) {
+    let asked = app
+        .api_keys
+        .borrow()
+        .iter()
+        .any(|g| g.engine() == engine && g.should_read());
+    if !asked {
+        return;
+    }
+    let engine = engine.to_owned();
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            let read = match secret_store(&app).await {
+                Ok(store) => store.load(&engine, cloud::API_KEY).await,
+                Err(error) => Err(error),
+            };
+            match read {
+                Ok(key) => {
+                    for group in app.api_keys.borrow().iter() {
+                        if group.engine() == engine {
+                            group.show_read_key(key.as_deref());
+                        }
+                    }
+                }
+                Err(error) => app.toast(&tr_with(
+                    "The keyring could not be read: {error}",
+                    &[("error", &error.to_string())],
+                )),
+            }
+        }
+    ));
 }
 
 fn shortcut_flag() -> Option<std::path::PathBuf> {
@@ -1255,8 +998,11 @@ async fn initialize(app: Rc<App>) {
                 state.starting = false;
                 state.portal_error = Some(error.to_string());
             }
-            for button in [&app.ui.typing_button, &app.ui.shortcut_button] {
-                button.set_sensitive(false);
+            for access in app.access_rows() {
+                access.button.set_sensitive(false);
+            }
+            for shortcut in app.shortcut_rows() {
+                shortcut.button.set_sensitive(false);
             }
             app.refresh_hero();
             return;
@@ -1285,7 +1031,9 @@ async fn bind_shortcut(app: Rc<App>) {
     let Some(connection) = app.state.borrow().connection.clone() else {
         return;
     };
-    app.ui.shortcut_button.set_sensitive(false);
+    for shortcut in app.shortcut_rows() {
+        shortcut.button.set_sensitive(false);
+    }
     match shortcuts::bind(&connection, &tr(SHORTCUT_DESCRIPTION)).await {
         Ok((bound, mut events)) => {
             if let Some(flag) = shortcut_flag() {
@@ -1314,18 +1062,24 @@ async fn bind_shortcut(app: Rc<App>) {
         }
         Err(error) => app.refresh_shortcut_row(Some(&error.to_string())),
     }
-    app.ui.shortcut_button.set_sensitive(true);
+    for shortcut in app.shortcut_rows() {
+        shortcut.button.set_sensitive(true);
+    }
 }
 
 async fn approve_typing(app: Rc<App>) {
     let Some(inserter) = app.state.borrow().inserter.clone() else {
         return;
     };
-    app.ui.typing_button.set_sensitive(false);
+    for access in app.access_rows() {
+        access.button.set_sensitive(false);
+    }
     if let Err(error) = inserter.approve().await {
         app.toast(&error.to_string());
     }
-    app.ui.typing_button.set_sensitive(true);
+    for access in app.access_rows() {
+        access.button.set_sensitive(true);
+    }
     app.refresh_typing_row();
 }
 
@@ -1360,9 +1114,9 @@ async fn drive_setup(app: Rc<App>, inputs: async_channel::Receiver<Input<Plugin>
                     // off the main thread.
                     drop(gio::spawn_blocking(move || drop(plugin)));
                 }
-                Effect::EnginesFound => show_server_profiles(&app),
+                Effect::EnginesFound => show_plugin_pages(&app),
                 Effect::Pickers => pickers = true,
-                Effect::EngineStarting(engine) => app.show_api_key_group(&engine),
+                Effect::EngineStarting(engine) => app.expect_api_key(&engine),
                 Effect::SaveEngine(id) => save_choice(&app, settings::SELECTED_ENGINE, &id),
                 Effect::SaveModel {
                     model,
@@ -1374,10 +1128,7 @@ async fn drive_setup(app: Rc<App>, inputs: async_channel::Receiver<Input<Plugin>
                     }
                 }
                 Effect::KeySaved { engine, key } => {
-                    let shown = app.state.borrow().api_key_engine.as_ref() == Some(&engine);
-                    if shown {
-                        app.ui.api_key.show_key(key.as_deref());
-                    }
+                    app.show_api_key(&engine, key.as_deref());
                     app.toast(&if key.is_some() {
                         tr("API key saved.")
                     } else {
@@ -1421,14 +1172,20 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
     app.send(Input::Done(generation, outcome));
 }
 
-/// Finds the transcription plugins, or why there are none.
+/// Finds the transcription plugins, or why there are none. Keeps every
+/// plugin for the sidebar.
 async fn find_engines(app: &App) -> Result<Found, String> {
-    let engines = gio::spawn_blocking(|| -> Result<Vec<InstalledPlugin>, String> {
+    let plugins = gio::spawn_blocking(|| -> Result<Vec<InstalledPlugin>, String> {
         let data = tw_platform::data_dir().map_err(|e| e.to_string())?;
-        Ok(engines(discover(&plugin_dirs(&data.join("plugins")))))
+        Ok(discover(&plugin_dirs(&data.join("plugins"))))
     })
     .await
     .unwrap_or_else(|_| Err(tr("The plugin host crashed.")))?;
+    // By name, as the macOS app lists them.
+    let mut listed = plugins.clone();
+    listed.sort_by_cached_key(|p| p.manifest.name.to_lowercase());
+    app.state.borrow_mut().plugins = listed;
+    let engines = engines(plugins);
     if engines.is_empty() {
         return Err(missing_plugin());
     }
@@ -1503,14 +1260,14 @@ fn choose_model(app: &App, index: u32) {
     }
 }
 
-/// Asks to save the API key typed for the engine the group shows, or to remove
-/// it with `None`.
-fn save_api_key(app: &App, key: Option<String>) {
-    let Some(engine) = app.state.borrow().api_key_engine.clone() else {
-        return;
-    };
+/// Asks to save the API key typed for the engine with the ID `engine`, or to
+/// remove it with `None`.
+fn save_api_key(app: &App, engine: &str, key: Option<String>) {
     let key = key.filter(|k| !k.is_empty());
-    app.request(Request::SaveKey { engine, key });
+    app.request(Request::SaveKey {
+        engine: engine.to_owned(),
+        key,
+    });
 }
 
 /// A cloud engine sends the audio to a service, so the window names where it
@@ -1599,10 +1356,7 @@ async fn configure_plugin(
     } else if is_cloud(engine) {
         let store = secret_store(app).await.map_err(|e| keyring_failed(&e))?;
         secrets = store.load_all(id).await.map_err(|e| keyring_failed(&e))?;
-        app.ui.api_key.show(
-            Some(&engine.manifest.name),
-            secrets.get(cloud::API_KEY).map(String::as_str),
-        );
+        app.show_api_key(id, secrets.get(cloud::API_KEY).map(String::as_str));
     }
     let settings = PluginSettings {
         values: app.settings.borrow().plugin_values(id),
@@ -1817,9 +1571,7 @@ fn stop_recording(app: Rc<App>) {
         let outcome = match transcribed {
             Ok(text) if text.is_empty() => Err(tr("No speech detected")),
             Ok(text) => {
-                app.ui.last_row.set_title(&text);
-                app.ui.last_row.set_subtitle("");
-                app.ui.last_group.set_visible(true);
+                app.ui.home.show_last(&text);
                 match inserter {
                     Some(inserter) => {
                         let (preserve, app_formatting, standalone_value_period) = {
@@ -1831,7 +1583,7 @@ fn stop_recording(app: Rc<App>) {
                             )
                         };
                         // While TypeWhisper's own window is active, the paste goes there.
-                        let own_window = app.ui.window.is_active();
+                        let own_window = app.ui.window.window.is_active();
                         let field = app.state.borrow().focused_field.clone();
                         let focus = match field {
                             Some(field) if !own_window => field.focus(app_formatting).await,
@@ -1862,7 +1614,7 @@ fn stop_recording(app: Rc<App>) {
                         app.refresh_typing_row();
                         match inserted {
                             Ok(()) => {
-                                app.ui.last_row.set_subtitle(&app.focused_target());
+                                app.ui.home.show_last_target(&app.focused_target());
                                 Ok(())
                             }
                             Err(error) => Err(error.to_string()),

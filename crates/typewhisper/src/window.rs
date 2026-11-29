@@ -1,0 +1,479 @@
+//! The settings window, as in the macOS and Windows apps: a sidebar with every
+//! page and the page it selects. A page without content yet says that it comes
+//! later; once a page module exists, its page takes the placeholder's place.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use tw_platform::i18n::{n_, tr, tr_with};
+
+use crate::APP_ID;
+
+pub const HOME: &str = "home";
+pub const DICTATION: &str = "dictation";
+pub const HOTKEYS: &str = "hotkeys";
+
+/// The built-in pages in the macOS app's order: name, title and icon. A line
+/// separates the sections, without headings, as on macOS and Windows. The
+/// plugins' pages follow Discover Plugins.
+const SECTIONS: &[&[(&str, &str, &str)]] = &[
+    &[(HOME, n_("Home"), "user-home-symbolic")],
+    &[
+        ("general", n_("General"), "applications-system-symbolic"),
+        (
+            "appearance",
+            n_("Appearance"),
+            "applications-graphics-symbolic",
+        ),
+        (
+            DICTATION,
+            n_("Dictation"),
+            "audio-input-microphone-symbolic",
+        ),
+        ("recovery", n_("Recovery"), "document-revert-symbolic"),
+        (HOTKEYS, n_("Hotkeys"), "input-keyboard-symbolic"),
+        (
+            "file-transcription",
+            n_("File Transcription"),
+            "text-x-generic-symbolic",
+        ),
+        ("recorder", n_("Recorder"), "media-record-symbolic"),
+        ("speakers", n_("Speakers"), "avatar-default-symbolic"),
+    ],
+    &[
+        (
+            "history",
+            n_("History & Sync"),
+            "document-open-recent-symbolic",
+        ),
+        (
+            "statistics",
+            n_("Statistics"),
+            "x-office-presentation-symbolic",
+        ),
+        (
+            "dictionary",
+            n_("Dictionary"),
+            "tools-check-spelling-symbolic",
+        ),
+        ("snippets", n_("Snippets"), "insert-text-symbolic"),
+        ("workflows", n_("Workflows"), "system-run-symbolic"),
+        ("premium", n_("Premium"), "starred-symbolic"),
+    ],
+    &[(
+        "discover-plugins",
+        n_("Discover Plugins"),
+        "application-x-addon-symbolic",
+    )],
+    &[
+        ("advanced", n_("Advanced"), "preferences-system-symbolic"),
+        ("license", n_("License"), "application-certificate-symbolic"),
+    ],
+];
+/// The section that ends with the plugins' pages.
+const PLUGIN_SECTION: usize = 3;
+/// The same text on every page that has no content yet, without promises
+/// about what each one will hold.
+const LATER: &str = n_("This page is coming in a later version.");
+/// Narrower windows show the sidebar or a page, not both.
+const NARROW: f64 = 600.0;
+
+/// The name of a plugin's page.
+pub fn plugin_page(id: &str) -> String {
+    format!("plugin:{id}")
+}
+
+/// The plugin a page belongs to, if it is a plugin's page.
+pub fn plugin_of(page: &str) -> Option<&str> {
+    page.strip_prefix("plugin:")
+}
+
+/// A page in the sidebar.
+struct Entry {
+    row: gtk::ListBoxRow,
+    /// The page's name in the stack.
+    name: String,
+    title: String,
+    section: usize,
+}
+
+type Shown = Box<dyn Fn(&str)>;
+
+pub struct SettingsWindow {
+    pub window: adw::ApplicationWindow,
+    toasts: adw::ToastOverlay,
+    split: adw::NavigationSplitView,
+    content: adw::NavigationPage,
+    stack: gtk::Stack,
+    sidebar: gtk::ListBox,
+    /// In the sidebar's order.
+    entries: Rc<RefCell<Vec<Entry>>>,
+    /// Called with the name of each page the sidebar selects.
+    shown: RefCell<Vec<Shown>>,
+}
+
+impl SettingsWindow {
+    /// Builds the window with every built-in page. `pages` are those with
+    /// content, by name; the others show a placeholder.
+    pub fn new(application: &adw::Application, pages: &[(&str, gtk::Widget)]) -> Rc<Self> {
+        let sidebar = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Browse)
+            .css_classes(["navigation-sidebar"])
+            .build();
+        sidebar.update_property(&[gtk::accessible::Property::Label(&tr("Settings"))]);
+        let menu = gio::Menu::new();
+        menu.append(Some(&tr("About TypeWhisper")), Some("app.about"));
+        menu.append(Some(&tr("Quit")), Some("app.quit"));
+        let menu_button = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .tooltip_text(tr("Main Menu"))
+            .primary(true)
+            .menu_model(&menu)
+            .build();
+        let sidebar_header = adw::HeaderBar::new();
+        sidebar_header.pack_end(&menu_button);
+        let sidebar_view = adw::ToolbarView::new();
+        sidebar_view.add_top_bar(&sidebar_header);
+        sidebar_view.set_content(Some(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&sidebar)
+                .build(),
+        ));
+        let sidebar_page = adw::NavigationPage::builder()
+            .title("TypeWhisper")
+            .child(&sidebar_view)
+            .build();
+
+        let stack = gtk::Stack::new();
+        let content_view = adw::ToolbarView::new();
+        content_view.add_top_bar(&adw::HeaderBar::new());
+        content_view.set_content(Some(&stack));
+        let content = adw::NavigationPage::builder()
+            .title(tr(SECTIONS[0][0].1))
+            .child(&content_view)
+            .build();
+        let split = adw::NavigationSplitView::builder()
+            .sidebar(&sidebar_page)
+            .content(&content)
+            .build();
+        // Toasts show over the whole window, whichever page is open.
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&split));
+
+        // The application keeps the window; activate() presents it again.
+        let window = adw::ApplicationWindow::builder()
+            .application(application)
+            .title("TypeWhisper")
+            .default_width(860)
+            .default_height(700)
+            .width_request(360)
+            .height_request(294)
+            .hide_on_close(true)
+            .content(&toasts)
+            .build();
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            NARROW,
+            adw::LengthUnit::Sp,
+        ));
+        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(narrow);
+
+        let about = gio::SimpleAction::new("about", None);
+        about.connect_activate(glib::clone!(
+            #[weak]
+            window,
+            move |_, _| show_about(&window)
+        ));
+        application.add_action(&about);
+
+        let this = Rc::new(Self {
+            window,
+            toasts,
+            split,
+            content,
+            stack,
+            sidebar,
+            entries: Rc::default(),
+            shown: RefCell::default(),
+        });
+        let entries = Rc::clone(&this.entries);
+        this.sidebar.set_header_func(move |row, before| {
+            let entries = entries.borrow();
+            let section =
+                |row: &gtk::ListBoxRow| entries.iter().find(|e| &e.row == row).map(|e| e.section);
+            if before.is_none_or(|before| section(before) == section(row)) {
+                row.set_header(None::<&gtk::Widget>);
+            } else if row.header().is_none() {
+                row.set_header(Some(&gtk::Separator::new(gtk::Orientation::Horizontal)));
+            }
+        });
+        for (section, pages_in_section) in SECTIONS.iter().enumerate() {
+            for &(name, title, icon) in *pages_in_section {
+                let title = tr(title);
+                let page = pages
+                    .iter()
+                    .find(|(page, _)| *page == name)
+                    .map(|(_, widget)| widget.clone())
+                    .unwrap_or_else(|| placeholder(&title, icon).upcast());
+                this.insert(None, section, name, &title, icon, &page);
+            }
+        }
+        this.sidebar.connect_row_selected(glib::clone!(
+            #[weak]
+            this,
+            move |_, row| {
+                let Some(row) = row else {
+                    return;
+                };
+                let Some((name, title)) = this
+                    .entries
+                    .borrow()
+                    .iter()
+                    .find(|e| &e.row == row)
+                    .map(|e| (e.name.clone(), e.title.clone()))
+                else {
+                    return;
+                };
+                this.stack.set_visible_child_name(&name);
+                this.content.set_title(&title);
+                for shown in this.shown.borrow().iter() {
+                    shown(&name);
+                }
+            }
+        ));
+        // A list box moves the focus from row to row with Tab, and each row
+        // it passes opens its page. Tab leaves the sidebar instead, for the
+        // page or the main menu; the arrow keys move between the pages.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak]
+            this,
+            #[weak]
+            menu_button,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, _| match key {
+                gtk::gdk::Key::Tab | gtk::gdk::Key::KP_Tab if this.focus_page() => {
+                    glib::Propagation::Stop
+                }
+                gtk::gdk::Key::ISO_Left_Tab if menu_button.grab_focus() => {
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        ));
+        this.sidebar.add_controller(keys);
+        // In a narrow window, choosing a page opens it; arrow keys only move
+        // the selection.
+        this.sidebar.connect_row_activated(glib::clone!(
+            #[weak]
+            this,
+            move |_, _| this.split.set_show_content(true)
+        ));
+        let first = this.entries.borrow().first().map(|e| e.row.clone());
+        if let Some(first) = first {
+            this.sidebar.select_row(Some(&first));
+            gtk::prelude::GtkWindowExt::set_focus(&this.window, Some(&first));
+        }
+        this
+    }
+
+    /// Adds a plugin's page after Discover Plugins and the plugins added
+    /// before it.
+    pub fn add_plugin_page(&self, id: &str, title: &str, icon: &str, page: &gtk::Widget) {
+        let position = self
+            .entries
+            .borrow()
+            .iter()
+            .rposition(|e| e.section == PLUGIN_SECTION)
+            .map_or(0, |i| i + 1);
+        self.insert(
+            Some(position),
+            PLUGIN_SECTION,
+            &plugin_page(id),
+            title,
+            icon,
+            page,
+        );
+    }
+
+    fn insert(
+        &self,
+        position: Option<usize>,
+        section: usize,
+        name: &str,
+        title: &str,
+        icon: &str,
+        page: &gtk::Widget,
+    ) {
+        let label = gtk::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let content = gtk::Box::builder().spacing(12).build();
+        content.append(&gtk::Image::from_icon_name(icon));
+        content.append(&label);
+        let row = gtk::ListBoxRow::builder().child(&content).build();
+        row.update_property(&[gtk::accessible::Property::Label(title)]);
+        self.stack.add_named(page, Some(name));
+        let entry = Entry {
+            row: row.clone(),
+            name: name.to_owned(),
+            title: title.to_owned(),
+            section,
+        };
+        // The sidebar asks for the sections while it inserts the row.
+        let position = {
+            let mut entries = self.entries.borrow_mut();
+            let position = position.unwrap_or(entries.len());
+            entries.insert(position, entry);
+            position
+        };
+        self.sidebar.insert(&row, position as i32);
+        self.sidebar.invalidate_headers();
+    }
+
+    /// Opens the page with this name, and moves the keyboard focus into it.
+    pub fn show(&self, name: &str) {
+        let row = self
+            .entries
+            .borrow()
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.row.clone());
+        let Some(row) = row else {
+            return;
+        };
+        // A focused control on the page that closes would make GTK move the
+        // focus on by one once the new page shows.
+        gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+        self.sidebar.select_row(Some(&row));
+        self.split.set_show_content(true);
+        self.focus_page();
+    }
+
+    /// Moves the keyboard focus to the first control of the open page.
+    /// False when it is not shown, as in a narrow window that shows the
+    /// sidebar.
+    fn focus_page(&self) -> bool {
+        let Some(page) = self.stack.visible_child() else {
+            return false;
+        };
+        // Containers remember their last focused child, and the focus would
+        // go on after it; the page starts at its top instead.
+        let mut widget = page.clone();
+        while let Some(child) = widget.focus_child() {
+            widget.set_focus_child(None::<&gtk::Widget>);
+            widget = child;
+        }
+        page.child_focus(gtk::DirectionType::TabForward)
+    }
+
+    /// Calls `shown` with the name of each page the sidebar selects.
+    pub fn connect_shown(&self, shown: impl Fn(&str) + 'static) {
+        self.shown.borrow_mut().push(Box::new(shown));
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.toasts
+            .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+    }
+}
+
+/// A page that has no content yet.
+fn placeholder(title: &str, icon: &str) -> adw::StatusPage {
+    adw::StatusPage::builder()
+        .icon_name(icon)
+        .title(title)
+        .description(tr(LATER))
+        .build()
+}
+
+/// The About dialog. Like the macOS app's About panel, it names the app and
+/// its version; the links and the license are the ones GNOME apps show. Legal
+/// names the speech models and the libraries that run them, see issue #17.
+fn show_about(window: &adw::ApplicationWindow) {
+    let dialog = adw::AboutDialog::builder()
+        .application_name("TypeWhisper")
+        .application_icon(APP_ID)
+        .version(env!("CARGO_PKG_VERSION"))
+        .website("https://typewhisper.com")
+        .issue_url("https://github.com/TypeWhisper/typewhisper-linux/issues")
+        .license_type(gtk::License::Gpl30)
+        .build();
+    dialog.add_link(
+        &tr("Source Code"),
+        "https://github.com/TypeWhisper/typewhisper-linux",
+    );
+    // The speech model and the libraries the Parakeet plugin runs it with.
+    // CC BY asks for credit, a link to the license and a note on changes.
+    dialog.add_legal_section(
+        "NVIDIA Parakeet TDT 0.6B v3",
+        Some("© NVIDIA Corporation"),
+        gtk::License::Custom,
+        Some(&tr_with(
+            "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx.",
+            &[(
+                "license",
+                "<a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>",
+            )],
+        )),
+    );
+    dialog.add_legal_section(
+        "sherpa-onnx",
+        Some("© Xiaomi Corporation"),
+        gtk::License::Apache20,
+        None,
+    );
+    dialog.add_legal_section(
+        "ONNX Runtime",
+        Some("© Microsoft Corporation"),
+        gtk::License::MitX11,
+        None,
+    );
+    // The Whisper plugin's models and the library it runs them with.
+    dialog.add_legal_section(
+        "OpenAI Whisper",
+        Some("© OpenAI"),
+        gtk::License::MitX11,
+        None,
+    );
+    dialog.add_legal_section(
+        "whisper.cpp",
+        Some("© The ggml authors"),
+        gtk::License::MitX11,
+        None,
+    );
+    dialog.present(Some(window));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_plugin_pages_by_id() {
+        let name = plugin_page("com.typewhisper.groq");
+        assert_eq!(plugin_of(&name), Some("com.typewhisper.groq"));
+        assert_eq!(plugin_of(DICTATION), None);
+    }
+
+    #[test]
+    fn lists_every_page_once() {
+        let mut names: Vec<&str> = SECTIONS
+            .iter()
+            .flat_map(|s| s.iter().map(|p| p.0))
+            .collect();
+        assert_eq!(names.len(), 18);
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 18);
+        assert_eq!(SECTIONS[PLUGIN_SECTION][0].0, "discover-plugins");
+    }
+}

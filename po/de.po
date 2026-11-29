@@ -71,135 +71,14 @@ msgstr "Läuft offline ohne API-Key."
 msgid "Runs in the cloud with your API key."
 msgstr "Läuft in der Cloud mit deinem API-Schlüssel."
 
+#: crates/typewhisper/src/app.rs
+msgid "Runs on a server of your choice."
+msgstr "Läuft auf einem Server deiner Wahl."
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "Source Code"
-msgstr "Quellcode"
-
-#. Leave {license} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
-msgstr "Lizenziert unter {license}. TypeWhisper nutzt die int8-ONNX-Umwandlung von sherpa-onnx."
-
-#: crates/typewhisper/src/app.rs
-msgid "Keyboard and Clipboard Access"
-msgstr "Zugriff auf Tastatur und Zwischenablage"
-
-#: crates/typewhisper/src/app.rs
-msgid "Grant Access"
-msgstr "Zugriff erlauben"
-
-#: crates/typewhisper/src/app.rs
-msgid "Granted"
-msgstr "Erteilt"
-
-#: crates/typewhisper/src/app.rs
-msgid "Permissions"
-msgstr "Berechtigungen"
-
-#: crates/typewhisper/src/app.rs
-msgid "Dictation Hotkey"
-msgstr "Diktat-Tastenkürzel"
-
-#: crates/typewhisper/src/app.rs
-msgid "Set Up"
-msgstr "Einrichten"
-
-#: crates/typewhisper/src/app.rs
-msgid "Hotkey"
-msgstr "Tastenkürzel"
-
-#: crates/typewhisper/src/app.rs
-msgid "Default Engine"
-msgstr "Standard-Engine"
-
-#: crates/typewhisper/src/app.rs
-msgid "Model"
-msgstr "Modell"
-
-#: crates/typewhisper/src/app.rs
-msgid "Download"
-msgstr "Herunterladen"
-
-#: crates/typewhisper/src/app.rs
-msgid "Loading"
-msgstr "Wird geladen"
-
-#: crates/typewhisper/src/app.rs
-msgid "Ready"
-msgstr "Bereit"
-
-#: crates/typewhisper/src/app.rs
-msgid "Engine"
-msgstr "Engine"
-
-#: crates/typewhisper/src/app.rs
-msgid "Last Transcription"
-msgstr "Letzte Transkription"
-
-#: crates/typewhisper/src/app.rs
-msgid "Preserve clipboard content"
-msgstr "Zwischenablage-Inhalt beibehalten"
-
-#: crates/typewhisper/src/app.rs
-msgid "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."
-msgstr "Stellt die Zwischenablage nach dem Einfügen wieder her. Ohne diese Option enthält die Zwischenablage nach dem Diktieren den transkribierten Text."
-
-#: crates/typewhisper/src/app.rs
-msgid "Clipboard"
-msgstr "Zwischenablage"
-
-#: crates/typewhisper/src/app.rs
-msgid "Terminal Apps"
-msgstr "Terminal-Apps"
-
-#: crates/typewhisper/src/app.rs
-msgid "App-aware formatting"
-msgstr "App-basierte Formatierung"
-
-#: crates/typewhisper/src/app.rs
-msgid "When enabled, TypeWhisper uses target-app rules and available cursor context for smarter insertion."
-msgstr "Wenn aktiviert, nutzt TypeWhisper Regeln der Ziel-App und verfügbaren Cursor-Kontext für intelligenteres Einfügen."
-
-#: crates/typewhisper/src/app.rs
-msgid "Strip final period from standalone values"
-msgstr "Schlusspunkt bei alleinstehenden Werten entfernen"
-
-#: crates/typewhisper/src/app.rs
-msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
-msgstr "Entfernt einen vom Modell angehängten Punkt, wenn eine diktierte E-Mail-Adresse, URL, Zahl oder Versionsnummer allein eingefügt wird, damit der Wert in Formularfeldern brauchbar bleibt. Abkürzungen, Datumsangaben und Sätze bleiben unverändert."
-
-#: crates/typewhisper/src/app.rs
-msgid "Output Formatting"
-msgstr "Ausgabe-Formatierung"
-
-#: crates/typewhisper/src/app.rs
-msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
-msgstr "Server mit der API von OpenAI, etwa LM Studio, Ollama, vLLM oder ein Cloud-Dienst. Jedes Profil hat eine eigene URL, einen eigenen API-Schlüssel und eigene Modelle."
-
-#: crates/typewhisper/src/app.rs
-msgid "About TypeWhisper"
-msgstr "Über TypeWhisper"
-
-#: crates/typewhisper/src/app.rs
-msgid "Quit"
-msgstr "Beenden"
-
-#: crates/typewhisper/src/app.rs
-msgid "Main Menu"
-msgstr "Hauptmenü"
-
-#: crates/typewhisper/src/app.rs
-msgid "Pastes text into other apps."
-msgstr "Fügt Text in andere Apps ein."
-
-#: crates/typewhisper/src/app.rs
-msgid "Pastes text into other apps. In the desktop's dialog, switch on remote interaction and clipboard access."
-msgstr "Fügt Text in andere Apps ein. Schalte im Dialog der Arbeitsumgebung die Fernsteuerung und den Zugriff auf die Zwischenablage ein."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
@@ -240,21 +119,17 @@ msgid "Loading model…"
 msgstr "Modell wird geladen …"
 
 #: crates/typewhisper/src/app.rs
-msgid "Enter an API key below."
-msgstr "Gib unten einen API-Schlüssel ein."
+msgid "This server profile still needs a server URL and a transcription model."
+msgstr "Dieses Serverprofil braucht noch eine Server-URL und ein Transkriptionsmodell."
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
+msgid "An API key is required for transcription."
+msgstr "Für die Transkription ist ein API-Schlüssel erforderlich."
 
 #. Leave {server} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "Sends recordings to {server}."
 msgstr "Sendet Aufnahmen an {server}."
-
-#: crates/typewhisper/src/app.rs
-msgid "Restart"
-msgstr "Neu starten"
-
-#: crates/typewhisper/src/app.rs
-msgid "Try Again"
-msgstr "Erneut versuchen"
 
 #: crates/typewhisper/src/app.rs
 msgid "No connection to the desktop"
@@ -297,8 +172,17 @@ msgid "A speech model still needs to be downloaded before dictation can run."
 msgstr "Bevor du diktieren kannst, muss noch ein Sprachmodell heruntergeladen werden."
 
 #: crates/typewhisper/src/app.rs
-msgid "The speech model stopped unexpectedly. Restart it below."
-msgstr "Das Sprachmodell wurde unerwartet beendet. Starte es unten neu."
+msgid "The speech model stopped unexpectedly. Restart it on the Dictation page."
+msgstr "Das Sprachmodell wurde unerwartet beendet. Starte es auf der Seite „Diktat“ neu."
+
+#: crates/typewhisper/src/app.rs
+msgid "No server set up"
+msgstr "Kein Server eingerichtet"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "A server profile still needs to be set up on the {engine} page before dictation can run."
+msgstr "Bevor du diktieren kannst, muss auf der Seite „{engine}“ noch ein Serverprofil eingerichtet werden."
 
 #: crates/typewhisper/src/app.rs
 msgid "API key required"
@@ -306,8 +190,8 @@ msgstr "API-Key erforderlich"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app.rs
-msgid "An API key for {engine} still needs to be entered below before dictation can run."
-msgstr "Bevor du diktieren kannst, muss unten noch ein API-Schlüssel für {engine} eingegeben werden."
+msgid "An API key still needs to be entered on the {engine} page before dictation can run."
+msgstr "Bevor du diktieren kannst, muss auf der Seite „{engine}“ noch ein API-Schlüssel eingegeben werden."
 
 #. Leave {key} as it is.
 #: crates/typewhisper/src/app.rs
@@ -317,6 +201,19 @@ msgstr "Drücke {key} in einer beliebigen App, um loszulegen."
 #: crates/typewhisper/src/app.rs
 msgid "Ready to start dictating?"
 msgstr "Bereit zum Diktieren?"
+
+#: crates/typewhisper/src/app.rs
+msgid "Servers"
+msgstr "Server"
+
+#: crates/typewhisper/src/app.rs
+msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
+msgstr "Server mit der API von OpenAI, etwa LM Studio, Ollama, vLLM oder ein Cloud-Dienst. Jedes Profil hat eine eigene URL, einen eigenen API-Schlüssel und eigene Modelle."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr "Der Schlüsselbund konnte nicht gelesen werden: {error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs
@@ -341,21 +238,12 @@ msgstr "Der Plugin-Host ist abgestürzt."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
-msgstr "Der Schlüsselbund konnte nicht gelesen werden: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
 msgid "The API key could not be saved in the keyring: {error}"
 msgstr "Der API-Schlüssel konnte nicht im Schlüsselbund gespeichert werden: {error}"
 
 #: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
 msgstr "Das letzte Diktat wird noch verarbeitet."
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
-msgid "An API key is required for transcription."
-msgstr "Für die Transkription ist ein API-Schlüssel erforderlich."
 
 #: crates/typewhisper/src/app.rs
 msgid "The speech model is not loaded."
@@ -454,6 +342,143 @@ msgstr "API-Schlüssel entfernen"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model} (Englisch)"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Default Engine"
+msgstr "Standard-Engine"
+
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Model"
+msgstr "Modell"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Download"
+msgstr "Herunterladen"
+
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
+msgid "Set Up"
+msgstr "Einrichten"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Loading"
+msgstr "Wird geladen"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Ready"
+msgstr "Bereit"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Engine"
+msgstr "Engine"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Preserve clipboard content"
+msgstr "Zwischenablage-Inhalt beibehalten"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."
+msgstr "Stellt die Zwischenablage nach dem Einfügen wieder her. Ohne diese Option enthält die Zwischenablage nach dem Diktieren den transkribierten Text."
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Clipboard"
+msgstr "Zwischenablage"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Terminal Apps"
+msgstr "Terminal-Apps"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "App-aware formatting"
+msgstr "App-basierte Formatierung"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "When enabled, TypeWhisper uses target-app rules and available cursor context for smarter insertion."
+msgstr "Wenn aktiviert, nutzt TypeWhisper Regeln der Ziel-App und verfügbaren Cursor-Kontext für intelligenteres Einfügen."
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Strip final period from standalone values"
+msgstr "Schlusspunkt bei alleinstehenden Werten entfernen"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
+msgstr "Entfernt einen vom Modell angehängten Punkt, wenn eine diktierte E-Mail-Adresse, URL, Zahl oder Versionsnummer allein eingefügt wird, damit der Wert in Formularfeldern brauchbar bleibt. Abkürzungen, Datumsangaben und Sätze bleiben unverändert."
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Output Formatting"
+msgstr "Ausgabe-Formatierung"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Permissions"
+msgstr "Berechtigungen"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Restart"
+msgstr "Neu starten"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Try Again"
+msgstr "Erneut versuchen"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Last Transcription"
+msgstr "Letzte Transkription"
+
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
+msgid "Hotkeys"
+msgstr "Tastenkürzel"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Keyboard and Clipboard Access"
+msgstr "Zugriff auf Tastatur und Zwischenablage"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Grant Access"
+msgstr "Zugriff erlauben"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Granted"
+msgstr "Erteilt"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Pastes text into other apps."
+msgstr "Fügt Text in andere Apps ein."
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Pastes text into other apps. In the desktop's dialog, switch on remote interaction and clipboard access."
+msgstr "Fügt Text in andere Apps ein. Schalte im Dialog der Arbeitsumgebung die Fernsteuerung und den Zugriff auf die Zwischenablage ein."
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dictation Hotkey"
+msgstr "Diktat-Tastenkürzel"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Cloud"
+msgstr "Cloud"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Local or Cloud"
+msgstr "Lokal oder Cloud"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Local"
+msgstr "Lokal"
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Version {version}"
+msgstr "Version {version}"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Use as Engine"
+msgstr "Als Engine verwenden"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Active Engine"
+msgstr "Aktive Engine"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Details"
+msgstr "Details"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"
@@ -805,6 +830,103 @@ msgstr "Fertig"
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps"
 msgstr "Apps auswählen"
+
+#: crates/typewhisper/src/window.rs
+msgid "Home"
+msgstr "Start"
+
+#: crates/typewhisper/src/window.rs
+msgid "General"
+msgstr "Allgemein"
+
+#: crates/typewhisper/src/window.rs
+msgid "Appearance"
+msgstr "Darstellung"
+
+#: crates/typewhisper/src/window.rs
+msgid "Dictation"
+msgstr "Diktat"
+
+#: crates/typewhisper/src/window.rs
+msgid "Recovery"
+msgstr "Wiederherstellung"
+
+#: crates/typewhisper/src/window.rs
+msgid "File Transcription"
+msgstr "Datei-Transkription"
+
+#: crates/typewhisper/src/window.rs
+msgid "Recorder"
+msgstr "Recorder"
+
+#: crates/typewhisper/src/window.rs
+msgid "Speakers"
+msgstr "Sprecher"
+
+#: crates/typewhisper/src/window.rs
+msgid "History & Sync"
+msgstr "Verlauf & Sync"
+
+#: crates/typewhisper/src/window.rs
+msgid "Statistics"
+msgstr "Statistiken"
+
+#: crates/typewhisper/src/window.rs
+msgid "Dictionary"
+msgstr "Wörterbuch"
+
+#: crates/typewhisper/src/window.rs
+msgid "Snippets"
+msgstr "Snippets"
+
+#: crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "Workflows"
+
+#: crates/typewhisper/src/window.rs
+msgid "Premium"
+msgstr "Premium"
+
+#: crates/typewhisper/src/window.rs
+msgid "Discover Plugins"
+msgstr "Plugins entdecken"
+
+#: crates/typewhisper/src/window.rs
+msgid "Advanced"
+msgstr "Erweitert"
+
+#: crates/typewhisper/src/window.rs
+msgid "License"
+msgstr "Lizenz"
+
+#: crates/typewhisper/src/window.rs
+msgid "This page is coming in a later version."
+msgstr "Diese Seite kommt in einer späteren Version."
+
+#: crates/typewhisper/src/window.rs
+msgid "Settings"
+msgstr "Einstellungen"
+
+#: crates/typewhisper/src/window.rs
+msgid "About TypeWhisper"
+msgstr "Über TypeWhisper"
+
+#: crates/typewhisper/src/window.rs
+msgid "Quit"
+msgstr "Beenden"
+
+#: crates/typewhisper/src/window.rs
+msgid "Main Menu"
+msgstr "Hauptmenü"
+
+#: crates/typewhisper/src/window.rs
+msgid "Source Code"
+msgstr "Quellcode"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/window.rs
+msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
+msgstr "Lizenziert unter {license}. TypeWhisper nutzt die int8-ONNX-Umwandlung von sherpa-onnx."
 
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"

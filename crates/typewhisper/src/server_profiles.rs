@@ -1,5 +1,5 @@
-//! Server profiles of the OpenAI-compatible engine: the list in the main
-//! window and the editor, as in the Windows app. Each profile has its own URL,
+//! Server profiles of the OpenAI-compatible engine: the list on the plugin's
+//! page and the editor, as in the Windows app. Each profile has its own URL,
 //! optional API key, models and options. The profiles go into the settings under
 //! the plugin's keys, the keys into the desktop's keyring.
 //!
@@ -43,7 +43,7 @@ pub trait Host {
     fn changed(&self, settings: &PluginSettings);
 }
 
-/// The "OpenAI Compatible" group of the main window.
+/// The servers' group on the OpenAI Compatible page.
 pub struct ServerProfiles {
     group: adw::PreferencesGroup,
     window: adw::ApplicationWindow,

@@ -4,10 +4,12 @@ mod engine_setup;
 mod formatting;
 mod kwin_script;
 mod overlay;
+mod pages;
 mod server_profiles;
 mod shell_bridge;
 mod terminals;
 mod waveform;
+mod window;
 
 use adw::prelude::*;
 

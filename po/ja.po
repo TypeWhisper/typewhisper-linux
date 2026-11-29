@@ -71,135 +71,14 @@ msgstr "APIキーなしでオフラインで動作します。"
 msgid "Runs in the cloud with your API key."
 msgstr "APIキーを使ってクラウドで動作します。"
 
+#: crates/typewhisper/src/app.rs
+msgid "Runs on a server of your choice."
+msgstr "任意のサーバーで実行します。"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "Source Code"
-msgstr "ソースコード"
-
-#. Leave {license} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
-msgstr "{license} でライセンスされています。TypeWhisper は sherpa-onnx による int8 の ONNX 変換版を使用します。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Keyboard and Clipboard Access"
-msgstr "キーボードとクリップボードへのアクセス"
-
-#: crates/typewhisper/src/app.rs
-msgid "Grant Access"
-msgstr "アクセスを許可"
-
-#: crates/typewhisper/src/app.rs
-msgid "Granted"
-msgstr "付与済み"
-
-#: crates/typewhisper/src/app.rs
-msgid "Permissions"
-msgstr "権限"
-
-#: crates/typewhisper/src/app.rs
-msgid "Dictation Hotkey"
-msgstr "音声入力のショートカットキー"
-
-#: crates/typewhisper/src/app.rs
-msgid "Set Up"
-msgstr "設定する"
-
-#: crates/typewhisper/src/app.rs
-msgid "Hotkey"
-msgstr "ショートカットキー"
-
-#: crates/typewhisper/src/app.rs
-msgid "Default Engine"
-msgstr "デフォルトエンジン"
-
-#: crates/typewhisper/src/app.rs
-msgid "Model"
-msgstr "モデル"
-
-#: crates/typewhisper/src/app.rs
-msgid "Download"
-msgstr "ダウンロード"
-
-#: crates/typewhisper/src/app.rs
-msgid "Loading"
-msgstr "読み込み中"
-
-#: crates/typewhisper/src/app.rs
-msgid "Ready"
-msgstr "準備完了"
-
-#: crates/typewhisper/src/app.rs
-msgid "Engine"
-msgstr "エンジン"
-
-#: crates/typewhisper/src/app.rs
-msgid "Last Transcription"
-msgstr "最後の文字起こし"
-
-#: crates/typewhisper/src/app.rs
-msgid "Preserve clipboard content"
-msgstr "クリップボードの内容を保持"
-
-#: crates/typewhisper/src/app.rs
-msgid "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."
-msgstr "貼り付け後、クリップボードを復元します。このオプションがない場合、音声入力後クリップボードには文字起こしのテキストが含まれます。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Clipboard"
-msgstr "クリップボード"
-
-#: crates/typewhisper/src/app.rs
-msgid "Terminal Apps"
-msgstr "ターミナルアプリ"
-
-#: crates/typewhisper/src/app.rs
-msgid "App-aware formatting"
-msgstr "アプリベースのフォーマット"
-
-#: crates/typewhisper/src/app.rs
-msgid "When enabled, TypeWhisper uses target-app rules and available cursor context for smarter insertion."
-msgstr "有効にすると、TypeWhisper は対象アプリのルールと利用可能なカーソルの文脈を使って、よりスマートに挿入します。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Strip final period from standalone values"
-msgstr "単独の値の末尾のピリオドを削除"
-
-#: crates/typewhisper/src/app.rs
-msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
-msgstr "音声入力したメールアドレス、URL、数値、バージョン番号を単独で挿入するとき、モデルが付けたピリオドを削除し、フォーム欄でそのまま使えるようにします。略語、日付、文はそのままにします。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Output Formatting"
-msgstr "出力のフォーマット"
-
-#: crates/typewhisper/src/app.rs
-msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
-msgstr "LM Studio、Ollama、vLLM、クラウドサービスなど、OpenAIのAPIを備えたサーバーです。プロファイルごとにURL、APIキー、モデルを設定できます。"
-
-#: crates/typewhisper/src/app.rs
-msgid "About TypeWhisper"
-msgstr "TypeWhisperについて"
-
-#: crates/typewhisper/src/app.rs
-msgid "Quit"
-msgstr "終了"
-
-#: crates/typewhisper/src/app.rs
-msgid "Main Menu"
-msgstr "メインメニュー"
-
-#: crates/typewhisper/src/app.rs
-msgid "Pastes text into other apps."
-msgstr "ほかのアプリにテキストを貼り付けます。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Pastes text into other apps. In the desktop's dialog, switch on remote interaction and clipboard access."
-msgstr "ほかのアプリにテキストを貼り付けます。デスクトップのダイアログで、リモート操作とクリップボードへのアクセスをオンにしてください。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
@@ -240,21 +119,17 @@ msgid "Loading model…"
 msgstr "モデルを読み込み中…"
 
 #: crates/typewhisper/src/app.rs
-msgid "Enter an API key below."
-msgstr "下にAPIキーを入力してください。"
+msgid "This server profile still needs a server URL and a transcription model."
+msgstr "このサーバープロファイルには、まだサーバーURLと文字起こしモデルが必要です。"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
+msgid "An API key is required for transcription."
+msgstr "文字起こしにはAPIキーが必要です。"
 
 #. Leave {server} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "Sends recordings to {server}."
 msgstr "録音を{server}に送信します。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Restart"
-msgstr "再起動"
-
-#: crates/typewhisper/src/app.rs
-msgid "Try Again"
-msgstr "再試行"
 
 #: crates/typewhisper/src/app.rs
 msgid "No connection to the desktop"
@@ -297,8 +172,17 @@ msgid "A speech model still needs to be downloaded before dictation can run."
 msgstr "音声入力を使うには、まだ音声モデルをダウンロードする必要があります。"
 
 #: crates/typewhisper/src/app.rs
-msgid "The speech model stopped unexpectedly. Restart it below."
-msgstr "音声モデルが予期せず停止しました。下のボタンで再起動してください。"
+msgid "The speech model stopped unexpectedly. Restart it on the Dictation page."
+msgstr "音声モデルが予期せず停止しました。「ディクテーション」ページで再起動してください。"
+
+#: crates/typewhisper/src/app.rs
+msgid "No server set up"
+msgstr "サーバーが未設定です"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "A server profile still needs to be set up on the {engine} page before dictation can run."
+msgstr "音声入力を使うには、まだ「{engine}」ページでサーバープロファイルを設定する必要があります。"
 
 #: crates/typewhisper/src/app.rs
 msgid "API key required"
@@ -306,8 +190,8 @@ msgstr "APIキーが必要です"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app.rs
-msgid "An API key for {engine} still needs to be entered below before dictation can run."
-msgstr "音声入力を使うには、まだ下に {engine} のAPIキーを入力する必要があります。"
+msgid "An API key still needs to be entered on the {engine} page before dictation can run."
+msgstr "音声入力を使うには、まだ「{engine}」ページでAPIキーを入力する必要があります。"
 
 #. Leave {key} as it is.
 #: crates/typewhisper/src/app.rs
@@ -317,6 +201,19 @@ msgstr "任意のアプリで {key} を押して開始してください。"
 #: crates/typewhisper/src/app.rs
 msgid "Ready to start dictating?"
 msgstr "音声入力準備完了？"
+
+#: crates/typewhisper/src/app.rs
+msgid "Servers"
+msgstr "サーバー"
+
+#: crates/typewhisper/src/app.rs
+msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
+msgstr "LM Studio、Ollama、vLLM、クラウドサービスなど、OpenAIのAPIを備えたサーバーです。プロファイルごとにURL、APIキー、モデルを設定できます。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr "キーリングを読み取れませんでした: {error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs
@@ -341,21 +238,12 @@ msgstr "プラグインホストがクラッシュしました。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
-msgstr "キーリングを読み取れませんでした: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
 msgid "The API key could not be saved in the keyring: {error}"
 msgstr "APIキーをキーリングに保存できませんでした: {error}"
 
 #: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
 msgstr "前回の音声入力をまだ処理しています。"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
-msgid "An API key is required for transcription."
-msgstr "文字起こしにはAPIキーが必要です。"
 
 #: crates/typewhisper/src/app.rs
 msgid "The speech model is not loaded."
@@ -454,6 +342,143 @@ msgstr "APIキーを削除"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model}（英語）"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Default Engine"
+msgstr "デフォルトエンジン"
+
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Model"
+msgstr "モデル"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Download"
+msgstr "ダウンロード"
+
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
+msgid "Set Up"
+msgstr "設定する"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Loading"
+msgstr "読み込み中"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Ready"
+msgstr "準備完了"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Engine"
+msgstr "エンジン"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Preserve clipboard content"
+msgstr "クリップボードの内容を保持"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."
+msgstr "貼り付け後、クリップボードを復元します。このオプションがない場合、音声入力後クリップボードには文字起こしのテキストが含まれます。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Clipboard"
+msgstr "クリップボード"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Terminal Apps"
+msgstr "ターミナルアプリ"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "App-aware formatting"
+msgstr "アプリベースのフォーマット"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "When enabled, TypeWhisper uses target-app rules and available cursor context for smarter insertion."
+msgstr "有効にすると、TypeWhisper は対象アプリのルールと利用可能なカーソルの文脈を使って、よりスマートに挿入します。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Strip final period from standalone values"
+msgstr "単独の値の末尾のピリオドを削除"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
+msgstr "音声入力したメールアドレス、URL、数値、バージョン番号を単独で挿入するとき、モデルが付けたピリオドを削除し、フォーム欄でそのまま使えるようにします。略語、日付、文はそのままにします。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Output Formatting"
+msgstr "出力のフォーマット"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Permissions"
+msgstr "権限"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Restart"
+msgstr "再起動"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Try Again"
+msgstr "再試行"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Last Transcription"
+msgstr "最後の文字起こし"
+
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
+msgid "Hotkeys"
+msgstr "ホットキー"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Keyboard and Clipboard Access"
+msgstr "キーボードとクリップボードへのアクセス"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Grant Access"
+msgstr "アクセスを許可"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Granted"
+msgstr "付与済み"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Pastes text into other apps."
+msgstr "ほかのアプリにテキストを貼り付けます。"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Pastes text into other apps. In the desktop's dialog, switch on remote interaction and clipboard access."
+msgstr "ほかのアプリにテキストを貼り付けます。デスクトップのダイアログで、リモート操作とクリップボードへのアクセスをオンにしてください。"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dictation Hotkey"
+msgstr "音声入力のショートカットキー"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Cloud"
+msgstr "クラウド"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Local or Cloud"
+msgstr "ローカルまたはクラウド"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Local"
+msgstr "ローカル"
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Version {version}"
+msgstr "バージョン {version}"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Use as Engine"
+msgstr "エンジンとして使用"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Active Engine"
+msgstr "使用中のエンジン"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Details"
+msgstr "詳細"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"
@@ -805,6 +830,103 @@ msgstr "完了"
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps"
 msgstr "アプリを選択"
+
+#: crates/typewhisper/src/window.rs
+msgid "Home"
+msgstr "ホーム"
+
+#: crates/typewhisper/src/window.rs
+msgid "General"
+msgstr "一般"
+
+#: crates/typewhisper/src/window.rs
+msgid "Appearance"
+msgstr "外観"
+
+#: crates/typewhisper/src/window.rs
+msgid "Dictation"
+msgstr "ディクテーション"
+
+#: crates/typewhisper/src/window.rs
+msgid "Recovery"
+msgstr "復元"
+
+#: crates/typewhisper/src/window.rs
+msgid "File Transcription"
+msgstr "ファイル文字起こし"
+
+#: crates/typewhisper/src/window.rs
+msgid "Recorder"
+msgstr "レコーダー"
+
+#: crates/typewhisper/src/window.rs
+msgid "Speakers"
+msgstr "話者"
+
+#: crates/typewhisper/src/window.rs
+msgid "History & Sync"
+msgstr "履歴と同期"
+
+#: crates/typewhisper/src/window.rs
+msgid "Statistics"
+msgstr "統計"
+
+#: crates/typewhisper/src/window.rs
+msgid "Dictionary"
+msgstr "辞書"
+
+#: crates/typewhisper/src/window.rs
+msgid "Snippets"
+msgstr "スニペット"
+
+#: crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "ワークフロー"
+
+#: crates/typewhisper/src/window.rs
+msgid "Premium"
+msgstr "プレミアム"
+
+#: crates/typewhisper/src/window.rs
+msgid "Discover Plugins"
+msgstr "プラグインを見つける"
+
+#: crates/typewhisper/src/window.rs
+msgid "Advanced"
+msgstr "詳細"
+
+#: crates/typewhisper/src/window.rs
+msgid "License"
+msgstr "ライセンス"
+
+#: crates/typewhisper/src/window.rs
+msgid "This page is coming in a later version."
+msgstr "このページは今後のバージョンで追加されます。"
+
+#: crates/typewhisper/src/window.rs
+msgid "Settings"
+msgstr "設定"
+
+#: crates/typewhisper/src/window.rs
+msgid "About TypeWhisper"
+msgstr "TypeWhisperについて"
+
+#: crates/typewhisper/src/window.rs
+msgid "Quit"
+msgstr "終了"
+
+#: crates/typewhisper/src/window.rs
+msgid "Main Menu"
+msgstr "メインメニュー"
+
+#: crates/typewhisper/src/window.rs
+msgid "Source Code"
+msgstr "ソースコード"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/window.rs
+msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
+msgstr "{license} でライセンスされています。TypeWhisper は sherpa-onnx による int8 の ONNX 変換版を使用します。"
 
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
