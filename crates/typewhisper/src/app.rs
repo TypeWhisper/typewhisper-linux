@@ -112,7 +112,9 @@ struct State {
     focused_field: Option<Rc<FocusedField>>,
     shortcut: Option<BoundShortcut>,
     interpreter: PressInterpreter,
-    recorder: Option<Recorder>,
+    /// The recording that runs, and who transcribes it, for the texts that
+    /// explain a failure.
+    recorder: Option<(Recorder, Source)>,
     /// The desktop's keyring, opened when an engine first needs it.
     secrets: Option<Rc<SecretStore>>,
     /// The engine whose API key group shows. A key typed there is saved for
@@ -226,9 +228,9 @@ pub fn startup(application: &adw::Application) {
         #[weak]
         app,
         move |_| {
-            let action = app.setup.borrow().button();
-            if let Some(action) = action {
-                app.request(Request::ModelButton(action));
+            let request = app.setup.borrow().press_button();
+            if let Some(request) = request {
+                app.request(request);
             }
         }
     ));
@@ -1495,9 +1497,9 @@ fn choose_model(app: &App, index: u32) {
     if app.filling_pickers.get() {
         return;
     }
-    let model = app.setup.borrow().models().get(index as usize).cloned();
-    if let Some(model) = model {
-        app.request(Request::ChooseModel(model.id));
+    let request = app.setup.borrow().choose_model(index as usize);
+    if let Some(request) = request {
+        app.request(request);
     }
 }
 
@@ -1713,10 +1715,12 @@ async fn download_model(
 
 fn start_recording(app: &Rc<App>) {
     let mut state = app.state.borrow_mut();
-    let refusal = if state.busy {
+    let setup = app.setup.borrow();
+    // The setup may not have taken in the end of the last dictation yet.
+    let busy = state.busy || setup.dictating();
+    let refusal = if busy {
         Some(tr("Still working on the last dictation."))
     } else {
-        let setup = app.setup.borrow();
         match setup.state() {
             _ if setup.can_dictate() => None,
             ModelState::Searching | ModelState::Loading | ModelState::Ready => {
@@ -1726,8 +1730,8 @@ fn start_recording(app: &Rc<App>) {
             _ => Some(tr("No model loaded")),
         }
     };
+    drop(setup);
     if let Some(text) = refusal {
-        let busy = state.busy;
         state.interpreter.reset();
         drop(state);
         if busy {
@@ -1742,7 +1746,9 @@ fn start_recording(app: &Rc<App>) {
     match Recorder::start() {
         Ok(recorder) => {
             let meter = recorder.level_meter();
-            state.recorder = Some(recorder);
+            // The engine and model that transcribe it stay until it ends, as
+            // no setup step starts meanwhile.
+            state.recorder = Some((recorder, app.source()));
             drop(state);
             // No setup step starts until the dictation has ended.
             app.setup.borrow_mut().begin_dictation();
@@ -1774,18 +1780,17 @@ fn report_levels(app: &Rc<App>, meter: LevelMeter) {
 }
 
 fn stop_recording(app: Rc<App>) {
-    let (recorder, inserter) = {
+    let (recorder, source, inserter) = {
         let mut state = app.state.borrow_mut();
-        let Some(recorder) = state.recorder.take() else {
+        let Some((recorder, source)) = state.recorder.take() else {
             return;
         };
         state.busy = true;
-        (recorder, state.inserter.clone())
+        (recorder, source, state.inserter.clone())
     };
     let plugin = app.setup.borrow().plugin().cloned();
     app.set_phase(Phase::Transcribing);
     app.indicator("processing", &tr("Transcribing…"));
-    let source = app.source();
     glib::spawn_future_local(async move {
         let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
             let samples = recorder.stop().map_err(CallError::Failed)?;

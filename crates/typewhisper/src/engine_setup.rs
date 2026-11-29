@@ -123,10 +123,19 @@ pub enum Request {
     Start,
     /// The engine with this ID.
     ChooseEngine(String),
-    /// The model with this ID, of those the engine lists.
-    ChooseModel(String),
-    /// The model row's button, with the action it offered when it was pressed.
-    ModelButton(ModelAction),
+    /// A model of those an engine lists. [`EngineSetup::choose_model`] makes it.
+    ChooseModel {
+        engine: String,
+        model: String,
+    },
+    /// The model row's button, with the action it offered and the engine and
+    /// model it was about when it was pressed. [`EngineSetup::press_button`]
+    /// makes it.
+    ModelButton {
+        action: ModelAction,
+        engine: String,
+        model: Option<String>,
+    },
     /// Saves the API key of the engine with this ID, or removes it with `None`.
     SaveKey {
         engine: String,
@@ -135,7 +144,7 @@ pub enum Request {
     /// The settings of the engine with this ID changed, such as the server
     /// profiles.
     SettingsChanged(String),
-    /// A dictation that [`EngineSetup::begin_dictation`] counted is over.
+    /// The dictation that [`EngineSetup::begin_dictation`] counted is over.
     DictationEnded(Ending),
 }
 
@@ -337,13 +346,16 @@ pub struct EngineSetup<P> {
     plugin: Option<Plugin<P>>,
     /// The models of the plugin that runs or ran last, as it listed them.
     models: Vec<ModelInfo>,
+    /// The engine that listed `models`, an index into `engines`.
+    models_engine: Option<usize>,
     /// The chosen model, an index into `models`.
     model_index: Option<usize>,
     /// The engine that ran last takes settings, such as an API key.
     takes_settings: bool,
     model: ModelState,
-    /// Counts changes of the chosen engine's settings. The plugin gets its
-    /// settings again until it has the latest.
+    /// Counts changes of the settings of the chosen engine or of the running
+    /// plugin's engine. The plugin gets its settings again until it has the
+    /// latest.
     revision: u64,
     want: Want,
     /// The model to download, as the button asked.
@@ -353,11 +365,10 @@ pub struct EngineSetup<P> {
     halt: Option<Halt>,
     step: Option<Running>,
     generation: u64,
-    /// Dictations that run. Usually one, but the next one may begin before the
-    /// end of the last one has come through.
-    dictations: u32,
-    /// What was asked for when the last dictation began.
-    dictation_want: Want,
+    /// What was asked for when the dictation that runs began. Only one runs:
+    /// the next one waits until the end of the last one has come through, so
+    /// that a plugin that died in it is replaced first.
+    dictation: Option<Want>,
 }
 
 impl<P: Clone> Default for EngineSetup<P> {
@@ -370,6 +381,7 @@ impl<P: Clone> Default for EngineSetup<P> {
             engine: None,
             plugin: None,
             models: Vec::new(),
+            models_engine: None,
             model_index: None,
             takes_settings: false,
             model: ModelState::Searching,
@@ -380,8 +392,7 @@ impl<P: Clone> Default for EngineSetup<P> {
             halt: None,
             step: None,
             generation: 0,
-            dictations: 0,
-            dictation_want: Want::default(),
+            dictation: None,
         }
     }
 }
@@ -434,31 +445,69 @@ impl<P: Clone> EngineSetup<P> {
         }
     }
 
+    /// The request for the model at `index` of the list the window shows. It
+    /// names the engine of that list, so that it cannot reach another engine.
+    pub fn choose_model(&self, index: usize) -> Option<Request> {
+        let engine = self.models_engine.and_then(|i| self.engines.get(i))?;
+        Some(Request::ChooseModel {
+            engine: engine.manifest.id.clone(),
+            model: self.models.get(index)?.id.clone(),
+        })
+    }
+
+    /// The request for a press of the model row's button, about the engine
+    /// and model it shows now.
+    pub fn press_button(&self) -> Option<Request> {
+        Some(Request::ModelButton {
+            action: self.button()?,
+            engine: self.engine_id()?.to_owned(),
+            model: self.current_model().map(|m| m.id.clone()),
+        })
+    }
+
     /// Nothing runs or waits, so the window can take another engine, model or
     /// key.
     pub fn settled(&self) -> bool {
         self.step.is_none()
-            && self.dictations == 0
+            && self.dictation.is_none()
             && self.keys.is_empty()
             && self.model.is_settled()
     }
 
-    /// A dictation can use the plugin: the model is ready and no step uses the
-    /// plugin. Saving a key leaves the plugin alone.
+    /// The plugin that runs is the chosen engine's, has its latest settings
+    /// and has the chosen model loaded.
+    fn choice_ready(&self) -> bool {
+        let Some(plugin) = &self.plugin else {
+            return false;
+        };
+        Some(plugin.engine) == self.engine
+            && (!plugin.takes_settings || plugin.configured == Some(self.revision))
+            && plugin.loaded.is_some()
+            && plugin.loaded.as_deref() == self.current_model().map(|m| m.id.as_str())
+    }
+
+    /// A dictation can use the plugin: it is ready with the chosen engine and
+    /// model, no step uses it and no other dictation runs. Saving a key leaves
+    /// the plugin alone.
     pub fn can_dictate(&self) -> bool {
         self.model == ModelState::Ready
-            && self.plugin.is_some()
+            && self.dictation.is_none()
+            && self.choice_ready()
             && self
                 .step
                 .as_ref()
                 .is_none_or(|s| matches!(s.kind, Kind::SaveKey(..)))
     }
 
-    /// Counts a dictation that starts; no step starts until it has ended with
-    /// [`Request::DictationEnded`].
+    /// A dictation runs, or its end has not come through yet.
+    pub fn dictating(&self) -> bool {
+        self.dictation.is_some()
+    }
+
+    /// Counts a dictation that starts, after [`Self::can_dictate`] allowed
+    /// it; no step starts until it has ended with [`Request::DictationEnded`].
     pub fn begin_dictation(&mut self) {
-        self.dictations += 1;
-        self.dictation_want = self.want.clone();
+        self.dictation = Some(self.want.clone());
     }
 
     /// Applies a request or an outcome and returns what the app does next,
@@ -478,6 +527,19 @@ impl<P: Clone> EngineSetup<P> {
             Input::Done(generation, outcome) => self.done(generation, outcome, &mut effects),
         }
         self.advance(&mut effects);
+        // A choice that waits for a step or a dictation is not ready yet, and
+        // the window must not show the last one as ready for it.
+        if self.model == ModelState::Ready && !self.choice_ready() {
+            let same_engine = self
+                .plugin
+                .as_ref()
+                .is_some_and(|p| Some(p.engine) == self.engine);
+            self.model = if same_engine {
+                ModelState::Loading
+            } else {
+                ModelState::Searching
+            };
+        }
         effects
     }
 
@@ -501,8 +563,13 @@ impl<P: Clone> EngineSetup<P> {
                     effects.push(Effect::SaveEngine(id));
                 }
             }
-            Request::ChooseModel(id) => {
-                let Some(index) = self.models.iter().position(|m| m.id == id) else {
+            Request::ChooseModel { engine, model: id } => {
+                // A choice from the list of an engine that is no longer the
+                // chosen one would land in the wrong engine's settings.
+                let current_list =
+                    self.models_engine == self.engine && self.engine_id() == Some(engine.as_str());
+                let index = self.models.iter().position(|m| m.id == id);
+                let Some(index) = index.filter(|_| current_list) else {
                     return effects.push(Effect::Pickers);
                 };
                 if self.model_index != Some(index) {
@@ -515,9 +582,17 @@ impl<P: Clone> EngineSetup<P> {
                     });
                 }
             }
-            Request::ModelButton(action) => {
-                // The state changed since the button was pressed.
-                if self.button() != Some(action) {
+            Request::ModelButton {
+                action,
+                engine,
+                model,
+            } => {
+                // The state, the engine or the model changed since the button
+                // was pressed.
+                let unchanged = self.button() == Some(action)
+                    && self.engine_id() == Some(engine.as_str())
+                    && self.current_model().map(|m| &m.id) == model.as_ref();
+                if !unchanged {
                     return;
                 }
                 self.want.asked += 1;
@@ -539,14 +614,11 @@ impl<P: Clone> EngineSetup<P> {
                 self.keys.retain(|(e, _)| *e != engine);
                 self.keys.push((engine, key));
             }
-            Request::SettingsChanged(engine) => {
-                if self.engine_id() == Some(engine.as_str()) {
-                    self.revision += 1;
-                    self.want.asked += 1;
-                }
-            }
+            Request::SettingsChanged(engine) => self.settings_changed(&engine, false),
             Request::DictationEnded(ending) => {
-                self.dictations = self.dictations.saturating_sub(1);
+                let Some(want) = self.dictation.take() else {
+                    return;
+                };
                 match ending {
                     Ending::Done => {}
                     // Held only until the user asks for something new, which
@@ -554,7 +626,7 @@ impl<P: Clone> EngineSetup<P> {
                     Ending::NeedsKey => {
                         self.halt = Some(Halt {
                             state: ModelState::NeedsKey,
-                            want: self.dictation_want.clone(),
+                            want,
                             no_plugin: false,
                         });
                     }
@@ -610,6 +682,7 @@ impl<P: Clone> EngineSetup<P> {
                     self.takes_settings = started.takes_settings;
                     self.model_index = pick_model(&started.models, started.saved_model.as_deref());
                     self.models = started.models;
+                    self.models_engine = Some(engine);
                     effects.push(Effect::Pickers);
                 }
                 Err(error) => {
@@ -662,11 +735,7 @@ impl<P: Clone> EngineSetup<P> {
                 Ok(()) => {
                     // The key belongs to the engine it was entered for; only
                     // that engine's plugin hears of it.
-                    if self.engine_id() == Some(engine.as_str()) {
-                        self.revision += 1;
-                        self.want.asked += 1;
-                        self.want.restarts += 1;
-                    }
+                    self.settings_changed(&engine, true);
                     effects.push(Effect::KeySaved { engine, key });
                 }
                 Err(error) => effects.push(Effect::KeyFailed(error)),
@@ -674,6 +743,29 @@ impl<P: Clone> EngineSetup<P> {
             // The outcome of another kind of step; this does not happen.
             (_, Outcome::Started(Ok(started))) => effects.push(Effect::Stop(started.plugin)),
             _ => {}
+        }
+    }
+
+    /// The settings of the engine with this ID changed, or its key. The plugin
+    /// that runs gets them again if it is that engine's, even while another
+    /// engine is chosen, as the choice may come back to it before the plugin
+    /// stops. Only a change of the chosen engine counts as asked for, and with
+    /// `restarts` it also starts a plugin that died or did not start.
+    fn settings_changed(&mut self, engine: &str, restarts: bool) {
+        let chosen = self.engine_id() == Some(engine);
+        let running = self
+            .plugin
+            .as_ref()
+            .and_then(|p| self.engines.get(p.engine))
+            .is_some_and(|e| e.manifest.id == engine);
+        if chosen || running {
+            self.revision += 1;
+        }
+        if chosen {
+            self.want.asked += 1;
+            if restarts {
+                self.want.restarts += 1;
+            }
         }
     }
 
@@ -715,7 +807,7 @@ impl<P: Clone> EngineSetup<P> {
     /// plugin that runs; then the chosen engine's plugin, its settings and its
     /// model, in that order.
     fn advance(&mut self, effects: &mut Vec<Effect<P>>) {
-        if self.step.is_some() || self.dictations > 0 {
+        if self.step.is_some() || self.dictation.is_some() {
             return;
         }
         if self.find_asked && !self.searched {
@@ -739,6 +831,7 @@ impl<P: Clone> EngineSetup<P> {
         if self.plugin.as_ref().is_some_and(|p| p.engine != index) {
             self.stop_plugin(effects);
             self.models.clear();
+            self.models_engine = None;
             self.model_index = None;
             effects.push(Effect::Pickers);
         }
@@ -811,6 +904,7 @@ impl<P: Clone> EngineSetup<P> {
 
     fn start(&mut self, index: usize, engine: InstalledPlugin, effects: &mut Vec<Effect<P>>) {
         self.models.clear();
+        self.models_engine = None;
         self.model_index = None;
         self.download = None;
         self.model = ModelState::Searching;
@@ -1021,8 +1115,29 @@ mod tests {
             self.ask(Request::ChooseEngine(id.into()))
         }
 
+        /// Chooses a model as the window does, from the list it shows.
         fn choose_model(&mut self, id: &str) -> Vec<String> {
-            self.ask(Request::ChooseModel(id.into()))
+            let engine = self
+                .setup
+                .models_engine
+                .and_then(|i| self.setup.engines.get(i))
+                .map(|e| e.manifest.id.clone())
+                .unwrap_or_default();
+            self.ask(Request::ChooseModel {
+                engine,
+                model: id.into(),
+            })
+        }
+
+        /// Presses the model row's button, which offered `action`, as the
+        /// window does.
+        fn press(&mut self, action: ModelAction) -> Vec<String> {
+            let request = Request::ModelButton {
+                action,
+                engine: self.setup.engine_id().unwrap_or_default().to_owned(),
+                model: self.model_id().map(str::to_owned),
+            };
+            self.ask(request)
         }
 
         fn model_id(&self) -> Option<&str> {
@@ -1127,10 +1242,7 @@ mod tests {
         assert!(test.choose_model("small").is_empty());
         // The button downloads the model again.
         assert_eq!(test.setup.button(), Some(ModelAction::Download));
-        assert_eq!(
-            test.ask(Request::ModelButton(ModelAction::Download)),
-            ["download small in 1"]
-        );
+        assert_eq!(test.press(ModelAction::Download), ["download small in 1"]);
     }
 
     #[test]
@@ -1138,14 +1250,10 @@ mod tests {
         let mut test = Test::whisper();
         assert_eq!(test.choose_model("base"), ["save model base"]);
         assert_eq!(*test.setup.state(), ModelState::NotDownloaded);
-        let download = Request::ModelButton(ModelAction::Download);
-        assert_eq!(test.ask(download), ["download base in 1"]);
+        assert_eq!(test.press(ModelAction::Download), ["download base in 1"]);
         let generation = test.running.unwrap();
         // A second press, which reached the setup after the first.
-        assert!(
-            test.ask(Request::ModelButton(ModelAction::Download))
-                .is_empty()
-        );
+        assert!(test.press(ModelAction::Download).is_empty());
         test.handle(Input::Progress(generation, Some(0.5)));
         assert_eq!(*test.setup.state(), ModelState::Downloading(Some(0.5)));
         test.handle(Input::Progress(generation, None));
@@ -1161,7 +1269,7 @@ mod tests {
     fn a_model_chosen_during_a_download_is_set_up_after_it() {
         let mut test = Test::whisper();
         test.choose_model("base");
-        test.ask(Request::ModelButton(ModelAction::Download));
+        test.press(ModelAction::Download);
         assert_eq!(test.choose_model("small"), ["save model small"]);
         // The download failed, but that model is no longer the one chosen.
         let failed = Outcome::Downloaded(Err(CallError::Failed("disk full".into())));
@@ -1258,7 +1366,7 @@ mod tests {
         )));
         assert!(test.finish(locked).is_empty());
         assert_eq!(
-            test.ask(Request::ModelButton(ModelAction::TryAgain)),
+            test.press(ModelAction::TryAgain),
             [format!("configure {GROQ} in 1")]
         );
         assert_eq!(test.configured(true, None), ["load large in 1"]);
@@ -1272,7 +1380,9 @@ mod tests {
         assert!(!test.setup.settled());
         assert!(test.ask(Request::SettingsChanged(SERVER.into())).is_empty());
         assert_eq!(test.choose_model("cloud"), ["save model cloud"]);
-        assert_eq!(*test.setup.state(), ModelState::Ready);
+        // The plugin keeps what it has until the dictation ends, but that is
+        // no longer what the window shows.
+        assert_eq!(*test.setup.state(), ModelState::Loading);
         // Each way a dictation ends lets the change through.
         assert_eq!(
             test.ask(Request::DictationEnded(Ending::Done)),
@@ -1344,14 +1454,116 @@ mod tests {
         });
         assert!(test.setup.can_dictate());
         test.setup.begin_dictation();
-        // A second dictation begins before the end of the first came through.
-        test.setup.begin_dictation();
+        // The next dictation waits until the end of this one came through.
+        assert!(!test.setup.can_dictate());
+        assert!(test.setup.dictating());
         test.finish(Outcome::KeySaved(Ok(())));
         test.choose_model("tiny");
-        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
         assert_eq!(
             test.ask(Request::DictationEnded(Ending::Done)),
             ["load tiny in 1"]
+        );
+        assert!(!test.setup.dictating());
+    }
+
+    #[test]
+    fn a_plugin_lost_in_a_dictation_is_replaced_before_the_next_one() {
+        let mut test = Test::whisper();
+        test.setup.begin_dictation();
+        // The dictation is over in the app, but its end has not come through.
+        assert!(!test.setup.can_dictate());
+        assert_eq!(
+            test.ask(Request::DictationEnded(Ending::Lost)),
+            ["stop 1".to_owned(), format!("start {WHISPER}")]
+        );
+        assert!(!test.setup.can_dictate());
+        assert_eq!(
+            test.started(vec![model("tiny", true)], false, "tiny"),
+            ["load tiny in 2"]
+        );
+        test.finish(Outcome::Loaded(Ok(())));
+        assert!(test.setup.can_dictate());
+    }
+
+    #[test]
+    fn a_choice_during_a_key_save_is_not_shown_as_ready() {
+        // Another engine: Groq's plugin still runs while its key is saved.
+        let mut test = Test::groq();
+        test.ask(Request::SaveKey {
+            engine: GROQ.into(),
+            key: Some("gsk_new".into()),
+        });
+        assert!(test.setup.can_dictate());
+        test.choose_engine(PARAKEET);
+        assert_eq!(*test.setup.state(), ModelState::Searching);
+        assert!(!test.setup.can_dictate());
+
+        // Another model of the same engine.
+        let mut test = Test::whisper();
+        test.ask(Request::SaveKey {
+            engine: GROQ.into(),
+            key: Some("gsk_new".into()),
+        });
+        test.choose_model("small");
+        assert_eq!(*test.setup.state(), ModelState::Loading);
+        assert!(!test.setup.can_dictate());
+        assert_eq!(
+            test.finish(Outcome::KeySaved(Ok(()))),
+            [
+                format!("saved Some(\"gsk_new\") for {GROQ}"),
+                "load small in 1".into()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_model_from_another_engines_list_is_ignored() {
+        let mut test = Test::groq();
+        test.ask(Request::SaveKey {
+            engine: GROQ.into(),
+            key: Some("gsk_new".into()),
+        });
+        test.choose_engine(SERVER);
+        // The window still lists Groq's models until the server engine starts;
+        // its `large` must not become the server engine's profile.
+        let stale = test.setup.choose_model(1).unwrap();
+        assert!(test.ask(stale).is_empty());
+        assert_eq!(test.saved_model, None);
+        assert_eq!(test.model_id(), Some("turbo"));
+    }
+
+    #[test]
+    fn a_press_about_another_model_is_ignored() {
+        let mut test = Test::whisper();
+        test.choose_model("small");
+        let failed = Outcome::Loaded(Err(CallError::Failed("bad file".into())));
+        test.finish(failed);
+        // The button offers to download `small` again when it is pressed, but
+        // `base`, which offers a download too, is chosen before the press counts.
+        let press = test.setup.press_button().unwrap();
+        test.choose_model("base");
+        assert_eq!(*test.setup.state(), ModelState::NotDownloaded);
+        assert!(test.ask(press).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::NotDownloaded);
+        assert_eq!(test.press(ModelAction::Download), ["download base in 1"]);
+    }
+
+    #[test]
+    fn a_profile_changed_while_another_engine_is_chosen_reaches_the_plugin() {
+        let mut test = Test::server();
+        assert_eq!(
+            test.ask(Request::SettingsChanged(SERVER.into())),
+            [format!("configure {SERVER} in 1")]
+        );
+        test.choose_engine(WHISPER);
+        // The profiles change, then the choice comes back before the plugin
+        // stopped: it gets the changed profiles too.
+        assert!(test.ask(Request::SettingsChanged(SERVER.into())).is_empty());
+        test.choose_engine(SERVER);
+        let profiles = vec![model("local", true), model("cloud", true)];
+        assert_eq!(
+            test.configured(true, Some(profiles)),
+            [format!("configure {SERVER} in 1")]
         );
     }
 
@@ -1433,13 +1645,10 @@ mod tests {
         );
         assert_eq!(*test.setup.state(), ModelState::Lost);
         assert_eq!(
-            test.ask(Request::ModelButton(ModelAction::Restart)),
+            test.press(ModelAction::Restart),
             [format!("start {WHISPER}")]
         );
-        assert!(
-            test.ask(Request::ModelButton(ModelAction::Restart))
-                .is_empty()
-        );
+        assert!(test.press(ModelAction::Restart).is_empty());
     }
 
     #[test]
