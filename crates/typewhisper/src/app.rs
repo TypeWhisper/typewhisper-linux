@@ -1812,8 +1812,12 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
     app.save_hotkeys();
     app.refresh_hotkeys();
     // The desktop asks for Esc once, now rather than in the first dictation;
-    // the session closes again right away.
-    if app.hotkeys.borrow().is_open() && app.escape_route() == EscapeRoute::Portal {
+    // the session closes again right away. With cancelling turned off, Esc
+    // is never asked for.
+    if app.hotkeys.borrow().is_open()
+        && app.escape_route() == EscapeRoute::Portal
+        && app.cancellation_behavior().takes_escape()
+    {
         open_escape_session(&app);
     }
 }
