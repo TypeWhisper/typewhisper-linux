@@ -52,6 +52,8 @@ pub struct ServerProfiles {
     /// Keys by secret name, as the keyring had them and as saved since.
     keys: RefCell<BTreeMap<String, String>>,
     keys_loaded: Cell<bool>,
+    /// The token of whoever reads the keys, so that readers take turns.
+    key_turn: (async_channel::Sender<()>, async_channel::Receiver<()>),
     secrets: RefCell<Option<Rc<SecretStore>>>,
     /// Why the keyring cannot be used, if it cannot.
     keyring_error: RefCell<Option<String>>,
@@ -77,6 +79,8 @@ impl ServerProfiles {
             .css_classes(["flat"])
             .build();
         group.set_header_suffix(Some(&add));
+        let key_turn = async_channel::bounded(1);
+        let _ = key_turn.0.try_send(());
         let this = Rc::new(Self {
             group: group.clone(),
             window: window.clone(),
@@ -84,6 +88,7 @@ impl ServerProfiles {
             profiles: RefCell::new(Profiles::from_value(values.get(PROFILES))),
             keys: RefCell::default(),
             keys_loaded: Cell::new(false),
+            key_turn,
             secrets: RefCell::default(),
             keyring_error: RefCell::default(),
             rows: RefCell::default(),
@@ -106,15 +111,29 @@ impl ServerProfiles {
         if self.editor.borrow().is_some() {
             return;
         }
-        self.load_keys().await;
+        let had_keys = self.keys_loaded.get();
+        // A running plugin that got no keys, because the keyring could not be
+        // read when it started, gets them now.
+        if self.load_keys().await && !had_keys {
+            self.host.changed(&self.plugin_settings());
+        }
+        // Another press may have opened the editor while the keyring answered.
+        if self.editor.borrow().is_some() {
+            return;
+        }
         Editor::open(&self, profile, is_new);
     }
 
     /// Reads the keys from the keyring, once it succeeds. Only when they are
-    /// needed, so a locked keyring asks for its password only then.
-    pub async fn load_keys(&self) {
-        if self.keys_loaded.replace(true) {
-            return;
+    /// needed, so a locked keyring asks for its password only then. Returns
+    /// whether the keys are read.
+    pub async fn load_keys(&self) -> bool {
+        // A second reader waits for the first one's answer, instead of going
+        // on without keys while the keyring asks to be unlocked.
+        let _ = self.key_turn.1.recv().await;
+        let _turn = KeyTurn(&self.key_turn.0);
+        if self.keys_loaded.get() {
+            return true;
         }
         // After a failure, for example a cancelled unlock prompt, the next
         // action that needs the keys tries again.
@@ -123,22 +142,22 @@ impl ServerProfiles {
             Err(error) => {
                 eprintln!("typewhisper: no keyring for the server keys: {error}");
                 *self.keyring_error.borrow_mut() = Some(error.to_string());
-                self.keys_loaded.set(false);
-                return;
+                return false;
             }
         };
         match opened.load_all(PLUGIN_ID).await {
             Ok(keys) => {
                 *self.keys.borrow_mut() = keys;
                 *self.keyring_error.borrow_mut() = None;
+                self.keys_loaded.set(true);
             }
             Err(error) => {
                 eprintln!("typewhisper: the server keys could not be read: {error}");
                 *self.keyring_error.borrow_mut() = Some(error.to_string());
-                self.keys_loaded.set(false);
             }
         }
         *self.secrets.borrow_mut() = Some(Rc::new(opened));
+        self.keys_loaded.get()
     }
 
     /// What the plugin gets with `settings.update`.
@@ -277,6 +296,15 @@ impl ServerProfiles {
         self.keys.borrow_mut().remove(&entry);
         self.host.changed(&self.plugin_settings());
         Ok(())
+    }
+}
+
+/// Gives the token back to the next reader of the keys when the reader is done.
+struct KeyTurn<'a>(&'a async_channel::Sender<()>);
+
+impl Drop for KeyTurn<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.try_send(());
     }
 }
 

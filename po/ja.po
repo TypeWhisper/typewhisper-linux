@@ -71,11 +71,6 @@ msgstr "APIキーなしでオフラインで動作します。"
 msgid "Runs in the cloud with your API key."
 msgstr "APIキーを使ってクラウドで動作します。"
 
-#. Leave {model} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "{model} (English)"
-msgstr "{model}（英語）"
-
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
@@ -293,7 +288,7 @@ msgstr "音声入力を開始するには、ホットキーを設定する必要
 msgid "Downloading model…"
 msgstr "モデルをダウンロード中…"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
 msgid "No model loaded"
 msgstr "モデルが読み込まれていません"
 
@@ -333,6 +328,14 @@ msgid "The Parakeet plugin is not installed."
 msgstr "Parakeet プラグインがインストールされていません。"
 
 #: crates/typewhisper/src/app.rs
+msgid "API key saved."
+msgstr "APIキーを保存しました。"
+
+#: crates/typewhisper/src/app.rs
+msgid "API key removed."
+msgstr "APIキーを削除しました。"
+
+#: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "プラグインホストがクラッシュしました。"
 
@@ -345,14 +348,6 @@ msgstr "キーリングを読み取れませんでした: {error}"
 #: crates/typewhisper/src/app.rs
 msgid "The API key could not be saved in the keyring: {error}"
 msgstr "APIキーをキーリングに保存できませんでした: {error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "API key saved."
-msgstr "APIキーを保存しました。"
-
-#: crates/typewhisper/src/app.rs
-msgid "API key removed."
-msgstr "APIキーを削除しました。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
@@ -454,6 +449,11 @@ msgstr "APIキー"
 #: crates/typewhisper/src/cloud.rs crates/typewhisper/src/server_profiles.rs
 msgid "Remove API key"
 msgstr "APIキーを削除"
+
+#. Leave {model} as it is.
+#: crates/typewhisper/src/engine_setup.rs
+msgid "{model} (English)"
+msgstr "{model}（英語）"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"

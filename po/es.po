@@ -71,11 +71,6 @@ msgstr "Funciona sin conexión y sin clave de API."
 msgid "Runs in the cloud with your API key."
 msgstr "Funciona en la nube con tu clave de API."
 
-#. Leave {model} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "{model} (English)"
-msgstr "{model} (inglés)"
-
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
@@ -293,7 +288,7 @@ msgstr "Todavía hay que configurar un atajo de teclado para poder empezar a dic
 msgid "Downloading model…"
 msgstr "Descargando el modelo…"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
 msgid "No model loaded"
 msgstr "Ningún modelo cargado"
 
@@ -333,6 +328,14 @@ msgid "The Parakeet plugin is not installed."
 msgstr "El plugin de Parakeet no está instalado."
 
 #: crates/typewhisper/src/app.rs
+msgid "API key saved."
+msgstr "Clave de API guardada."
+
+#: crates/typewhisper/src/app.rs
+msgid "API key removed."
+msgstr "Clave de API eliminada."
+
+#: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "El host de plugins se bloqueó."
 
@@ -345,14 +348,6 @@ msgstr "No se pudo leer el depósito de claves: {error}"
 #: crates/typewhisper/src/app.rs
 msgid "The API key could not be saved in the keyring: {error}"
 msgstr "No se pudo guardar la clave de API en el depósito de claves: {error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "API key saved."
-msgstr "Clave de API guardada."
-
-#: crates/typewhisper/src/app.rs
-msgid "API key removed."
-msgstr "Clave de API eliminada."
 
 #: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
@@ -454,6 +449,11 @@ msgstr "Clave de API"
 #: crates/typewhisper/src/cloud.rs crates/typewhisper/src/server_profiles.rs
 msgid "Remove API key"
 msgstr "Quitar clave de API"
+
+#. Leave {model} as it is.
+#: crates/typewhisper/src/engine_setup.rs
+msgid "{model} (English)"
+msgstr "{model} (inglés)"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"

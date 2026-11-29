@@ -71,11 +71,6 @@ msgstr ""
 msgid "Runs in the cloud with your API key."
 msgstr ""
 
-#. Leave {model} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "{model} (English)"
-msgstr ""
-
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
@@ -293,7 +288,7 @@ msgstr ""
 msgid "Downloading model…"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
 msgid "No model loaded"
 msgstr ""
 
@@ -333,6 +328,14 @@ msgid "The Parakeet plugin is not installed."
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
+msgid "API key saved."
+msgstr ""
+
+#: crates/typewhisper/src/app.rs
+msgid "API key removed."
+msgstr ""
+
+#: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr ""
 
@@ -344,14 +347,6 @@ msgstr ""
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "The API key could not be saved in the keyring: {error}"
-msgstr ""
-
-#: crates/typewhisper/src/app.rs
-msgid "API key saved."
-msgstr ""
-
-#: crates/typewhisper/src/app.rs
-msgid "API key removed."
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
@@ -453,6 +448,11 @@ msgstr ""
 
 #: crates/typewhisper/src/cloud.rs crates/typewhisper/src/server_profiles.rs
 msgid "Remove API key"
+msgstr ""
+
+#. Leave {model} as it is.
+#: crates/typewhisper/src/engine_setup.rs
+msgid "{model} (English)"
 msgstr ""
 
 #: crates/typewhisper/src/server_profiles.rs

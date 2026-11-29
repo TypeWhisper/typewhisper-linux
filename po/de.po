@@ -71,11 +71,6 @@ msgstr "Läuft offline ohne API-Key."
 msgid "Runs in the cloud with your API key."
 msgstr "Läuft in der Cloud mit deinem API-Schlüssel."
 
-#. Leave {model} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "{model} (English)"
-msgstr "{model} (Englisch)"
-
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
@@ -293,7 +288,7 @@ msgstr "Bevor das Diktat starten kann, muss noch ein Tastenkürzel festgelegt we
 msgid "Downloading model…"
 msgstr "Modell wird heruntergeladen …"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
 msgid "No model loaded"
 msgstr "Kein Modell geladen"
 
@@ -333,6 +328,14 @@ msgid "The Parakeet plugin is not installed."
 msgstr "Das Parakeet-Plugin ist nicht installiert."
 
 #: crates/typewhisper/src/app.rs
+msgid "API key saved."
+msgstr "API-Schlüssel gespeichert."
+
+#: crates/typewhisper/src/app.rs
+msgid "API key removed."
+msgstr "API-Schlüssel entfernt."
+
+#: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "Der Plugin-Host ist abgestürzt."
 
@@ -345,14 +348,6 @@ msgstr "Der Schlüsselbund konnte nicht gelesen werden: {error}"
 #: crates/typewhisper/src/app.rs
 msgid "The API key could not be saved in the keyring: {error}"
 msgstr "Der API-Schlüssel konnte nicht im Schlüsselbund gespeichert werden: {error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "API key saved."
-msgstr "API-Schlüssel gespeichert."
-
-#: crates/typewhisper/src/app.rs
-msgid "API key removed."
-msgstr "API-Schlüssel entfernt."
 
 #: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
@@ -454,6 +449,11 @@ msgstr "API-Schlüssel"
 #: crates/typewhisper/src/cloud.rs crates/typewhisper/src/server_profiles.rs
 msgid "Remove API key"
 msgstr "API-Schlüssel entfernen"
+
+#. Leave {model} as it is.
+#: crates/typewhisper/src/engine_setup.rs
+msgid "{model} (English)"
+msgstr "{model} (Englisch)"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"

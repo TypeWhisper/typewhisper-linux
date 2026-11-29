@@ -71,11 +71,6 @@ msgstr "离线运行，无需 API 密钥。"
 msgid "Runs in the cloud with your API key."
 msgstr "使用你的 API 密钥在云端运行。"
 
-#. Leave {model} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "{model} (English)"
-msgstr "{model}（英语）"
-
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
@@ -293,7 +288,7 @@ msgstr "开始听写前，还需要设置快捷键。"
 msgid "Downloading model…"
 msgstr "正在下载模型…"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/engine_setup.rs
 msgid "No model loaded"
 msgstr "未加载模型"
 
@@ -333,6 +328,14 @@ msgid "The Parakeet plugin is not installed."
 msgstr "未安装 Parakeet 插件。"
 
 #: crates/typewhisper/src/app.rs
+msgid "API key saved."
+msgstr "API 密钥已保存。"
+
+#: crates/typewhisper/src/app.rs
+msgid "API key removed."
+msgstr "API 密钥已移除。"
+
+#: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "插件主机崩溃了。"
 
@@ -345,14 +348,6 @@ msgstr "无法读取密钥环：{error}"
 #: crates/typewhisper/src/app.rs
 msgid "The API key could not be saved in the keyring: {error}"
 msgstr "无法将 API 密钥保存到密钥环：{error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "API key saved."
-msgstr "API 密钥已保存。"
-
-#: crates/typewhisper/src/app.rs
-msgid "API key removed."
-msgstr "API 密钥已移除。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
@@ -454,6 +449,11 @@ msgstr "API 密钥"
 #: crates/typewhisper/src/cloud.rs crates/typewhisper/src/server_profiles.rs
 msgid "Remove API key"
 msgstr "移除 API 密钥"
+
+#. Leave {model} as it is.
+#: crates/typewhisper/src/engine_setup.rs
+msgid "{model} (English)"
+msgstr "{model}（英语）"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Custom Server"

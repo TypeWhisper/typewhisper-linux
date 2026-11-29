@@ -1,5 +1,6 @@
 mod app;
 mod cloud;
+mod engine_setup;
 mod formatting;
 mod kwin_script;
 mod overlay;

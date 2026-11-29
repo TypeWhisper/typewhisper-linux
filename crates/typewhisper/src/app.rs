@@ -23,6 +23,10 @@ use tw_plugin_protocol::{PluginSettings, error_kind};
 
 use crate::APP_ID;
 use crate::cloud::{self, ApiKeyGroup};
+use crate::engine_setup::{
+    CallError, Configured, Effect, Ending, EngineSetup, Found, Input, ModelAction, ModelInfo,
+    ModelState, Outcome, Request, Started, Step,
+};
 use crate::formatting;
 use crate::kwin_script;
 use crate::overlay::Overlay;
@@ -84,78 +88,11 @@ struct Ui {
     standalone_value_period: adw::SwitchRow,
 }
 
-#[derive(Clone, Default, PartialEq)]
-enum ModelState {
-    /// The plugin has not answered yet.
-    #[default]
-    Searching,
-    /// The plugin is missing or did not start.
-    Unavailable(String),
-    NotDownloaded,
-    /// The fraction received, or `None` while the archive is unpacked.
-    Downloading(Option<f64>),
-    Loading,
-    Ready,
-    /// A cloud engine has no API key yet.
-    NeedsKey,
-    /// Downloading or loading failed; the download can be repeated.
-    Failed(String),
-    /// The plugin process died while setting up the model. The button starts a
-    /// new one; there is no automatic restart, so a model that crashes the
-    /// plugin on every load cannot cause a loop.
-    Lost,
-}
-
-/// A model as the plugin lists it in `initialize`.
-#[derive(Clone)]
-struct ModelInfo {
-    id: String,
-    name: String,
-    /// Knows only English, like Whisper's `.en` models.
-    english_only: bool,
-    recommended: bool,
-    size_bytes: u64,
-    installed: bool,
-}
-
-impl ModelInfo {
-    fn from_json(value: &Value) -> Option<Self> {
-        Some(Self {
-            id: value["id"].as_str()?.to_owned(),
-            name: value["name"].as_str()?.to_owned(),
-            english_only: value["englishOnly"].as_bool().unwrap_or(false),
-            recommended: value["recommended"].as_bool().unwrap_or(false),
-            size_bytes: value["sizeBytes"].as_u64().unwrap_or(0),
-            installed: value["installed"].as_bool().unwrap_or(false),
-        })
-    }
-
-    /// The name shown in the window.
-    fn label(&self) -> String {
-        if self.english_only {
-            tr_with("{model} (English)", &[("model", &self.name)])
-        } else {
-            self.name.clone()
-        }
-    }
-}
-
 /// Transcription plugins, NVIDIA Parakeet first as the default, then by name.
 fn engines(mut plugins: Vec<InstalledPlugin>) -> Vec<InstalledPlugin> {
     plugins.retain(|p| p.manifest.categories.iter().any(|c| c == "transcription"));
     plugins.sort_by_cached_key(|p| (p.manifest.id != PARAKEET, p.manifest.name.to_lowercase()));
     plugins
-}
-
-/// The model to use: the saved one if the engine has it, else the recommended
-/// one if it is downloaded, else any downloaded one, else the recommended one.
-fn pick_model(models: &[ModelInfo], saved: Option<&str>) -> Option<usize> {
-    let find = |wanted: &dyn Fn(&ModelInfo) -> bool| models.iter().position(wanted);
-    find(&|m| Some(m.id.as_str()) == saved)
-        .or_else(|| find(&|m| m.recommended && m.installed))
-        .or_else(|| find(&|m| m.installed))
-        .or_else(|| find(&|m| m.recommended))
-        .or_else(|| (!models.is_empty()).then_some(0))
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -176,23 +113,11 @@ struct State {
     shortcut: Option<BoundShortcut>,
     interpreter: PressInterpreter,
     recorder: Option<Recorder>,
-    /// Transcription plugins found at startup, the default engine first.
-    engines: Vec<InstalledPlugin>,
-    /// The engine in use, an index into `engines`.
-    engine: Option<usize>,
-    plugin: Option<Arc<Mutex<PluginProcess>>>,
-    /// The running engine's models, as it listed them when it started.
-    models: Vec<ModelInfo>,
-    /// The model in use, an index into `models`.
-    model_index: Option<usize>,
-    /// The running engine takes settings, such as an API key.
-    takes_settings: bool,
     /// The desktop's keyring, opened when an engine first needs it.
     secrets: Option<Rc<SecretStore>>,
-    /// True while an API key goes into the keyring, which may first ask the
-    /// user to unlock it. The engine stays put meanwhile.
-    saving_key: bool,
-    model: ModelState,
+    /// The engine whose API key group shows. A key typed there is saved for
+    /// it, even if the engine changes while the keyring asks to be unlocked.
+    api_key_engine: Option<String>,
     phase: Phase,
     busy: bool,
     /// True until the portals have answered at startup.
@@ -207,8 +132,6 @@ struct State {
     terminal_apps: Option<Rc<TerminalApps>>,
     /// The profiles of the OpenAI-compatible engine, when its plugin is installed.
     server_profiles: Option<Rc<ServerProfiles>>,
-    /// Profiles changed during a dictation; the plugin gets them when it ends.
-    reconfigure_pending: bool,
     /// True while KWin runs the script that reports the active window.
     kwin_script: bool,
 }
@@ -220,7 +143,15 @@ struct App {
     /// Set while the app itself fills the pickers, so that only the user's
     /// choices count.
     filling_pickers: Cell<bool>,
+    /// The engine, its plugin and its model. Only `drive_setup` changes it,
+    /// apart from counting the dictations that begin.
+    setup: RefCell<EngineSetup<Plugin>>,
+    /// Requests and step outcomes for `drive_setup`, in the order they come.
+    setup_inputs: async_channel::Sender<Input<Plugin>>,
 }
+
+/// A running plugin, shared with the worker threads that call it.
+type Plugin = Arc<Mutex<PluginProcess>>;
 
 pub fn startup(application: &adw::Application) {
     // The shortcut keeps working after the window is closed.
@@ -252,6 +183,7 @@ pub fn startup(application: &adw::Application) {
     let bridge = application
         .dbus_connection()
         .and_then(|c| ShellBridge::register(c).ok());
+    let (setup_inputs, inputs) = async_channel::unbounded();
     let app = Rc::new(App {
         ui,
         state: RefCell::new(State {
@@ -262,6 +194,8 @@ pub fn startup(application: &adw::Application) {
         }),
         settings: RefCell::new(Settings::load()),
         filling_pickers: Cell::new(false),
+        setup: RefCell::default(),
+        setup_inputs,
     });
     app.refresh_model();
     app.refresh_typing_row();
@@ -289,10 +223,13 @@ pub fn startup(application: &adw::Application) {
         }
     ));
     app.ui.model_button.connect_clicked(glib::clone!(
-        #[strong]
+        #[weak]
         app,
         move |_| {
-            glib::spawn_future_local(download_model(Rc::clone(&app)));
+            let action = app.setup.borrow().button();
+            if let Some(action) = action {
+                app.request(Request::ModelButton(action));
+            }
         }
     ));
     app.ui.engine_picker.connect_selected_notify(glib::clone!(
@@ -308,16 +245,12 @@ pub fn startup(application: &adw::Application) {
     app.ui.api_key.connect_save(glib::clone!(
         #[weak]
         app,
-        move |key| {
-            glib::spawn_future_local(save_api_key(app, Some(key)));
-        }
+        move |key| save_api_key(&app, Some(key))
     ));
     app.ui.api_key.connect_remove(glib::clone!(
         #[weak]
         app,
-        move || {
-            glib::spawn_future_local(save_api_key(app, None));
-        }
+        move || save_api_key(&app, None)
     ));
     for (row, key, default) in [
         (
@@ -370,6 +303,9 @@ pub fn startup(application: &adw::Application) {
     if let Some(connection) = application.dbus_connection() {
         glib::spawn_future_local(start_kwin_script(Rc::clone(&app), connection));
     }
+    glib::spawn_future_local(drive_setup(Rc::clone(&app), inputs));
+    // The window shows the engines while the portals answer.
+    app.request(Request::FindEngines);
     glib::spawn_future_local(initialize(app));
 }
 
@@ -813,6 +749,16 @@ fn key_label(trigger: &str) -> &str {
 }
 
 impl App {
+    /// Hands the engine setup a request; `drive_setup` carries it out.
+    fn request(&self, request: Request) {
+        self.send(Input::Request(request));
+    }
+
+    fn send(&self, input: Input<Plugin>) {
+        // The channel is unbounded, and its receiver lives as long as the app.
+        let _ = self.setup_inputs.try_send(input);
+    }
+
     fn toast(&self, text: &str) {
         self.ui
             .toasts
@@ -889,11 +835,6 @@ impl App {
         }
     }
 
-    /// Drops a plugin process that died or no longer answers in order.
-    fn forget_plugin(&self) {
-        self.state.borrow_mut().plugin = None;
-    }
-
     fn typing_approved(&self) -> bool {
         self.state
             .borrow()
@@ -938,26 +879,14 @@ impl App {
         self.refresh_hero();
     }
 
-    fn set_model(&self, model: ModelState) {
-        self.state.borrow_mut().model = model;
-        self.refresh_model();
-    }
-
     /// The engine in use.
     fn engine(&self) -> Option<InstalledPlugin> {
-        let state = self.state.borrow();
-        state.engine.and_then(|i| state.engines.get(i)).cloned()
+        self.setup.borrow().engine().cloned()
     }
 
     /// Who failures of the running engine are about.
     fn source(&self) -> Source {
-        let engine = self.engine();
-        let server = engine.as_ref().is_some_and(is_server_engine);
-        let name = match self.current_model() {
-            Some(model) if server => model.name,
-            _ => engine_name(engine.as_ref()),
-        };
-        Source { name, server }
+        Source::new(self.engine().as_ref(), self.current_model().as_ref())
     }
 
     /// The server the running OpenAI-compatible engine sends recordings to.
@@ -969,34 +898,33 @@ impl App {
 
     /// The model in use.
     fn current_model(&self) -> Option<ModelInfo> {
-        let state = self.state.borrow();
-        state.model_index.and_then(|i| state.models.get(i)).cloned()
+        self.setup.borrow().current_model().cloned()
     }
 
     /// Shows the engines and the running engine's models in the pickers.
     fn refresh_pickers(&self) {
-        let state = self.state.borrow();
+        let setup = self.setup.borrow();
         let ui = &self.ui;
         self.filling_pickers.set(true);
-        let engines: Vec<&str> = state
-            .engines
+        let engines: Vec<&str> = setup
+            .engines()
             .iter()
             .map(|e| e.manifest.name.as_str())
             .collect();
         ui.engine_names
             .splice(0, ui.engine_names.n_items(), &engines);
         ui.engine_picker.set_selected(
-            state
-                .engine
+            setup
+                .engine_index()
                 .map_or(gtk::INVALID_LIST_POSITION, |i| i as u32),
         );
         ui.engine_picker.set_visible(!engines.is_empty());
-        let models: Vec<String> = state.models.iter().map(ModelInfo::label).collect();
+        let models: Vec<String> = setup.models().iter().map(ModelInfo::label).collect();
         let models: Vec<&str> = models.iter().map(String::as_str).collect();
         ui.model_names.splice(0, ui.model_names.n_items(), &models);
         ui.model_picker.set_selected(
-            state
-                .model_index
+            setup
+                .model_index()
                 .map_or(gtk::INVALID_LIST_POSITION, |i| i as u32),
         );
         ui.model_picker.set_visible(models.len() > 1);
@@ -1004,29 +932,27 @@ impl App {
     }
 
     /// The pickers and the API key work while nothing runs: no dictation,
-    /// download, start or keyring access.
+    /// download, start or keyring access. The setup does not depend on it,
+    /// but a choice that cannot take effect at once would only confuse.
     fn refresh_picker_sensitivity(&self) {
         let state = self.state.borrow();
-        let settled = matches!(
-            state.model,
-            ModelState::Unavailable(_)
-                | ModelState::NotDownloaded
-                | ModelState::Ready
-                | ModelState::NeedsKey
-                | ModelState::Failed(_)
-                | ModelState::Lost
-        );
-        let sensitive = settled && state.phase == Phase::Idle && !state.busy && !state.saving_key;
+        let sensitive = self.setup.borrow().settled() && state.phase == Phase::Idle && !state.busy;
         self.ui.engine_picker.set_sensitive(sensitive);
         self.ui.model_picker.set_sensitive(sensitive);
         self.ui.api_key.set_sensitive(sensitive);
     }
 
     fn refresh_model(&self) {
-        let model = self.state.borrow().model.clone();
+        let (model, several, button) = {
+            let setup = self.setup.borrow();
+            (
+                setup.state().clone(),
+                setup.models().len() > 1,
+                setup.button(),
+            )
+        };
         let current = self.current_model();
         let ui = &self.ui;
-        let several = self.state.borrow().models.len() > 1;
         let title = match (&current, self.engine()) {
             // The picker lists the models by their own names, such as "Base";
             // the row names the engine too.
@@ -1070,19 +996,12 @@ impl App {
             ModelState::Ready => tr(MODEL_SUMMARY),
         };
         ui.model_row.set_subtitle(&subtitle);
-        ui.model_button.set_visible(matches!(
-            model,
-            ModelState::NotDownloaded | ModelState::Failed(_) | ModelState::Lost
-        ));
-        ui.model_button.set_label(&if model == ModelState::Lost {
-            tr("Restart")
-        } else if self.state.borrow().takes_settings {
-            // A cloud engine has nothing to download; its setup is repeated.
-            tr("Try Again")
-        } else {
-            tr("Download")
+        ui.model_button.set_visible(button.is_some());
+        ui.model_button.set_label(&match button {
+            Some(ModelAction::Restart) => tr("Restart"),
+            Some(ModelAction::TryAgain) => tr("Try Again"),
+            Some(ModelAction::Download) | None => tr("Download"),
         });
-        ui.model_button.set_sensitive(true);
         if let ModelState::Downloading(Some(fraction)) = model {
             ui.model_progress_bar.set_fraction(fraction);
             ui.model_progress_label
@@ -1099,40 +1018,28 @@ impl App {
         self.refresh_hero();
     }
 
-    /// Shows the outcome of a failed setup step: starting, configuring,
-    /// downloading or loading.
-    fn setup_failed(&self, error: CallError) {
-        match error {
-            CallError::Failed(error) => self.set_model(ModelState::Failed(error)),
-            CallError::NeedsKey => self.set_model(ModelState::NeedsKey),
-            CallError::Lost => self.plugin_lost_during_setup(),
-        }
-    }
-
     /// Shows the API key group for a cloud engine, empty until the key is
     /// read from the keyring, and hides it for others.
     fn show_api_key_group(&self, engine: &InstalledPlugin) {
-        let name = is_cloud(engine).then_some(engine.manifest.name.as_str());
+        let cloud = is_cloud(engine);
+        self.state.borrow_mut().api_key_engine = cloud.then(|| engine.manifest.id.clone());
+        let name = cloud.then_some(engine.manifest.name.as_str());
         self.ui.api_key.show(name, None);
     }
 
-    /// The model the running cloud engine saved, under its macOS key.
-    fn plugin_model(&self) -> Option<String> {
-        let engine = self.engine()?;
+    /// The model a cloud engine saved, under its macOS key.
+    fn plugin_model(&self, engine: &InstalledPlugin) -> Option<String> {
         let values = self.settings.borrow().plugin_values(&engine.manifest.id);
         values
-            .get(model_setting(&engine))?
+            .get(model_setting(engine))?
             .as_str()
             .map(str::to_owned)
     }
 
-    fn save_plugin_model(&self, model: &str) {
-        let Some(engine) = self.engine() else {
-            return;
-        };
+    fn save_plugin_model(&self, engine: &InstalledPlugin, model: &str) {
         let saved = self.settings.borrow_mut().set_plugin_value(
             &engine.manifest.id,
-            model_setting(&engine),
+            model_setting(engine),
             json!(model),
         );
         if let Err(error) = saved {
@@ -1141,16 +1048,6 @@ impl App {
                 &[("error", &error.to_string())],
             ));
         }
-    }
-
-    fn set_saving_key(&self, saving: bool) {
-        self.state.borrow_mut().saving_key = saving;
-        self.refresh_picker_sensitivity();
-    }
-
-    fn plugin_lost_during_setup(&self) {
-        self.forget_plugin();
-        self.set_model(ModelState::Lost);
     }
 
     fn set_phase(&self, phase: Phase) {
@@ -1164,6 +1061,7 @@ impl App {
     fn refresh_hero(&self) {
         let approved = self.typing_approved();
         let state = self.state.borrow();
+        let setup = self.setup.borrow();
         let trigger = state
             .shortcut
             .as_ref()
@@ -1202,7 +1100,7 @@ impl App {
                 tr("A hotkey still needs to be set before dictation can start."),
             )
         } else {
-            match &state.model {
+            match setup.state() {
                 ModelState::Searching | ModelState::Loading => {
                     Hero::new(None, "", tr("Loading model…"), String::new())
                 }
@@ -1233,10 +1131,7 @@ impl App {
                     tr("API key required"),
                     tr_with(
                         "An API key for {engine} still needs to be entered below before dictation can run.",
-                        &[(
-                            "engine",
-                            &engine_name(state.engine.and_then(|i| state.engines.get(i))),
-                        )],
+                        &[("engine", &engine_name(setup.engine()))],
                     ),
                 ),
                 ModelState::Ready => {
@@ -1296,39 +1191,11 @@ impl server_profiles::Host for ServerHost {
     }
 
     fn changed(&self, _settings: &PluginSettings) {
-        let Some(app) = self.0.upgrade() else {
-            return;
-        };
-        let running = app.state.borrow().plugin.is_some();
-        if running && app.engine().is_some_and(|e| is_server_engine(&e)) {
-            glib::spawn_future_local(reconfigure(app));
+        if let Some(app) = self.0.upgrade() {
+            app.request(Request::SettingsChanged(
+                tw_openai_compatible::PLUGIN_ID.to_owned(),
+            ));
         }
-    }
-}
-
-/// Gives the running engine its changed settings and loads its model again.
-async fn reconfigure(app: Rc<App>) {
-    {
-        // A dictation in progress keeps its server; the change follows when it ends.
-        let mut state = app.state.borrow_mut();
-        if state.phase != Phase::Idle || state.busy {
-            state.reconfigure_pending = true;
-            return;
-        }
-        state.reconfigure_pending = false;
-        // A plugin that is starting again reads the profiles as it starts.
-        if state.plugin.is_none() {
-            return;
-        }
-    }
-    // Locks the pickers until the plugin has its settings, so that its answer
-    // cannot land on another engine.
-    app.set_model(ModelState::Loading);
-    match configure_plugin(&app).await {
-        Ok(true) if app.current_model().is_some() => load_model(app).await,
-        Ok(true) => app.set_model(ModelState::Unavailable(tr("No model loaded"))),
-        Ok(false) => app.set_model(ModelState::NeedsKey),
-        Err(error) => app.setup_failed(error),
     }
 }
 
@@ -1336,9 +1203,9 @@ async fn reconfigure(app: Rc<App>) {
 /// engines.
 fn show_server_profiles(app: &Rc<App>) {
     let plugin = app
-        .state
+        .setup
         .borrow()
-        .engines
+        .engines()
         .iter()
         .find(|e| is_server_engine(e))
         .cloned();
@@ -1370,8 +1237,6 @@ fn shortcut_flag() -> Option<std::path::PathBuf> {
 }
 
 async fn initialize(app: Rc<App>) {
-    // The window shows the engines while the portals answer.
-    let found = find_engines(Rc::clone(&app)).await;
     match tw_platform::portal::connection(APP_ID).await {
         Ok(connection) => {
             let token = tw_platform::state_dir()
@@ -1401,9 +1266,7 @@ async fn initialize(app: Rc<App>) {
     }
     app.state.borrow_mut().starting = false;
     app.refresh_hero();
-    if found {
-        start_plugin(Rc::clone(&app)).await;
-    }
+    app.request(Request::Start);
 }
 
 /// Connects to the accessibility bus for app-aware formatting and terminals.
@@ -1477,61 +1340,108 @@ fn missing_plugin() -> String {
     }
 }
 
-/// Finds the transcription plugins and picks the saved engine, or the default
-/// one. Returns false when there is none.
-async fn find_engines(app: Rc<App>) -> bool {
-    let found = gio::spawn_blocking(|| -> Result<Vec<InstalledPlugin>, String> {
+/// Carries out the engine setup. Applies each request and step outcome to the
+/// state machine in the order they come, and does what it asks for. Only
+/// steps touch a plugin during setup, and the machine starts the next one only
+/// once the last one's outcome is in.
+async fn drive_setup(app: Rc<App>, inputs: async_channel::Receiver<Input<Plugin>>) {
+    while let Ok(input) = inputs.recv().await {
+        let effects = app.setup.borrow_mut().handle(input);
+        let mut pickers = false;
+        for effect in effects {
+            match effect {
+                Effect::Run(generation, step) => {
+                    glib::spawn_future_local(run_step(Rc::clone(&app), generation, step));
+                }
+                Effect::Stop(plugin) => {
+                    // Stopping waits for the process to exit, so it happens
+                    // off the main thread.
+                    drop(gio::spawn_blocking(move || drop(plugin)));
+                }
+                Effect::EnginesFound => show_server_profiles(&app),
+                Effect::Pickers => pickers = true,
+                Effect::EngineStarting(engine) => app.show_api_key_group(&engine),
+                Effect::SaveEngine(id) => save_choice(&app, settings::SELECTED_ENGINE, &id),
+                Effect::SaveModel {
+                    model,
+                    plugin_engine,
+                } => {
+                    save_choice(&app, settings::SELECTED_MODEL, &model);
+                    if let Some(engine) = plugin_engine {
+                        app.save_plugin_model(&engine, &model);
+                    }
+                }
+                Effect::KeySaved { engine, key } => {
+                    let shown = app.state.borrow().api_key_engine.as_ref() == Some(&engine);
+                    if shown {
+                        app.ui.api_key.show_key(key.as_deref());
+                    }
+                    app.toast(&if key.is_some() {
+                        tr("API key saved.")
+                    } else {
+                        tr("API key removed.")
+                    });
+                }
+                Effect::KeyFailed(error) => app.toast(&error),
+            }
+        }
+        if pickers {
+            app.refresh_pickers();
+        }
+        app.refresh_model();
+    }
+}
+
+/// Carries out one setup step and hands its outcome back to `drive_setup`.
+async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
+    let outcome = match step {
+        Step::FindEngines => Outcome::Found(find_engines(&app).await),
+        Step::Start(engine) => Outcome::Started(start_plugin(&app, engine).await),
+        Step::Configure {
+            engine,
+            plugin,
+            model,
+        } => Outcome::Configured(configure_plugin(&app, &engine, plugin, model.as_ref()).await),
+        Step::Load {
+            engine,
+            plugin,
+            model,
+        } => Outcome::Loaded(load_model(&engine, plugin, model).await),
+        Step::Download {
+            engine,
+            plugin,
+            model,
+        } => Outcome::Downloaded(download_model(&app, generation, &engine, plugin, model).await),
+        Step::SaveKey { engine, key } => {
+            Outcome::KeySaved(store_api_key(&app, &engine, key.as_deref()).await)
+        }
+    };
+    app.send(Input::Done(generation, outcome));
+}
+
+/// Finds the transcription plugins, or why there are none.
+async fn find_engines(app: &App) -> Result<Found, String> {
+    let engines = gio::spawn_blocking(|| -> Result<Vec<InstalledPlugin>, String> {
         let data = tw_platform::data_dir().map_err(|e| e.to_string())?;
         Ok(engines(discover(&plugin_dirs(&data.join("plugins")))))
     })
     .await
-    .unwrap_or_else(|_| Err(tr("The plugin host crashed.")));
-    let engines = match found {
-        Ok(engines) if !engines.is_empty() => engines,
-        Ok(_) => {
-            app.set_model(ModelState::Unavailable(missing_plugin()));
-            return false;
-        }
-        Err(error) => {
-            app.set_model(ModelState::Unavailable(error));
-            return false;
-        }
-    };
-    // A saved engine that is no longer installed leaves the choice saved, in
-    // case it comes back, and dictation uses the default engine meanwhile.
-    let saved = app.settings.borrow().string(settings::SELECTED_ENGINE);
-    let index = saved
-        .and_then(|id| engines.iter().position(|e| e.manifest.id == id))
-        .unwrap_or(0);
-    {
-        let mut state = app.state.borrow_mut();
-        state.engines = engines;
-        state.engine = Some(index);
+    .unwrap_or_else(|_| Err(tr("The plugin host crashed.")))?;
+    if engines.is_empty() {
+        return Err(missing_plugin());
     }
-    show_server_profiles(&app);
-    app.refresh_pickers();
-    app.refresh_model();
-    true
+    let saved = app.settings.borrow().string(settings::SELECTED_ENGINE);
+    Ok(Found { engines, saved })
 }
 
-/// Starts the plugin of the engine in use and loads its model.
-async fn start_plugin(app: Rc<App>) {
-    let Some(engine) = app.engine() else {
-        return;
-    };
-    {
-        let mut state = app.state.borrow_mut();
-        state.models.clear();
-        state.model_index = None;
-    }
-    app.refresh_pickers();
-    app.set_model(ModelState::Searching);
-    app.show_api_key_group(&engine);
+/// Starts the engine's plugin, which lists its models.
+async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plugin>, String> {
+    let starting = engine.clone();
     let started: PluginStart = gio::spawn_blocking(move || {
         let data = tw_platform::data_dir().map_err(|e| e.to_string())?;
-        let plugin_data = data.join("plugin-data").join(&engine.manifest.id);
+        let plugin_data = data.join("plugin-data").join(&starting.manifest.id);
         let (process, info) =
-            PluginProcess::start(&engine, &plugin_data, env!("CARGO_PKG_VERSION"))
+            PluginProcess::start(&starting, &plugin_data, env!("CARGO_PKG_VERSION"))
                 .map_err(|e| e.to_string())?;
         let models = info["models"]
             .as_array()
@@ -1541,45 +1451,19 @@ async fn start_plugin(app: Rc<App>) {
     })
     .await
     .unwrap_or_else(|_| Err(tr("The plugin host crashed.")));
-
-    match started {
-        Ok((process, models)) => {
-            let takes_settings = process.takes_settings();
-            // A cloud engine keeps its model as its macOS plugin does.
-            let saved = takes_settings
-                .then(|| app.plugin_model())
-                .flatten()
-                .or_else(|| app.settings.borrow().string(settings::SELECTED_MODEL));
-            let index = pick_model(&models, saved.as_deref());
-            {
-                let mut state = app.state.borrow_mut();
-                state.plugin = Some(Arc::new(Mutex::new(process)));
-                state.models = models;
-                state.model_index = index;
-                state.takes_settings = takes_settings;
-            }
-            app.refresh_pickers();
-            if takes_settings {
-                match configure_plugin(&app).await {
-                    Ok(true) => {}
-                    Ok(false) => return app.set_model(ModelState::NeedsKey),
-                    Err(error) => return app.setup_failed(error),
-                }
-            }
-            // The settings may have brought the models, as for server profiles.
-            let (index, installed) = {
-                let state = app.state.borrow();
-                let index = state.model_index;
-                (index, index.is_some_and(|i| state.models[i].installed))
-            };
-            match index {
-                Some(_) if installed => load_model(app).await,
-                Some(_) => app.set_model(ModelState::NotDownloaded),
-                None => app.set_model(ModelState::Unavailable(tr("No model loaded"))),
-            }
-        }
-        Err(error) => app.set_model(ModelState::Unavailable(error)),
-    }
+    let (process, models) = started?;
+    let takes_settings = process.takes_settings();
+    // A cloud engine keeps its model as its macOS plugin does.
+    let saved_model = takes_settings
+        .then(|| app.plugin_model(&engine))
+        .flatten()
+        .or_else(|| app.settings.borrow().string(settings::SELECTED_MODEL));
+    Ok(Started {
+        plugin: Arc::new(Mutex::new(process)),
+        models,
+        takes_settings,
+        saved_model,
+    })
 }
 
 /// Saves a setting the user chose; a failure shows as a toast.
@@ -1593,66 +1477,38 @@ fn save_choice(app: &App, key: &str, value: &str) {
     }
 }
 
-/// Switches to the engine at `index` of the picker: stops the running plugin
-/// and starts the new one.
-fn choose_engine(app: &Rc<App>, index: u32) {
+/// Asks for the engine at `index` of the picker. The setup stops the running
+/// plugin and starts the new one.
+fn choose_engine(app: &App, index: u32) {
     if app.filling_pickers.get() {
         return;
     }
-    let index = index as usize;
-    let (id, old) = {
-        let mut state = app.state.borrow_mut();
-        if state.engine == Some(index) {
-            return;
-        }
-        let Some(engine) = state.engines.get(index) else {
-            return;
-        };
-        let id = engine.manifest.id.clone();
-        state.engine = Some(index);
-        (id, state.plugin.take())
-    };
-    save_choice(app, settings::SELECTED_ENGINE, &id);
-    // Refuses dictations until the new engine is ready.
-    app.set_model(ModelState::Searching);
-    // Stopping the old plugin waits for it to exit, so it happens off the
-    // main thread.
-    if let Some(old) = old {
-        drop(gio::spawn_blocking(move || drop(old)));
+    let engine = app.setup.borrow().engines().get(index as usize).cloned();
+    if let Some(engine) = engine {
+        app.request(Request::ChooseEngine(engine.manifest.id));
     }
-    glib::spawn_future_local(start_plugin(Rc::clone(app)));
 }
 
-/// Switches to the model at `index` of the picker. A downloaded model loads
-/// right away; another one waits for the download.
-fn choose_model(app: &Rc<App>, index: u32) {
+/// Asks for the model at `index` of the picker. A downloaded model loads right
+/// away; another one waits for the download.
+fn choose_model(app: &App, index: u32) {
     if app.filling_pickers.get() {
         return;
     }
-    let index = index as usize;
-    let model = {
-        let mut state = app.state.borrow_mut();
-        if state.model_index == Some(index) {
-            return;
-        }
-        let Some(model) = state.models.get(index).cloned() else {
-            return;
-        };
-        state.model_index = Some(index);
-        model
+    let model = app.setup.borrow().models().get(index as usize).cloned();
+    if let Some(model) = model {
+        app.request(Request::ChooseModel(model.id));
+    }
+}
+
+/// Asks to save the API key typed for the engine the group shows, or to remove
+/// it with `None`.
+fn save_api_key(app: &App, key: Option<String>) {
+    let Some(engine) = app.state.borrow().api_key_engine.clone() else {
+        return;
     };
-    save_choice(app, settings::SELECTED_MODEL, &model.id);
-    if app.state.borrow().takes_settings {
-        app.save_plugin_model(&model.id);
-    }
-    if model.installed {
-        // Locks the pickers before the load is scheduled, so that a second
-        // choice cannot schedule another load meanwhile.
-        app.set_model(ModelState::Loading);
-        glib::spawn_future_local(load_model(Rc::clone(app)));
-    } else {
-        app.set_model(ModelState::NotDownloaded);
-    }
+    let key = key.filter(|k| !k.is_empty());
+    app.request(Request::SaveKey { engine, key });
 }
 
 /// A cloud engine sends the audio to a service, so the window names where it
@@ -1692,6 +1548,17 @@ struct Source {
     server: bool,
 }
 
+impl Source {
+    fn new(engine: Option<&InstalledPlugin>, model: Option<&ModelInfo>) -> Self {
+        let server = engine.is_some_and(is_server_engine);
+        let name = match model {
+            Some(model) if server => model.name.clone(),
+            _ => engine_name(engine),
+        };
+        Self { name, server }
+    }
+}
+
 fn keyring_failed(error: &SecretError) -> CallError {
     CallError::Failed(tr_with(
         "The keyring could not be read: {error}",
@@ -1710,33 +1577,36 @@ async fn secret_store(app: &App) -> Result<Rc<SecretStore>, SecretError> {
     Ok(store)
 }
 
-/// Gives the running engine its settings and secrets. Returns whether the
-/// plugin has what it needs, as it answers.
-async fn configure_plugin(app: &Rc<App>) -> Result<bool, CallError> {
-    let (Some(engine), Some(plugin)) = (app.engine(), app.state.borrow().plugin.clone()) else {
-        return Ok(false);
-    };
-    let id = engine.manifest.id.clone();
+/// Gives the plugin the engine's settings and secrets. Only a cloud engine
+/// opens the keyring, so a local one never asks to unlock it.
+async fn configure_plugin(
+    app: &App,
+    engine: &InstalledPlugin,
+    plugin: Plugin,
+    model: Option<&ModelInfo>,
+) -> Result<Configured, CallError> {
+    let id = &engine.manifest.id;
     let server_profiles = app.state.borrow().server_profiles.clone();
-    // Only a cloud engine opens the keyring, so a local one never asks to unlock it.
     let mut secrets = std::collections::BTreeMap::new();
-    if let Some(profiles) = server_profiles.filter(|_| is_server_engine(&engine)) {
-        // The profiles keep their own keys, one for each server.
+    if let Some(profiles) = server_profiles.filter(|_| is_server_engine(engine)) {
+        // The profiles keep their own keys, one for each server. Without the
+        // keyring, servers that need no key still work, and the next setup
+        // tries the keyring again.
         profiles.load_keys().await;
         secrets = profiles.plugin_settings().secrets;
-    } else if is_cloud(&engine) {
+    } else if is_cloud(engine) {
         let store = secret_store(app).await.map_err(|e| keyring_failed(&e))?;
-        secrets = store.load_all(&id).await.map_err(|e| keyring_failed(&e))?;
+        secrets = store.load_all(id).await.map_err(|e| keyring_failed(&e))?;
         app.ui.api_key.show(
             Some(&engine.manifest.name),
             secrets.get(cloud::API_KEY).map(String::as_str),
         );
     }
     let settings = PluginSettings {
-        values: app.settings.borrow().plugin_values(&id),
+        values: app.settings.borrow().plugin_values(id),
         secrets,
     };
-    let source = app.source();
+    let source = Source::new(Some(engine), model);
     let answer = gio::spawn_blocking(move || -> Result<Value, CallError> {
         let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
         process
@@ -1745,69 +1615,36 @@ async fn configure_plugin(app: &Rc<App>) -> Result<bool, CallError> {
     })
     .await
     .unwrap_or(Err(CallError::Lost))?;
-    if let Some(models) = answer["models"].as_array() {
-        let models: Vec<ModelInfo> = models.iter().filter_map(ModelInfo::from_json).collect();
-        let saved = app.plugin_model();
-        let index = pick_model(&models, saved.as_deref());
-        {
-            let mut state = app.state.borrow_mut();
-            state.models = models;
-            state.model_index = index;
-        }
-        app.refresh_pickers();
-    }
-    Ok(answer["configured"].as_bool().unwrap_or(true))
+    let models = answer["models"]
+        .as_array()
+        .map(|models| models.iter().filter_map(ModelInfo::from_json).collect());
+    Ok(Configured {
+        configured: answer["configured"].as_bool().unwrap_or(true),
+        models,
+        saved_model: app.plugin_model(engine),
+    })
 }
 
-/// Saves the API key of the engine in use, or removes it with `None`, and
-/// hands the running plugin the change.
-async fn save_api_key(app: Rc<App>, key: Option<String>) {
-    let Some(engine) = app.engine() else {
-        return;
-    };
-    let key = key.filter(|k| !k.is_empty());
-    app.set_saving_key(true);
-    let saved = match secret_store(&app).await {
-        Ok(store) => match &key {
-            Some(key) => store.store(&engine.manifest.id, cloud::API_KEY, key).await,
-            None => store.delete(&engine.manifest.id, cloud::API_KEY).await,
+/// Saves the API key of the engine with the ID `engine` in the keyring, or
+/// removes it with `None`. Returns the text of a failure.
+async fn store_api_key(app: &App, engine: &str, key: Option<&str>) -> Result<(), String> {
+    let saved = match secret_store(app).await {
+        Ok(store) => match key {
+            Some(key) => store.store(engine, cloud::API_KEY, key).await,
+            None => store.delete(engine, cloud::API_KEY).await,
         },
         Err(error) => Err(error),
     };
-    app.set_saving_key(false);
-    // The pickers were locked, but the engine must still be the one whose key
-    // was saved before its plugin hears of it.
-    if app.engine().map(|e| e.manifest.id) != Some(engine.manifest.id.clone()) {
-        return;
-    }
-    if let Err(error) = saved {
-        app.toast(&tr_with(
+    saved.map_err(|error| {
+        tr_with(
             "The API key could not be saved in the keyring: {error}",
             &[("error", &error.to_string())],
-        ));
-        return;
-    }
-    app.ui.api_key.show_key(key.as_deref());
-    app.toast(&if key.is_some() {
-        tr("API key saved.")
-    } else {
-        tr("API key removed.")
-    });
-    if app.state.borrow().plugin.is_none() {
-        start_plugin(app).await;
-        return;
-    }
-    // Locks the pickers until the plugin has the key, as in `reconfigure`.
-    app.set_model(ModelState::Loading);
-    match configure_plugin(&app).await {
-        Ok(true) => load_model(app).await,
-        Ok(false) => app.set_model(ModelState::NeedsKey),
-        Err(error) => app.setup_failed(error),
-    }
+        )
+    })
 }
 
 fn call_plugin(
-    plugin: &Arc<Mutex<PluginProcess>>,
+    plugin: &Plugin,
     source: &Source,
     method: &str,
     params: Value,
@@ -1818,21 +1655,13 @@ fn call_plugin(
         .map_err(|e| CallError::from_plugin(e, source))
 }
 
-/// Loads the chosen model. Every way out leaves a settled state, because the
-/// caller may have set `Loading` already and so locked the pickers.
-async fn load_model(app: Rc<App>) {
-    let plugin = app.state.borrow().plugin.clone();
-    let Some(plugin) = plugin else {
-        // The process is gone; the button starts it again.
-        return app.set_model(ModelState::Lost);
-    };
-    let Some(model) = app.current_model() else {
-        return app.set_model(ModelState::Unavailable(tr("No model loaded")));
-    };
-    let id = model.id.clone();
-    app.set_model(ModelState::Loading);
-    let source = app.source();
-    let loaded = gio::spawn_blocking(move || {
+async fn load_model(
+    engine: &InstalledPlugin,
+    plugin: Plugin,
+    model: ModelInfo,
+) -> Result<(), CallError> {
+    let source = Source::new(Some(engine), Some(&model));
+    gio::spawn_blocking(move || {
         call_plugin(
             &plugin,
             &source,
@@ -1841,59 +1670,21 @@ async fn load_model(app: Rc<App>) {
         )
     })
     .await
-    .unwrap_or(Err(CallError::Lost));
-    let still_chosen = app.current_model().is_some_and(|m| m.id == id);
-    match loaded {
-        Err(CallError::Lost) => app.plugin_lost_during_setup(),
-        // The result is about a model that is no longer the chosen one, so it
-        // must not describe the current choice.
-        _ if !still_chosen => {}
-        Ok(_) => app.set_model(ModelState::Ready),
-        Err(error) => app.setup_failed(error),
-    }
+    .unwrap_or(Err(CallError::Lost))
+    .map(drop)
 }
 
-async fn download_model(app: Rc<App>) {
-    let plugin = app.state.borrow().plugin.clone();
-    let Some(plugin) = plugin else {
-        // The process died earlier; the button now restarts it. It stays
-        // disabled meanwhile, so a second click cannot start another process.
-        app.ui.model_button.set_sensitive(false);
-        start_plugin(Rc::clone(&app)).await;
-        if app.state.borrow().plugin.is_none() {
-            app.ui.model_button.set_sensitive(true);
-        }
-        return;
-    };
-    let Some(model) = app.current_model() else {
-        return;
-    };
-    if app.state.borrow().takes_settings {
-        // A cloud engine fails mostly at its settings, for example when the
-        // keyring stayed locked, so trying again starts there.
-        app.set_model(ModelState::Loading);
-        match configure_plugin(&app).await {
-            Ok(true) => {}
-            Ok(false) => return app.set_model(ModelState::NeedsKey),
-            Err(error) => return app.setup_failed(error),
-        }
-        if model.installed {
-            return load_model(app).await;
-        }
-    }
-    app.set_model(ModelState::Downloading(Some(0.0)));
-    let source = app.source();
-    let (progress_tx, progress_rx) = async_channel::unbounded::<Option<f64>>();
-    glib::spawn_future_local(glib::clone!(
-        #[strong]
-        app,
-        async move {
-            while let Ok(progress) = progress_rx.recv().await {
-                app.set_model(ModelState::Downloading(progress));
-            }
-        }
-    ));
-    let result = gio::spawn_blocking(move || -> Result<Value, CallError> {
+/// Downloads the model and hands the setup the progress as it comes.
+async fn download_model(
+    app: &App,
+    generation: u64,
+    engine: &InstalledPlugin,
+    plugin: Plugin,
+    model: ModelInfo,
+) -> Result<(), CallError> {
+    let source = Source::new(Some(engine), Some(&model));
+    let inputs = app.setup_inputs.clone();
+    gio::spawn_blocking(move || -> Result<Value, CallError> {
         let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
         process
             .call(
@@ -1910,25 +1701,14 @@ async fn download_model(app: Rc<App>) {
                         let total = params["totalBytes"].as_f64().unwrap_or(1.0).max(1.0);
                         Some((received / total).clamp(0.0, 1.0))
                     };
-                    let _ = progress_tx.send_blocking(progress);
+                    let _ = inputs.send_blocking(Input::Progress(generation, progress));
                 },
             )
             .map_err(|e| CallError::from_plugin(e, &source))
     })
     .await
-    .unwrap_or(Err(CallError::Lost));
-    match result {
-        Ok(_) => {
-            {
-                let mut state = app.state.borrow_mut();
-                if let Some(index) = state.model_index {
-                    state.models[index].installed = true;
-                }
-            }
-            load_model(app).await;
-        }
-        Err(error) => app.setup_failed(error),
-    }
+    .unwrap_or(Err(CallError::Lost))
+    .map(drop)
 }
 
 fn start_recording(app: &Rc<App>) {
@@ -1936,9 +1716,12 @@ fn start_recording(app: &Rc<App>) {
     let refusal = if state.busy {
         Some(tr("Still working on the last dictation."))
     } else {
-        match state.model {
-            ModelState::Ready => None,
-            ModelState::Searching | ModelState::Loading => Some(tr("Loading model…")),
+        let setup = app.setup.borrow();
+        match setup.state() {
+            _ if setup.can_dictate() => None,
+            ModelState::Searching | ModelState::Loading | ModelState::Ready => {
+                Some(tr("Loading model…"))
+            }
             ModelState::NeedsKey => Some(tr("An API key is required for transcription.")),
             _ => Some(tr("No model loaded")),
         }
@@ -1961,6 +1744,8 @@ fn start_recording(app: &Rc<App>) {
             let meter = recorder.level_meter();
             state.recorder = Some(recorder);
             drop(state);
+            // No setup step starts until the dictation has ended.
+            app.setup.borrow_mut().begin_dictation();
             app.set_phase(Phase::Recording);
             app.indicator("recording", &tr("Recording"));
             report_levels(app, meter);
@@ -1989,14 +1774,15 @@ fn report_levels(app: &Rc<App>, meter: LevelMeter) {
 }
 
 fn stop_recording(app: Rc<App>) {
-    let (recorder, plugin, inserter) = {
+    let (recorder, inserter) = {
         let mut state = app.state.borrow_mut();
         let Some(recorder) = state.recorder.take() else {
             return;
         };
         state.busy = true;
-        (recorder, state.plugin.clone(), state.inserter.clone())
+        (recorder, state.inserter.clone())
     };
+    let plugin = app.setup.borrow().plugin().cloned();
     app.set_phase(Phase::Transcribing);
     app.indicator("processing", &tr("Transcribing…"));
     let source = app.source();
@@ -2016,6 +1802,11 @@ fn stop_recording(app: Rc<App>) {
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        let ending = match &transcribed {
+            Err(CallError::NeedsKey) => Ending::NeedsKey,
+            Err(CallError::Lost) => Ending::Lost,
+            _ => Ending::Done,
+        };
 
         // What the indicator ends on: `Ok` for inserted text, `Err` with the reason otherwise.
         let outcome = match transcribed {
@@ -2076,39 +1867,20 @@ fn stop_recording(app: Rc<App>) {
                 }
             }
             Err(CallError::Failed(error)) => Err(error),
-            Err(CallError::NeedsKey) => {
-                app.set_model(ModelState::NeedsKey);
-                Err(tr("An API key is required for transcription."))
-            }
-            Err(CallError::Lost) => {
-                // The process is gone or in an unknown state. Start a new one,
-                // which loads the model again.
-                app.forget_plugin();
-                app.set_model(ModelState::Searching);
-                glib::spawn_future_local(start_plugin(Rc::clone(&app)));
-                Err(tr("The speech model stopped. Starting it again…"))
-            }
+            Err(CallError::NeedsKey) => Err(tr("An API key is required for transcription.")),
+            // The setup starts a new process, which loads the model again.
+            Err(CallError::Lost) => Err(tr("The speech model stopped. Starting it again…")),
         };
         app.state.borrow_mut().busy = false;
         app.set_phase(Phase::Idle);
-        if std::mem::take(&mut app.state.borrow_mut().reconfigure_pending) {
-            glib::spawn_future_local(reconfigure(Rc::clone(&app)));
-        }
+        // Whichever way the dictation ended, what was asked of the setup
+        // meanwhile follows now.
+        app.request(Request::DictationEnded(ending));
         match outcome {
             Ok(()) => app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK),
             Err(error) => app.dictation_failed(&error),
         }
     });
-}
-
-enum CallError {
-    /// The plugin or the recording reported an error; the process is fine.
-    Failed(String),
-    /// A cloud engine has no API key.
-    NeedsKey,
-    /// The plugin process died, stopped answering, panicked a worker or no
-    /// longer answers in order.
-    Lost,
 }
 
 impl CallError {
@@ -2165,55 +1937,5 @@ mod tests {
                 "com.typewhisper.whisper-cpp"
             ]
         );
-    }
-
-    fn model(id: &str, recommended: bool, installed: bool) -> ModelInfo {
-        ModelInfo {
-            id: id.into(),
-            name: id.into(),
-            english_only: false,
-            recommended,
-            size_bytes: 1,
-            installed,
-        }
-    }
-
-    #[test]
-    fn picks_the_saved_then_a_downloaded_then_the_recommended_model() {
-        let models = [
-            model("tiny", false, true),
-            model("base", true, false),
-            model("small", false, true),
-        ];
-        assert_eq!(pick_model(&models, Some("small")), Some(2));
-        // A model of another engine, or none saved.
-        assert_eq!(pick_model(&models, Some("parakeet")), Some(0));
-        assert_eq!(pick_model(&models, None), Some(0));
-
-        let fresh = [model("tiny", false, false), model("base", true, false)];
-        assert_eq!(pick_model(&fresh, None), Some(1));
-        let ready = [model("tiny", false, true), model("base", true, true)];
-        assert_eq!(pick_model(&ready, None), Some(1));
-        assert_eq!(pick_model(&[model("only", false, false)], None), Some(0));
-        assert_eq!(pick_model(&[], Some("base")), None);
-    }
-
-    #[test]
-    fn reads_the_models_of_both_plugins() {
-        let whisper = ModelInfo::from_json(&json!({
-            "id": "base.en", "name": "Base", "englishOnly": true,
-            "recommended": false, "sizeBytes": 147_964_211, "installed": false
-        }))
-        .unwrap();
-        assert!(whisper.english_only);
-        assert_eq!(whisper.label(), "Base (English)");
-        // Parakeet's answer has no flags.
-        let parakeet = ModelInfo::from_json(&json!({
-            "id": "parakeet-tdt-0.6b-v3-int8", "name": "NVIDIA Parakeet TDT 0.6B v3",
-            "languages": "25 European languages", "sizeBytes": 487_211_443, "installed": true
-        }))
-        .unwrap();
-        assert!(parakeet.installed && !parakeet.english_only && !parakeet.recommended);
-        assert!(ModelInfo::from_json(&json!({"id": "x"})).is_none());
     }
 }
