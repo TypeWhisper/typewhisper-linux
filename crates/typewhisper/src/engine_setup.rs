@@ -252,8 +252,8 @@ pub enum Effect<P> {
     EnginesFound,
     /// The lists of engines or models, or the choice in them, changed.
     Pickers,
-    /// The engine's plugin starts. The window shows the API key group for a
-    /// cloud engine, empty until the key is read.
+    /// The engine's plugin starts. A cloud engine reads its key from the
+    /// keyring as it starts, so its page does not read the key again.
     EngineStarting(InstalledPlugin),
     /// The user chose this engine; it is saved for the next start.
     SaveEngine(String),
