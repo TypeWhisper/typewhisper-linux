@@ -591,11 +591,14 @@ impl App {
         let hotkeys = self.hotkeys.borrow();
         let notice = hotkeys.notice();
         let (title, text, button) = notice.texts();
+        // Setting up binds again and closes the session that runs, which
+        // would lose the release of a held key; resuming has no session.
+        let can_bind = !self.rebind_would_cut_recording() || hotkeys.is_paused();
         for shortcut in self.shortcut_rows() {
             shortcut.show(&title, &text, button.as_deref());
             shortcut
                 .button
-                .set_sensitive(connected && !hotkeys.is_binding());
+                .set_sensitive(connected && !hotkeys.is_binding() && can_bind);
         }
         let page = &self.ui.hotkeys;
         page.show_notice(notice != Notice::None);
@@ -606,6 +609,13 @@ impl App {
         );
         drop(hotkeys);
         self.refresh_hero();
+    }
+
+    /// A recording runs on the hotkeys' open session, whose listener must
+    /// hear the release of a held key.
+    fn rebind_would_cut_recording(&self) -> bool {
+        let state = self.state.borrow();
+        state.phase == Phase::Recording && state.session.is_some()
     }
 
     /// Saves what the app remembers of the hotkeys, and whether they are
@@ -965,7 +975,7 @@ impl App {
             }
         }
         self.refresh_picker_sensitivity();
-        self.refresh_hero();
+        self.refresh_hotkeys();
         self.refresh_cancel_key();
     }
 
@@ -1815,7 +1825,7 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
     let Some(connection) = app.state.borrow().connection.clone() else {
         return;
     };
-    if app.hotkeys.borrow().is_binding() {
+    if app.hotkeys.borrow().is_binding() || app.rebind_would_cut_recording() {
         return;
     }
     app.hotkeys.borrow_mut().begin_bind();
