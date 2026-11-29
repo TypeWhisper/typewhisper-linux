@@ -33,9 +33,10 @@
 //! "supportedLanguages": ["de", "en"], "acceptsLanguageHints": true, "supportsTranslation": true
 //! ```
 //!
-//! A model in `models` may bring its own `supportedLanguages` and
-//! `supportsTranslation`, which take the place of the plugin's, as for
-//! Whisper's English-only models. `transcription.begin` then carries the
+//! A model in `models` may bring its own `supportedLanguages`,
+//! `acceptsLanguageHints` and `supportsTranslation`, which take the place of
+//! the plugin's, as for Whisper's English-only models or a server profile
+//! that uses Live Transcribe. `transcription.begin` then carries the
 //! user's choice in the members of [`TranscriptionOptions`]: a `language` for
 //! a plugin that lists its languages, unless its `acceptsLanguage` is false,
 //! `languageHints` for one that accepts them, and `translate` for one that
@@ -154,15 +155,15 @@ impl SpokenLanguages {
         }
     }
 
-    /// What a model of the plugin does: its own languages and translation, where
-    /// it lists them, in place of the plugin's.
+    /// What a model of the plugin does: its own languages, hints and
+    /// translation, where it lists them, in place of the plugin's.
     pub fn for_model(&self, model: &Value) -> Self {
+        let flag = |name: &str, plugin: bool| model[name].as_bool().unwrap_or(plugin);
         Self {
             supported_languages: codes(&model["supportedLanguages"])
                 .or_else(|| self.supported_languages.clone()),
-            supports_translation: model["supportsTranslation"]
-                .as_bool()
-                .unwrap_or(self.supports_translation),
+            accepts_language_hints: flag("acceptsLanguageHints", self.accepts_language_hints),
+            supports_translation: flag("supportsTranslation", self.supports_translation),
             ..self.clone()
         }
     }
@@ -407,6 +408,8 @@ mod tests {
         assert_eq!(english.supported_languages, Some(vec!["en".into()]));
         assert!(!english.supports_translation && english.accepts_language_hints);
         assert_eq!(plugin.for_model(&json!({"id": "base"})), plugin);
+        let one_language = plugin.for_model(&json!({"id": "batch", "acceptsLanguageHints": false}));
+        assert!(!one_language.accepts_language_hints && one_language.supports_translation);
 
         // A plugin that says nothing, and one with members of the wrong type.
         assert_eq!(

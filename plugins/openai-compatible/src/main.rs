@@ -69,6 +69,16 @@ fn rpc_error(code: i64, message: &str) -> Value {
 fn options(params: &Value) -> Options {
     Options {
         language: params["language"].as_str().map(str::to_owned),
+        language_hints: params["languageHints"]
+            .as_array()
+            .map(|hints| {
+                hints
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
         prompt: params["prompt"].as_str().map(str::to_owned),
         translate: params["translate"].as_bool().unwrap_or(false),
     }
@@ -83,7 +93,8 @@ impl Plugin {
     /// the profile, and `transcription.loadModel` gets its ID. All count as
     /// installed; one that lacks a URL or model fails to load with a reason.
     /// Realtime sessions cannot translate, so a profile that uses them offers
-    /// no translation.
+    /// no translation. Live Transcribe sessions take several languages, as on
+    /// macOS; every other request takes one.
     fn models(&self) -> Vec<Value> {
         self.profiles()
             .iter()
@@ -93,6 +104,7 @@ impl Plugin {
                     "name": profile.display_name(),
                     "recommended": profile.is_default(),
                     "supportsTranslation": !profile.uses_realtime(),
+                    "acceptsLanguageHints": profile.uses_realtime() && profile.uses_live_protocol(),
                     "sizeBytes": 0,
                     "installed": true
                 })
@@ -421,9 +433,18 @@ mod tests {
         let configured = plugin.handle(SETTINGS_UPDATE, &settings).unwrap();
         assert_eq!(configured["models"][0]["supportsTranslation"], false);
         // The language and the translation reach a batch request.
+        assert_eq!(configured["models"][0]["acceptsLanguageHints"], false);
+        // A Live Transcribe profile takes several languages.
+        let settings = json!({"values": {"profiles": [
+            {"id": "openai-compatible", "baseURL": "http://localhost:8000/v1",
+             "selectedModelId": "gpt-live-transcribe", "transcriptionTransportRaw": "realtime"}
+        ]}});
+        let configured = plugin.handle(SETTINGS_UPDATE, &settings).unwrap();
+        assert_eq!(configured["models"][0]["acceptsLanguageHints"], true);
         let options =
-            options(&json!({"language": "de", "translate": true, "languageHints": ["x"]}));
+            options(&json!({"language": "de", "translate": true, "languageHints": ["fr", "es"]}));
         assert_eq!(options.language.as_deref(), Some("de"));
+        assert_eq!(options.language_hints, ["fr", "es"]);
         assert!(options.translate);
     }
 

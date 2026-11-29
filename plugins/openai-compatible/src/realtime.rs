@@ -79,9 +79,13 @@ impl Session {
         let withheld = withholds_api_key(&url, key);
         let mut socket = connect(&url, key).map_err(|f| f.explain_withheld_key(withheld))?;
         let live = profile.uses_live_protocol();
-        let hints: Vec<String> = batch::language_hint(options.language.as_deref())
-            .map(|l| vec![l.to_owned()])
-            .unwrap_or_default();
+        let hints = if live {
+            live_languages(options)
+        } else {
+            batch::language_hint(options.language.as_deref())
+                .map(|l| vec![l.to_owned()])
+                .unwrap_or_default()
+        };
         let update = session_update(model, live, &hints, options.prompt.as_deref());
         send(&mut socket, update.to_string())?;
         let mut collector = Collector::default();
@@ -356,6 +360,19 @@ pub fn audio_append(pcm: &[i16]) -> Value {
     })
 }
 
+/// The languages a Live Transcribe session gets, as on macOS: the chosen
+/// language, then the hints, each once and without the `auto` sentinel.
+pub fn live_languages(options: &batch::Options) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    let candidates = options.language.iter().chain(&options.language_hints);
+    for language in candidates.filter_map(|l| batch::language_hint(Some(l))) {
+        if !languages.iter().any(|l| l.eq_ignore_ascii_case(language)) {
+            languages.push(language.to_owned());
+        }
+    }
+    languages
+}
+
 /// The `session.update` that opens a transcription session. Live Transcribe
 /// models take language hints and a prompt; Whisper-family models one language.
 pub fn session_update(model: &str, live: bool, hints: &[String], prompt: Option<&str>) -> Value {
@@ -602,6 +619,11 @@ mod tests {
             whisper["session"]["audio"]["input"]["transcription"],
             json!({"model": "gpt-realtime-whisper", "language": "de"})
         );
+        let options = batch::Options {
+            language_hints: vec!["de".into(), " en ".into(), "DE".into(), "auto".into()],
+            ..batch::Options::default()
+        };
+        assert_eq!(live_languages(&options), ["de", "en"]);
         let bare = session_update("m", true, &[], None);
         assert_eq!(
             bare["session"]["audio"]["input"]["transcription"],

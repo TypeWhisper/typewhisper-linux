@@ -28,6 +28,9 @@ const MAXIMUM_UPLOAD_BYTES: usize = u32::MAX as usize;
 pub struct Options {
     /// An ISO language code, or `None` to let the server detect it.
     pub language: Option<String>,
+    /// Several languages the speaker may use, in the user's order. Only Live
+    /// Transcribe sessions take them; other requests use `language`.
+    pub language_hints: Vec<String>,
     pub prompt: Option<String>,
     /// To English through `/audio/translations`.
     pub translate: bool,
