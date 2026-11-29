@@ -152,6 +152,9 @@ pub enum Request {
     SettingsChanged(String),
     /// The dictation that [`EngineSetup::begin_dictation`] counted is over.
     DictationEnded(Ending),
+    /// The plugin with this [`EngineSetup::plugin_id`] died outside a
+    /// dictation, such as in the transcription of one that was cancelled.
+    PluginLost(u64),
 }
 
 /// How a dictation ended, as far as the engine is concerned.
@@ -280,6 +283,8 @@ pub enum Effect<P> {
 
 /// The plugin that runs, and what it has.
 struct Plugin<P> {
+    /// Tells this process apart from earlier ones of the same engine.
+    id: u64,
     /// An index into `engines`.
     engine: usize,
     handle: P,
@@ -373,6 +378,8 @@ pub struct EngineSetup<P> {
     halt: Option<Halt>,
     step: Option<Running>,
     generation: u64,
+    /// The ID of the last plugin process that started.
+    plugin_ids: u64,
     /// What was asked for when the dictation that runs began. Only one runs:
     /// the next one waits until the end of the last one has come through, so
     /// that a plugin that died in it is replaced first.
@@ -400,6 +407,7 @@ impl<P: Clone> Default for EngineSetup<P> {
             halt: None,
             step: None,
             generation: 0,
+            plugin_ids: 0,
             dictation: None,
         }
     }
@@ -439,6 +447,11 @@ impl<P: Clone> EngineSetup<P> {
     /// The plugin that runs.
     pub fn plugin(&self) -> Option<&P> {
         self.plugin.as_ref().map(|p| &p.handle)
+    }
+
+    /// The ID of the plugin that runs, for [`Request::PluginLost`].
+    pub fn plugin_id(&self) -> Option<u64> {
+        self.plugin.as_ref().map(|p| p.id)
     }
 
     /// What the model row's button offers, if it shows.
@@ -647,6 +660,16 @@ impl<P: Clone> EngineSetup<P> {
                     }
                 }
             }
+            Request::PluginLost(id) => {
+                // A dictation or step that uses the plugin finds out itself
+                // and reports it, and a later process is not affected.
+                let ours = self.plugin.as_ref().is_some_and(|p| p.id == id);
+                if ours && self.dictation.is_none() && self.step.is_none() {
+                    self.stop_plugin(effects);
+                    self.halt = None;
+                    self.model = ModelState::Searching;
+                }
+            }
         }
     }
 
@@ -680,7 +703,9 @@ impl<P: Clone> EngineSetup<P> {
             }
             (Kind::Start(engine), Outcome::Started(started)) => match started {
                 Ok(started) => {
+                    self.plugin_ids += 1;
                     self.plugin = Some(Plugin {
+                        id: self.plugin_ids,
                         engine,
                         handle: started.plugin,
                         takes_settings: started.takes_settings,
@@ -1523,6 +1548,32 @@ mod tests {
         );
         test.finish(Outcome::Loaded(Ok(())));
         assert!(test.setup.can_dictate());
+    }
+
+    #[test]
+    fn a_plugin_lost_after_a_cancelled_dictation_is_replaced() {
+        let mut test = Test::whisper();
+        let id = test.setup.plugin_id().unwrap();
+        test.setup.begin_dictation();
+        // The cancel ended the dictation; the plugin died in its transcription.
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        assert_eq!(
+            test.ask(Request::PluginLost(id)),
+            ["stop 1".to_owned(), format!("start {WHISPER}")]
+        );
+        test.started(vec![model("tiny", true)], false, "tiny");
+        test.finish(Outcome::Loaded(Ok(())));
+        // The report about the old process does not touch the new one.
+        assert!(test.ask(Request::PluginLost(id)).is_empty());
+        assert!(test.setup.can_dictate());
+        // A dictation that uses the plugin reports its loss itself.
+        let id = test.setup.plugin_id().unwrap();
+        test.setup.begin_dictation();
+        assert!(test.ask(Request::PluginLost(id)).is_empty());
+        assert_eq!(
+            test.ask(Request::DictationEnded(Ending::Lost)),
+            ["stop 2".to_owned(), format!("start {WHISPER}")]
+        );
     }
 
     #[test]

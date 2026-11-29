@@ -111,6 +111,9 @@ struct State {
     /// without the GNOME Shell extension, and the task that hears it.
     escape_session: Option<(Rc<ShortcutSession>, glib::JoinHandle<()>)>,
     escape_opening: bool,
+    /// Binding Esc failed or the user declined it; it is not asked for again
+    /// until the dictation ends, so a dismissed dialog does not come back.
+    escape_failed: bool,
     interpreter: PressInterpreter,
     escape: EscapeConfirmation,
     /// Counts warnings in the indicator, so that a timer only removes its own.
@@ -679,6 +682,7 @@ impl App {
         if route == EscapeRoute::Portal && wanted {
             open_escape_session(self);
         } else {
+            self.state.borrow_mut().escape_failed = false;
             close_escape_session(self);
         }
     }
@@ -1884,7 +1888,7 @@ fn configure_hotkeys(app: &Rc<App>) {
 fn open_escape_session(app: &Rc<App>) {
     let connection = {
         let mut state = app.state.borrow_mut();
-        if state.escape_session.is_some() || state.escape_opening {
+        if state.escape_session.is_some() || state.escape_opening || state.escape_failed {
             return;
         }
         let Some(connection) = state.connection.clone() else {
@@ -1917,7 +1921,10 @@ fn open_escape_session(app: &Rc<App>) {
                     let listener = glib::spawn_future_local(heard);
                     app.state.borrow_mut().escape_session = Some((Rc::new(session), listener));
                 }
-                Err(error) => eprintln!("typewhisper: no Esc while dictating: {error}"),
+                Err(error) => {
+                    app.state.borrow_mut().escape_failed = true;
+                    eprintln!("typewhisper: no Esc while dictating: {error}");
+                }
             }
             // The dictation may have ended meanwhile, or not have started.
             app.refresh_cancel_key();
@@ -2419,7 +2426,10 @@ fn stop_recording(app: Rc<App>) {
         state.busy = true;
         (recorder, source, options, run, state.inserter.clone())
     };
-    let plugin = app.setup.borrow().plugin().cloned();
+    let (plugin, plugin_id) = {
+        let setup = app.setup.borrow();
+        (setup.plugin().cloned(), setup.plugin_id())
+    };
     app.set_phase(Phase::Transcribing);
     app.indicator("processing", &tr("Transcribing…"));
     glib::spawn_future_local(async move {
@@ -2438,8 +2448,12 @@ fn stop_recording(app: Rc<App>) {
         })
         .await
         .unwrap_or(Err(CallError::Lost));
-        // A cancel already ended the dictation, also for the setup.
+        // A cancel already ended the dictation, also for the setup, but a
+        // plugin that died in the dropped transcription is still replaced.
         if !app.state.borrow_mut().runs.finish(run) {
+            if let (Err(CallError::Lost), Some(id)) = (&transcribed, plugin_id) {
+                app.request(Request::PluginLost(id));
+            }
             return;
         }
         // Esc reaches the other apps again while the text goes in.
