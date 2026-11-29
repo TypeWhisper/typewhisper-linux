@@ -168,6 +168,8 @@ mod tests {
             language: LanguageSelection::Exact("de".to_owned()),
             languages: vec!["de".to_owned(), "en".to_owned()],
             has_last_transcription: false,
+            hotkeys_paused: false,
+            can_pause: true,
         }
     }
 
@@ -191,7 +193,7 @@ mod tests {
             prop(&root, "children-display"),
             Some(&Prop::Str("submenu".into()))
         );
-        assert_eq!(root.children.len(), 13);
+        assert_eq!(root.children.len(), 14);
         assert_eq!(ids.key(root.children[0].id), Some("status"));
         assert_eq!(ids.key(0), None);
         assert_eq!(ids.key(-1), None);
@@ -211,7 +213,7 @@ mod tests {
         };
         let after = layout(&Menu::new(&recording), &mut ids);
         assert_eq!(by_key(&after, &ids, "quit").id, quit);
-        assert_eq!(after.children.len(), 12, "no model submenu");
+        assert_eq!(after.children.len(), 13, "no model submenu");
     }
 
     #[test]

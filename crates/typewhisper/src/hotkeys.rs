@@ -1,0 +1,1027 @@
+//! The hotkeys as the app keeps them: the actions it binds through the
+//! desktop's global shortcuts portal and the keys the desktop gave them,
+//! pausing them, Esc while a dictation runs, and cancelling.
+//!
+//! Nothing here touches GTK or the bus, so the tests can play the flows.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tw_platform::i18n::{n_, tr, tr_with};
+use tw_platform::shortcuts::{self, Binding, NewBinding, Trigger};
+
+/// What a hotkey does. Each one is its own portal shortcut, all bound in one
+/// session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Action {
+    Hybrid,
+    PushToTalk,
+    Toggle,
+    /// Cancels the recording or the transcription that runs.
+    Cancel,
+    CopyLast,
+    PasteLast,
+}
+
+impl Action {
+    /// Every action, in the order the Hotkeys page lists them. All of them
+    /// are bound together, so a new version that adds some shows the
+    /// desktop's dialog once.
+    pub const ALL: [Action; 6] = [
+        Action::Hybrid,
+        Action::PushToTalk,
+        Action::Toggle,
+        Action::Cancel,
+        Action::CopyLast,
+        Action::PasteLast,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Action::Hybrid => shortcuts::DICTATE,
+            Action::PushToTalk => "push_to_talk",
+            Action::Toggle => "toggle",
+            Action::Cancel => "cancel",
+            Action::CopyLast => "copy_last",
+            Action::PasteLast => "paste_last",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.id() == id)
+    }
+
+    /// What the desktop's dialog and its settings call the shortcut.
+    /// Hybrid keeps the text of the first version.
+    fn description(self) -> &'static str {
+        match self {
+            Action::Hybrid => n_("Start and stop dictation"),
+            Action::PushToTalk => n_("Dictate while held"),
+            Action::Toggle => n_("Toggle dictation"),
+            Action::Cancel => n_("Cancel dictation"),
+            Action::CopyLast => n_("Copy last transcription"),
+            Action::PasteLast => n_("Paste last transcription"),
+        }
+    }
+
+    /// The row's title on the Hotkeys page, as on macOS.
+    pub fn title(self) -> String {
+        tr(match self {
+            Action::Hybrid => n_("Hybrid"),
+            Action::PushToTalk => n_("Push-to-Talk"),
+            Action::Toggle => n_("Toggle"),
+            Action::Cancel => n_("Cancel"),
+            Action::CopyLast => n_("Copy last transcription shortcut"),
+            Action::PasteLast => n_("Paste last transcription shortcut"),
+        })
+    }
+
+    pub fn subtitle(self) -> String {
+        tr(match self {
+            Action::Hybrid => n_("Short press to toggle, hold to push-to-talk."),
+            Action::PushToTalk => n_("Hold to record, release to stop."),
+            Action::Toggle => n_("Press to start, press again to stop."),
+            Action::Cancel => n_("Cancels the recording or the transcription that runs."),
+            Action::CopyLast => n_("Copy your latest transcription to the clipboard."),
+            Action::PasteLast => n_("Insert your latest transcription into the focused app."),
+        })
+    }
+
+    /// How a dictation shortcut's presses start and stop a recording.
+    pub fn trigger(self) -> Option<Trigger> {
+        match self {
+            Action::Hybrid => Some(Trigger::Hybrid),
+            Action::PushToTalk => Some(Trigger::PushToTalk),
+            Action::Toggle => Some(Trigger::Toggle),
+            _ => None,
+        }
+    }
+
+    /// Only Hybrid suggests a key, so that the first dialog takes no keys
+    /// other apps use. The user gives the others keys in the dialog or later.
+    fn preferred_trigger(self) -> Option<&'static str> {
+        (self == Action::Hybrid).then_some(shortcuts::DEFAULT_TRIGGER)
+    }
+}
+
+/// The shortcuts to bind for `actions`.
+pub fn new_bindings(actions: &[Action]) -> Vec<NewBinding> {
+    actions
+        .iter()
+        .map(|action| NewBinding {
+            id: action.id().to_owned(),
+            description: tr(action.description()),
+            trigger: action.preferred_trigger(),
+        })
+        .collect()
+}
+
+/// The ID of the one shortcut of the second session, which takes Esc on
+/// desktops without the GNOME Shell extension while a dictation runs.
+pub const ESCAPE: &str = "escape";
+
+/// The Esc session's shortcut.
+pub fn escape_binding() -> NewBinding {
+    NewBinding {
+        id: ESCAPE.to_owned(),
+        description: tr("Cancel dictation with Esc while it runs"),
+        trigger: Some("Escape"),
+    }
+}
+
+/// What the app remembers of the hotkeys between starts, in its state
+/// folder. The keys themselves stay with the desktop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stored {
+    /// The actions of the last session that bound, in order.
+    pub bound: Vec<Action>,
+    /// The actions the desktop's dialog has offered, added or not.
+    pub offered: Vec<Action>,
+    /// What the desktop showed last for each action's keys, by ID, so the
+    /// keys show while the hotkeys are paused.
+    pub keys: BTreeMap<String, String>,
+}
+
+impl Stored {
+    pub fn from_json(text: &str) -> Self {
+        let Ok(value) = serde_json::from_str::<Value>(text) else {
+            return Self::default();
+        };
+        let actions = |key: &str| -> Vec<Action> {
+            value[key]
+                .as_array()
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(Action::from_id)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let keys = value["keys"]
+            .as_object()
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|(id, key)| Some((id.clone(), key.as_str()?.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            bound: actions("bound"),
+            offered: actions("offered"),
+            keys,
+        }
+    }
+
+    /// The first version kept only a flag that its one shortcut was bound.
+    pub fn from_first_version() -> Self {
+        Self {
+            bound: vec![Action::Hybrid],
+            offered: vec![Action::Hybrid],
+            keys: BTreeMap::new(),
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let ids = |actions: &[Action]| actions.iter().map(|a| a.id()).collect::<Vec<_>>();
+        json!({
+            "bound": ids(&self.bound),
+            "offered": ids(&self.offered),
+            "keys": self.keys,
+        })
+        .to_string()
+    }
+}
+
+/// What the hotkey rows on Home and on the Hotkeys page say needs doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// All set, or a bind is under way.
+    None,
+    /// Nothing was ever bound.
+    NotSetUp,
+    /// The portal failed, with its error.
+    Failed(String),
+    /// The session lacks actions the user closed the desktop's dialog on.
+    Missing,
+    /// Bound, but no dictation hotkey has a key.
+    NoKey,
+    /// Paused from the status menu.
+    Paused,
+}
+
+impl Notice {
+    /// Title, text and, if the row has one, the label of its button.
+    pub fn texts(&self) -> (String, String, Option<String>) {
+        match self {
+            Notice::None => (String::new(), String::new(), None),
+            Notice::NotSetUp => (
+                tr("No hotkey"),
+                tr("A hotkey still needs to be set before dictation can start."),
+                Some(tr("Set Up")),
+            ),
+            Notice::Failed(error) => (
+                tr("No hotkey"),
+                tr_with("Not set: {error}", &[("error", error)]),
+                Some(tr("Set Up")),
+            ),
+            Notice::Missing => (
+                tr("Some hotkeys are not set up"),
+                tr("The desktop's dialog was closed before they were added."),
+                Some(tr("Set Up")),
+            ),
+            Notice::NoKey => (
+                tr("No hotkey"),
+                tr("No key assigned. Assign one in the desktop's keyboard settings."),
+                None,
+            ),
+            Notice::Paused => (
+                tr("Dictation hotkeys paused"),
+                tr("The keys reach other apps until the hotkeys are resumed."),
+                Some(tr("Resume")),
+            ),
+        }
+    }
+
+    /// A step Home lists while it is open. Pausing is not a step: the
+    /// status card shows it.
+    pub fn is_step(&self) -> bool {
+        !matches!(self, Notice::None | Notice::Paused)
+    }
+
+    /// No hotkey can start a dictation.
+    pub fn blocks_dictation(&self) -> bool {
+        matches!(self, Notice::NotSetUp | Notice::Failed(_) | Notice::NoKey)
+    }
+}
+
+/// The hotkeys' state: what the desktop bound, and whether the session is
+/// open, opening, paused or failed.
+#[derive(Debug, Default)]
+pub struct Hotkeys {
+    stored: Stored,
+    /// The session is open with the stored list.
+    open: bool,
+    /// A bind is under way; the desktop may show its dialog.
+    binding: bool,
+    paused: bool,
+    error: Option<String>,
+    /// The desktop can show its settings for the session's shortcuts.
+    configurable: bool,
+}
+
+impl Hotkeys {
+    pub fn new(stored: Stored, paused: bool) -> Self {
+        Self {
+            stored,
+            paused,
+            ..Self::default()
+        }
+    }
+
+    pub fn stored(&self) -> &Stored {
+        &self.stored
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn is_binding(&self) -> bool {
+        self.binding
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// The desktop has shown that it has settings for the session's
+    /// shortcuts; this stays known during a pause.
+    pub fn configurable(&self) -> bool {
+        self.configurable
+    }
+
+    pub fn can_configure(&self) -> bool {
+        self.open && self.configurable && !self.binding
+    }
+
+    /// Pausing and resuming need a session to close or a list to bind again.
+    pub fn can_pause(&self) -> bool {
+        !self.binding && (self.open || (self.paused && !self.stored.bound.is_empty()))
+    }
+
+    /// What to bind at startup, if anything. A list that misses actions of
+    /// this version binds all of them, which shows the desktop's dialog;
+    /// once the dialog offered them, the last list that bound counts, so a
+    /// closed dialog does not come back at every start.
+    pub fn startup_list(&self) -> Option<Vec<Action>> {
+        if self.paused || self.stored.bound.is_empty() {
+            return None;
+        }
+        let offered_all = Action::ALL.iter().all(|a| self.stored.offered.contains(a));
+        Some(if offered_all {
+            self.stored.bound.clone()
+        } else {
+            Action::ALL.to_vec()
+        })
+    }
+
+    /// The list that "Set Up" binds: every action.
+    pub fn setup_list(&self) -> Vec<Action> {
+        Action::ALL.to_vec()
+    }
+
+    /// The list that resuming binds: the one that was paused, without a
+    /// dialog.
+    pub fn resume_list(&self) -> Vec<Action> {
+        self.stored.bound.clone()
+    }
+
+    /// A bind starts; the old session, if any, is closed first.
+    pub fn begin_bind(&mut self) {
+        self.binding = true;
+        self.open = false;
+        self.error = None;
+    }
+
+    /// `list` bound in a new session, and the desktop answered with
+    /// `bindings`. Ends a pause.
+    pub fn bound(&mut self, list: &[Action], bindings: &[Binding], configurable: bool) {
+        self.stored.bound = list.to_vec();
+        self.offer(list);
+        self.take_keys(bindings);
+        self.open = true;
+        self.binding = false;
+        self.paused = false;
+        self.configurable = configurable;
+    }
+
+    /// The user closed the desktop's dialog for `list`. On GNOME the session
+    /// then has no shortcuts at all; returns the last list that bound, which
+    /// binds again without a dialog, if there is one.
+    pub fn declined(&mut self, list: &[Action]) -> Option<Vec<Action>> {
+        self.offer(list);
+        let fallback = self.stored.bound.clone();
+        if fallback.is_empty() || fallback == list {
+            self.binding = false;
+            return None;
+        }
+        Some(fallback)
+    }
+
+    pub fn failed(&mut self, error: String) {
+        self.binding = false;
+        self.open = false;
+        self.error = Some(error);
+    }
+
+    /// The desktop reports the keys again, after a change in its settings or
+    /// when the app lists them.
+    pub fn changed(&mut self, bindings: &[Binding]) {
+        if self.open {
+            self.take_keys(bindings);
+        }
+    }
+
+    /// The session closed for a pause; the keys reach other apps again.
+    pub fn pause(&mut self) {
+        self.open = false;
+        self.paused = true;
+    }
+
+    fn offer(&mut self, list: &[Action]) {
+        for action in list {
+            if !self.stored.offered.contains(action) {
+                self.stored.offered.push(*action);
+            }
+        }
+    }
+
+    /// The desktop always names every shortcut of the session, but GNOME
+    /// leaves out those without a key, so a missing one has none.
+    fn take_keys(&mut self, bindings: &[Binding]) {
+        self.stored.keys = self
+            .stored
+            .bound
+            .iter()
+            .map(|action| {
+                let key = bindings
+                    .iter()
+                    .find(|b| b.id == action.id())
+                    .map(|b| b.trigger_description.clone())
+                    .unwrap_or_default();
+                (action.id().to_owned(), key)
+            })
+            .collect();
+    }
+
+    /// The session has the action, or had it before the pause.
+    pub fn has(&self, action: Action) -> bool {
+        (self.open || self.paused) && self.stored.bound.contains(&action)
+    }
+
+    /// The action's keys, readable, one by one.
+    pub fn keys(&self, action: Action) -> Vec<String> {
+        if !self.has(action) {
+            return Vec::new();
+        }
+        self.stored
+            .keys
+            .get(action.id())
+            .map(|description| shortcuts::trigger_keys(description))
+            .unwrap_or_default()
+    }
+
+    /// The key to name for dictating, as in "Press Ctrl+Alt+D": Hybrid's
+    /// first key, else Toggle's, else Push-to-Talk's. Empty without one.
+    pub fn dictation_key(&self) -> String {
+        [Action::Hybrid, Action::Toggle, Action::PushToTalk]
+            .into_iter()
+            .find_map(|action| self.keys(action).into_iter().next())
+            .unwrap_or_default()
+    }
+
+    pub fn notice(&self) -> Notice {
+        if self.paused {
+            Notice::Paused
+        } else if self.binding {
+            Notice::None
+        } else if let Some(error) = &self.error {
+            Notice::Failed(error.clone())
+        } else if !self.open {
+            if self.stored.bound.is_empty() {
+                Notice::NotSetUp
+            } else {
+                // Starting: the stored list binds in a moment.
+                Notice::None
+            }
+        } else if Action::ALL.iter().any(|a| !self.stored.bound.contains(a)) {
+            Notice::Missing
+        } else if self.dictation_key().is_empty() {
+            Notice::NoKey
+        } else {
+            Notice::None
+        }
+    }
+
+    /// What a row on the Hotkeys page shows next to the action: its keys,
+    /// or why it has none.
+    pub fn row(&self, action: Action) -> Row {
+        let keys = self.keys(action);
+        let missing = if !keys.is_empty() {
+            String::new()
+        } else if self.has(action) {
+            tr("No key")
+        } else {
+            tr("Not set up")
+        };
+        Row { keys, missing }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub keys: Vec<String>,
+    /// Shown instead of keys, such as "No key".
+    pub missing: String,
+}
+
+/// What Esc does while a dictation runs, as on macOS, under its key there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CancellationBehavior {
+    /// A second Esc within [`CONFIRMATION_WINDOW`] cancels.
+    #[default]
+    DoubleEscape,
+    SingleEscape,
+    /// One Esc cancels without the "Cancelled" banner.
+    Instant,
+    /// Esc never cancels and reaches the app in front.
+    Disabled,
+}
+
+impl CancellationBehavior {
+    pub const ALL: [CancellationBehavior; 4] = [
+        CancellationBehavior::DoubleEscape,
+        CancellationBehavior::SingleEscape,
+        CancellationBehavior::Instant,
+        CancellationBehavior::Disabled,
+    ];
+
+    /// The saved value; an unknown one gives the default.
+    pub fn from_value(value: Option<&str>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|b| Some(b.value()) == value)
+            .unwrap_or_default()
+    }
+
+    pub fn value(self) -> &'static str {
+        match self {
+            CancellationBehavior::DoubleEscape => "doubleEscape",
+            CancellationBehavior::SingleEscape => "singleEscape",
+            CancellationBehavior::Instant => "instant",
+            CancellationBehavior::Disabled => "disabled",
+        }
+    }
+
+    pub fn title(self) -> String {
+        tr(match self {
+            CancellationBehavior::DoubleEscape => n_("Double"),
+            CancellationBehavior::SingleEscape => n_("Single"),
+            CancellationBehavior::Instant => n_("Instant"),
+            CancellationBehavior::Disabled => n_("Disabled"),
+        })
+    }
+
+    /// The "Cancelled" banner shows after a cancel. The Cancel hotkey
+    /// follows this too.
+    pub fn shows_banner(self) -> bool {
+        self != CancellationBehavior::Instant
+    }
+
+    /// Esc is taken from other apps while a dictation runs.
+    pub fn takes_escape(self) -> bool {
+        self != CancellationBehavior::Disabled
+    }
+}
+
+/// How long the first Esc waits for the second, as on macOS.
+pub const CONFIRMATION_WINDOW: Duration = Duration::from_secs(3);
+/// How long "Cancelled" shows, as on macOS.
+pub const CANCELLED_FEEDBACK: Duration = Duration::from_millis(1500);
+
+/// What can be cancelled now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CancelTarget {
+    Recording,
+    Transcription,
+}
+
+impl CancelTarget {
+    /// The text the indicator shows after the first of two Esc presses.
+    pub fn warning(self) -> String {
+        match self {
+            CancelTarget::Recording => tr("Press Esc again to cancel recording"),
+            CancelTarget::Transcription => tr("Press Esc again to cancel transcription"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EscapeOutcome {
+    Cancel,
+    /// Shows the warning for the target; the next Esc in time cancels.
+    Warn(CancelTarget),
+    Ignore,
+}
+
+/// Counts Esc presses for [`CancellationBehavior::DoubleEscape`].
+#[derive(Debug, Default)]
+pub struct EscapeConfirmation {
+    armed: Option<(CancelTarget, Instant)>,
+}
+
+impl EscapeConfirmation {
+    pub fn on_escape(
+        &mut self,
+        behavior: CancellationBehavior,
+        target: Option<CancelTarget>,
+        now: Instant,
+    ) -> EscapeOutcome {
+        let armed = self.armed.take();
+        let Some(target) = target.filter(|_| behavior.takes_escape()) else {
+            return EscapeOutcome::Ignore;
+        };
+        if behavior != CancellationBehavior::DoubleEscape {
+            return EscapeOutcome::Cancel;
+        }
+        match armed {
+            Some((armed, at))
+                if armed == target && now.duration_since(at) < CONFIRMATION_WINDOW =>
+            {
+                EscapeOutcome::Cancel
+            }
+            _ => {
+                self.armed = Some((target, now));
+                EscapeOutcome::Warn(target)
+            }
+        }
+    }
+
+    /// The target of a warning that still shows. It lasts the confirmation
+    /// window and only while its target runs.
+    pub fn warning(&self, target: Option<CancelTarget>, now: Instant) -> Option<CancelTarget> {
+        let (armed, at) = self.armed?;
+        (Some(armed) == target && now.duration_since(at) < CONFIRMATION_WINDOW).then_some(armed)
+    }
+
+    pub fn clear(&mut self) {
+        self.armed = None;
+    }
+}
+
+/// Numbers the dictations, so that a transcription that comes back after
+/// its dictation was cancelled is dropped. A cancelled dictation is over at
+/// once, also for the engine setup; the plugin finishes the transcription
+/// in the background, and the next one waits for it.
+#[derive(Debug, Default)]
+pub struct Runs {
+    last: u64,
+    running: Option<u64>,
+}
+
+impl Runs {
+    /// A recording starts; returns its number.
+    pub fn begin(&mut self) -> u64 {
+        self.last += 1;
+        self.running = Some(self.last);
+        self.last
+    }
+
+    /// A recording or its transcription runs and can still be cancelled.
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Cancels the dictation that runs. True if one ran: it is over now,
+    /// and the setup hears so.
+    pub fn cancel(&mut self) -> bool {
+        self.running.take().is_some()
+    }
+
+    /// The transcription of dictation `run` is back. True if it still counts:
+    /// the text goes in and the setup hears that the dictation ended. From
+    /// here on it can no longer be cancelled.
+    pub fn finish(&mut self, run: u64) -> bool {
+        self.running.take_if(|r| *r == run).is_some()
+    }
+}
+
+/// How Esc reaches the app while a dictation runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EscapeRoute {
+    /// The GNOME Shell extension takes it.
+    Extension,
+    /// A second portal session binds only Esc. GNOME stores exactly the list
+    /// a session binds, so this would make it forget the other hotkeys.
+    Portal,
+    /// GNOME without the extension.
+    None,
+}
+
+impl EscapeRoute {
+    pub fn new(gnome: bool, extension_takes_escape: bool) -> Self {
+        match (gnome, extension_takes_escape) {
+            (_, true) => EscapeRoute::Extension,
+            (true, false) => EscapeRoute::None,
+            (false, false) => EscapeRoute::Portal,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding(id: &str, trigger: &str) -> Binding {
+        Binding {
+            id: id.to_owned(),
+            trigger_description: trigger.to_owned(),
+        }
+    }
+
+    fn all_bound() -> Vec<Binding> {
+        vec![
+            binding("dictate", "Press <Control><Alt>d"),
+            binding("push_to_talk", ""),
+            binding("toggle", "Press <Control><Alt>t or Pause"),
+            binding("cancel", ""),
+            binding("copy_last", ""),
+            binding("paste_last", ""),
+        ]
+    }
+
+    #[test]
+    fn ids_stay_and_only_hybrid_suggests_a_key() {
+        assert_eq!(Action::Hybrid.id(), "dictate");
+        for action in Action::ALL {
+            assert_eq!(Action::from_id(action.id()), Some(action));
+        }
+        assert_eq!(Action::from_id("escape"), None);
+        let new = new_bindings(&Action::ALL);
+        assert_eq!(new.len(), 6);
+        assert_eq!(new[0].trigger, Some("CTRL+ALT+d"));
+        assert_eq!(new[0].description, "Start and stop dictation");
+        assert!(new[1..].iter().all(|n| n.trigger.is_none()));
+    }
+
+    #[test]
+    fn a_new_user_sets_up_every_action() {
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        assert_eq!(hotkeys.startup_list(), None);
+        assert_eq!(hotkeys.notice(), Notice::NotSetUp);
+        assert!(hotkeys.notice().blocks_dictation());
+        assert!(!hotkeys.can_pause());
+
+        hotkeys.begin_bind();
+        assert_eq!(hotkeys.notice(), Notice::None);
+        hotkeys.bound(&hotkeys.setup_list(), &all_bound(), true);
+        assert_eq!(hotkeys.notice(), Notice::None);
+        assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
+        assert_eq!(hotkeys.keys(Action::Toggle), ["Ctrl+Alt+T", "Pause"]);
+        assert_eq!(
+            hotkeys.row(Action::Cancel),
+            Row {
+                keys: vec![],
+                missing: "No key".into()
+            }
+        );
+        assert!(hotkeys.can_configure());
+        assert!(hotkeys.can_pause());
+        // The next start binds the same list, without a dialog.
+        assert_eq!(hotkeys.startup_list(), Some(Action::ALL.to_vec()));
+    }
+
+    #[test]
+    fn closing_the_first_dialog_leaves_the_hotkeys_not_set_up() {
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        hotkeys.begin_bind();
+        assert_eq!(hotkeys.declined(&Action::ALL), None);
+        assert_eq!(hotkeys.notice(), Notice::NotSetUp);
+        assert!(!hotkeys.is_binding());
+        // No dialog at the next start; "Set Up" shows it again.
+        assert_eq!(hotkeys.startup_list(), None);
+    }
+
+    #[test]
+    fn the_first_version_binds_every_action_once() {
+        let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
+        // The new actions bind with the old one: GNOME shows its dialog
+        // for all of them, KDE for the new ones.
+        assert_eq!(hotkeys.startup_list(), Some(Action::ALL.to_vec()));
+
+        // KDE: closing the dialog binds the new ones without keys.
+        let mut kde = Hotkeys::new(Stored::from_first_version(), false);
+        kde.begin_bind();
+        let mut bindings = all_bound();
+        bindings[2].trigger_description.clear();
+        kde.bound(&Action::ALL, &bindings, true);
+        assert_eq!(kde.notice(), Notice::None);
+        assert_eq!(kde.row(Action::Toggle).missing, "No key");
+
+        // GNOME: closing it leaves the session without shortcuts, so the
+        // old list binds again at once, without a dialog.
+        hotkeys.begin_bind();
+        let fallback = hotkeys.declined(&Action::ALL);
+        assert_eq!(fallback, Some(vec![Action::Hybrid]));
+        assert!(hotkeys.is_binding());
+        hotkeys.bound(
+            &[Action::Hybrid],
+            &[binding("dictate", "Press <Control><Alt>d")],
+            true,
+        );
+        assert_eq!(hotkeys.notice(), Notice::Missing);
+        assert!(!hotkeys.notice().blocks_dictation());
+        assert!(hotkeys.notice().is_step());
+        assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
+        assert_eq!(hotkeys.row(Action::Toggle).missing, "Not set up");
+        // The dialog does not come back at every start; "Set Up" brings it.
+        assert_eq!(hotkeys.startup_list(), Some(vec![Action::Hybrid]));
+        assert_eq!(hotkeys.setup_list(), Action::ALL.to_vec());
+    }
+
+    #[test]
+    fn pausing_keeps_the_keys_and_resumes_the_same_list() {
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        hotkeys.begin_bind();
+        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.pause();
+        assert!(hotkeys.is_paused());
+        assert_eq!(hotkeys.notice(), Notice::Paused);
+        assert!(!hotkeys.notice().is_step());
+        assert!(!hotkeys.can_configure());
+        assert!(hotkeys.can_pause(), "resuming is possible");
+        assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
+        assert_eq!(hotkeys.resume_list(), Action::ALL.to_vec());
+
+        // Paused across a restart: nothing binds until the user resumes.
+        let restarted = Hotkeys::new(hotkeys.stored().clone(), true);
+        assert_eq!(restarted.startup_list(), None);
+        assert_eq!(restarted.notice(), Notice::Paused);
+        assert_eq!(restarted.dictation_key(), "Ctrl+Alt+D");
+
+        hotkeys.begin_bind();
+        hotkeys.bound(&hotkeys.resume_list(), &all_bound(), true);
+        assert!(!hotkeys.is_paused());
+        assert_eq!(hotkeys.notice(), Notice::None);
+    }
+
+    #[test]
+    fn gnome_names_only_shortcuts_with_a_key() {
+        // GNOME's answer after "Add" with five shortcuts still disabled.
+        let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
+        hotkeys.begin_bind();
+        hotkeys.bound(
+            &Action::ALL,
+            &[binding("dictate", "Press <Control><Alt>y")],
+            true,
+        );
+        assert_eq!(hotkeys.notice(), Notice::None);
+        assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+Y");
+        assert_eq!(hotkeys.row(Action::Toggle).missing, "No key");
+        assert_eq!(hotkeys.startup_list(), Some(Action::ALL.to_vec()));
+    }
+
+    #[test]
+    fn follows_changes_from_the_desktop() {
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        hotkeys.begin_bind();
+        hotkeys.bound(&Action::ALL, &all_bound(), false);
+        assert!(!hotkeys.can_configure(), "portal version 1");
+        // Each change names the session's shortcuts again: KDE all of them,
+        // GNOME those with a key.
+        hotkeys.changed(&[
+            binding("dictate", "Press <Control><Alt>d"),
+            binding("push_to_talk", "Ctrl+Alt+P, Pause"),
+        ]);
+        assert_eq!(hotkeys.keys(Action::PushToTalk), ["Ctrl+Alt+P", "Pause"]);
+        assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
+        assert!(
+            hotkeys.keys(Action::Toggle).is_empty(),
+            "its key was removed"
+        );
+        // The user removed every dictation key in the desktop's settings.
+        hotkeys.changed(&[binding("copy_last", "Press <Control><Alt>c")]);
+        assert_eq!(hotkeys.notice(), Notice::NoKey);
+        assert!(hotkeys.notice().blocks_dictation());
+        assert_eq!(hotkeys.keys(Action::CopyLast), ["Ctrl+Alt+C"]);
+        // Unknown IDs are ignored.
+        hotkeys.changed(&[binding("escape", "Esc")]);
+        assert!(!hotkeys.stored().keys.contains_key("escape"));
+    }
+
+    #[test]
+    fn a_portal_error_shows_until_a_bind_works() {
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        hotkeys.begin_bind();
+        hotkeys.failed("no portal".into());
+        assert_eq!(hotkeys.notice(), Notice::Failed("no portal".into()));
+        let (_, text, button) = hotkeys.notice().texts();
+        assert_eq!(text, "Not set: no portal");
+        assert_eq!(button.as_deref(), Some("Set Up"));
+        hotkeys.begin_bind();
+        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        assert_eq!(hotkeys.notice(), Notice::None);
+    }
+
+    #[test]
+    fn stored_state_reads_back_and_skips_unknown_ids() {
+        let mut stored = Stored::from_first_version();
+        stored.offered.push(Action::PasteLast);
+        stored
+            .keys
+            .insert("dictate".into(), "Press <Control><Alt>d".into());
+        assert_eq!(Stored::from_json(&stored.to_json()), stored);
+        let read = Stored::from_json(
+            r#"{"bound": ["dictate", "palette", 3], "offered": ["toggle"], "keys": {"toggle": 1}}"#,
+        );
+        assert_eq!(read.bound, [Action::Hybrid]);
+        assert_eq!(read.offered, [Action::Toggle]);
+        assert!(read.keys.is_empty());
+        assert_eq!(Stored::from_json("not json"), Stored::default());
+    }
+
+    #[test]
+    fn double_escape_cancels_on_the_second_press_in_time() {
+        use CancelTarget::{Recording, Transcription};
+        use CancellationBehavior::DoubleEscape;
+        let t = Instant::now();
+        let mut esc = EscapeConfirmation::default();
+        assert_eq!(
+            esc.on_escape(DoubleEscape, Some(Recording), t),
+            EscapeOutcome::Warn(Recording)
+        );
+        assert_eq!(
+            esc.warning(Some(Recording), t + Duration::from_secs(1)),
+            Some(Recording)
+        );
+        assert_eq!(
+            esc.on_escape(DoubleEscape, Some(Recording), t + Duration::from_secs(2)),
+            EscapeOutcome::Cancel
+        );
+        assert_eq!(
+            esc.warning(Some(Recording), t + Duration::from_secs(2)),
+            None
+        );
+
+        // Too late: the second press warns again.
+        assert_eq!(
+            esc.on_escape(DoubleEscape, Some(Recording), t),
+            EscapeOutcome::Warn(Recording)
+        );
+        assert_eq!(esc.warning(Some(Recording), t + CONFIRMATION_WINDOW), None);
+        assert_eq!(
+            esc.on_escape(DoubleEscape, Some(Recording), t + CONFIRMATION_WINDOW),
+            EscapeOutcome::Warn(Recording)
+        );
+
+        // The recording turned into a transcription in between: the warning
+        // was for something else.
+        let mut esc = EscapeConfirmation::default();
+        esc.on_escape(DoubleEscape, Some(Recording), t);
+        assert_eq!(esc.warning(Some(Transcription), t), None);
+        assert_eq!(
+            esc.on_escape(
+                DoubleEscape,
+                Some(Transcription),
+                t + Duration::from_secs(1)
+            ),
+            EscapeOutcome::Warn(Transcription)
+        );
+        assert_eq!(
+            esc.on_escape(
+                DoubleEscape,
+                Some(Transcription),
+                t + Duration::from_secs(2)
+            ),
+            EscapeOutcome::Cancel
+        );
+    }
+
+    #[test]
+    fn single_instant_and_disabled_escape() {
+        use CancelTarget::Transcription;
+        use CancellationBehavior::{Disabled, DoubleEscape, Instant as Now, SingleEscape};
+        let t = Instant::now();
+        let mut esc = EscapeConfirmation::default();
+        for behavior in [SingleEscape, Now] {
+            assert_eq!(
+                esc.on_escape(behavior, Some(Transcription), t),
+                EscapeOutcome::Cancel
+            );
+        }
+        assert!(SingleEscape.shows_banner());
+        assert!(!Now.shows_banner());
+        assert_eq!(
+            esc.on_escape(Disabled, Some(Transcription), t),
+            EscapeOutcome::Ignore
+        );
+        assert!(!Disabled.takes_escape());
+        // Nothing runs: Esc does nothing, and forgets a warning.
+        esc.on_escape(DoubleEscape, Some(Transcription), t);
+        assert_eq!(esc.on_escape(DoubleEscape, None, t), EscapeOutcome::Ignore);
+        assert_eq!(
+            esc.on_escape(DoubleEscape, Some(Transcription), t),
+            EscapeOutcome::Warn(Transcription)
+        );
+    }
+
+    #[test]
+    fn cancellation_behavior_uses_the_mac_values() {
+        assert_eq!(
+            CancellationBehavior::from_value(None),
+            CancellationBehavior::DoubleEscape
+        );
+        assert_eq!(
+            CancellationBehavior::from_value(Some("instant")),
+            CancellationBehavior::Instant
+        );
+        assert_eq!(
+            CancellationBehavior::from_value(Some("unknown")),
+            CancellationBehavior::DoubleEscape
+        );
+        let values: Vec<&str> = CancellationBehavior::ALL
+            .iter()
+            .map(|b| b.value())
+            .collect();
+        assert_eq!(
+            values,
+            ["doubleEscape", "singleEscape", "instant", "disabled"]
+        );
+    }
+
+    #[test]
+    fn a_cancelled_transcription_that_comes_back_is_dropped() {
+        let mut runs = Runs::default();
+        let first = runs.begin();
+        assert!(runs.is_running());
+        assert!(runs.cancel());
+        assert!(!runs.is_running());
+        assert!(!runs.cancel(), "only once");
+        let second = runs.begin();
+        // The first one's text comes back while the second one records.
+        assert!(!runs.finish(first));
+        assert!(runs.is_running());
+        assert!(runs.finish(second));
+        // Inserting can no longer be cancelled.
+        assert!(!runs.cancel());
+    }
+
+    #[test]
+    fn escape_goes_through_the_extension_or_a_portal_session_but_never_on_gnome_alone() {
+        assert_eq!(EscapeRoute::new(true, true), EscapeRoute::Extension);
+        assert_eq!(EscapeRoute::new(true, false), EscapeRoute::None);
+        assert_eq!(EscapeRoute::new(false, false), EscapeRoute::Portal);
+    }
+}

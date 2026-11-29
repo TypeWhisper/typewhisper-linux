@@ -1,5 +1,5 @@
-//! The app: the settings window, the dictation shortcut, and the flow from
-//! recording to transcription to insertion.
+//! The app: the settings window, the hotkeys, and the flow from recording to
+//! transcription to insertion.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,7 +16,9 @@ use tw_platform::i18n::{n_, tr, tr_with};
 use tw_platform::insert::{PasteKeys, TextInserter};
 use tw_platform::secrets::{SecretError, SecretStore};
 use tw_platform::settings::{self, Settings};
-use tw_platform::shortcuts::{self, BoundShortcut, Command, PressInterpreter};
+use tw_platform::shortcuts::{
+    BindError, Command, PressInterpreter, ShortcutEvent, ShortcutSession, Signal,
+};
 use tw_platform::zbus;
 use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess, discover, plugin_dirs};
 use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, error_kind};
@@ -28,9 +30,14 @@ use crate::engine_setup::{
     Outcome, Request, Started, Step,
 };
 use crate::formatting;
+use crate::hotkeys::{
+    self, Action as Hotkey, CancelTarget, CancellationBehavior, EscapeConfirmation, EscapeOutcome,
+    EscapeRoute, Hotkeys, Notice, Runs, Stored,
+};
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task};
 use crate::overlay::Overlay;
+use crate::pages::advanced::AdvancedPage;
 use crate::pages::dictation::DictationPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
@@ -46,7 +53,6 @@ use crate::window::{self, SettingsWindow};
 /// The default engine, and its name while no engine is found.
 const PARAKEET: &str = "com.typewhisper.parakeet";
 const PARAKEET_NAME: &str = "NVIDIA Parakeet";
-const SHORTCUT_DESCRIPTION: &str = n_("Start and stop dictation");
 /// Shorter recordings are treated as accidental presses.
 const MIN_SAMPLES: usize = SAMPLE_RATE as usize / 4;
 
@@ -60,6 +66,11 @@ const INSERTED_FEEDBACK: Duration = Duration::from_millis(900);
 const ERROR_FEEDBACK: Duration = Duration::from_secs(3);
 /// How often the indicator gets the input level while recording, as on macOS.
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
+/// GNOME opens a second settings window for a second click while the first
+/// is still on its way, which takes seconds.
+const CONFIGURE_PAUSE: Duration = Duration::from_secs(3);
+/// How long "No recent transcriptions" shows, as on macOS.
+const NOTHING_TO_PASTE_FEEDBACK: Duration = Duration::from_millis(2500);
 
 /// The window and the pages whose content the app keeps up to date.
 struct Ui {
@@ -67,6 +78,7 @@ struct Ui {
     home: HomePage,
     dictation: DictationPage,
     hotkeys: HotkeysPage,
+    advanced: AdvancedPage,
 }
 
 /// Transcription plugins, NVIDIA Parakeet first as the default, then by name.
@@ -91,11 +103,24 @@ struct State {
     /// Finds the focused field or terminal and reads the text around the
     /// cursor for app-aware formatting.
     focused_field: Option<Rc<FocusedField>>,
-    shortcut: Option<BoundShortcut>,
+    /// The portal session with every hotkey, and the task that hears its
+    /// signals.
+    session: Option<Rc<ShortcutSession>>,
+    listener: Option<glib::JoinHandle<()>>,
+    /// The session that binds only Esc while a dictation runs, on desktops
+    /// without the GNOME Shell extension, and the task that hears it.
+    escape_session: Option<(Rc<ShortcutSession>, glib::JoinHandle<()>)>,
+    escape_opening: bool,
     interpreter: PressInterpreter,
+    escape: EscapeConfirmation,
+    /// Counts warnings in the indicator, so that a timer only removes its own.
+    warning_generation: u64,
+    /// The dictation that runs, by number, until its text is back.
+    runs: Runs,
     /// The recording that runs, who transcribes it, for the texts that
-    /// explain a failure, and the language and task as they were when it began.
-    recorder: Option<(Recorder, Source, TranscriptionOptions)>,
+    /// explain a failure, the language and task as they were when it began,
+    /// and its dictation's number.
+    recorder: Option<(Recorder, Source, TranscriptionOptions, u64)>,
     /// The desktop's keyring, opened when an engine first needs it.
     secrets: Option<Rc<SecretStore>>,
     /// Every installed plugin, by name, as the sidebar lists them.
@@ -141,6 +166,9 @@ struct App {
     setup_inputs: async_channel::Sender<Input<Plugin>>,
     /// The status menu as the extension and the tray icon show it.
     status_menu: RefCell<Menu>,
+    hotkeys: RefCell<Hotkeys>,
+    /// "Change…" waits for the desktop's settings to open.
+    configuring: Cell<bool>,
     /// What the user does with the tray icon, for `handle_tray`.
     tray_events: async_channel::Sender<tray::Event>,
 }
@@ -180,6 +208,11 @@ pub fn startup(application: &adw::Application) {
         .and_then(|c| ShellBridge::register(c).ok());
     let (setup_inputs, inputs) = async_channel::unbounded();
     let (tray_events, tray_inputs) = async_channel::unbounded();
+    let settings = Settings::load();
+    let hotkeys = Hotkeys::new(
+        load_hotkeys(),
+        settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
+    );
     let app = Rc::new(App {
         ui,
         plugin_pages: RefCell::default(),
@@ -190,26 +223,59 @@ pub fn startup(application: &adw::Application) {
             starting: true,
             ..Default::default()
         }),
-        settings: RefCell::new(Settings::load()),
+        settings: RefCell::new(settings),
         filling_pickers: Cell::new(false),
         setup: RefCell::default(),
         setup_inputs,
         status_menu: RefCell::default(),
+        hotkeys: RefCell::new(hotkeys),
+        configuring: Cell::new(false),
         tray_events,
     });
     app.refresh_model();
     app.refresh_typing_row();
-    app.refresh_shortcut_row(None);
+    app.refresh_hotkeys();
 
     for shortcut in app.shortcut_rows() {
         shortcut.button.connect_clicked(glib::clone!(
             #[strong]
             app,
             move |_| {
-                glib::spawn_future_local(bind_shortcut(Rc::clone(&app)));
+                // The same button sets up and resumes, as its notice says.
+                let list = {
+                    let hotkeys = app.hotkeys.borrow();
+                    if hotkeys.is_paused() {
+                        hotkeys.resume_list()
+                    } else {
+                        hotkeys.setup_list()
+                    }
+                };
+                glib::spawn_future_local(bind_hotkeys(Rc::clone(&app), list));
             }
         ));
     }
+    app.ui.hotkeys.change.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |_| configure_hotkeys(&app)
+    ));
+    let advanced = &app.ui.advanced;
+    advanced.show_behavior(app.cancellation_behavior());
+    advanced.cancellation.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            let behavior = app.ui.advanced.behavior();
+            save_choice(&app, settings::CANCELLATION_BEHAVIOR, behavior.value());
+            if !behavior.takes_escape() {
+                // Esc can no longer cancel, so the warning would lie.
+                app.state.borrow_mut().escape.clear();
+                app.warning("");
+            }
+            app.refresh_cancel_key();
+        }
+    ));
+    app.refresh_escape_note();
     for access in app.access_rows() {
         access.button.connect_clicked(glib::clone!(
             #[strong]
@@ -253,6 +319,9 @@ pub fn startup(application: &adw::Application) {
         move |page| {
             if let Some(engine) = window::plugin_of(page) {
                 read_api_key(&app, engine);
+            }
+            if page == window::HOTKEYS {
+                glib::spawn_future_local(list_hotkeys(Rc::clone(&app)));
             }
         }
     ));
@@ -379,12 +448,14 @@ fn build_ui(application: &adw::Application) -> Ui {
     let home = HomePage::new();
     let dictation = DictationPage::new();
     let hotkeys = HotkeysPage::new();
+    let advanced = AdvancedPage::new();
     let window = SettingsWindow::new(
         application,
         &[
             (window::HOME, home.page.clone().upcast()),
             (window::DICTATION, dictation.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
+            (window::ADVANCED, advanced.page.clone().upcast()),
         ],
     );
     Ui {
@@ -392,12 +463,8 @@ fn build_ui(application: &adw::Application) -> Ui {
         home,
         dictation,
         hotkeys,
+        advanced,
     }
-}
-
-/// The key without the words GNOME puts around it, as in `Press Ctrl+Alt+D`.
-fn key_label(trigger: &str) -> &str {
-    trigger.strip_prefix("Press ").unwrap_or(trigger)
 }
 
 impl App {
@@ -420,9 +487,9 @@ impl App {
         [&self.ui.dictation.access, &self.ui.home.access]
     }
 
-    /// Hotkeys always shows the hotkey, Home while none is set.
+    /// The hotkeys' notice, on Hotkeys and on Home.
     fn shortcut_rows(&self) -> [&ShortcutRow; 2] {
-        [&self.ui.hotkeys.shortcut, &self.ui.home.shortcut]
+        [&self.ui.hotkeys.notice, &self.ui.home.shortcut]
     }
 
     /// Sends a state to the indicator; `idle` hides it. The GNOME Shell
@@ -511,26 +578,138 @@ impl App {
         self.refresh_hero();
     }
 
-    /// Shows the bound key, or why there is none.
-    fn refresh_shortcut_row(&self, error: Option<&str>) {
-        let trigger = self
-            .state
-            .borrow()
-            .shortcut
-            .as_ref()
-            .map(|s| shortcuts::readable_trigger(&s.trigger_description));
-        let key = trigger.as_deref().map(key_label).unwrap_or_default();
-        let subtitle = match (error, trigger.as_deref()) {
-            (Some(error), _) => tr_with("Not set: {error}", &[("error", error)]),
-            (None, Some("")) => {
-                tr("No key assigned. Assign one in the desktop's keyboard settings.")
-            }
-            _ => tr("Short press to toggle, hold to push-to-talk."),
-        };
+    /// Shows each hotkey's keys, and what still needs doing.
+    fn refresh_hotkeys(&self) {
+        let connected = self.state.borrow().connection.is_some();
+        let hotkeys = self.hotkeys.borrow();
+        let notice = hotkeys.notice();
+        let (title, text, button) = notice.texts();
         for shortcut in self.shortcut_rows() {
-            shortcut.show(key, trigger.is_some(), &subtitle);
+            shortcut.show(&title, &text, button.as_deref());
+            shortcut
+                .button
+                .set_sensitive(connected && !hotkeys.is_binding());
         }
+        let page = &self.ui.hotkeys;
+        page.show_notice(notice != Notice::None);
+        page.show_rows(|action| hotkeys.row(action));
+        page.show_change(
+            hotkeys.configurable(),
+            hotkeys.can_configure() && !self.configuring.get(),
+        );
+        drop(hotkeys);
         self.refresh_hero();
+    }
+
+    /// Saves what the app remembers of the hotkeys, and whether they are
+    /// paused.
+    fn save_hotkeys(&self) {
+        let (stored, paused) = {
+            let hotkeys = self.hotkeys.borrow();
+            (hotkeys.stored().to_json(), hotkeys.is_paused())
+        };
+        let written = hotkeys_path().and_then(|path| std::fs::write(path, stored));
+        if let Err(error) = written {
+            eprintln!("typewhisper: the hotkeys could not be saved: {error}");
+        }
+        let saved = self
+            .settings
+            .borrow()
+            .bool(settings::DICTATION_HOTKEYS_PAUSED, false);
+        if saved != paused {
+            let result = self
+                .settings
+                .borrow_mut()
+                .set_bool(settings::DICTATION_HOTKEYS_PAUSED, paused);
+            if let Err(error) = result {
+                self.toast(&tr_with(
+                    "The setting could not be saved: {error}",
+                    &[("error", &error.to_string())],
+                ));
+            }
+        }
+    }
+
+    fn cancellation_behavior(&self) -> CancellationBehavior {
+        let saved = self
+            .settings
+            .borrow()
+            .string(settings::CANCELLATION_BEHAVIOR);
+        CancellationBehavior::from_value(saved.as_deref())
+    }
+
+    /// How Esc reaches the app while a dictation runs.
+    fn escape_route(&self) -> EscapeRoute {
+        let state = self.state.borrow();
+        let extension = state.bridge.as_ref().is_some_and(|b| b.takes_cancel_key());
+        match EscapeRoute::new(is_gnome(), extension) {
+            EscapeRoute::Portal if state.connection.is_none() => EscapeRoute::None,
+            route => route,
+        }
+    }
+
+    /// Advanced says when the desktop gives the app no Esc.
+    fn refresh_escape_note(&self) {
+        let available = self.escape_route() != EscapeRoute::None;
+        self.ui.advanced.show_escape(available);
+    }
+
+    /// What Esc and the Cancel hotkey would cancel now, if anything.
+    fn cancel_target(&self) -> Option<CancelTarget> {
+        let state = self.state.borrow();
+        if !state.runs.is_running() {
+            return None;
+        }
+        match state.phase {
+            Phase::Recording => Some(CancelTarget::Recording),
+            Phase::Transcribing => Some(CancelTarget::Transcription),
+            Phase::Idle => None,
+        }
+    }
+
+    /// Takes Esc from the other apps while a dictation can be cancelled, and
+    /// gives it back afterwards: through the GNOME Shell extension, or a
+    /// second portal session elsewhere.
+    fn refresh_cancel_key(self: &Rc<Self>) {
+        let wanted = self.cancel_target().is_some() && self.cancellation_behavior().takes_escape();
+        let route = self.escape_route();
+        if let Some(bridge) = self.state.borrow().bridge.as_ref() {
+            bridge.set_cancel_key(wanted && route == EscapeRoute::Extension);
+        }
+        if route == EscapeRoute::Portal && wanted {
+            open_escape_session(self);
+        } else {
+            close_escape_session(self);
+        }
+    }
+
+    /// Shows `text` in the indicator in place of the waveform or the step;
+    /// empty text removes it.
+    fn warning(&self, text: &str) {
+        let state = self.state.borrow();
+        if let Some(bridge) = state.bridge.as_ref() {
+            bridge.set_warning(text);
+        }
+        if let Some(overlay) = state.overlay.as_ref() {
+            overlay.set_warning(text);
+        }
+    }
+
+    /// Shows the warning after the first of two Esc presses until the
+    /// confirmation window ends.
+    fn show_escape_warning(self: &Rc<Self>, target: CancelTarget) {
+        let generation = {
+            let mut state = self.state.borrow_mut();
+            state.warning_generation += 1;
+            state.warning_generation
+        };
+        self.warning(&target.warning());
+        let app = Rc::clone(self);
+        glib::timeout_add_local_once(hotkeys::CONFIRMATION_WINDOW, move || {
+            if app.state.borrow().warning_generation == generation {
+                app.warning("");
+            }
+        });
     }
 
     /// The engine in use.
@@ -750,10 +929,21 @@ impl App {
         }
     }
 
-    fn set_phase(&self, phase: Phase) {
+    fn set_phase(self: &Rc<Self>, phase: Phase) {
         self.state.borrow_mut().phase = phase;
+        // A warning for a recording does not hold for its transcription, as
+        // on macOS; the indicator's new state has already removed it.
+        let target = self.cancel_target();
+        {
+            let mut state = self.state.borrow_mut();
+            if state.escape.warning(target, Instant::now()).is_none() {
+                state.escape.clear();
+                state.warning_generation += 1;
+            }
+        }
         self.refresh_picker_sensitivity();
         self.refresh_hero();
+        self.refresh_cancel_key();
     }
 
     /// Picks the one thing the status card says: an activity first, then the
@@ -763,12 +953,10 @@ impl App {
         let approved = self.typing_approved();
         let state = self.state.borrow();
         let setup = self.setup.borrow();
-        let trigger = state
-            .shortcut
-            .as_ref()
-            .map(|s| shortcuts::readable_trigger(&s.trigger_description));
-        let key = trigger.as_deref().map(key_label);
-        let no_hotkey = key.is_none_or(str::is_empty);
+        let hotkeys = self.hotkeys.borrow();
+        let key = hotkeys.dictation_key();
+        let notice = hotkeys.notice();
+        let no_hotkey = notice.blocks_dictation();
         let hero = if let Some(error) = state.portal_error.as_deref() {
             Hero::new(
                 Some("dialog-error-symbolic"),
@@ -787,6 +975,13 @@ impl App {
             Hero::new(None, "", tr("Transcribing…"), String::new())
         } else if state.starting {
             Hero::new(None, "", tr("Starting…"), String::new())
+        } else if hotkeys.is_paused() {
+            Hero::new(
+                Some("media-playback-pause-symbolic"),
+                "dim-label",
+                tr("Dictation hotkeys paused"),
+                tr("Resume them in the status menu or on the Hotkeys page."),
+            )
         } else if !approved {
             Hero::new(
                 Some("edit-paste-symbolic"),
@@ -852,7 +1047,7 @@ impl App {
                         .split_once("{key}")
                         .unwrap_or((invitation.as_str(), ""));
                     Hero {
-                        key: key.unwrap_or_default().to_owned(),
+                        key: key.clone(),
                         text_after: after.trim().to_owned(),
                         ..Hero::new(
                             Some("audio-input-microphone-symbolic"),
@@ -870,8 +1065,8 @@ impl App {
         let open = !state.starting;
         self.ui
             .home
-            .show_steps(open && !approved, open && no_hotkey);
-        drop((state, setup));
+            .show_steps(open && !approved, open && notice.is_step());
+        drop((state, setup, hotkeys));
         self.refresh_status_menu();
     }
 
@@ -885,11 +1080,7 @@ impl App {
             Phase::Recording => Activity::Recording,
             Phase::Transcribing => Activity::Transcribing,
         };
-        let hotkey = state
-            .shortcut
-            .as_ref()
-            .map(|s| key_label(&shortcuts::readable_trigger(&s.trigger_description)).to_owned())
-            .unwrap_or_default();
+        let hotkeys = self.hotkeys.borrow();
         let engines = setup
             .engines()
             .iter()
@@ -912,8 +1103,13 @@ impl App {
             .collect();
         let idle = state.phase == Phase::Idle && !state.busy;
         MenuState {
-            status: Status::new(state.portal_error.is_some(), activity, setup.state()),
-            hotkey,
+            status: Status::new(
+                state.portal_error.is_some(),
+                activity,
+                hotkeys.is_paused(),
+                setup.state(),
+            ),
+            hotkey: hotkeys.dictation_key(),
             activity,
             can_start: idle && state.portal_error.is_none() && setup.can_dictate(),
             engines,
@@ -922,6 +1118,8 @@ impl App {
             language: self.language_selection(),
             languages: languages::choices(&self.spoken_languages().unwrap_or_default()),
             has_last_transcription: state.last_transcription.is_some(),
+            hotkeys_paused: hotkeys.is_paused(),
+            can_pause: state.connection.is_some() && hotkeys.can_pause(),
         }
     }
 
@@ -984,10 +1182,26 @@ fn show_status_menu(app: &Rc<App>) {
         app,
         move |id, token| choose_from_menu(&app, id, token)
     ));
+    bridge.connect_cancel_key(glib::clone!(
+        #[weak]
+        app,
+        move || escape_pressed(&app)
+    ));
+    // The extension also takes Esc, once it says that it can.
     bridge.watch_extension(glib::clone!(
         #[weak]
         app,
-        move |shown| app.show_tray(!shown)
+        move || {
+            let shown = app
+                .state
+                .borrow()
+                .bridge
+                .as_ref()
+                .is_some_and(|b| b.extension_shown());
+            app.show_tray(!shown);
+            app.refresh_escape_note();
+            app.refresh_cancel_key();
+        }
     ));
 }
 
@@ -1027,6 +1241,7 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
         Action::MoreLanguages | Action::DictationSettings => {
             app.present(Some(window::DICTATION), token);
         }
+        Action::TogglePause => toggle_pause(app),
         Action::CopyLastTranscription => copy_last_transcription(app),
         Action::Settings => app.present(Some(window::HOME), token),
         Action::About => {
@@ -1059,23 +1274,124 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
     app.refresh_status_menu();
 }
 
-/// Starts a dictation from the menu, or stops the one that records. The
+/// Starts a dictation from the menu, or stops the one that records. A
 /// hotkey's next press ends a recording that the menu started.
 fn toggle_dictation(app: &Rc<App>) {
     let phase = app.state.borrow().phase;
     match phase {
-        Phase::Idle => {
-            start_recording(app);
-            let mut state = app.state.borrow_mut();
-            if state.phase == Phase::Recording {
-                state.interpreter.started_elsewhere();
-            }
-        }
-        Phase::Recording => {
-            app.state.borrow_mut().interpreter.reset();
-            stop_recording(Rc::clone(app));
-        }
+        Phase::Idle => start_recording(app),
+        Phase::Recording => stop_recording(Rc::clone(app)),
         Phase::Transcribing => {}
+    }
+}
+
+/// Pauses the dictation hotkeys, or resumes them: pausing closes the portal
+/// session, so every TypeWhisper key reaches the other apps again; resuming
+/// binds the same list, which needs no dialog.
+fn toggle_pause(app: &Rc<App>) {
+    let (paused, list) = {
+        let hotkeys = app.hotkeys.borrow();
+        (hotkeys.is_paused(), hotkeys.resume_list())
+    };
+    if paused {
+        glib::spawn_future_local(bind_hotkeys(Rc::clone(app), list));
+    } else {
+        glib::spawn_future_local(pause_hotkeys(Rc::clone(app)));
+    }
+}
+
+async fn pause_hotkeys(app: Rc<App>) {
+    let session = close_session(&app);
+    if let Some(session) = session
+        && let Err(error) = session.close().await
+    {
+        eprintln!("typewhisper: closing the hotkeys' session: {error}");
+    }
+    app.hotkeys.borrow_mut().pause();
+    app.save_hotkeys();
+    app.refresh_hotkeys();
+}
+
+/// Stops hearing the hotkeys' session and hands it over for closing.
+fn close_session(app: &App) -> Option<Rc<ShortcutSession>> {
+    let mut state = app.state.borrow_mut();
+    if let Some(listener) = state.listener.take() {
+        listener.abort();
+    }
+    state.session.take()
+}
+
+/// What a hotkey does when the desktop reports it.
+fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
+    if let Some(trigger) = action.trigger() {
+        let command = {
+            let mut state = app.state.borrow_mut();
+            let recording = state.phase == Phase::Recording;
+            state
+                .interpreter
+                .on_event(trigger, event, recording, Instant::now())
+        };
+        match command {
+            Some(Command::Start) => start_recording(app),
+            Some(Command::Stop) => stop_recording(Rc::clone(app)),
+            None => {}
+        }
+        return;
+    }
+    if event != ShortcutEvent::Pressed {
+        return;
+    }
+    match action {
+        Hotkey::Cancel => cancel_dictation(app),
+        Hotkey::CopyLast => copy_last_transcription(app),
+        Hotkey::PasteLast => paste_last_transcription(app),
+        Hotkey::Hybrid | Hotkey::PushToTalk | Hotkey::Toggle => {}
+    }
+}
+
+/// Esc while a dictation runs, as the cancellation behavior on Advanced
+/// says.
+fn escape_pressed(app: &Rc<App>) {
+    let behavior = app.cancellation_behavior();
+    let target = app.cancel_target();
+    let outcome = app
+        .state
+        .borrow_mut()
+        .escape
+        .on_escape(behavior, target, Instant::now());
+    match outcome {
+        EscapeOutcome::Cancel => cancel_dictation(app),
+        EscapeOutcome::Warn(target) => app.show_escape_warning(target),
+        EscapeOutcome::Ignore => {}
+    }
+}
+
+/// Cancels the recording or the transcription that runs. The recording is
+/// dropped, and a transcription's text when it comes back; the setup hears
+/// at once that the dictation is over. Once the text is back, inserting it
+/// can no longer be cancelled.
+fn cancel_dictation(app: &Rc<App>) {
+    let recorder = {
+        let mut state = app.state.borrow_mut();
+        if !state.runs.cancel() {
+            return;
+        }
+        state.escape.clear();
+        state.warning_generation += 1;
+        state.busy = false;
+        state.recorder.take()
+    };
+    if let Some((recorder, ..)) = recorder {
+        // Stopping waits for the recording thread, so it happens off the
+        // main thread.
+        drop(gio::spawn_blocking(move || drop(recorder)));
+    }
+    app.set_phase(Phase::Idle);
+    app.request(Request::DictationEnded(Ending::Done));
+    if app.cancellation_behavior().shows_banner() {
+        app.indicator_feedback("cancelled", &tr("Cancelled"), hotkeys::CANCELLED_FEEDBACK);
+    } else {
+        app.indicator("idle", "");
     }
 }
 
@@ -1105,6 +1421,101 @@ fn copy_last_transcription(app: &Rc<App>) {
             }
         }
     ));
+}
+
+/// Pastes the last dictation into the focused app, the way a dictation's
+/// text goes in, while no dictation runs, as on macOS.
+fn paste_last_transcription(app: &Rc<App>) {
+    let (text, inserter) = {
+        let state = app.state.borrow();
+        if state.phase != Phase::Idle || state.busy {
+            return;
+        }
+        (state.last_transcription.clone(), state.inserter.clone())
+    };
+    let Some(text) = text else {
+        app.indicator_feedback(
+            "error",
+            &tr("No recent transcriptions"),
+            NOTHING_TO_PASTE_FEEDBACK,
+        );
+        return;
+    };
+    // No dictation starts while the text goes in.
+    app.state.borrow_mut().busy = true;
+    app.refresh_picker_sensitivity();
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            let inserted = insert_text(&app, &text, inserter).await;
+            app.state.borrow_mut().busy = false;
+            app.refresh_picker_sensitivity();
+            app.refresh_status_menu();
+            match inserted {
+                Ok(()) => app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK),
+                Err(error) => app.dictation_failed(&error),
+            }
+        }
+    ));
+}
+
+/// Pastes `text` into the focused field: fitted to the text around the
+/// cursor, with the paste keys of a terminal where one has the focus.
+/// Returns the reason when it fails.
+async fn insert_text(
+    app: &Rc<App>,
+    text: &str,
+    inserter: Option<Rc<TextInserter>>,
+) -> Result<(), String> {
+    let Some(inserter) = inserter else {
+        return Err(tr("No connection to the desktop portals."));
+    };
+    let (preserve, app_formatting, standalone_value_period) = {
+        let stored = app.settings.borrow();
+        (
+            stored.bool(settings::PRESERVE_CLIPBOARD, false),
+            stored.bool(settings::APP_FORMATTING, true),
+            stored.bool(settings::STRIP_STANDALONE_VALUE_PERIOD, true),
+        )
+    };
+    // While TypeWhisper's own window is active, the paste goes there.
+    let own_window = app.ui.window.window.is_active();
+    let field = app.state.borrow().focused_field.clone();
+    let focus = match field {
+        Some(field) if !own_window => field.focus(app_formatting).await,
+        _ => Focus::Unknown,
+    };
+    let terminal = match &focus {
+        Focus::Terminal => true,
+        Focus::Field(_) => false,
+        // The app shows nothing over AT-SPI: ask the desktop.
+        Focus::Unknown => !own_window && app.focused_app_is_terminal(),
+    };
+    let context = match focus {
+        Focus::Field(context) => context,
+        Focus::Terminal | Focus::Unknown => None,
+    };
+    let formatted = formatting::text_for_insertion(
+        text,
+        context.as_ref(),
+        app_formatting,
+        standalone_value_period,
+    );
+    let keys = if terminal {
+        PasteKeys::ControlShiftV
+    } else {
+        PasteKeys::ControlV
+    };
+    let inserted = inserter.insert(&formatted, preserve, keys).await;
+    app.refresh_typing_row();
+    match inserted {
+        Ok(()) => {
+            app.ui.home.show_last_target(&app.focused_target());
+            Ok(())
+        }
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Saves the server profiles in the settings and hands a running
@@ -1280,10 +1691,29 @@ fn read_api_key(app: &Rc<App>, engine: &str) {
     ));
 }
 
-fn shortcut_flag() -> Option<std::path::PathBuf> {
-    tw_platform::state_dir()
-        .ok()
-        .map(|d| d.join("shortcut-bound"))
+/// Where the app remembers the hotkeys, in its state folder.
+fn hotkeys_path() -> std::io::Result<std::path::PathBuf> {
+    Ok(tw_platform::state_dir()?.join("hotkeys.json"))
+}
+
+/// What the app remembers of the hotkeys. The first version only left a
+/// flag that its one shortcut was bound.
+fn load_hotkeys() -> Stored {
+    let Ok(dir) = tw_platform::state_dir() else {
+        return Stored::default();
+    };
+    match std::fs::read_to_string(dir.join("hotkeys.json")) {
+        Ok(text) => Stored::from_json(&text),
+        Err(_) if dir.join("shortcut-bound").exists() => Stored::from_first_version(),
+        Err(_) => Stored::default(),
+    }
+}
+
+/// GNOME stores exactly the shortcuts a session binds, so a second session
+/// for Esc would make it forget the others.
+fn is_gnome() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktops| desktops.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")))
 }
 
 async fn initialize(app: Rc<App>) {
@@ -1314,8 +1744,11 @@ async fn initialize(app: Rc<App>) {
         }
     }
     app.refresh_typing_row();
-    if shortcut_flag().is_some_and(|f| f.exists()) {
-        bind_shortcut(Rc::clone(&app)).await;
+    app.refresh_escape_note();
+    let list = app.hotkeys.borrow().startup_list();
+    match list {
+        Some(list) => bind_hotkeys(Rc::clone(&app), list).await,
+        None => app.refresh_hotkeys(),
     }
     app.state.borrow_mut().starting = false;
     app.refresh_hero();
@@ -1332,44 +1765,175 @@ async fn connect_focused_field(app: Rc<App>, session: zbus::Connection) {
     }
 }
 
-async fn bind_shortcut(app: Rc<App>) {
+/// Binds `list` in a new session, after closing the one that runs. The
+/// desktop shows its dialog for shortcuts it does not know yet. When the
+/// user closes it on GNOME, the session has no shortcuts at all, so the last
+/// list that bound binds again, without a dialog.
+async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
     let Some(connection) = app.state.borrow().connection.clone() else {
         return;
     };
-    for shortcut in app.shortcut_rows() {
-        shortcut.button.set_sensitive(false);
+    if app.hotkeys.borrow().is_binding() {
+        return;
     }
-    match shortcuts::bind(&connection, &tr(SHORTCUT_DESCRIPTION)).await {
-        Ok((bound, mut events)) => {
-            if let Some(flag) = shortcut_flag() {
-                let _ = std::fs::write(flag, "");
+    app.hotkeys.borrow_mut().begin_bind();
+    app.refresh_hotkeys();
+    if let Some(session) = close_session(&app) {
+        let _ = session.close().await;
+    }
+    let mut list = list;
+    loop {
+        match ShortcutSession::bind(&connection, &hotkeys::new_bindings(&list)).await {
+            Ok((session, bindings, signals)) => {
+                let configurable = session.can_configure();
+                app.hotkeys
+                    .borrow_mut()
+                    .bound(&list, &bindings, configurable);
+                let listener = glib::spawn_future_local(hear_hotkeys(Rc::clone(&app), signals));
+                let mut state = app.state.borrow_mut();
+                state.session = Some(Rc::new(session));
+                state.listener = Some(listener);
+                break;
             }
-            app.state.borrow_mut().shortcut = Some(bound);
-            app.refresh_shortcut_row(None);
-            glib::spawn_future_local(glib::clone!(
-                #[strong]
-                app,
-                async move {
-                    while let Some(event) = events.next().await {
-                        let command = app
-                            .state
-                            .borrow_mut()
-                            .interpreter
-                            .on_event(event, Instant::now());
-                        match command {
-                            Some(Command::Start) => start_recording(&app),
-                            Some(Command::Stop) => stop_recording(Rc::clone(&app)),
-                            None => {}
-                        }
-                    }
-                }
-            ));
+            Err(BindError::Cancelled) => match app.hotkeys.borrow_mut().declined(&list) {
+                Some(fallback) => list = fallback,
+                None => break,
+            },
+            Err(BindError::Portal(error)) => {
+                app.hotkeys.borrow_mut().failed(error.to_string());
+                break;
+            }
         }
-        Err(error) => app.refresh_shortcut_row(Some(&error.to_string())),
     }
-    for shortcut in app.shortcut_rows() {
-        shortcut.button.set_sensitive(true);
+    app.save_hotkeys();
+    app.refresh_hotkeys();
+    // The desktop asks for Esc once, now rather than in the first dictation;
+    // the session closes again right away.
+    if app.hotkeys.borrow().is_open() && app.escape_route() == EscapeRoute::Portal {
+        open_escape_session(&app);
     }
+}
+
+/// Carries out the hotkeys and follows key changes until the session closes.
+async fn hear_hotkeys(app: Rc<App>, mut signals: impl futures_util::Stream<Item = Signal> + Unpin) {
+    while let Some(signal) = signals.next().await {
+        match signal {
+            Signal::Key(id, event) => {
+                if let Some(action) = Hotkey::from_id(&id) {
+                    hotkey_event(&app, action, event);
+                }
+            }
+            Signal::Changed(bindings) => {
+                app.hotkeys.borrow_mut().changed(&bindings);
+                app.save_hotkeys();
+                app.refresh_hotkeys();
+            }
+        }
+    }
+}
+
+/// Reads the keys again when Hotkeys opens, in case a change passed
+/// unnoticed.
+async fn list_hotkeys(app: Rc<App>) {
+    let Some(session) = app.state.borrow().session.clone() else {
+        return;
+    };
+    match session.list().await {
+        Ok(bindings) => {
+            app.hotkeys.borrow_mut().changed(&bindings);
+            app.save_hotkeys();
+            app.refresh_hotkeys();
+        }
+        Err(error) => eprintln!("typewhisper: listing the hotkeys: {error}"),
+    }
+}
+
+/// "Change…": the desktop's settings for the hotkeys. Changes come back as
+/// a signal.
+fn configure_hotkeys(app: &Rc<App>) {
+    let Some(session) = app.state.borrow().session.clone() else {
+        return;
+    };
+    app.configuring.set(true);
+    app.refresh_hotkeys();
+    // Lets the desktop's window take the focus.
+    let token = gtk::gdk::Display::default()
+        .and_then(|display| {
+            display
+                .app_launch_context()
+                .startup_notify_id(None::<&gio::AppInfo>, &[])
+        })
+        .map(String::from);
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            if let Err(error) = session.configure(token).await {
+                app.toast(&error.to_string());
+            }
+            glib::timeout_add_local_once(CONFIGURE_PAUSE, move || {
+                app.configuring.set(false);
+                app.refresh_hotkeys();
+            });
+        }
+    ));
+}
+
+/// Opens the session that takes Esc while a dictation runs, unless it is
+/// open or opening.
+fn open_escape_session(app: &Rc<App>) {
+    let connection = {
+        let mut state = app.state.borrow_mut();
+        if state.escape_session.is_some() || state.escape_opening {
+            return;
+        }
+        let Some(connection) = state.connection.clone() else {
+            return;
+        };
+        state.escape_opening = true;
+        connection
+    };
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            let bound = ShortcutSession::bind(&connection, &[hotkeys::escape_binding()]).await;
+            app.state.borrow_mut().escape_opening = false;
+            match bound {
+                Ok((session, _, mut signals)) => {
+                    let heard = glib::clone!(
+                        #[strong]
+                        app,
+                        async move {
+                            while let Some(signal) = signals.next().await {
+                                if signal
+                                    == Signal::Key(hotkeys::ESCAPE.into(), ShortcutEvent::Pressed)
+                                {
+                                    escape_pressed(&app);
+                                }
+                            }
+                        }
+                    );
+                    let listener = glib::spawn_future_local(heard);
+                    app.state.borrow_mut().escape_session = Some((Rc::new(session), listener));
+                }
+                Err(error) => eprintln!("typewhisper: no Esc while dictating: {error}"),
+            }
+            // The dictation may have ended meanwhile, or not have started.
+            app.refresh_cancel_key();
+        }
+    ));
+}
+
+/// Gives Esc back to the other apps.
+fn close_escape_session(app: &App) {
+    let Some((session, listener)) = app.state.borrow_mut().escape_session.take() else {
+        return;
+    };
+    listener.abort();
+    glib::spawn_future_local(async move {
+        let _ = session.close().await;
+    });
 }
 
 async fn approve_typing(app: Rc<App>) {
@@ -1800,7 +2364,6 @@ fn start_recording(app: &Rc<App>) {
     };
     drop(setup);
     if let Some(text) = refusal {
-        state.interpreter.reset();
         drop(state);
         if busy {
             // The indicator already shows the running dictation. Error feedback
@@ -1816,7 +2379,8 @@ fn start_recording(app: &Rc<App>) {
             let meter = recorder.level_meter();
             // The engine and model that transcribe it stay until it ends, as
             // no setup step starts meanwhile.
-            state.recorder = Some((recorder, app.source(), app.transcription_options()));
+            let run = state.runs.begin();
+            state.recorder = Some((recorder, app.source(), app.transcription_options(), run));
             drop(state);
             // No setup step starts until the dictation has ended.
             app.setup.borrow_mut().begin_dictation();
@@ -1825,7 +2389,6 @@ fn start_recording(app: &Rc<App>) {
             report_levels(app, meter);
         }
         Err(error) => {
-            state.interpreter.reset();
             drop(state);
             app.dictation_failed(&error);
         }
@@ -1848,13 +2411,13 @@ fn report_levels(app: &Rc<App>, meter: LevelMeter) {
 }
 
 fn stop_recording(app: Rc<App>) {
-    let (recorder, source, options, inserter) = {
+    let (recorder, source, options, run, inserter) = {
         let mut state = app.state.borrow_mut();
-        let Some((recorder, source, options)) = state.recorder.take() else {
+        let Some((recorder, source, options, run)) = state.recorder.take() else {
             return;
         };
         state.busy = true;
-        (recorder, source, options, state.inserter.clone())
+        (recorder, source, options, run, state.inserter.clone())
     };
     let plugin = app.setup.borrow().plugin().cloned();
     app.set_phase(Phase::Transcribing);
@@ -1875,6 +2438,12 @@ fn stop_recording(app: Rc<App>) {
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        // A cancel already ended the dictation, also for the setup.
+        if !app.state.borrow_mut().runs.finish(run) {
+            return;
+        }
+        // Esc reaches the other apps again while the text goes in.
+        app.refresh_cancel_key();
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
             Err(CallError::Lost) => Ending::Lost,
@@ -1888,56 +2457,7 @@ fn stop_recording(app: Rc<App>) {
                 app.ui.home.show_last(&text);
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
-                match inserter {
-                    Some(inserter) => {
-                        let (preserve, app_formatting, standalone_value_period) = {
-                            let stored = app.settings.borrow();
-                            (
-                                stored.bool(settings::PRESERVE_CLIPBOARD, false),
-                                stored.bool(settings::APP_FORMATTING, true),
-                                stored.bool(settings::STRIP_STANDALONE_VALUE_PERIOD, true),
-                            )
-                        };
-                        // While TypeWhisper's own window is active, the paste goes there.
-                        let own_window = app.ui.window.window.is_active();
-                        let field = app.state.borrow().focused_field.clone();
-                        let focus = match field {
-                            Some(field) if !own_window => field.focus(app_formatting).await,
-                            _ => Focus::Unknown,
-                        };
-                        let terminal = match &focus {
-                            Focus::Terminal => true,
-                            Focus::Field(_) => false,
-                            // The app shows nothing over AT-SPI: ask the desktop.
-                            Focus::Unknown => !own_window && app.focused_app_is_terminal(),
-                        };
-                        let context = match focus {
-                            Focus::Field(context) => context,
-                            Focus::Terminal | Focus::Unknown => None,
-                        };
-                        let formatted = formatting::text_for_insertion(
-                            &text,
-                            context.as_ref(),
-                            app_formatting,
-                            standalone_value_period,
-                        );
-                        let keys = if terminal {
-                            PasteKeys::ControlShiftV
-                        } else {
-                            PasteKeys::ControlV
-                        };
-                        let inserted = inserter.insert(&formatted, preserve, keys).await;
-                        app.refresh_typing_row();
-                        match inserted {
-                            Ok(()) => {
-                                app.ui.home.show_last_target(&app.focused_target());
-                                Ok(())
-                            }
-                            Err(error) => Err(error.to_string()),
-                        }
-                    }
-                    None => Err(tr("No connection to the desktop portals.")),
-                }
+                insert_text(&app, &text, inserter).await
             }
             Err(CallError::Failed(error)) => Err(error),
             Err(CallError::NeedsKey) => Err(tr("An API key is required for transcription.")),

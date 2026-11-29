@@ -157,7 +157,9 @@ pub enum Request {
 /// How a dictation ended, as far as the engine is concerned.
 #[derive(Debug)]
 pub enum Ending {
-    /// With text, or with an error that leaves the engine as it is.
+    /// With text, with an error that leaves the engine as it is, or
+    /// cancelled. A cancelled transcription may still run in the plugin;
+    /// the next call waits for it.
     Done,
     /// The engine had no API key.
     NeedsKey,
@@ -1424,6 +1426,37 @@ mod tests {
             test.started(vec![], true, "local"),
             [format!("configure {SERVER} in 2")]
         );
+    }
+
+    #[test]
+    fn a_cancelled_dictation_ends_at_once_and_its_late_text_ends_nothing() {
+        use crate::hotkeys::Runs;
+        let mut test = Test::whisper();
+        let mut runs = Runs::default();
+        let cancelled = runs.begin();
+        test.setup.begin_dictation();
+        // A model chosen during the dictation waits for its end.
+        assert_eq!(test.choose_model("small"), ["save model small"]);
+        // The cancel ends the dictation for the setup right away, while the
+        // plugin may still transcribe.
+        assert!(runs.cancel());
+        assert_eq!(
+            test.ask(Request::DictationEnded(Ending::Done)),
+            ["load small in 1"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert!(test.setup.can_dictate());
+
+        let next = runs.begin();
+        test.setup.begin_dictation();
+        // The cancelled text comes back during the next dictation: it is
+        // dropped and ends nothing.
+        assert!(!runs.finish(cancelled));
+        assert!(test.setup.dictating());
+        assert!(runs.finish(next));
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        assert!(!test.setup.dictating());
+        assert!(test.setup.can_dictate());
     }
 
     #[test]

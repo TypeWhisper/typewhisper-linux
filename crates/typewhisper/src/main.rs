@@ -3,6 +3,7 @@ mod cloud;
 mod dbusmenu;
 mod engine_setup;
 mod formatting;
+mod hotkeys;
 mod kwin_script;
 mod languages;
 mod overlay;

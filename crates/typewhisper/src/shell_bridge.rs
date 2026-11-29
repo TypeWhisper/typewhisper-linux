@@ -10,8 +10,16 @@
 //! `ActivateMenuItem`. While it shows the menu it owns [`EXTENSION_NAME`], so the
 //! app knows not to show a tray icon as well. The name lies in the app's own
 //! namespace, whose owners a Flatpak may see without further permissions.
+//!
+//! While a dictation runs, the app asks the extension with `CancelKey` to take
+//! Esc from the other apps, and the extension reports each press with
+//! `CancelKeyPressed`. An extension names what it can do with `Features` when it
+//! sees the app; one without `cancel-key` leaves Esc alone. `Warning` shows a
+//! text in the indicator, such as the one after the first of two Esc presses.
+//! Each addition keeps protocol version 1: an older extension ignores the new
+//! signals and never calls the new methods.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -23,6 +31,8 @@ pub const INTERFACE: &str = "com.typewhisper.TypeWhisper.Shell";
 pub const PROTOCOL_VERSION: u32 = 1;
 /// Owned by the extension while it shows the status menu.
 pub const EXTENSION_NAME: &str = "com.typewhisper.TypeWhisper.ShellExtension";
+/// The extension's feature for taking Esc while a dictation runs.
+const CANCEL_KEY: &str = "cancel-key";
 
 const XML: &str = r#"<node>
   <interface name="com.typewhisper.TypeWhisper.Shell">
@@ -57,6 +67,21 @@ const XML: &str = r#"<node>
       <arg type="u" name="version"/>
       <arg type="s" name="menu"/>
     </signal>
+    <method name="Features">
+      <arg type="u" name="version" direction="in"/>
+      <arg type="as" name="features" direction="in"/>
+    </method>
+    <signal name="CancelKey">
+      <arg type="u" name="version"/>
+      <arg type="b" name="taken"/>
+    </signal>
+    <method name="CancelKeyPressed">
+      <arg type="u" name="version" direction="in"/>
+    </method>
+    <signal name="Warning">
+      <arg type="u" name="version"/>
+      <arg type="s" name="text"/>
+    </signal>
   </interface>
 </node>"#;
 
@@ -69,6 +94,27 @@ pub struct FocusedApp {
 /// Called with the ID of an entry the extension's menu passes back, and the
 /// token that lets the window take the focus.
 type MenuItemHandler = Box<dyn Fn(&str, Option<String>)>;
+type Handler = Box<dyn Fn()>;
+
+/// The extension as the app knows it.
+#[derive(Debug, Default)]
+struct Extension {
+    /// The unique bus name of the owner of [`EXTENSION_NAME`].
+    owner: Option<String>,
+    /// The features a sender named, which count while it is the owner.
+    features: Option<(String, Vec<String>)>,
+}
+
+impl Extension {
+    fn takes_cancel_key(&self) -> bool {
+        match (&self.owner, &self.features) {
+            (Some(owner), Some((sender, features))) => {
+                owner == sender && features.iter().any(|f| f == CANCEL_KEY)
+            }
+            _ => false,
+        }
+    }
+}
 
 pub struct ShellBridge {
     connection: gio::DBusConnection,
@@ -79,6 +125,12 @@ pub struct ShellBridge {
     /// The status menu in the extension's format, for `GetMenu`.
     menu: Rc<RefCell<String>>,
     menu_item: Rc<RefCell<Option<MenuItemHandler>>>,
+    extension: Rc<RefCell<Extension>>,
+    /// Called when the extension comes, goes or names its features.
+    extension_changed: Rc<RefCell<Option<Handler>>>,
+    /// Esc is wanted now, for an extension that comes along.
+    cancel_key: Rc<Cell<bool>>,
+    cancel_pressed: Rc<RefCell<Option<Handler>>>,
 }
 
 impl ShellBridge {
@@ -89,14 +141,43 @@ impl ShellBridge {
         let kwin = Rc::new(RefCell::new(None::<String>));
         let menu = Rc::new(RefCell::new(String::new()));
         let menu_item = Rc::new(RefCell::new(None::<MenuItemHandler>));
+        let extension = Rc::new(RefCell::new(Extension::default()));
+        let extension_changed = Rc::new(RefCell::new(None::<Handler>));
+        let cancel_pressed = Rc::new(RefCell::new(None::<Handler>));
         let target = Rc::clone(&focused);
         let script_sender = Rc::clone(&kwin);
         let current_menu = Rc::clone(&menu);
         let chosen = Rc::clone(&menu_item);
+        let known = Rc::clone(&extension);
+        let changed = Rc::clone(&extension_changed);
+        let pressed = Rc::clone(&cancel_pressed);
         let registration = connection
             .register_object(PATH, &interface)
             .method_call(move |_, sender, _, _, method, params, invocation| {
                 match method {
+                    "Features" => {
+                        let named = params
+                            .get::<(u32, Vec<String>)>()
+                            .filter(|(version, _)| *version == PROTOCOL_VERSION);
+                        invocation.return_value(None);
+                        if let (Some((_, features)), Some(sender)) = (named, sender) {
+                            known.borrow_mut().features = Some((sender.to_owned(), features));
+                            if let Some(handler) = changed.borrow().as_ref() {
+                                handler();
+                            }
+                        }
+                        return;
+                    }
+                    "CancelKeyPressed" => {
+                        let from_extension = sender.is_some()
+                            && known.borrow().owner.as_deref() == sender
+                            && params.get::<(u32,)>() == Some((PROTOCOL_VERSION,));
+                        invocation.return_value(None);
+                        if from_extension && let Some(handler) = pressed.borrow().as_ref() {
+                            handler();
+                        }
+                        return;
+                    }
                     "GetMenu" => {
                         if params.get::<(u32,)>() == Some((PROTOCOL_VERSION,)) {
                             let menu = current_menu.borrow().clone();
@@ -153,6 +234,10 @@ impl ShellBridge {
             kwin,
             menu,
             menu_item,
+            extension,
+            extension_changed,
+            cancel_key: Rc::default(),
+            cancel_pressed,
         })
     }
 
@@ -172,23 +257,74 @@ impl ShellBridge {
         *self.menu.borrow_mut() = menu;
     }
 
-    /// Calls `shown` with true when the extension starts to show the menu and
-    /// with false when it stops, first once the bus has answered. An extension
-    /// that comes along gets the menu right away: its `GetMenu` may have come
-    /// before the app was ready to answer. The watch lasts as long as the app.
-    pub fn watch_extension(&self, shown: impl Fn(bool) + 'static) {
-        let shown = Rc::new(shown);
-        let vanished = Rc::clone(&shown);
+    /// Calls `changed` when the extension starts or stops to show the menu,
+    /// first once the bus has answered, and when it names its features. An
+    /// extension that comes along gets the menu and the wish for Esc right
+    /// away: its `GetMenu` may have come before the app was ready to answer.
+    /// The watch lasts as long as the app.
+    pub fn watch_extension(&self, changed: impl Fn() + 'static) {
+        *self.extension_changed.borrow_mut() = Some(Box::new(changed));
         let menu = Rc::clone(&self.menu);
+        let cancel_key = Rc::clone(&self.cancel_key);
+        let appeared = Rc::clone(&self.extension);
+        let vanished = Rc::clone(&self.extension);
+        let changed = Rc::clone(&self.extension_changed);
+        let gone = Rc::clone(&self.extension_changed);
         gio::bus_watch_name_on_connection(
             &self.connection,
             EXTENSION_NAME,
             gio::BusNameWatcherFlags::NONE,
-            move |connection, _, _| {
+            move |connection, _, owner| {
+                appeared.borrow_mut().owner = Some(owner.to_owned());
                 emit_menu(&connection, &menu.borrow());
-                shown(true);
+                if cancel_key.get() {
+                    emit_cancel_key(&connection, true);
+                }
+                if let Some(handler) = changed.borrow().as_ref() {
+                    handler();
+                }
             },
-            move |_, _| vanished(false),
+            move |_, _| {
+                *vanished.borrow_mut() = Extension::default();
+                if let Some(handler) = gone.borrow().as_ref() {
+                    handler();
+                }
+            },
+        );
+    }
+
+    /// The extension shows the status menu.
+    pub fn extension_shown(&self) -> bool {
+        self.extension.borrow().owner.is_some()
+    }
+
+    /// The extension can take Esc while a dictation runs.
+    pub fn takes_cancel_key(&self) -> bool {
+        self.extension.borrow().takes_cancel_key()
+    }
+
+    /// Asks the extension to take Esc from the other apps, or to give it
+    /// back. It reports each press while it has the key.
+    pub fn set_cancel_key(&self, taken: bool) {
+        if self.cancel_key.replace(taken) != taken {
+            emit_cancel_key(&self.connection, taken);
+        }
+    }
+
+    /// Calls `pressed` for each Esc press the extension reports.
+    pub fn connect_cancel_key(&self, pressed: impl Fn() + 'static) {
+        *self.cancel_pressed.borrow_mut() = Some(Box::new(pressed));
+    }
+
+    /// Shows `text` in the indicator in place of the waveform or the step,
+    /// until the state changes; empty text removes it.
+    pub fn set_warning(&self, text: &str) {
+        let _ = self.connection.emit_signal(
+            None,
+            PATH,
+            INTERFACE,
+            "Warning",
+            Some(&(PROTOCOL_VERSION, text).to_variant()),
         );
     }
 
@@ -197,8 +333,9 @@ impl ShellBridge {
         *self.kwin.borrow_mut() = Some(sender);
     }
 
-    /// `state` is `idle`, `recording`, `processing`, `inserting` or `error`.
-    /// `text` names the state in words; for `error` it is the message. An
+    /// `state` is `idle`, `recording`, `processing`, `inserting`, `error` or
+    /// `cancelled`. `text` names the state in words; for `error` and
+    /// `cancelled` the indicator shows it. A new state ends a warning. An
     /// extension that does not know a state shows `text` until `idle` follows.
     pub fn set_state(&self, state: &str, text: &str) {
         let _ = self.connection.emit_signal(
@@ -225,6 +362,16 @@ impl ShellBridge {
     pub fn focused_app(&self) -> FocusedApp {
         self.focused.borrow().clone()
     }
+}
+
+fn emit_cancel_key(connection: &gio::DBusConnection, taken: bool) {
+    let _ = connection.emit_signal(
+        None,
+        PATH,
+        INTERFACE,
+        "CancelKey",
+        Some(&(PROTOCOL_VERSION, taken).to_variant()),
+    );
 }
 
 fn emit_menu(connection: &gio::DBusConnection, menu: &str) {

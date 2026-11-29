@@ -34,6 +34,12 @@ pub const SELECTED_LANGUAGE: &str = "selectedLanguage";
 /// What dictations do with the speech: `transcribe`, or `translate` into
 /// English. The macOS key.
 pub const SELECTED_TASK: &str = "selectedTask";
+/// The dictation hotkeys are paused from the status menu, until the user
+/// resumes them. The macOS key.
+pub const DICTATION_HOTKEYS_PAUSED: &str = "dictationHotkeysPaused";
+/// What Esc does while a dictation runs: `doubleEscape` (the default),
+/// `singleEscape`, `instant` or `disabled`. The macOS key and values.
+pub const CANCELLATION_BEHAVIOR: &str = "cancellationBehavior";
 
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.

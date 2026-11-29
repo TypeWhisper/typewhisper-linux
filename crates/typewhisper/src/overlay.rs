@@ -61,6 +61,7 @@ window.tw-overlay { background: none; }
 
 .tw-icon.tw-inserting { color: #32d74b; }
 .tw-icon.tw-error { color: #ff453a; }
+.tw-icon.tw-cancelled { color: rgba(255, 255, 255, 0.8); }
 
 .tw-timer {
   font-size: 13px;
@@ -82,7 +83,7 @@ window.tw-overlay { background: none; }
 ";
 
 /// The states the app sends; see `ShellBridge::set_state`.
-const STATES: [&str; 4] = ["recording", "processing", "inserting", "error"];
+const STATES: [&str; 5] = ["recording", "processing", "inserting", "error", "cancelled"];
 
 /// What the pill shows in a state, as in the GNOME Shell extension. Left:
 /// what is happening (dot, spinner or icon) and, while recording, the elapsed
@@ -115,6 +116,7 @@ impl Parts {
                 "recording" => "tw-state-recording",
                 "inserting" => "tw-state-inserting",
                 "error" => "tw-state-error",
+                "cancelled" => "tw-state-cancelled",
                 _ => "tw-state-processing",
             },
             recording: state == "recording",
@@ -122,9 +124,10 @@ impl Parts {
             icon: match state {
                 "inserting" => Some(("object-select-symbolic", "tw-inserting")),
                 "error" => Some(("dialog-error-symbolic", "tw-error")),
+                "cancelled" => Some(("window-close-symbolic", "tw-cancelled")),
                 _ => None,
             },
-            message: state == "error",
+            message: matches!(state, "error" | "cancelled"),
         }
     }
 }
@@ -152,6 +155,9 @@ pub struct Overlay {
     ticker: RefCell<Option<glib::SourceId>>,
     /// Moves the waveform's bars on every frame while recording.
     bars: RefCell<Option<gtk::TickCallbackId>>,
+    /// The state and text shown, for a warning that comes and goes.
+    shown: RefCell<(String, String)>,
+    warning: RefCell<String>,
 }
 
 impl Overlay {
@@ -266,6 +272,8 @@ impl Overlay {
             level: Rc::default(),
             ticker: RefCell::default(),
             bars: RefCell::default(),
+            shown: RefCell::default(),
+            warning: RefCell::default(),
         })
     }
 
@@ -278,17 +286,47 @@ impl Overlay {
     /// `idle` hides the indicator.
     pub fn set_state(&self, state: &str, text: &str) {
         self.stop_timer();
+        // A new state ends a warning; the app sends it again if it lasts.
+        self.warning.borrow_mut().clear();
         if state == "idle" {
             self.window.set_visible(false);
             return;
         }
-        let parts = Parts::for_state(state);
+        *self.shown.borrow_mut() = (state.to_owned(), text.to_owned());
+        self.timer.set_label(&elapsed_label(Duration::ZERO));
+        self.show_parts();
+        // The compositor picks the screen when the window is shown. A visible
+        // window stays where it is, so the indicator does not jump between
+        // screens in the middle of a dictation.
+        self.window.set_visible(true);
+        if Parts::for_state(state).recording {
+            self.start_timer();
+            self.start_waveform();
+        }
+    }
+
+    /// Shows `text` in place of the waveform or the step while recording or
+    /// transcribing, such as "Press Esc again to cancel recording"; empty
+    /// text shows them again.
+    pub fn set_warning(&self, text: &str) {
+        *self.warning.borrow_mut() = text.to_owned();
+        if self.window.is_visible() {
+            self.show_parts();
+        }
+    }
+
+    fn show_parts(&self) {
+        let (state, text) = self.shown.borrow().clone();
+        let warning = self.warning.borrow().clone();
+        let parts = Parts::for_state(&state);
+        let warned = !warning.is_empty() && (parts.recording || parts.working);
+        let text = if warned { &warning } else { &text };
+        let message = parts.message || (warned && parts.recording);
         self.pill.set_css_classes(&["tw-indicator", parts.class]);
         self.pill
             .update_property(&[gtk::accessible::Property::Label(text)]);
         self.dot.set_visible(parts.recording);
         self.timer.set_visible(parts.recording);
-        self.timer.set_label(&elapsed_label(Duration::ZERO));
         self.spinner.set_visible(parts.working);
         self.phase.set_visible(parts.working);
         self.phase.set_label(text);
@@ -297,18 +335,10 @@ impl Overlay {
             self.icon.set_icon_name(Some(name));
             self.icon.set_css_classes(&["tw-icon", class]);
         }
-        self.message.set_visible(parts.message);
+        self.message.set_visible(message);
         self.message.set_label(text);
-        self.spacer.set_visible(!parts.message);
-        self.waveform.set_visible(parts.recording);
-        // The compositor picks the screen when the window is shown. A visible
-        // window stays where it is, so the indicator does not jump between
-        // screens in the middle of a dictation.
-        self.window.set_visible(true);
-        if parts.recording {
-            self.start_timer();
-            self.start_waveform();
-        }
+        self.spacer.set_visible(!message);
+        self.waveform.set_visible(parts.recording && !warned);
     }
 
     /// Draws the bars from a fresh model; the tick callback runs once per
@@ -418,6 +448,20 @@ mod tests {
                 recording: false,
                 working: false,
                 icon: Some(("dialog-error-symbolic", "tw-error")),
+                message: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_cancel_shows_its_text_with_an_icon() {
+        assert_eq!(
+            Parts::for_state("cancelled"),
+            Parts {
+                class: "tw-state-cancelled",
+                recording: false,
+                working: false,
+                icon: Some(("window-close-symbolic", "tw-cancelled")),
                 message: true,
             }
         );

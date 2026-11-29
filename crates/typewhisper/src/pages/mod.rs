@@ -1,6 +1,7 @@
 //! The pages of the settings window that have content, and the rows that more
 //! than one page shows.
 
+pub mod advanced;
 pub mod dictation;
 pub mod home;
 pub mod hotkeys;
@@ -97,30 +98,29 @@ impl AccessRow {
     }
 }
 
-/// The dictation hotkey. Hotkeys always shows it, Home only while no key is
-/// set.
+/// What the hotkeys still need, such as setting up or resuming. Home shows
+/// it while a setup step is open, Hotkeys whenever there is something to say.
 pub struct ShortcutRow {
     pub row: adw::ActionRow,
     pub button: gtk::Button,
-    key: gtk::Label,
 }
 
 impl ShortcutRow {
     pub fn new() -> Self {
         let row = row(&tr("Dictation Hotkey"), "", "input-keyboard-symbolic");
-        let key = keycap();
         let button = button(&tr("Set Up"));
-        row.add_suffix(&key);
         row.add_suffix(&button);
-        Self { row, button, key }
+        Self { row, button }
     }
 
-    /// Shows the bound key, which may be empty, or the button while no
-    /// shortcut is bound.
-    pub fn show(&self, key: &str, bound: bool, subtitle: &str) {
-        self.key.set_label(key);
-        self.key.set_visible(!key.is_empty());
-        self.button.set_visible(!bound);
+    /// Shows the notice's title and text, and the button with `button` as
+    /// its label, if there is one.
+    pub fn show(&self, title: &str, subtitle: &str, button: Option<&str>) {
+        self.row.set_title(title);
         self.row.set_subtitle(subtitle);
+        self.button.set_visible(button.is_some());
+        if let Some(label) = button {
+            self.button.set_label(label);
+        }
     }
 }

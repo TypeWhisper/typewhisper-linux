@@ -7,12 +7,17 @@
 // - it shows the app's status menu from a button in the top bar while the app runs.
 //   The app sends the menu with its texts in the user's language, and shows a tray
 //   icon instead while this extension does not own EXTENSION_NAME.
+// - while a dictation runs, it takes Esc from the other apps when the app asks for it
+//   with CancelKey, and reports each press with CancelKeyPressed. GNOME stores exactly
+//   the shortcuts a portal session binds, so a second session just for Esc would make
+//   it forget the app's hotkeys.
 // It only talks to the current owner of com.typewhisper.TypeWhisper.
 
 import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -28,11 +33,18 @@ const SHELL_IFACE = 'com.typewhisper.TypeWhisper.Shell';
 const PROTOCOL_VERSION = 1;
 // Owned while the extension shows the status menu, so that the app shows no tray icon.
 const EXTENSION_NAME = 'com.typewhisper.TypeWhisper.ShellExtension';
+// What the app may ask of this extension beyond the first version of the protocol.
+const FEATURES = ['cancel-key'];
 
 // Distance from the bottom of the work area, and the pulse of the recording dot.
 const EDGE_INSET = 20;
 const PULSE_MS = 1000;
-const STATES = ['recording', 'processing', 'inserting', 'error'];
+const STATES = ['recording', 'processing', 'inserting', 'error', 'cancelled'];
+const ICONS = {
+    inserting: 'object-select-symbolic',
+    error: 'dialog-error-symbolic',
+    cancelled: 'window-close-symbolic',
+};
 
 // The waveform of the input level, ported from the macOS app's
 // AudioWaveformBarModel, as the app's overlay for other desktops is.
@@ -103,6 +115,11 @@ export default class TypeWhisperExtension extends Extension {
         this._recordingSince = 0;
         this._level = 0;
         this._bars = new BarModel();
+        this._state = 'idle';
+        this._text = '';
+        this._warning = '';
+        this._cancelAction = Meta.KeyBindingAction.NONE;
+        this._announcedTo = null;
 
         // Left: what is happening (dot, spinner or icon) and, while recording,
         // the elapsed time. Right: the step the app names while it works.
@@ -151,9 +168,12 @@ export default class TypeWhisperExtension extends Extension {
                 this._appOwner = owner;
                 this._reportFocus();
                 this._fetchMenu();
+                this._announceFeatures();
             },
             () => {
                 this._appOwner = null;
+                this._announcedTo = null;
+                this._setCancelKey(false);
                 this._setState('idle', '');
                 this._removeMenu();
             });
@@ -162,8 +182,28 @@ export default class TypeWhisperExtension extends Extension {
             APP_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _sender, _path, _iface, _signal, params) => {
                 const [version, menu] = params.deep_unpack();
+                if (version !== PROTOCOL_VERSION)
+                    return;
+                this._showMenu(menu);
+                // An app that was still starting missed the first announcement; it sends
+                // the menu once it is ready.
+                this._announceFeatures();
+            });
+
+        this._cancelKeySub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'CancelKey',
+            APP_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [version, taken] = params.deep_unpack();
                 if (version === PROTOCOL_VERSION)
-                    this._showMenu(menu);
+                    this._setCancelKey(taken);
+            });
+
+        this._warningSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'Warning',
+            APP_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [version, text] = params.deep_unpack();
+                if (version === PROTOCOL_VERSION)
+                    this._setWarning(text);
             });
 
         // Passing the well-known name as sender makes GDBus accept only signals
@@ -190,13 +230,21 @@ export default class TypeWhisperExtension extends Extension {
             });
 
         this._focusId = global.display.connect('notify::focus-window', () => this._reportFocus());
+        this._acceleratorId = global.display.connect('accelerator-activated', (_d, action) => {
+            if (action !== Meta.KeyBindingAction.NONE && action === this._cancelAction)
+                this._reportCancelKey();
+        });
     }
 
     disable() {
+        this._setCancelKey(false);
+        global.display.disconnect(this._acceleratorId);
         global.display.disconnect(this._focusId);
         Gio.DBus.session.signal_unsubscribe(this._stateSub);
         Gio.DBus.session.signal_unsubscribe(this._levelSub);
         Gio.DBus.session.signal_unsubscribe(this._menuSub);
+        Gio.DBus.session.signal_unsubscribe(this._cancelKeySub);
+        Gio.DBus.session.signal_unsubscribe(this._warningSub);
         Gio.bus_unwatch_name(this._watchId);
         Gio.bus_unown_name(this._nameId);
         this._removeMenu();
@@ -219,32 +267,62 @@ export default class TypeWhisperExtension extends Extension {
     _setState(state, text) {
         this._stopTimer();
         this._dot.remove_all_transitions();
+        // A new state ends a warning; the app sends it again if it lasts.
+        this._warning = '';
+        this._state = state;
+        this._text = text;
         if (state === 'idle') {
             this._indicator.hide();
             return;
         }
-        // A state from a newer app shows its text, like a step of processing.
-        const known = STATES.includes(state);
-        const recording = state === 'recording';
-        const feedback = state === 'inserting' || state === 'error';
+        this._timer.text = '0:00';
+        this._layout();
+        this._indicator.show();
+        this._place();
 
-        this._indicator.style_class = `tw-indicator tw-state-${known ? state : 'processing'}`;
+        // The pulse only runs on a mapped actor, so it starts after show().
+        if (state === 'recording') {
+            this._startTimer();
+            this._startBars();
+        }
+    }
+
+    // A text in place of the waveform or the step, such as the one after the first of
+    // two Esc presses. Empty text shows them again.
+    _setWarning(text) {
+        this._warning = text;
+        if (!this._indicator.visible)
+            return;
+        this._layout();
+        this._place();
+    }
+
+    _layout() {
+        // A state from a newer app shows its text, like a step of processing.
+        const state = STATES.includes(this._state) ? this._state : 'processing';
+        const recording = state === 'recording';
+        const working = state === 'processing';
+        const warned = this._warning !== '' && (recording || working);
+        const text = warned ? this._warning : this._text;
+        const message = state === 'error' || state === 'cancelled' || (warned && recording);
+
+        this._indicator.style_class = `tw-indicator tw-state-${state}`;
         this._indicator.accessible_name = text;
         this._dot.visible = recording;
-        this._spinner.visible = !recording && !feedback;
-        this._icon.visible = feedback;
-        this._icon.icon_name = state === 'error' ? 'dialog-error-symbolic' : 'object-select-symbolic';
+        this._spinner.visible = working;
+        this._icon.visible = state in ICONS;
+        this._icon.icon_name = ICONS[state] ?? '';
         this._icon.style_class = `tw-icon tw-${state}`;
         this._timer.visible = recording;
-        this._timer.text = '0:00';
-        this._message.visible = state === 'error';
+        this._message.visible = message;
         this._message.text = text;
-        this._spacer.visible = state !== 'error';
-        this._phase.visible = !recording && !feedback;
+        this._spacer.visible = !message;
+        this._phase.visible = working;
         this._phase.text = text;
-        this._waveform.visible = recording;
+        this._waveform.visible = recording && !warned;
+    }
 
-        this._indicator.show();
+    _place() {
         const monitor = Main.layoutManager.primaryMonitor;
         const area = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
         const [, natWidth] = this._indicator.get_preferred_width(-1);
@@ -252,12 +330,64 @@ export default class TypeWhisperExtension extends Extension {
         this._indicator.set_position(
             area.x + Math.floor((area.width - natWidth) / 2),
             area.y + area.height - natHeight - EDGE_INSET);
+    }
 
-        // The pulse only runs on a mapped actor, so it starts after show().
-        if (recording) {
-            this._startTimer();
-            this._startBars();
+    // Takes Esc from the other apps, or gives it back. Only in normal use: in the
+    // overview, in menus and on the lock screen, Esc keeps its meaning.
+    _setCancelKey(taken) {
+        const none = Meta.KeyBindingAction.NONE;
+        if (taken && this._cancelAction === none) {
+            // A held key repeats, which would count as a second press.
+            const action = global.display.grab_accelerator('Escape',
+                Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+            if (action === none)
+                return;
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
+                Shell.ActionMode.NORMAL);
+            this._cancelAction = action;
+        } else if (!taken && this._cancelAction !== none) {
+            const action = this._cancelAction;
+            this._cancelAction = none;
+            global.display.ungrab_accelerator(action);
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
+                Shell.ActionMode.NONE);
         }
+    }
+
+    _reportCancelKey() {
+        if (!this._appOwner)
+            return;
+        Gio.DBus.session.call(this._appOwner, APP_PATH, SHELL_IFACE, 'CancelKeyPressed',
+            new GLib.Variant('(u)', [PROTOCOL_VERSION]), null,
+            Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
+            (connection, result) => {
+                try {
+                    connection.call_finish(result);
+                } catch {
+                    // The app may have quit meanwhile.
+                }
+            });
+    }
+
+    // Tells the app once what this extension can do. An app that does not know the
+    // method yet, or is still starting, answers with an error.
+    _announceFeatures() {
+        const owner = this._appOwner;
+        if (!owner || this._announcedTo === owner)
+            return;
+        this._announcedTo = owner;
+        Gio.DBus.session.call(owner, APP_PATH, SHELL_IFACE, 'Features',
+            new GLib.Variant('(uas)', [PROTOCOL_VERSION, FEATURES]), null,
+            Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
+            (connection, result) => {
+                try {
+                    connection.call_finish(result);
+                } catch {
+                    // Tried again with the app's next menu.
+                    if (this._announcedTo === owner)
+                        this._announcedTo = null;
+                }
+            });
     }
 
     _startTimer() {

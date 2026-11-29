@@ -55,6 +55,10 @@ msgstr "TypeWhisper に入力が許可されていません。デスクトップ
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper にクリップボードの使用が許可されていません。デスクトップのダイアログでクリップボードへのアクセスを許可してください。"
 
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs
+msgid "Cancelled"
+msgstr "キャンセル済み"
+
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Ctrl"
 msgstr "Ctrl"
@@ -62,10 +66,6 @@ msgstr "Ctrl"
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Shift"
 msgstr "Shift"
-
-#: crates/typewhisper/src/app.rs
-msgid "Start and stop dictation"
-msgstr "音声入力を開始・停止"
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -83,19 +83,6 @@ msgstr "任意のサーバーで実行します。"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "Not set: {error}"
-msgstr "未設定: {error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "No key assigned. Assign one in the desktop's keyboard settings."
-msgstr "キーが割り当てられていません。デスクトップのキーボード設定で割り当ててください。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Short press to toggle, hold to push-to-talk."
-msgstr "短押しで切り替え、長押しでPush-to-Talk。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
@@ -139,13 +126,21 @@ msgstr "録音を{server}に送信します。"
 msgid "No connection to the desktop"
 msgstr "デスクトップに接続できません"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
 msgid "Recording"
 msgstr "録音"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "文字起こし中…"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/status_menu.rs
+msgid "Dictation hotkeys paused"
+msgstr "ディクテーションのホットキーは一時停止中"
+
+#: crates/typewhisper/src/app.rs
+msgid "Resume them in the status menu or on the Hotkeys page."
+msgstr "ステータスメニューまたは「ホットキー」ページから再開できます。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Needs Access"
@@ -155,11 +150,11 @@ msgstr "アクセスが必要です"
 msgid "Access is still needed before text can be pasted into other apps."
 msgstr "ほかのアプリにテキストを貼り付けるには、まだアクセスの許可が必要です。"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs
 msgid "No hotkey"
 msgstr "ホットキーなし"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs
 msgid "A hotkey still needs to be set before dictation can start."
 msgstr "音声入力を開始するには、ホットキーを設定する必要があります。"
 
@@ -209,6 +204,14 @@ msgstr "音声入力準備完了？"
 #: crates/typewhisper/src/app.rs
 msgid "No connection to the desktop portals."
 msgstr "デスクトップポータルに接続できません。"
+
+#: crates/typewhisper/src/app.rs
+msgid "No recent transcriptions"
+msgstr "最近の文字起こしはありません"
+
+#: crates/typewhisper/src/app.rs
+msgid "Inserted"
+msgstr "挿入しました"
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
@@ -264,10 +267,6 @@ msgstr "音声が検出されませんでした"
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
 msgstr "音声モデルが停止しました。再起動しています…"
-
-#: crates/typewhisper/src/app.rs
-msgid "Inserted"
-msgstr "挿入しました"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -346,6 +345,143 @@ msgstr "APIキーを削除"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model}（英語）"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Start and stop dictation"
+msgstr "音声入力を開始・停止"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Dictate while held"
+msgstr "押している間だけ音声入力"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Toggle dictation"
+msgstr "音声入力のオン/オフ"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancel dictation"
+msgstr "音声入力をキャンセル"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy last transcription"
+msgstr "最後の文字起こしをコピー"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Paste last transcription"
+msgstr "最後の文字起こしを貼り付け"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Hybrid"
+msgstr "ハイブリッド"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Push-to-Talk"
+msgstr "プッシュトゥトーク"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Toggle"
+msgstr "切り替え"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "キャンセル"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy last transcription shortcut"
+msgstr "最後の文字起こしをコピーするショートカット"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Paste last transcription shortcut"
+msgstr "最新の文字起こしを貼り付けるショートカット"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Short press to toggle, hold to push-to-talk."
+msgstr "短押しで切り替え、長押しでPush-to-Talk。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Hold to record, release to stop."
+msgstr "押して録音、離して停止。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press to start, press again to stop."
+msgstr "開始するには押す。再度押すと停止。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancels the recording or the transcription that runs."
+msgstr "実行中の録音または文字起こしをキャンセルします。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy your latest transcription to the clipboard."
+msgstr "最新の文字起こしをクリップボードにコピーします。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Insert your latest transcription into the focused app."
+msgstr "最新の文字起こしをフォーカス中のアプリに挿入します。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancel dictation with Esc while it runs"
+msgstr "実行中の音声入力を Esc でキャンセル"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
+msgid "Set Up"
+msgstr "設定する"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Not set: {error}"
+msgstr "未設定: {error}"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Some hotkeys are not set up"
+msgstr "一部のホットキーが設定されていません"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "The desktop's dialog was closed before they were added."
+msgstr "追加する前にデスクトップのダイアログが閉じられました。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "No key assigned. Assign one in the desktop's keyboard settings."
+msgstr "キーが割り当てられていません。デスクトップのキーボード設定で割り当ててください。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "The keys reach other apps until the hotkeys are resumed."
+msgstr "ホットキーを再開するまで、キーはほかのアプリに届きます。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Resume"
+msgstr "再開"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "No key"
+msgstr "キーなし"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Not set up"
+msgstr "未設定"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Double"
+msgstr "2回"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Single"
+msgstr "1回"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Instant"
+msgstr "即時"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Disabled"
+msgstr "無効"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press Esc again to cancel recording"
+msgstr "Escを再度押して録音をキャンセル"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press Esc again to cancel transcription"
+msgstr "Escを再度押して文字起こしをキャンセル"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/languages.rs
@@ -774,6 +910,18 @@ msgstr "広東語"
 msgid "Chinese"
 msgstr "中国語"
 
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Cancellation behavior"
+msgstr "キャンセル方法"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
+msgstr "2回：Escキーを2回押してキャンセルします。1回：Escキーを1回押します。どちらもキャンセル通知を1.5秒間表示します。即時：Escキーを1回押すと、通知を表示せずにキャンセルします。無効：Escを押してもキャンセルされず、アプリにそのまま渡されます。録音中と処理中の両方に適用されます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels."
+msgstr "Esc を使うには GNOME Shell 用の TypeWhisper 拡張機能が必要です。拡張機能がなくても、「キャンセル」のホットキーでキャンセルできます。"
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "デフォルトエンジン"
@@ -785,10 +933,6 @@ msgstr "モデル"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Download"
 msgstr "ダウンロード"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
-msgid "Set Up"
-msgstr "設定する"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
@@ -854,9 +998,21 @@ msgstr "再試行"
 msgid "Last Transcription"
 msgstr "最後の文字起こし"
 
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Change…"
+msgstr "変更…"
+
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
 msgid "Hotkeys"
 msgstr "ホットキー"
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "The keys are assigned in the desktop's settings."
+msgstr "キーはデスクトップの設定で割り当てます。"
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Recent Transcriptions"
+msgstr "最後のテキスト履歴"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
@@ -1009,10 +1165,6 @@ msgstr "カスタムサーバー"
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Add Profile"
 msgstr "プロファイルを追加"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Not set up"
-msgstr "未設定"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/server_profiles.rs
@@ -1212,10 +1364,6 @@ msgid "Delete Profile"
 msgstr "プロファイルを削除"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "キャンセル"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "Save"
 msgstr "保存"
 
@@ -1343,6 +1491,14 @@ msgstr "言語"
 #: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"
 msgstr "ディクテーションの設定…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Resume Dictation Hotkeys"
+msgstr "ディクテーションのホットキーを再開"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Pause Dictation Hotkeys"
+msgstr "ディクテーションのホットキーを一時停止"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Copy Last Transcription"

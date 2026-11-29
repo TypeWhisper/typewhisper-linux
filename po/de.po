@@ -55,6 +55,10 @@ msgstr "TypeWhisper darf nicht tippen. Erlaube im Dialog der Arbeitsumgebung die
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper darf die Zwischenablage nicht verwenden. Erlaube im Dialog der Arbeitsumgebung den Zugriff auf die Zwischenablage."
 
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs
+msgid "Cancelled"
+msgstr "Abgebrochen"
+
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Ctrl"
 msgstr "Strg"
@@ -62,10 +66,6 @@ msgstr "Strg"
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Shift"
 msgstr "Umschalt"
-
-#: crates/typewhisper/src/app.rs
-msgid "Start and stop dictation"
-msgstr "Diktat starten und beenden"
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -83,19 +83,6 @@ msgstr "Läuft auf einem Server deiner Wahl."
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "Not set: {error}"
-msgstr "Nicht festgelegt: {error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "No key assigned. Assign one in the desktop's keyboard settings."
-msgstr "Keine Taste zugewiesen. Weise in den Tastatureinstellungen der Arbeitsumgebung eine zu."
-
-#: crates/typewhisper/src/app.rs
-msgid "Short press to toggle, hold to push-to-talk."
-msgstr "Kurz drücken zum Umschalten, halten für Push-to-Talk."
 
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
@@ -139,13 +126,21 @@ msgstr "Sendet Aufnahmen an {server}."
 msgid "No connection to the desktop"
 msgstr "Keine Verbindung zur Arbeitsumgebung"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
 msgid "Recording"
 msgstr "Aufnahme"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "Transkription läuft …"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/status_menu.rs
+msgid "Dictation hotkeys paused"
+msgstr "Diktat-Hotkeys pausiert"
+
+#: crates/typewhisper/src/app.rs
+msgid "Resume them in the status menu or on the Hotkeys page."
+msgstr "Setze sie im Statusmenü oder auf der Seite „Tastenkürzel“ fort."
 
 #: crates/typewhisper/src/app.rs
 msgid "Needs Access"
@@ -155,11 +150,11 @@ msgstr "Zugriff erforderlich"
 msgid "Access is still needed before text can be pasted into other apps."
 msgstr "Bevor Text in andere Apps eingefügt werden kann, ist noch Zugriff nötig."
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs
 msgid "No hotkey"
 msgstr "Kein Tastenkürzel"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs
 msgid "A hotkey still needs to be set before dictation can start."
 msgstr "Bevor das Diktat starten kann, muss noch ein Tastenkürzel festgelegt werden."
 
@@ -209,6 +204,14 @@ msgstr "Bereit zum Diktieren?"
 #: crates/typewhisper/src/app.rs
 msgid "No connection to the desktop portals."
 msgstr "Keine Verbindung zu den Desktop-Portalen."
+
+#: crates/typewhisper/src/app.rs
+msgid "No recent transcriptions"
+msgstr "Keine letzten Transkriptionen"
+
+#: crates/typewhisper/src/app.rs
+msgid "Inserted"
+msgstr "Eingefügt"
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
@@ -264,10 +267,6 @@ msgstr "Keine Sprache erkannt"
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
 msgstr "Das Sprachmodell wurde beendet. Es wird neu gestartet …"
-
-#: crates/typewhisper/src/app.rs
-msgid "Inserted"
-msgstr "Eingefügt"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -346,6 +345,143 @@ msgstr "API-Schlüssel entfernen"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model} (Englisch)"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Start and stop dictation"
+msgstr "Diktat starten und beenden"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Dictate while held"
+msgstr "Diktieren, solange gedrückt"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Toggle dictation"
+msgstr "Diktat ein- und ausschalten"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancel dictation"
+msgstr "Diktat abbrechen"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy last transcription"
+msgstr "Letzte Transkription kopieren"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Paste last transcription"
+msgstr "Letzte Transkription einfügen"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Hybrid"
+msgstr "Hybrid"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Push-to-Talk"
+msgstr "Push-to-Talk"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Toggle"
+msgstr "Umschalten"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy last transcription shortcut"
+msgstr "Tastenkürzel für das Kopieren der letzten Transkription"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Paste last transcription shortcut"
+msgstr "Tastenkürzel zum Einfügen der letzten Transkription"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Short press to toggle, hold to push-to-talk."
+msgstr "Kurz drücken zum Umschalten, halten für Push-to-Talk."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Hold to record, release to stop."
+msgstr "Halten zum Aufnehmen, loslassen zum Stoppen."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press to start, press again to stop."
+msgstr "Drücken zum Starten, erneut drücken zum Stoppen."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancels the recording or the transcription that runs."
+msgstr "Bricht die laufende Aufnahme oder Transkription ab."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy your latest transcription to the clipboard."
+msgstr "Kopiere deine letzte Transkription in die Zwischenablage."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Insert your latest transcription into the focused app."
+msgstr "Füge deine letzte Transkription in die fokussierte App ein."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancel dictation with Esc while it runs"
+msgstr "Laufendes Diktat mit Esc abbrechen"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
+msgid "Set Up"
+msgstr "Einrichten"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Not set: {error}"
+msgstr "Nicht festgelegt: {error}"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Some hotkeys are not set up"
+msgstr "Einige Tastenkürzel sind nicht eingerichtet"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "The desktop's dialog was closed before they were added."
+msgstr "Der Dialog der Arbeitsumgebung wurde geschlossen, bevor sie hinzugefügt wurden."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "No key assigned. Assign one in the desktop's keyboard settings."
+msgstr "Keine Taste zugewiesen. Weise in den Tastatureinstellungen der Arbeitsumgebung eine zu."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "The keys reach other apps until the hotkeys are resumed."
+msgstr "Bis die Tastenkürzel fortgesetzt werden, kommen die Tasten bei anderen Apps an."
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Resume"
+msgstr "Fortsetzen"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "No key"
+msgstr "Keine Taste"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Not set up"
+msgstr "Nicht eingerichtet"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Double"
+msgstr "Doppelt"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Single"
+msgstr "Einfach"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Instant"
+msgstr "Instant"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press Esc again to cancel recording"
+msgstr "Drücke Esc erneut, um die Aufnahme abzubrechen"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press Esc again to cancel transcription"
+msgstr "Drücke Esc erneut, um die Transkription abzubrechen"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/languages.rs
@@ -774,6 +910,18 @@ msgstr "Kantonesisch"
 msgid "Chinese"
 msgstr "Chinesisch"
 
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Cancellation behavior"
+msgstr "Abbruchverhalten"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
+msgstr "Doppelt: Esc zweimal drücken. Einfach: Esc einmal drücken. Beide zeigen für 1,5 Sekunden eine Abbruchbestätigung. Instant: Esc einmal drücken, ohne Bestätigungsanzeige. Deaktiviert: Esc bricht nie ab und wird an die App weitergeleitet. Gilt für Aufnahme und Verarbeitung."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels."
+msgstr "Esc braucht die TypeWhisper-Erweiterung für GNOME Shell. Ohne sie bricht weiterhin das Tastenkürzel „Abbrechen“ ab."
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "Standard-Engine"
@@ -785,10 +933,6 @@ msgstr "Modell"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Download"
 msgstr "Herunterladen"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
-msgid "Set Up"
-msgstr "Einrichten"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
@@ -854,9 +998,21 @@ msgstr "Erneut versuchen"
 msgid "Last Transcription"
 msgstr "Letzte Transkription"
 
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Change…"
+msgstr "Ändern …"
+
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
 msgid "Hotkeys"
 msgstr "Tastenkürzel"
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "The keys are assigned in the desktop's settings."
+msgstr "Die Tasten werden in den Einstellungen der Arbeitsumgebung zugewiesen."
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Recent Transcriptions"
+msgstr "Letzte Transkriptionen"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
@@ -1009,10 +1165,6 @@ msgstr "Eigener Server"
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Add Profile"
 msgstr "Profil hinzufügen"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Not set up"
-msgstr "Nicht eingerichtet"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/server_profiles.rs
@@ -1212,10 +1364,6 @@ msgid "Delete Profile"
 msgstr "Profil löschen"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "Abbrechen"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "Save"
 msgstr "Sichern"
 
@@ -1343,6 +1491,14 @@ msgstr "Sprache"
 #: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"
 msgstr "Diktat-Einstellungen …"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Resume Dictation Hotkeys"
+msgstr "Diktat-Hotkeys fortsetzen"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Pause Dictation Hotkeys"
+msgstr "Diktat-Hotkeys pausieren"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Copy Last Transcription"

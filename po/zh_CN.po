@@ -55,6 +55,10 @@ msgstr "TypeWhisper 无权输入。请在桌面的对话框中允许远程交互
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper 无权使用剪贴板。请在桌面的对话框中允许访问剪贴板。"
 
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs
+msgid "Cancelled"
+msgstr "已取消"
+
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Ctrl"
 msgstr "Ctrl"
@@ -62,10 +66,6 @@ msgstr "Ctrl"
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Shift"
 msgstr "Shift"
-
-#: crates/typewhisper/src/app.rs
-msgid "Start and stop dictation"
-msgstr "开始和停止听写"
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -83,19 +83,6 @@ msgstr "在你选择的服务器上运行。"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "Not set: {error}"
-msgstr "未设置：{error}"
-
-#: crates/typewhisper/src/app.rs
-msgid "No key assigned. Assign one in the desktop's keyboard settings."
-msgstr "未分配按键。请在桌面的键盘设置中分配一个。"
-
-#: crates/typewhisper/src/app.rs
-msgid "Short press to toggle, hold to push-to-talk."
-msgstr "短按切换开关，长按进入按住说话模式。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
@@ -139,13 +126,21 @@ msgstr "将录音发送到 {server}。"
 msgid "No connection to the desktop"
 msgstr "未连接到桌面"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
 msgid "Recording"
 msgstr "录音"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "正在转录…"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/status_menu.rs
+msgid "Dictation hotkeys paused"
+msgstr "听写快捷键已暂停"
+
+#: crates/typewhisper/src/app.rs
+msgid "Resume them in the status menu or on the Hotkeys page."
+msgstr "可在状态菜单或“快捷键”页面中恢复。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Needs Access"
@@ -155,11 +150,11 @@ msgstr "需要授权"
 msgid "Access is still needed before text can be pasted into other apps."
 msgstr "还需要授权，才能将文本粘贴到其他应用。"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs
 msgid "No hotkey"
 msgstr "未设置快捷键"
 
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs
 msgid "A hotkey still needs to be set before dictation can start."
 msgstr "开始听写前，还需要设置快捷键。"
 
@@ -209,6 +204,14 @@ msgstr "准备开始听写了吗？"
 #: crates/typewhisper/src/app.rs
 msgid "No connection to the desktop portals."
 msgstr "未连接到桌面门户。"
+
+#: crates/typewhisper/src/app.rs
+msgid "No recent transcriptions"
+msgstr "暂无最近转录"
+
+#: crates/typewhisper/src/app.rs
+msgid "Inserted"
+msgstr "已插入"
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
@@ -264,10 +267,6 @@ msgstr "未检测到语音"
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
 msgstr "语音模型已停止，正在重新启动…"
-
-#: crates/typewhisper/src/app.rs
-msgid "Inserted"
-msgstr "已插入"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -346,6 +345,143 @@ msgstr "移除 API 密钥"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model}（英语）"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Start and stop dictation"
+msgstr "开始和停止听写"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Dictate while held"
+msgstr "按住时听写"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Toggle dictation"
+msgstr "开关听写"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancel dictation"
+msgstr "取消听写"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy last transcription"
+msgstr "复制上次转录"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Paste last transcription"
+msgstr "粘贴上次转录"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Hybrid"
+msgstr "混合模式"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Push-to-Talk"
+msgstr "按住说话"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Toggle"
+msgstr "切换模式"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "取消"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy last transcription shortcut"
+msgstr "复制上次转录的快捷键"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Paste last transcription shortcut"
+msgstr "粘贴上次转录的快捷键"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Short press to toggle, hold to push-to-talk."
+msgstr "短按切换开关，长按进入按住说话模式。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Hold to record, release to stop."
+msgstr "按住开始录音，松开停止。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press to start, press again to stop."
+msgstr "按一次开始，再按一次停止。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancels the recording or the transcription that runs."
+msgstr "取消正在进行的录音或转录。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Copy your latest transcription to the clipboard."
+msgstr "将最近一次转录复制到剪贴板。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Insert your latest transcription into the focused app."
+msgstr "将最近一次转录插入当前应用。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Cancel dictation with Esc while it runs"
+msgstr "用 Esc 取消正在进行的听写"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
+msgid "Set Up"
+msgstr "设置"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Not set: {error}"
+msgstr "未设置：{error}"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Some hotkeys are not set up"
+msgstr "部分快捷键尚未设置"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "The desktop's dialog was closed before they were added."
+msgstr "添加之前，桌面的对话框已被关闭。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "No key assigned. Assign one in the desktop's keyboard settings."
+msgstr "未分配按键。请在桌面的键盘设置中分配一个。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "The keys reach other apps until the hotkeys are resumed."
+msgstr "恢复快捷键之前，按键会传给其他应用。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Resume"
+msgstr "恢复"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "No key"
+msgstr "无按键"
+
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Not set up"
+msgstr "尚未设置"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Double"
+msgstr "双次"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Single"
+msgstr "单次"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Instant"
+msgstr "即时"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Disabled"
+msgstr "禁用"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press Esc again to cancel recording"
+msgstr "再次按 Esc 取消录音"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Press Esc again to cancel transcription"
+msgstr "再次按 Esc 取消转录"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/languages.rs
@@ -774,6 +910,18 @@ msgstr "粤语"
 msgid "Chinese"
 msgstr "中文"
 
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Cancellation behavior"
+msgstr "取消方式"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
+msgstr "双次：按两次 Esc 取消。单次：按一次 Esc 取消。这两种方式都会显示 1.5 秒的取消提示。即时：按一次 Esc 取消，不显示提示。禁用：Esc 不会取消，并传递给应用。适用于录音和处理。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Esc needs the TypeWhisper extension for GNOME Shell. Without it, the Cancel hotkey still cancels."
+msgstr "Esc 需要 GNOME Shell 的 TypeWhisper 扩展。没有该扩展时，仍可用“取消”快捷键取消。"
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "默认引擎"
@@ -785,10 +933,6 @@ msgstr "模型"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Download"
 msgstr "下载"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
-msgid "Set Up"
-msgstr "设置"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
@@ -854,9 +998,21 @@ msgstr "重试"
 msgid "Last Transcription"
 msgstr "上一次转录"
 
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Change…"
+msgstr "更改…"
+
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
 msgid "Hotkeys"
 msgstr "快捷键"
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "The keys are assigned in the desktop's settings."
+msgstr "按键在桌面的设置中分配。"
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Recent Transcriptions"
+msgstr "最近转录"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
@@ -1009,10 +1165,6 @@ msgstr "自定义服务器"
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Add Profile"
 msgstr "添加配置文件"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Not set up"
-msgstr "尚未设置"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/server_profiles.rs
@@ -1212,10 +1364,6 @@ msgid "Delete Profile"
 msgstr "删除配置文件"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "取消"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "Save"
 msgstr "保存"
 
@@ -1343,6 +1491,14 @@ msgstr "语言"
 #: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"
 msgstr "听写设置…"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Resume Dictation Hotkeys"
+msgstr "恢复听写快捷键"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Pause Dictation Hotkeys"
+msgstr "暂停听写快捷键"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Copy Last Transcription"

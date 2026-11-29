@@ -26,12 +26,20 @@ GNOME while the extension is off, the app shows it from a tray icon
 (StatusNotifierItem), as KDE Plasma, XFCE, Cinnamon and GNOME's AppIndicator
 extension display it.
 
+Each hotkey of the macOS app is its own global shortcut: hybrid, push-to-talk and
+toggle, cancel, and copying or pasting the last transcription. The desktop assigns
+the keys. Only hybrid suggests one, Ctrl+Alt+D; the Hotkeys page shows the keys and
+opens the desktop's settings for them. Esc cancels a running dictation as on macOS:
+on GNOME through the GNOME Shell extension, on other desktops through a second
+portal session that holds Esc only while the dictation runs. Pausing the hotkeys
+from the status menu frees their keys until they are resumed.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `crates/typewhisper` | The GTK 4 and libadwaita app, the indicator overlay on KDE Plasma and other compositors with wlr-layer-shell, the tray icon, and the KWin script that reports the focused app |
-| `crates/tw-platform` | Desktop services: microphone capture, global shortcut, pasting through the portals, plugin secrets in the desktop's keyring |
+| `crates/tw-platform` | Desktop services: microphone capture, global shortcuts, pasting through the portals, plugin secrets in the desktop's keyring |
 | `crates/tw-formats` | Formats shared with the macOS, Windows and iOS apps, with conformance tests against fixtures written by the Mac app |
 | `crates/tw-plugin-protocol` | Wire protocol between the app and plugin processes |
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |
@@ -104,7 +112,7 @@ target/release/typewhisper
 The script builds the release, installs a `.desktop` file that points at it and
 copies the Parakeet, Whisper, Groq and OpenAI-compatible plugins to
 `~/.local/share/typewhisper/plugins`. The desktop portals refuse an app ID
-without a matching `.desktop` file. In the window, set up the shortcut, allow
+without a matching `.desktop` file. In the window, set up the hotkeys, allow
 typing (on GNOME, switch on "Allow Remote Interaction" in the dialog) and
 download the speech model. Under Engine, pick Whisper and one of its models to
 dictate with it instead of Parakeet, or Groq with your Groq API key. For a

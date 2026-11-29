@@ -24,6 +24,7 @@ const LANGUAGE: &str = "language";
 const LANGUAGE_SELECTION: &str = "language-selection";
 const MORE_LANGUAGES: &str = "more-languages";
 const DICTATION_SETTINGS: &str = "dictation-settings";
+const PAUSE: &str = "pause-hotkeys";
 const COPY_LAST: &str = "copy-last-transcription";
 const SETTINGS: &str = "settings";
 const ABOUT: &str = "about";
@@ -48,13 +49,15 @@ pub enum Activity {
 }
 
 /// What the status line says. It follows the Home status card: what a
-/// dictation is doing first, then the model, without the setup steps, which
-/// the hotkey line and Home show.
+/// dictation is doing first, then paused hotkeys, then the model, without the
+/// setup steps, which the hotkey line and Home show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     NoConnection,
     Recording,
     Transcribing,
+    /// The dictation hotkeys are paused, as on macOS.
+    Paused,
     LoadingModel,
     DownloadingModel,
     Ready,
@@ -63,13 +66,19 @@ pub enum Status {
 
 impl Status {
     /// `connection_failed` is true when the desktop portals cannot be reached.
-    pub fn new(connection_failed: bool, activity: Activity, model: &ModelState) -> Self {
+    pub fn new(
+        connection_failed: bool,
+        activity: Activity,
+        paused: bool,
+        model: &ModelState,
+    ) -> Self {
         if connection_failed {
             return Status::NoConnection;
         }
         match (activity, model) {
             (Activity::Recording, _) => Status::Recording,
             (Activity::Transcribing, _) => Status::Transcribing,
+            _ if paused => Status::Paused,
             (_, ModelState::Searching | ModelState::Loading) => Status::LoadingModel,
             (_, ModelState::Downloading(_)) => Status::DownloadingModel,
             (_, ModelState::Ready) => Status::Ready,
@@ -82,6 +91,7 @@ impl Status {
             Status::NoConnection => tr("No connection to the desktop"),
             Status::Recording => tr("Recording…"),
             Status::Transcribing => tr("Transcribing…"),
+            Status::Paused => tr("Dictation hotkeys paused"),
             Status::LoadingModel => tr("Loading model…"),
             Status::DownloadingModel => tr("Downloading model…"),
             Status::Ready => tr("Ready"),
@@ -119,6 +129,10 @@ pub struct MenuState {
     /// does not say.
     pub languages: Vec<String>,
     pub has_last_transcription: bool,
+    /// The dictation hotkeys are paused.
+    pub hotkeys_paused: bool,
+    /// There are hotkeys to pause or to resume.
+    pub can_pause: bool,
 }
 
 /// A spoken language chosen in the menu.
@@ -144,6 +158,8 @@ pub enum Action {
     /// Opens Dictation, where all languages can be chosen.
     MoreLanguages,
     DictationSettings,
+    /// Pauses the dictation hotkeys, or resumes them.
+    TogglePause,
     CopyLastTranscription,
     Settings,
     About,
@@ -170,6 +186,7 @@ impl Action {
             MORE_LANGUAGES => Action::MoreLanguages,
             DICTATION => Action::ToggleDictation,
             DICTATION_SETTINGS => Action::DictationSettings,
+            PAUSE => Action::TogglePause,
             COPY_LAST => Action::CopyLastTranscription,
             SETTINGS => Action::Settings,
             ABOUT => Action::About,
@@ -300,8 +317,8 @@ pub struct Menu {
 
 impl Menu {
     /// The entries from top to bottom. Later blocks of the app add theirs here:
-    /// the microphone, pausing the hotkey, the history, file transcription,
-    /// the recorder and reading back.
+    /// the microphone, the history, file transcription, the recorder and
+    /// reading back.
     pub fn new(state: &MenuState) -> Self {
         let status = state.status.label();
         let hotkey = if state.hotkey.is_empty() {
@@ -347,6 +364,16 @@ impl Menu {
         items.extend([
             Item::window(DICTATION_SETTINGS, tr("Dictation Settings…")),
             Item::separator("separator-transcription"),
+            // First in the transcription section, as on macOS.
+            Item::action(
+                PAUSE,
+                if state.hotkeys_paused {
+                    tr("Resume Dictation Hotkeys")
+                } else {
+                    tr("Pause Dictation Hotkeys")
+                },
+                state.can_pause,
+            ),
             Item::action(
                 COPY_LAST,
                 tr("Copy Last Transcription"),
@@ -481,6 +508,8 @@ mod tests {
             language: LanguageSelection::Auto,
             languages: codes(&["de", "en"]),
             has_last_transcription: false,
+            hotkeys_paused: false,
+            can_pause: true,
         }
     }
 
@@ -527,6 +556,7 @@ mod tests {
                 LANGUAGE,
                 DICTATION_SETTINGS,
                 "separator-transcription",
+                PAUSE,
                 COPY_LAST,
                 "separator-app",
                 SETTINGS,
@@ -795,6 +825,35 @@ mod tests {
     }
 
     #[test]
+    fn pauses_and_resumes_the_hotkeys() {
+        let menu = Menu::new(&ready());
+        assert_eq!(item(&menu, PAUSE).label, "Pause Dictation Hotkeys");
+        assert_eq!(menu.action(PAUSE), Some(Action::TogglePause));
+
+        let paused = MenuState {
+            status: Status::new(false, Activity::Idle, true, &ModelState::Ready),
+            hotkeys_paused: true,
+            ..ready()
+        };
+        let menu = Menu::new(&paused);
+        assert_eq!(item(&menu, STATUS).label, "Dictation hotkeys paused");
+        assert_eq!(item(&menu, PAUSE).label, "Resume Dictation Hotkeys");
+        assert_eq!(menu.action(PAUSE), Some(Action::TogglePause));
+        // The key still shows, and the menu still dictates.
+        assert_eq!(item(&menu, HOTKEY).label, "Dictation Hotkey: Ctrl+Alt+D");
+        assert_eq!(menu.action(DICTATION), Some(Action::ToggleDictation));
+
+        // Nothing to pause before the hotkeys are set up.
+        let menu = Menu::new(&MenuState {
+            can_pause: false,
+            hotkey: String::new(),
+            ..ready()
+        });
+        assert!(!item(&menu, PAUSE).enabled);
+        assert_eq!(menu.action(PAUSE), None);
+    }
+
+    #[test]
     fn info_lines_and_unknown_ids_do_nothing() {
         let menu = Menu::new(&ready());
         assert_eq!(menu.action(STATUS), None);
@@ -828,16 +887,20 @@ mod tests {
     fn derives_the_status_like_the_home_card() {
         use Activity::{Idle, Recording, Transcribing};
         assert_eq!(
-            Status::new(true, Recording, &ModelState::Ready),
+            Status::new(true, Recording, false, &ModelState::Ready),
             Status::NoConnection
         );
         assert_eq!(
-            Status::new(false, Recording, &ModelState::Ready),
+            Status::new(false, Recording, true, &ModelState::Ready),
             Status::Recording
         );
         assert_eq!(
-            Status::new(false, Transcribing, &ModelState::Ready),
+            Status::new(false, Transcribing, true, &ModelState::Ready),
             Status::Transcribing
+        );
+        assert_eq!(
+            Status::new(false, Idle, true, &ModelState::Loading),
+            Status::Paused
         );
         for (model, status) in [
             (ModelState::Searching, Status::LoadingModel),
@@ -851,7 +914,7 @@ mod tests {
             (ModelState::Failed("x".into()), Status::NoModel),
             (ModelState::Unavailable("x".into()), Status::NoModel),
         ] {
-            assert_eq!(Status::new(false, Idle, &model), status, "{model:?}");
+            assert_eq!(Status::new(false, Idle, false, &model), status, "{model:?}");
         }
         assert_eq!(Status::Recording.label(), "Recording…");
         assert_eq!(Status::NoModel.label(), "No model loaded");
@@ -914,7 +977,12 @@ mod tests {
             items[6],
             json!({"id": "separator-transcription", "type": "separator"})
         );
-        assert_eq!(items[7]["enabled"], json!(true));
+        assert_eq!(
+            items[7],
+            json!({"id": "pause-hotkeys", "type": "action",
+                   "label": "Pause Dictation Hotkeys", "enabled": true})
+        );
+        assert_eq!(items[8]["enabled"], json!(true));
         assert_eq!(items.last().unwrap()["id"], json!(QUIT));
     }
 }

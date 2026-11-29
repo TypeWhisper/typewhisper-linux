@@ -14,6 +14,7 @@ use crate::APP_ID;
 pub const HOME: &str = "home";
 pub const DICTATION: &str = "dictation";
 pub const HOTKEYS: &str = "hotkeys";
+pub const ADVANCED: &str = "advanced";
 
 /// The built-in pages in the macOS app's order: name, title and icon. A line
 /// separates the sections, without headings, as on macOS and Windows. The
@@ -68,7 +69,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
         "application-x-addon-symbolic",
     )],
     &[
-        ("advanced", n_("Advanced"), "preferences-system-symbolic"),
+        (ADVANCED, n_("Advanced"), "preferences-system-symbolic"),
         ("license", n_("License"), "application-certificate-symbolic"),
     ],
 ];
