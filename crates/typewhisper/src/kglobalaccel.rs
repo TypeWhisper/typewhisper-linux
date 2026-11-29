@@ -13,9 +13,13 @@
 //! Inside Flatpak the bus name needs `--talk-name=org.kde.kglobalaccel`;
 //! without it the app does not see kglobalacceld and uses the portal.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gtk::gio;
 use gtk::glib::{self, VariantTy, prelude::ToVariant};
 use tw_platform::i18n::tr;
+use tw_platform::shortcuts::{RepeatFilter, ShortcutEvent};
 
 use crate::hotkeys::GrabAnswer;
 
@@ -99,12 +103,20 @@ fn answer(reply: &glib::Variant) -> GrabAnswer {
 /// kglobalacceld, which takes Esc for the app and reports its presses.
 pub struct KGlobalAccel {
     connection: gio::DBusConnection,
+    /// Counts a held Esc as one press, as on the portal route, so that
+    /// holding it cannot confirm a double press by itself. Plasma 6.6 and
+    /// 6.8 report a held key with `globalShortcutRepeated`, which the app
+    /// does not hear, and one `globalShortcutReleased`; this guards against
+    /// a version that repeats `globalShortcutPressed` instead.
+    repeats: Rc<RefCell<RepeatFilter>>,
     _pressed: gio::SignalSubscription,
+    _released: gio::SignalSubscription,
 }
 
 impl KGlobalAccel {
     /// kglobalacceld when it runs, which says KDE Plasma. Calls `pressed`
-    /// for each press of Esc while the app holds it.
+    /// for each press of Esc while the app holds it; repeats of a held key
+    /// do not count.
     pub async fn find(
         connection: &gio::DBusConnection,
         pressed: impl Fn() + 'static,
@@ -125,23 +137,36 @@ impl KGlobalAccel {
         if !reply.get::<(bool,)>().is_some_and(|(owned,)| owned) {
             return None;
         }
-        let pressed = connection.subscribe_to_signal(
-            Some(SERVICE),
-            Some(COMPONENT_INTERFACE),
-            Some("globalShortcutPressed"),
-            None,
-            Some(COMPONENT),
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                let action = signal.parameters.try_child_value(1);
-                if action.and_then(|a| a.get::<String>()).as_deref() == Some(ACTION) {
-                    pressed();
-                }
-            },
-        );
+        let repeats = Rc::new(RefCell::new(RepeatFilter::default()));
+        let filter = Rc::clone(&repeats);
+        let on_escape: Rc<dyn Fn(bool)> = Rc::new(move |down| {
+            let first = filter.borrow_mut().filter(ACTION, down) == Some(ShortcutEvent::Pressed);
+            if first {
+                pressed();
+            }
+        });
+        let subscribe = |member: &str, down: bool| {
+            let on_escape = Rc::clone(&on_escape);
+            connection.subscribe_to_signal(
+                Some(SERVICE),
+                Some(COMPONENT_INTERFACE),
+                Some(member),
+                None,
+                Some(COMPONENT),
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    let action = signal.parameters.try_child_value(1);
+                    if action.and_then(|a| a.get::<String>()).as_deref() == Some(ACTION) {
+                        on_escape(down);
+                    }
+                },
+            )
+        };
         Some(Self {
             connection: connection.clone(),
-            _pressed: pressed,
+            repeats,
+            _pressed: subscribe("globalShortcutPressed", true),
+            _released: subscribe("globalShortcutReleased", false),
         })
     }
 
@@ -150,6 +175,9 @@ impl KGlobalAccel {
     /// release made in between still wins: `setShortcutKeys` then finds no
     /// shortcut.
     pub fn grab(&self, answered: impl FnOnce(GrabAnswer) + 'static) {
+        // Esc held while the last grab ended sends no release once the
+        // shortcut is gone.
+        *self.repeats.borrow_mut() = RepeatFilter::default();
         let connection = self.connection.clone();
         self.call(do_register(), None, move |registered| {
             if let Err(error) = registered {
