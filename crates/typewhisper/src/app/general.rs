@@ -4,8 +4,8 @@
 //! Outside Flatpak, Launch at Login writes the XDG autostart file and the
 //! switch shows whether it is there. A Flatpak asks the Background portal,
 //! and the switch shows what the portal last confirmed, as the sandbox
-//! cannot see the file. Either way the app then starts at login without its window,
-//! see `start_in_background`.
+//! cannot see the file. Either way the app then starts at login without its
+//! window, see `reveal_without_status_menu`.
 
 use std::rc::Rc;
 
@@ -37,7 +37,11 @@ pub(super) fn start(app: &Rc<App>) {
     page.language.connect_selected_notify(glib::clone!(
         #[weak]
         app,
-        move |_| choose_language(&app)
+        move |_| {
+            if !app.ui.general.showing() {
+                choose_language(&app);
+            }
+        }
     ));
     show_launch_at_login(app);
     page.launch_at_login.connect_active_notify(glib::clone!(
@@ -57,21 +61,70 @@ pub(super) fn refresh(app: &App) {
     show_launch_at_login(app);
 }
 
+/// What follows the pick of an app language, once saving it was tried.
+#[derive(Debug, PartialEq, Eq)]
+enum AfterPick {
+    Nothing,
+    /// As on macOS, the app offers to restart for the new language.
+    AskToRestart,
+    /// The language could not be saved, so the picker goes back to the
+    /// saved one: a restart would not apply it.
+    GoBack,
+}
+
+fn after_pick(saved: bool, picked: Option<&str>, at_start: Option<&str>) -> AfterPick {
+    if !saved {
+        AfterPick::GoBack
+    } else if picked != at_start {
+        AfterPick::AskToRestart
+    } else {
+        AfterPick::Nothing
+    }
+}
+
 /// Saves the language and, as on macOS, offers to restart for it.
 fn choose_language(app: &Rc<App>) {
     let code = app.ui.general.language();
-    let saved = app.settings.borrow_mut().set_values(vec![(
-        settings::PREFERRED_APP_LANGUAGE,
-        code.map_or(Value::Null, Value::from),
-    )]);
-    if let Err(error) = saved {
+    let before = app
+        .settings
+        .borrow()
+        .string(settings::PREFERRED_APP_LANGUAGE);
+    let stored = |code: Option<&str>| code.map_or(Value::Null, Value::from);
+    let saved = app
+        .settings
+        .borrow_mut()
+        .set_values(vec![(settings::PREFERRED_APP_LANGUAGE, stored(code))]);
+    if let Err(error) = &saved {
         app.toast(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
     }
-    if show_language_note(app) == LanguageNote::Restart {
-        ask_to_restart(app);
+    match after_pick(saved.is_ok(), code, i18n::app_language_at_start()) {
+        AfterPick::Nothing => {
+            show_language_note(app);
+        }
+        AfterPick::AskToRestart => {
+            show_language_note(app);
+            ask_to_restart(app);
+        }
+        AfterPick::GoBack => {
+            // The settings keep the new value in memory; a later save of
+            // another setting would write it.
+            let _ = app.settings.borrow_mut().set_values(vec![(
+                settings::PREFERRED_APP_LANGUAGE,
+                stored(before.as_deref()),
+            )]);
+            // The picker keeps the pick while it reports it.
+            glib::idle_add_local_once(glib::clone!(
+                #[weak]
+                app,
+                move || {
+                    app.ui.general.show_language(before.as_deref());
+                    show_language_note(&app);
+                }
+            ));
+        }
     }
 }
 
@@ -258,6 +311,16 @@ async fn ask_portal(app: Rc<App>, enable: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offers_a_restart_only_for_a_saved_new_language() {
+        assert_eq!(after_pick(true, Some("de"), None), AfterPick::AskToRestart);
+        assert_eq!(after_pick(true, None, Some("de")), AfterPick::AskToRestart);
+        assert_eq!(after_pick(true, Some("de"), Some("de")), AfterPick::Nothing);
+        // Not saved: a restart would start in the old language.
+        assert_eq!(after_pick(false, Some("de"), None), AfterPick::GoBack);
+        assert_eq!(after_pick(false, Some("de"), Some("de")), AfterPick::GoBack);
+    }
 
     #[test]
     fn keeps_the_confirmed_state_when_the_portal_declines() {

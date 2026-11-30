@@ -152,6 +152,16 @@ struct Extension {
 }
 
 impl Extension {
+    /// The extension that owns the name named its features in this
+    /// protocol's version. It does so once it sees the app and after each
+    /// new menu, which it shows in its panel button.
+    fn shows_menu(&self) -> bool {
+        matches!(
+            (&self.owner, &self.features),
+            (Some(owner), Some((sender, _))) if owner == sender
+        )
+    }
+
     fn takes_cancel_key(&self) -> bool {
         match (&self.owner, &self.features) {
             (Some(owner), Some((sender, features))) => {
@@ -335,9 +345,16 @@ impl ShellBridge {
         );
     }
 
-    /// The extension shows the status menu.
+    /// The extension shows the status menu. The app hides its tray icon
+    /// from the moment the extension owns its name.
     pub fn extension_shown(&self) -> bool {
         self.extension.borrow().owner.is_some()
+    }
+
+    /// The extension that owns its name speaks this protocol, so its panel
+    /// button shows the status menu, see [`Extension::shows_menu`].
+    pub fn extension_shows_menu(&self) -> bool {
+        self.extension.borrow().shows_menu()
     }
 
     /// The extension can take Esc while a dictation runs.
@@ -454,6 +471,21 @@ mod tests {
             title: "Notes".to_owned(),
             window_id: window_id.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn the_menu_shows_once_the_owner_named_its_features() {
+        let features = |sender: &str| Some((sender.to_owned(), vec![CANCEL_KEY.to_owned()]));
+        let extension = |owner: Option<&str>, named: Option<(String, Vec<String>)>| Extension {
+            owner: owner.map(str::to_owned),
+            features: named,
+        };
+        assert!(extension(Some(":1.5"), features(":1.5")).shows_menu());
+        // Running, but it has not spoken this protocol yet.
+        assert!(!extension(Some(":1.5"), None).shows_menu());
+        // A former owner named them, not the one that runs now.
+        assert!(!extension(Some(":1.7"), features(":1.5")).shows_menu());
+        assert!(!extension(None, features(":1.5")).shows_menu());
     }
 
     #[test]

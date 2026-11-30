@@ -12,7 +12,9 @@
 //! while a dictation records, so that it needs no icon theme on the host,
 //! which cannot see icons inside a Flatpak.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use futures_util::{StreamExt, stream};
 use gtk::prelude::*;
@@ -135,6 +137,9 @@ pub enum Event {
 /// Shows the tray icon while it exists.
 pub struct Tray {
     menus: async_channel::Sender<Menu>,
+    /// The watcher took the item's registration, and no new watcher has
+    /// started since.
+    registered: Rc<Cell<bool>>,
 }
 
 impl Tray {
@@ -142,12 +147,20 @@ impl Tray {
     /// user does to `events`.
     pub fn start(menu: Menu, events: async_channel::Sender<Event>) -> Self {
         let (menus, updates) = async_channel::unbounded();
+        let registered = Rc::new(Cell::new(false));
+        let serving = Rc::clone(&registered);
         glib::spawn_future_local(async move {
-            if let Err(error) = serve(menu, updates, events).await {
+            if let Err(error) = serve(menu, updates, events, serving).await {
                 eprintln!("typewhisper: no tray icon: {error}");
             }
         });
-        Self { menus }
+        Self { menus, registered }
+    }
+
+    /// The watcher took this item's registration. Whether a host shows it is
+    /// [`host_shows_items`].
+    pub fn registered(&self) -> bool {
+        self.registered.get()
     }
 
     /// Shows a new state of the menu.
@@ -169,6 +182,7 @@ async fn serve(
     menu: Menu,
     updates: async_channel::Receiver<Menu>,
     events: async_channel::Sender<Event>,
+    registered: Rc<Cell<bool>>,
 ) -> zbus::Result<()> {
     let connection = zbus::Connection::session().await?;
     let bus = zbus::fdo::DBusProxy::new(&connection).await?;
@@ -184,7 +198,7 @@ async fn serve(
     bus.add_match_rule(watcher_starts).await?;
     let messages = MessageStream::from(&connection);
     if bus.name_has_owner(WATCHER.try_into()?).await? {
-        register(&connection);
+        register(&connection, &registered);
     }
     let mut item = Item::new(menu);
     let updates = updates
@@ -197,7 +211,7 @@ async fn serve(
             Input::Menu(menu) => item.update(&connection, menu).await,
             Input::Message(Ok(message)) => {
                 if watcher_started(&message) {
-                    register(&connection);
+                    register(&connection, &registered);
                 } else if let Err(error) = item.answer(&connection, &message, &events).await {
                     eprintln!("typewhisper: the tray icon could not answer: {error}");
                 }
@@ -230,12 +244,16 @@ pub async fn host_shows_items(bus: &gio::DBusConnection) -> bool {
         .unwrap_or(false)
 }
 
-/// Registers the item with the watcher. The watcher may ask the item for its
-/// properties before it answers, so the loop does not wait for the answer.
-fn register(connection: &zbus::Connection) {
+/// Registers the item with the watcher, and notes in `registered` whether
+/// the watcher took it. The watcher may ask the item for its properties
+/// before it answers, so the loop does not wait for the answer.
+fn register(connection: &zbus::Connection, registered: &Rc<Cell<bool>>) {
+    // A new watcher knows no item until it took this one.
+    registered.set(false);
     let connection = connection.clone();
+    let registered = Rc::clone(registered);
     glib::spawn_future_local(async move {
-        let registered = connection
+        let answer = connection
             .call_method(
                 Some(WATCHER),
                 WATCHER_PATH,
@@ -244,8 +262,9 @@ fn register(connection: &zbus::Connection) {
                 &(ITEM_PATH,),
             )
             .await;
-        if let Err(error) = registered {
-            eprintln!("typewhisper: the tray icon could not register: {error}");
+        match answer {
+            Ok(_) => registered.set(true),
+            Err(error) => eprintln!("typewhisper: the tray icon could not register: {error}"),
         }
     });
 }

@@ -629,14 +629,18 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
 async fn reveal_without_status_menu(app: Rc<App>, bus: Option<gio::DBusConnection>) {
     let deadline = Instant::now() + STATUS_MENU_WAIT;
     loop {
-        let extension = app
-            .state
-            .borrow()
-            .bridge
-            .as_ref()
-            .is_some_and(|bridge| bridge.extension_shown());
+        let (extension, item) = {
+            let state = app.state.borrow();
+            let extension = state
+                .bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.extension_shows_menu());
+            let item = state.tray.as_ref().is_some_and(|tray| tray.registered());
+            (extension, item)
+        };
+        // The watcher took the item, and a host shows the items it has.
         let tray = match bus.as_ref() {
-            Some(bus) if !extension => tray::host_shows_items(bus).await,
+            Some(bus) if !extension && item => tray::host_shows_items(bus).await,
             _ => false,
         };
         if extension || tray {

@@ -22,8 +22,8 @@ pub struct GeneralPage {
     /// "System Default", then the languages of `APP_LANGUAGES` in its order.
     pub language: adw::ComboRow,
     pub launch_at_login: adw::SwitchRow,
-    /// Set while the app itself sets the switch, so only the user's changes
-    /// count.
+    /// Set while the app itself sets the picker or the switch, so only the
+    /// user's changes count.
     showing: Cell<bool>,
 }
 
@@ -69,7 +69,9 @@ impl GeneralPage {
         let index = code
             .and_then(|code| APP_LANGUAGES.iter().position(|l| l.code == code))
             .map_or(0, |i| i + 1);
+        self.showing.set(true);
         self.language.set_selected(index as u32);
+        self.showing.set(false);
     }
 
     /// The app language the user picked, by its macOS code; `None` for the
@@ -100,7 +102,7 @@ impl GeneralPage {
         self.showing.set(false);
     }
 
-    /// True while the app itself sets the switch.
+    /// True while the app itself sets the picker or the switch.
     pub fn showing(&self) -> bool {
         self.showing.get()
     }
