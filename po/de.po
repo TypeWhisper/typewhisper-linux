@@ -1282,6 +1282,10 @@ msgstr "TypeWhisper startet automatisch bei der Anmeldung."
 msgid "Startup"
 msgstr "Autostart"
 
+#: crates/typewhisper/src/pages/general.rs
+msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
+msgstr "Die Texte bleiben englisch: Das System hat keine Locale, die Übersetzungen erlaubt. Installiere eine UTF-8-Locale wie en_US.UTF-8 und starte TypeWhisper neu."
+
 #: crates/typewhisper/src/pages/home.rs
 msgid "Last Transcription"
 msgstr "Letzte Transkription"

@@ -17,6 +17,7 @@ use tw_platform::i18n::{self, n_, tr, tr_with};
 use tw_platform::settings;
 
 use super::App;
+use crate::pages::general::LanguageNote;
 use crate::{APP_ID, restart, window};
 
 /// Why the app asks to start at login, which the desktop's dialog shows.
@@ -32,7 +33,7 @@ pub(super) fn start(app: &Rc<App>) {
         .borrow()
         .string(settings::PREFERRED_APP_LANGUAGE);
     page.show_language(saved.as_deref());
-    show_restart_needed(app);
+    show_language_note(app);
     page.language.connect_selected_notify(glib::clone!(
         #[weak]
         app,
@@ -69,17 +70,24 @@ fn choose_language(app: &Rc<App>) {
             &[("error", &error.to_string())],
         ));
     }
-    if show_restart_needed(app) {
+    if show_language_note(app) == LanguageNote::Restart {
         ask_to_restart(app);
     }
 }
 
-/// Notes on the row that the picked language waits for a restart. True if
-/// it does.
-fn show_restart_needed(app: &App) -> bool {
-    let needed = app.ui.general.language() != i18n::app_language_in_use();
-    app.ui.general.show_restart_needed(needed);
-    needed
+/// Notes on the row that the picked language waits for a restart, or that
+/// the system cannot show the language the app started with.
+fn show_language_note(app: &App) -> LanguageNote {
+    let picked = app.ui.general.language();
+    let note = if picked != i18n::app_language_at_start() {
+        LanguageNote::Restart
+    } else if i18n::app_language_unavailable() {
+        LanguageNote::Unavailable
+    } else {
+        LanguageNote::None
+    };
+    app.ui.general.show_language_note(note);
+    note
 }
 
 fn ask_to_restart(app: &Rc<App>) {

@@ -6,6 +6,17 @@ use std::cell::Cell;
 use adw::prelude::*;
 use tw_platform::i18n::{APP_LANGUAGES, tr};
 
+/// What the App Language row notes below its title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LanguageNote {
+    None,
+    /// The picked language shows after a restart.
+    Restart,
+    /// The picked language is the one the app started with, but no
+    /// installed locale lets the texts show in it.
+    Unavailable,
+}
+
 pub struct GeneralPage {
     pub page: adw::PreferencesPage,
     /// "System Default", then the languages of `APP_LANGUAGES` in its order.
@@ -71,13 +82,15 @@ impl GeneralPage {
             .map(|l| l.code)
     }
 
-    /// Says that the picked language shows after a restart, while it is not
-    /// the one in use.
-    pub fn show_restart_needed(&self, needed: bool) {
-        self.language.set_subtitle(&if needed {
-            tr("The language change will take effect after restarting TypeWhisper.")
-        } else {
-            String::new()
+    pub fn show_language_note(&self, note: LanguageNote) {
+        self.language.set_subtitle(&match note {
+            LanguageNote::None => String::new(),
+            LanguageNote::Restart => {
+                tr("The language change will take effect after restarting TypeWhisper.")
+            }
+            LanguageNote::Unavailable => tr(
+                "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper.",
+            ),
         });
     }
 

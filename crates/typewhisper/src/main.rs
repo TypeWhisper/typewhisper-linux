@@ -32,6 +32,9 @@ pub const APP_ID: &str = "com.typewhisper.TypeWhisper";
 fn main() -> gtk::glib::ExitCode {
     let settings = tw_platform::settings::Settings::load();
     let language = settings.string(tw_platform::settings::PREFERRED_APP_LANGUAGE);
+    // The app sets the locale itself, so that a chosen language also shows
+    // where the system's locale has no translations.
+    gtk::disable_setlocale();
     // SAFETY: nothing has started a thread yet; GLib's first bus connection
     // below does.
     let restart_page = unsafe {

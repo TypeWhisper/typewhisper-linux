@@ -1282,6 +1282,10 @@ msgstr "登录系统时，TypeWhisper 将自动启动。"
 msgid "Startup"
 msgstr "启动"
 
+#: crates/typewhisper/src/pages/general.rs
+msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
+msgstr "系统没有可用于翻译的区域设置，因此文本仍为英文。请安装 UTF-8 区域设置（例如 en_US.UTF-8），然后重启 TypeWhisper。"
+
 #: crates/typewhisper/src/pages/home.rs
 msgid "Last Transcription"
 msgstr "上一次转录"

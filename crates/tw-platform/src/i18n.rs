@@ -4,13 +4,15 @@
 //! a text without a translation shows in English. `tools/i18n/update-translations.py`
 //! collects the texts passed to [`tr`], [`tr_with`] and [`n_`] into `po/`, and the
 //! build compiles the catalogs to `<prefix>/share/locale/<language>/LC_MESSAGES/typewhisper.mo`.
-//! GTK sets the locale from the environment when it starts. An app language
-//! chosen on General takes the system's place through `LANGUAGE`, see
-//! [`use_app_language`].
+//! The app sets the C library's locale from the environment itself, as GTK
+//! would, so that an app language chosen on General can take the system's
+//! place, see [`use_app_language`].
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+use gettextrs::LocaleCategory;
 
 /// The gettext domain, also the name of the `.mo` files.
 pub const DOMAIN: &str = "typewhisper";
@@ -61,39 +63,182 @@ pub fn app_language(code: &str) -> Option<AppLanguage> {
     APP_LANGUAGES.iter().find(|l| l.code == code).copied()
 }
 
-/// What [`use_app_language`] found: the app language in use, if not the
-/// system's, and `LANGUAGE` as the system set it.
+/// What [`use_app_language`] found.
 struct Started {
-    language: Option<AppLanguage>,
+    /// The app language from the settings, if this version knows it.
+    chosen: Option<AppLanguage>,
+    /// The texts show in the chosen language. False when no installed locale
+    /// lets gettext translate.
+    shown: bool,
+    /// `LANGUAGE` as the system set it.
     system: Option<OsString>,
 }
 
 static STARTED: OnceLock<Started> = OnceLock::new();
 
-/// Shows the texts in `code`, the app language from the settings, in place of
-/// the system's language; `None` or an unknown code keeps the system's. gettext
-/// reads `LANGUAGE` before the locale, as GTK and libadwaita do for their own
-/// texts, so the whole window follows. A locale of plain `C` makes gettext
-/// ignore it, which no desktop session has.
+/// Sets the C library's locale from the environment, as GTK does when the
+/// app does not (`gtk::disable_setlocale`), and shows the texts in `code`,
+/// the app language from the settings, in place of the system's language.
+/// `None` or an unknown code keeps the system's.
+///
+/// gettext reads `LANGUAGE` before the locale, as GTK and libadwaita do for
+/// their own texts, so the whole window follows. glibc ignores it while the
+/// locale of messages is `C`, `POSIX` or `C.UTF-8`, which minimal systems and
+/// containers use. The locale of messages then becomes an installed one
+/// that translates, see [`messages_locale`]; numbers, dates and the encoding
+/// keep the user's locale. Without such a locale the texts stay English, and
+/// [`app_language_unavailable`] says so.
 ///
 /// # Safety
 ///
-/// It changes the environment, so no other thread may run yet: call it
-/// first thing in `main`.
+/// It changes the environment and the C library's locale, so no other
+/// thread may run yet: call it first thing in `main`.
 pub unsafe fn use_app_language(code: Option<&str>) {
-    let language = code.and_then(app_language);
+    let chosen = code.and_then(app_language);
     let system = std::env::var_os("LANGUAGE");
-    if let Some(language) = language {
+    // SAFETY: the caller makes sure that no other thread runs.
+    if unsafe { gettextrs::setlocale(LocaleCategory::LcAll, "") }.is_none() {
+        eprintln!("typewhisper: the C library does not support the locale; using C");
+    }
+    let shown = chosen.is_some_and(|language| {
+        // SAFETY: as above. With an empty name, it sets the locale of
+        // messages from the environment again and names it.
+        let current = unsafe { gettextrs::setlocale(LocaleCategory::LcMessages, "") }
+            .map(|name| String::from_utf8_lossy(&name).into_owned())
+            .unwrap_or_else(|| "C".to_owned());
+        let decision = messages_locale(
+            &language,
+            &current,
+            // SAFETY: as above.
+            |name| unsafe { gettextrs::setlocale(LocaleCategory::LcMessages, name) }.is_some(),
+            installed_locales,
+        );
+        match decision {
+            MessagesLocale::Keep => true,
+            MessagesLocale::Use(name) => {
+                eprintln!("typewhisper: {current} has no translations; messages use {name}");
+                true
+            }
+            MessagesLocale::Missing => {
+                eprintln!(
+                    "typewhisper: {current} has no translations and no other UTF-8 locale is installed"
+                );
+                false
+            }
+        }
+    });
+    if let Some(language) = chosen.filter(|_| shown) {
         // SAFETY: the caller makes sure that no other thread runs.
         unsafe { std::env::set_var("LANGUAGE", language.catalog) };
     }
-    let _ = STARTED.set(Started { language, system });
+    let _ = STARTED.set(Started {
+        chosen,
+        shown,
+        system,
+    });
 }
 
-/// The app language the texts are shown in since the start, by its macOS
-/// code; `None` for the system's language.
-pub fn app_language_in_use() -> Option<&'static str> {
-    STARTED.get().and_then(|s| s.language).map(|l| l.code)
+/// What the locale of messages needs for gettext to translate.
+#[derive(Debug, PartialEq, Eq)]
+enum MessagesLocale {
+    /// It translates already, or the language is English, which needs none.
+    Keep,
+    /// It did not translate and is now this installed locale.
+    Use(String),
+    /// It does not translate, and no installed locale would.
+    Missing,
+}
+
+/// Makes the locale of messages one that translates into `language`, if
+/// `current` does not. `try_use` switches to a locale and says whether it
+/// is installed; `installed` lists the installed locales, as `locale -a`
+/// does, and is only asked when the usual ones are missing. Locales of the
+/// language itself come first, then English ones: the locale of messages
+/// only decides the words for yes and no, and that gettext translates.
+fn messages_locale(
+    language: &AppLanguage,
+    current: &str,
+    mut try_use: impl FnMut(&str) -> bool,
+    installed: impl FnOnce() -> Vec<String>,
+) -> MessagesLocale {
+    if language.catalog == "en" || translates(current) {
+        return MessagesLocale::Keep;
+    }
+    let prefix = format!(
+        "{}_",
+        language.catalog.split('_').next().unwrap_or_default()
+    );
+    let usual = usual_locales(language.catalog);
+    if let Some(name) = usual.into_iter().find(|name| try_use(name)) {
+        return MessagesLocale::Use(name);
+    }
+    let mut others: Vec<String> = installed()
+        .into_iter()
+        .filter(|name| translates(name) && is_utf8(name))
+        .collect();
+    others.sort_by_key(|name| (!name.starts_with(&prefix), !name.starts_with("en_")));
+    others
+        .into_iter()
+        .find(|name| try_use(name))
+        .map_or(MessagesLocale::Missing, MessagesLocale::Use)
+}
+
+/// glibc's gettext ignores `LANGUAGE` in these locales.
+fn translates(locale: &str) -> bool {
+    let base = locale.split(['.', '@']).next().unwrap_or_default();
+    !matches!(base, "" | "C" | "POSIX")
+}
+
+fn is_utf8(locale: &str) -> bool {
+    locale
+        .split_once('.')
+        .is_some_and(|(_, codeset)| matches!(codeset.split('@').next(), Some(c) if c.eq_ignore_ascii_case("utf8") || c.eq_ignore_ascii_case("utf-8")))
+}
+
+/// The locales most systems have for a catalog's language, then English ones.
+fn usual_locales(catalog: &str) -> Vec<String> {
+    let regions: &[&str] = match catalog {
+        "de" => &["de_DE", "de_AT", "de_CH"],
+        "ja" => &["ja_JP"],
+        "zh_CN" => &["zh_CN", "zh_SG"],
+        "es" => &["es_ES", "es_MX", "es_US"],
+        _ => &[],
+    };
+    regions
+        .iter()
+        .chain(&["en_US", "en_GB"])
+        .map(|region| format!("{region}.UTF-8"))
+        .collect()
+}
+
+/// The installed locales, from `locale -a`, which knows the C library's
+/// archive, its folders and `LOCPATH`.
+fn installed_locales() -> Vec<String> {
+    std::process::Command::new("locale")
+        .arg("-a")
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The app language that was chosen when the app started, by its macOS code;
+/// `None` for the system's language.
+pub fn app_language_at_start() -> Option<&'static str> {
+    STARTED.get().and_then(|s| s.chosen).map(|l| l.code)
+}
+
+/// An app language was chosen, but no installed locale lets gettext
+/// translate, so the texts are English.
+pub fn app_language_unavailable() -> bool {
+    STARTED
+        .get()
+        .is_some_and(|s| s.chosen.is_some() && !s.shown)
 }
 
 /// `LANGUAGE` as it was before [`use_app_language`], for a restart that picks
@@ -225,6 +370,101 @@ mod tests {
         assert_eq!(app_language("fr"), None);
         let codes: Vec<&str> = APP_LANGUAGES.iter().map(|l| l.code).collect();
         assert_eq!(codes, ["en", "de", "ja", "zh-Hans", "es"]);
+    }
+
+    #[test]
+    fn knows_the_locales_that_do_not_translate() {
+        for locale in ["C", "POSIX", "C.UTF-8", "C.utf8", "C.UTF-8@euro", ""] {
+            assert!(!translates(locale), "{locale}");
+        }
+        for locale in ["en_US.UTF-8", "de_DE.utf8", "ca_ES.UTF-8", "Cherokee"] {
+            assert!(translates(locale), "{locale}");
+        }
+        assert!(is_utf8("fr_FR.utf8"));
+        assert!(is_utf8("sr_RS.UTF-8@latin"));
+        assert!(!is_utf8("ja_JP.eucJP"));
+        assert!(!is_utf8("de_DE"));
+    }
+
+    #[test]
+    fn keeps_a_locale_that_translates_and_english() {
+        let german = app_language("de").unwrap();
+        let english = app_language("en").unwrap();
+        let never = |_: &str| -> bool { panic!("no change needed") };
+        let none = || -> Vec<String> { panic!("no list needed") };
+        assert_eq!(
+            messages_locale(&german, "en_US.UTF-8", never, none),
+            MessagesLocale::Keep
+        );
+        assert_eq!(
+            messages_locale(&english, "C.UTF-8", never, none),
+            MessagesLocale::Keep
+        );
+    }
+
+    #[test]
+    fn picks_the_languages_own_locale_then_english() {
+        let japanese = app_language("ja").unwrap();
+        let mut tried = Vec::new();
+        let decision = messages_locale(
+            &japanese,
+            "C.UTF-8",
+            |name| {
+                tried.push(name.to_owned());
+                name == "en_US.UTF-8"
+            },
+            || panic!("the usual locales are enough"),
+        );
+        assert_eq!(decision, MessagesLocale::Use("en_US.UTF-8".to_owned()));
+        assert_eq!(tried, ["ja_JP.UTF-8", "en_US.UTF-8"]);
+
+        let german = app_language("de").unwrap();
+        let decision = messages_locale(&german, "C", |name| name == "de_AT.UTF-8", Vec::new);
+        assert_eq!(decision, MessagesLocale::Use("de_AT.UTF-8".to_owned()));
+    }
+
+    #[test]
+    fn falls_back_to_any_installed_utf8_locale() {
+        let spanish = app_language("es").unwrap();
+        let installed = || {
+            [
+                "C",
+                "C.utf8",
+                "POSIX",
+                "fr_FR",
+                "fr_FR.utf8",
+                "en_IE.utf8",
+                "es_CL.utf8",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        };
+        let mut tried = Vec::new();
+        let decision = messages_locale(
+            &spanish,
+            "POSIX",
+            |name| {
+                tried.push(name.to_owned());
+                name.ends_with(".utf8")
+            },
+            installed,
+        );
+        // The language's own first, then English, then the rest.
+        assert_eq!(decision, MessagesLocale::Use("es_CL.utf8".to_owned()));
+        assert_eq!(tried.last().map(String::as_str), Some("es_CL.utf8"));
+        let decision = messages_locale(&spanish, "C.UTF-8", |name| name == "fr_FR.utf8", installed);
+        assert_eq!(decision, MessagesLocale::Use("fr_FR.utf8".to_owned()));
+        assert!(!tried.iter().any(|name| name == "fr_FR" || name == "C.utf8"));
+    }
+
+    #[test]
+    fn says_when_no_locale_translates() {
+        let chinese = app_language("zh-Hans").unwrap();
+        let only_c = || ["C", "C.utf8", "POSIX"].map(str::to_owned).to_vec();
+        assert_eq!(
+            messages_locale(&chinese, "C.UTF-8", |_| false, only_c),
+            MessagesLocale::Missing
+        );
     }
 
     #[test]
