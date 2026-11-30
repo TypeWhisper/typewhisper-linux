@@ -20,13 +20,13 @@ msgstr ""
 msgid "Recording failed: {error}"
 msgstr ""
 
+#: crates/tw-platform/src/audio.rs
+msgid "The recorder stopped unexpectedly."
+msgstr ""
+
 #. Leave {error} as it is.
 #: crates/tw-platform/src/audio.rs
 msgid "Could not start the recorder: {error}"
-msgstr ""
-
-#: crates/tw-platform/src/audio.rs
-msgid "The recorder stopped unexpectedly."
 msgstr ""
 
 #. Leave {error} as it is.

@@ -20,14 +20,14 @@ msgstr "无法打开麦克风：{error}"
 msgid "Recording failed: {error}"
 msgstr "录音失败：{error}"
 
+#: crates/tw-platform/src/audio.rs
+msgid "The recorder stopped unexpectedly."
+msgstr "录音意外停止。"
+
 #. Leave {error} as it is.
 #: crates/tw-platform/src/audio.rs
 msgid "Could not start the recorder: {error}"
 msgstr "无法启动录音：{error}"
-
-#: crates/tw-platform/src/audio.rs
-msgid "The recorder stopped unexpectedly."
-msgstr "录音意外停止。"
 
 #. Leave {error} as it is.
 #: crates/tw-platform/src/insert.rs

@@ -7,16 +7,23 @@
 //! only the newest half second in memory, and a recording that takes over
 //! begins with that half second and goes on with the next chunk, so nothing is
 //! lost or doubled in between.
+//!
+//! The thread reads through PulseAudio's asynchronous API and never waits
+//! longer than [`POLL`] at a time. So a microphone that is closed lets go of
+//! the audio server at once, also while its source delivers nothing, and a
+//! stop does not wait for ever for its tail.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+use libpulse_binding::context::{Context, FlagSet as ContextFlags, State as ContextState};
 use libpulse_binding::def::BufferAttr;
+use libpulse_binding::mainloop::standard::Mainloop;
 use libpulse_binding::sample::{Format, Spec};
-use libpulse_binding::stream::Direction;
-use libpulse_simple_binding::Simple;
+use libpulse_binding::stream::{FlagSet as StreamFlags, PeekResult, State as StreamState, Stream};
+use libpulse_binding::time::MicroSeconds;
 
 use crate::gain::{GainProcessor, SharedGain};
 use crate::i18n::{tr, tr_with};
@@ -37,59 +44,204 @@ pub const PREROLL: Duration = Duration::from_millis(500);
 /// A recording takes over an open microphone only when it delivered audio
 /// this recently, as on macOS; otherwise it opens a stream of its own.
 const CLAIM_FRESHNESS: Duration = Duration::from_millis(250);
+/// The longest the capture thread waits for the audio server at a time, so
+/// that it notices a close or an overdue stop soon.
+const POLL: Duration = Duration::from_millis(50);
+/// A stop waits at most this long for its tail. A source that stops
+/// delivering would otherwise hold the dictation for ever.
+const TAIL_LIMIT: Duration = Duration::from_secs(1);
 
-/// Opens `source`, a PulseAudio source name, or the default source. `stream`
-/// names the recording in the desktop's sound settings.
-fn connect(source: Option<&str>, stream: &str) -> Result<Simple, String> {
-    let spec = Spec {
-        format: Format::F32le,
-        channels: 1,
-        rate: SAMPLE_RATE,
-    };
-    // Without a fragment size, PipeWire delivers recorded audio in 2 s blocks, and
-    // whatever the server still holds when the recording stops is lost.
-    let attr = BufferAttr {
-        maxlength: u32::MAX,
-        tlength: u32::MAX,
-        prebuf: u32::MAX,
-        minreq: u32::MAX,
-        fragsize: (CHUNK_SAMPLES * 4) as u32,
-    };
-    Simple::new(
-        None,
-        "TypeWhisper",
-        Direction::Record,
-        source,
-        stream,
-        &spec,
-        None,
-        Some(&attr),
-    )
-    .map_err(|e| {
-        tr_with(
-            "Could not open the microphone: {error}",
-            &[("error", &format!("{e}"))],
-        )
-    })
+/// A record stream on the audio server, read in the thread that opened it.
+/// Dropping it ends the stream and the connection.
+struct Input {
+    // Dropped in this order: the stream before its context, the context
+    // before its main loop.
+    stream: Stream,
+    context: Context,
+    mainloop: Mainloop,
+    samples: Samples,
+    /// Samples read beyond the last chunk.
+    pending: Vec<f32>,
 }
 
-fn read_chunk(simple: &Simple, bytes: &mut [u8], samples: &mut Vec<f32>) -> Result<(), String> {
-    simple
-        .read(bytes)
-        .map_err(|e| tr_with("Recording failed: {error}", &[("error", &format!("{e}"))]))?;
-    let (chunks, _) = bytes.as_chunks::<4>();
-    samples.extend(chunks.iter().map(|b| f32::from_le_bytes(*b)));
+impl Input {
+    /// Opens `source`, a PulseAudio source name, or the default source.
+    /// `name` names the recording in the desktop's sound settings. `None`
+    /// once `wanted` says while it connects that nobody wants it any more.
+    fn open(
+        source: Option<&str>,
+        name: &str,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>, String> {
+        let failed = |error: String| {
+            tr_with(
+                "Could not open the microphone: {error}",
+                &[("error", &error)],
+            )
+        };
+        let mut mainloop = Mainloop::new().ok_or_else(|| failed("no main loop".into()))?;
+        let mut context =
+            Context::new(&mainloop, "TypeWhisper").ok_or_else(|| failed("no context".into()))?;
+        context
+            .connect(None, ContextFlags::NOAUTOSPAWN, None)
+            .map_err(|e| failed(format!("{e}")))?;
+        loop {
+            match context.get_state() {
+                ContextState::Ready => break,
+                ContextState::Failed | ContextState::Terminated => {
+                    return Err(failed(format!("{}", context.errno())));
+                }
+                _ => {}
+            }
+            if !wanted() {
+                context.disconnect();
+                return Ok(None);
+            }
+            wait(&mut mainloop).map_err(failed)?;
+        }
+        let spec = Spec {
+            format: Format::F32le,
+            channels: 1,
+            rate: SAMPLE_RATE,
+        };
+        let mut stream = Stream::new(&mut context, name, &spec, None)
+            .ok_or_else(|| failed(format!("{}", context.errno())))?;
+        // Without a fragment size, PipeWire delivers recorded audio in 2 s
+        // blocks, and whatever the server still holds when the recording
+        // stops is lost.
+        let attr = BufferAttr {
+            maxlength: u32::MAX,
+            tlength: u32::MAX,
+            prebuf: u32::MAX,
+            minreq: u32::MAX,
+            fragsize: (CHUNK_SAMPLES * 4) as u32,
+        };
+        stream
+            .connect_record(source, Some(&attr), StreamFlags::ADJUST_LATENCY)
+            .map_err(|e| failed(format!("{e}")))?;
+        let mut input = Self {
+            stream,
+            context,
+            mainloop,
+            samples: Samples::default(),
+            pending: Vec::with_capacity(2 * CHUNK_SAMPLES),
+        };
+        loop {
+            match input.stream.get_state() {
+                StreamState::Ready => return Ok(Some(input)),
+                StreamState::Failed | StreamState::Terminated => {
+                    return Err(failed(format!("{}", input.context.errno())));
+                }
+                _ => {}
+            }
+            if !wanted() {
+                return Ok(None);
+            }
+            wait(&mut input.mainloop).map_err(failed)?;
+        }
+    }
+
+    /// Reads the next `CHUNK_SAMPLES` into `chunk`. False, without a chunk,
+    /// once `wanted` says that nobody wants the stream any more.
+    fn read_chunk(
+        &mut self,
+        chunk: &mut Vec<f32>,
+        wanted: &dyn Fn() -> bool,
+    ) -> Result<bool, String> {
+        let failed = |error: String| tr_with("Recording failed: {error}", &[("error", &error)]);
+        loop {
+            if self.pending.len() >= CHUNK_SAMPLES {
+                chunk.clear();
+                chunk.extend(self.pending.drain(..CHUNK_SAMPLES));
+                return Ok(true);
+            }
+            if !wanted() {
+                return Ok(false);
+            }
+            self.take_fragments().map_err(failed)?;
+            if self.pending.len() >= CHUNK_SAMPLES {
+                continue;
+            }
+            let ended = matches!(
+                self.stream.get_state(),
+                StreamState::Failed | StreamState::Terminated
+            ) || matches!(
+                self.context.get_state(),
+                ContextState::Failed | ContextState::Terminated
+            );
+            if ended {
+                return Err(failed(format!("{}", self.context.errno())));
+            }
+            wait(&mut self.mainloop).map_err(failed)?;
+        }
+    }
+
+    /// Moves what the server has delivered into `pending`. A hole, audio
+    /// the server lost, counts as silence, so that the time stays right.
+    fn take_fragments(&mut self) -> Result<(), String> {
+        loop {
+            match self.stream.peek().map_err(|e| format!("{e}"))? {
+                PeekResult::Empty => return Ok(()),
+                PeekResult::Hole(bytes) => self.samples.push(&vec![0; bytes], &mut self.pending),
+                PeekResult::Data(bytes) => self.samples.push(bytes, &mut self.pending),
+            }
+            self.stream.discard().map_err(|e| format!("{e}"))?;
+        }
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        let _ = self.stream.disconnect();
+        self.context.disconnect();
+    }
+}
+
+/// Waits for the audio server for at most [`POLL`] and handles what it sent.
+fn wait(mainloop: &mut Mainloop) -> Result<(), String> {
+    let timeout = MicroSeconds(POLL.as_micros() as u64);
+    mainloop
+        .prepare(Some(timeout))
+        .map_err(|e| format!("{e}"))?;
+    mainloop.poll().map_err(|e| format!("{e}"))?;
+    mainloop.dispatch().map_err(|e| format!("{e}"))?;
     Ok(())
+}
+
+/// Turns the bytes of 32-bit float samples into samples, and keeps the
+/// start of a sample that a fragment cut off for the next one.
+#[derive(Default)]
+struct Samples {
+    partial: Vec<u8>,
+}
+
+impl Samples {
+    fn push(&mut self, mut bytes: &[u8], out: &mut Vec<f32>) {
+        if !self.partial.is_empty() {
+            let missing = (4 - self.partial.len()).min(bytes.len());
+            self.partial.extend_from_slice(&bytes[..missing]);
+            bytes = &bytes[missing..];
+            if let Ok(whole) = <[u8; 4]>::try_from(self.partial.as_slice()) {
+                out.push(f32::from_le_bytes(whole));
+                self.partial.clear();
+            }
+        }
+        let (whole, rest) = bytes.as_chunks::<4>();
+        out.extend(whole.iter().map(|b| f32::from_le_bytes(*b)));
+        self.partial.extend_from_slice(rest);
+    }
 }
 
 /// Records `seconds` from the default source as 16 kHz mono f32.
 pub fn record(seconds: f32) -> Result<Vec<f32>, String> {
-    let simple = connect(None, "Dictation")?;
+    let wanted = || true;
+    let mut input = Input::open(None, "Dictation", &wanted)?
+        .ok_or_else(|| tr("The recorder stopped unexpectedly."))?;
     let total = (seconds * SAMPLE_RATE as f32) as usize;
     let mut samples = Vec::with_capacity(total + CHUNK_SAMPLES);
-    let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
-    while samples.len() < total {
-        read_chunk(&simple, &mut bytes, &mut samples)?;
+    let mut chunk = Vec::with_capacity(CHUNK_SAMPLES);
+    while samples.len() < total && input.read_chunk(&mut chunk, &wanted)? {
+        samples.extend_from_slice(&chunk);
     }
     samples.truncate(total);
     Ok(samples)
@@ -181,6 +333,8 @@ struct Take {
     meter: LevelMeter,
     /// The chunks still to read once the stop was asked for.
     tail: Option<usize>,
+    /// When the stop was asked for.
+    stopped: Option<Instant>,
     done: mpsc::Sender<Result<Recorded, String>>,
 }
 
@@ -201,6 +355,7 @@ impl Take {
             tap,
             meter: meter.clone(),
             tail: None,
+            stopped: None,
             done,
         };
         (take, result, meter)
@@ -401,7 +556,26 @@ impl Capture {
             && take.tail.is_none()
         {
             take.tail = Some(TAIL_CHUNKS);
+            take.stopped = Some(Instant::now());
         }
+    }
+
+    /// Ends a recording whose stop has waited [`TAIL_LIMIT`] for its tail,
+    /// and says whether anybody still wants the stream.
+    fn keep_reading(&self, now: Instant) -> bool {
+        let mut holder = self.holder();
+        let overdue = matches!(&*holder, Holder::Take(take)
+            if take.stopped.is_some_and(|at| now.saturating_duration_since(at) >= TAIL_LIMIT));
+        if overdue {
+            let finished = std::mem::replace(&mut *holder, Holder::Ring(Ring::new(self.capacity)));
+            drop(holder);
+            if let Holder::Take(take) = finished {
+                take.finish(None);
+            }
+        } else {
+            drop(holder);
+        }
+        !self.unwanted()
     }
 
     fn failure(&self) -> Option<String> {
@@ -432,18 +606,18 @@ fn spawn(capture: &Arc<Capture>, source: Option<&str>) -> Result<(), String> {
 
 /// Reads `source` into `capture` until nothing wants it any more. A
 /// microphone closed before its thread got to open it stays closed, and one
-/// closed while it connected reads nothing.
+/// closed later lets go of the audio server within [`POLL`].
 fn run(capture: &Capture, source: Option<&str>) {
+    let wanted = || capture.keep_reading(Instant::now());
     let read = (|| {
         if capture.unwanted() {
             return Ok(());
         }
-        let simple = connect(source, "Dictation")?;
-        let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
+        let Some(mut input) = Input::open(source, "Dictation", &wanted)? else {
+            return Ok(());
+        };
         let mut chunk = Vec::with_capacity(CHUNK_SAMPLES);
-        while !capture.unwanted() {
-            chunk.clear();
-            read_chunk(&simple, &mut bytes, &mut chunk)?;
+        while input.read_chunk(&mut chunk, &wanted)? {
             if capture.deliver(&chunk) == Flow::End {
                 break;
             }
@@ -594,14 +768,16 @@ impl LevelMonitor {
         std::thread::Builder::new()
             .name("tw-level".into())
             .spawn(move || {
+                let wanted = || flag.load(Ordering::Acquire);
                 let read = (|| {
-                    let simple = connect(source.as_deref(), "Microphone Test")?;
+                    let Some(mut input) =
+                        Input::open(source.as_deref(), "Microphone Test", &wanted)?
+                    else {
+                        return Ok(());
+                    };
                     let mut samples = Vec::with_capacity(CHUNK_SAMPLES);
-                    let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
                     let mut processor = GainProcessor::default();
-                    while flag.load(Ordering::Acquire) {
-                        samples.clear();
-                        read_chunk(&simple, &mut bytes, &mut samples)?;
+                    while input.read_chunk(&mut samples, &wanted)? {
                         processor.process(&mut samples, gain.get());
                         levels.set(level_of(&samples));
                     }
@@ -638,7 +814,8 @@ impl LevelMonitor {
 }
 
 impl Drop for LevelMonitor {
-    /// The thread ends after its current chunk, without anyone waiting for it.
+    /// The thread lets go of the source within [`POLL`], without anyone
+    /// waiting for it.
     fn drop(&mut self) {
         self.running.store(false, Ordering::Release);
     }
@@ -841,6 +1018,56 @@ mod tests {
             Take::new(Vec::new(), SharedGain::default(), Box::new(|_: &[f32]| {}));
         let recorder = Capture::new(0, Holder::Take(Box::new(take)), false);
         assert!(!recorder.unwanted());
+    }
+
+    #[test]
+    fn a_stop_waits_for_its_tail_only_so_long() {
+        let capture = open_capture();
+        let mut counter = Counter(0);
+        capture.deliver(&counter.chunk());
+        let Ok(recorder) = capture.claim(SharedGain::default(), |_: &[f32]| {}) else {
+            panic!("the open stream is fresh");
+        };
+        capture.deliver(&counter.chunk());
+        capture.stop_take();
+        // The source stops delivering: the stop ends after the limit with
+        // what came until then.
+        let asked = Instant::now();
+        assert!(capture.keep_reading(asked + TAIL_LIMIT / 2));
+        assert!(capture.keep_reading(asked + TAIL_LIMIT * 2));
+        let recorded = result(recorder).unwrap();
+        assert_eq!(recorded.samples.len(), 2 * CHUNK_SAMPLES);
+        // The stream goes back to the pre-roll, and ends once it is closed.
+        capture.open.store(false, Ordering::Release);
+        assert!(!capture.keep_reading(Instant::now()));
+    }
+
+    #[test]
+    fn a_recorders_own_stream_ends_with_its_recording() {
+        let (take, done, _meter) =
+            Take::new(Vec::new(), SharedGain::default(), Box::new(|_: &[f32]| {}));
+        let capture = Capture::new(0, Holder::Take(Box::new(take)), false);
+        let mut counter = Counter(0);
+        capture.deliver(&counter.chunk());
+        assert!(capture.keep_reading(Instant::now()));
+        capture.stop_take();
+        assert!(!capture.keep_reading(Instant::now() + TAIL_LIMIT));
+        assert_eq!(done.recv().unwrap().unwrap().samples.len(), CHUNK_SAMPLES);
+    }
+
+    #[test]
+    fn samples_cut_between_fragments_are_put_together() {
+        let values = [0.25f32, -1.0, 0.5];
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut samples = Samples::default();
+        let mut out = Vec::new();
+        samples.push(&bytes[..3], &mut out);
+        samples.push(&bytes[3..9], &mut out);
+        samples.push(&bytes[9..], &mut out);
+        assert_eq!(out, values);
+        // A hole of two samples is silence.
+        samples.push(&[0; 8], &mut out);
+        assert_eq!(out[3..], [0.0, 0.0]);
     }
 
     #[test]

@@ -20,14 +20,14 @@ msgstr "No se pudo abrir el micrófono: {error}"
 msgid "Recording failed: {error}"
 msgstr "La grabación falló: {error}"
 
+#: crates/tw-platform/src/audio.rs
+msgid "The recorder stopped unexpectedly."
+msgstr "La grabación se detuvo de forma inesperada."
+
 #. Leave {error} as it is.
 #: crates/tw-platform/src/audio.rs
 msgid "Could not start the recorder: {error}"
 msgstr "No se pudo iniciar la grabación: {error}"
-
-#: crates/tw-platform/src/audio.rs
-msgid "The recorder stopped unexpectedly."
-msgstr "La grabación se detuvo de forma inesperada."
 
 #. Leave {error} as it is.
 #: crates/tw-platform/src/insert.rs

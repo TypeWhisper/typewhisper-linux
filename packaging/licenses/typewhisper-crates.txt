@@ -1039,8 +1039,6 @@ MIT License
 
 Used by:
   libpulse-binding 2.30.1 (https://github.com/jnqnfe/pulse-binding-rust)
-  libpulse-simple-binding 2.29.0 (https://github.com/jnqnfe/pulse-binding-rust)
-  libpulse-simple-sys 1.22.0 (https://github.com/jnqnfe/pulse-binding-rust)
   libpulse-sys 1.23.0 (https://github.com/jnqnfe/pulse-binding-rust)
 
 Copyright (c) 2019 Lyndon Brown
