@@ -1191,6 +1191,7 @@ impl App {
         state.phase == Phase::Idle
             && !state.busy
             && state.recovering.is_none()
+            && !discover::restarting(self)
             && self.setup.borrow().can_dictate()
     }
 
@@ -3287,6 +3288,11 @@ async fn download_model(
 fn start_recording(app: &Rc<App>) {
     if app.state.borrow().recovering.is_some() {
         app.dictation_failed(&tr("Still transcribing a recording from Recovery."));
+        return;
+    }
+    // The app quits as soon as the new one has started.
+    if discover::restarting(app) {
+        app.dictation_failed(&tr("TypeWhisper is restarting."));
         return;
     }
     let mut state = app.state.borrow_mut();

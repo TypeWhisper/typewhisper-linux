@@ -18,6 +18,8 @@ pub const URL_VARIABLE: &str = "TYPEWHISPER_CATALOG_URL";
 const FEED_FILE: &str = "plugins-v1.json";
 /// The address the copy came from and its ETag.
 const META_FILE: &str = "plugins-v1.meta.json";
+/// Ends the names of a new copy until it replaces the old one.
+const STAGED: &str = ".new";
 /// From connecting to the last byte. The feed is small.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -106,13 +108,28 @@ impl Cache {
         Some((catalog, etag, fetched))
     }
 
+    /// Replaces the copy. Both new files are written next to the old ones
+    /// first, so a failure, such as a full disk, leaves the old copy whole.
     fn write(&self, url: &str, body: &[u8], etag: Option<&str>) -> std::io::Result<()> {
+        use std::io::ErrorKind::NotFound;
         tw_platform::files::create_private_folder(&self.dir)?;
-        // Without the old address the feed is never taken for another's.
-        let _ = std::fs::remove_file(self.dir.join(META_FILE));
-        tw_platform::files::write_private(&self.dir.join(FEED_FILE), body)?;
-        let meta = json!({ "url": url, "etag": etag });
-        tw_platform::files::write_private(&self.dir.join(META_FILE), meta.to_string().as_bytes())
+        let staged = |name: &str| self.dir.join(format!("{name}{STAGED}"));
+        let meta = json!({ "url": url, "etag": etag }).to_string();
+        let written = tw_platform::files::write_private(&staged(FEED_FILE), body)
+            .and_then(|()| tw_platform::files::write_private(&staged(META_FILE), meta.as_bytes()));
+        if let Err(error) = written {
+            for name in [FEED_FILE, META_FILE] {
+                let _ = std::fs::remove_file(staged(name));
+            }
+            return Err(error);
+        }
+        // Without its address the old feed is never taken for the new one.
+        match std::fs::remove_file(self.dir.join(META_FILE)) {
+            Err(error) if error.kind() != NotFound => return Err(error),
+            _ => {}
+        }
+        std::fs::rename(staged(FEED_FILE), self.dir.join(FEED_FILE))?;
+        std::fs::rename(staged(META_FILE), self.dir.join(META_FILE))
     }
 
     /// Notes that the server confirmed the copy.
@@ -343,6 +360,31 @@ mod tests {
         }
         // The broken feed did not replace the copy.
         assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 14);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_replacement_keeps_the_old_copy() {
+        let dir = temporary("replace");
+        let cache = Cache::at(dir.clone());
+        load_with(URL, Some(&cache), |_, _| ok(200, Some("\"v1\""), FIXTURE));
+        // Something in the way of the new feed, as a full disk would be.
+        std::fs::create_dir_all(dir.join(format!("{FEED_FILE}{STAGED}/x"))).unwrap();
+        let empty = "{\"schemaVersion\": 1, \"plugins\": []}";
+        let loaded = load_with(URL, Some(&cache), |_, _| ok(200, Some("\"v2\""), empty));
+        // The server's feed shows; the copy stays the old one, with its ETag.
+        assert_eq!(plugins(&loaded), 0);
+        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 14);
+        load_with(URL, Some(&cache), |_, etag| {
+            assert_eq!(etag, Some("\"v1\""));
+            ok(304, None, "")
+        });
+        assert!(!dir.join(format!("{META_FILE}{STAGED}")).exists());
+        // Once the way is clear, the new feed replaces the copy.
+        std::fs::remove_dir_all(dir.join(format!("{FEED_FILE}{STAGED}"))).unwrap();
+        load_with(URL, Some(&cache), |_, _| ok(200, Some("\"v2\""), empty));
+        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 0);
+        assert!(!dir.join(format!("{FEED_FILE}{STAGED}")).exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 

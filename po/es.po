@@ -480,6 +480,10 @@ msgid "Still transcribing a recording from Recovery."
 msgstr "Todavía se está transcribiendo una grabación de Recuperación."
 
 #: crates/typewhisper/src/app.rs
+msgid "TypeWhisper is restarting."
+msgstr "TypeWhisper se está reiniciando."
+
+#: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
 msgstr "Todavía se está procesando el último dictado."
 

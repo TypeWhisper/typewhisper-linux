@@ -50,8 +50,7 @@ pub(super) struct Discover {
     probed_at: Option<Instant>,
     /// The page to open once the plugins' pages exist, after a restart.
     pending_page: Option<String>,
-    /// Brand icons asked for, by address.
-    icons: BTreeSet<String>,
+    icons: Icons,
     /// A restart is starting the new sandbox.
     restarting: bool,
 }
@@ -84,10 +83,50 @@ impl Discover {
             probing: false,
             probed_at: None,
             pending_page: None,
-            icons: BTreeSet::new(),
+            icons: Icons::default(),
             restarting: false,
         }
     }
+}
+
+/// Which brand icons the page asked for. One that failed is asked again
+/// once the catalog loaded from the server again, not at every refresh.
+#[derive(Default)]
+struct Icons {
+    asked: BTreeSet<String>,
+    failed: BTreeSet<String>,
+}
+
+impl Icons {
+    /// The addresses among `urls` not asked for yet, which count as asked
+    /// from now on.
+    fn take_new(&mut self, urls: impl IntoIterator<Item = String>) -> Vec<String> {
+        urls.into_iter()
+            .filter(|url| self.asked.insert(url.clone()))
+            .collect()
+    }
+
+    fn failed(&mut self, url: &str) {
+        self.failed.insert(url.to_owned());
+    }
+
+    /// The server answers again, so the failed icons may load now.
+    fn retry_failed(&mut self) {
+        for url in std::mem::take(&mut self.failed) {
+            self.asked.remove(&url);
+        }
+    }
+}
+
+/// A restart is starting the new sandbox; the app quits once it has.
+pub(super) fn restarting(app: &App) -> bool {
+    app.discover.borrow().restarting
+}
+
+/// A restart would end a dictation, the delivery of its text or a
+/// transcription from Recovery.
+fn may_restart(phase: Phase, busy: bool, recovering: bool) -> bool {
+    phase == Phase::Idle && !busy && !recovering
 }
 
 pub(super) fn start(app: &Rc<App>, restart_page: Option<&str>) {
@@ -219,7 +258,10 @@ fn loaded_catalog(app: &Rc<App>, loaded: Loaded) {
         discover.loading = false;
         discover.loaded_at = Some(Instant::now());
         let (catalog, stale, error) = match loaded {
-            Loaded::Fresh(catalog) => (Some(catalog), None, None),
+            Loaded::Fresh(catalog) => {
+                discover.icons.retry_failed();
+                (Some(catalog), None, None)
+            }
             Loaded::Cached {
                 catalog,
                 fetched,
@@ -312,7 +354,6 @@ pub(super) fn refresh(app: &Rc<App>) {
     let icons: Vec<String> = rows
         .iter()
         .filter_map(|row| row.entry.icon_url.clone())
-        .filter(|url| !discover.icons.contains(url))
         .collect();
     drop(discover);
     page.show_rows(rows, &counts, &i18n::message_languages(), &package_form);
@@ -615,7 +656,11 @@ fn probe(app: &Rc<App>) {
 /// Starts the app again in a new sandbox, which has the new add-on, on the
 /// plugin's page.
 fn restart_with_addon(app: &Rc<App>, row: &Row) {
-    if app.state.borrow().phase != Phase::Idle {
+    let idle = {
+        let state = app.state.borrow();
+        may_restart(state.phase, state.busy, state.recovering.is_some())
+    };
+    if !idle {
         app.toast(&tr("Restart TypeWhisper once the dictation is done."));
         return;
     }
@@ -646,6 +691,9 @@ fn restart_with_addon(app: &Rc<App>, row: &Row) {
                 Err(error) => Err(error.to_string()),
             };
             match started {
+                // The new app waits until this one has left the bus, see
+                // `restart::wait_for_previous`, and dictation is refused
+                // meanwhile, see `restarting`.
                 Ok(()) => application.quit(),
                 Err(error) => {
                     app.discover.borrow_mut().restarting = false;
@@ -661,16 +709,16 @@ fn restart_with_addon(app: &Rc<App>, row: &Row) {
 
 /// Loads the brand icons of the catalog, from the cache folder or the web.
 fn load_icons(app: &Rc<App>, urls: Vec<String>) {
-    let dir = {
+    let (urls, dir) = {
         let mut discover = app.discover.borrow_mut();
-        discover.icons.extend(urls.iter().cloned());
-        discover
+        let Some(dir) = discover
             .cache
             .as_ref()
             .map(|cache| cache.dir().join("icons"))
-    };
-    let Some(dir) = dir else {
-        return;
+        else {
+            return;
+        };
+        (discover.icons.take_new(urls), dir)
     };
     for url in urls {
         let dir = dir.clone();
@@ -679,29 +727,47 @@ fn load_icons(app: &Rc<App>, urls: Vec<String>) {
             app,
             async move {
                 let fetched = {
-                    let url = url.clone();
-                    gio::spawn_blocking(move || fetch_icon(&url, &dir)).await
+                    let (url, dir) = (url.clone(), dir.clone());
+                    gio::spawn_blocking(move || fetch_icon(&url, &dir))
+                        .await
+                        .unwrap_or_else(|_| Err("the loader crashed".into()))
                 };
-                let bytes = match fetched {
-                    Ok(Ok(bytes)) => bytes,
-                    Ok(Err(error)) => {
-                        eprintln!("typewhisper: plugin icon {url}: {error}");
-                        return;
-                    }
-                    Err(_) => return,
-                };
-                match gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) {
+                let decoded = fetched.and_then(|bytes| {
+                    gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).map_err(|error| {
+                        // Not a picture GTK reads: the next try fetches it anew.
+                        forget_icon(&url, &dir);
+                        error.to_string()
+                    })
+                });
+                match decoded {
                     Ok(texture) => app.ui.discover.add_icon(&url, &texture),
-                    Err(error) => eprintln!("typewhisper: plugin icon {url}: {error}"),
+                    Err(error) => {
+                        eprintln!("typewhisper: plugin icon {url}: {error}");
+                        app.discover.borrow_mut().icons.failed(&url);
+                    }
                 }
             }
         ));
     }
 }
 
+/// Where the icon from `url` is cached.
+fn icon_path(url: &str, dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join(format!("{:016x}", fnv1a(url.as_bytes())))
+}
+
+fn forget_icon(url: &str, dir: &std::path::Path) {
+    let path = icon_path(url, dir);
+    if let Err(error) = std::fs::remove_file(&path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("typewhisper: removing {}: {error}", path.display());
+    }
+}
+
 /// The icon's bytes, from the cache folder or over HTTPS.
 fn fetch_icon(url: &str, dir: &std::path::Path) -> Result<Vec<u8>, String> {
-    let path = dir.join(format!("{:016x}", fnv1a(url.as_bytes())));
+    let path = icon_path(url, dir);
     if let Ok(bytes) = std::fs::read(&path) {
         return Ok(bytes);
     }
@@ -739,6 +805,49 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_for_each_icon_once_and_for_failed_ones_after_a_load() {
+        let mut icons = Icons::default();
+        let urls = |list: &[&str]| list.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+        assert_eq!(icons.take_new(urls(&["a", "b", "a"])), urls(&["a", "b"]));
+        assert!(icons.take_new(urls(&["a", "b"])).is_empty());
+        icons.failed("b");
+        // A refresh alone does not ask again, so an offline page does not
+        // try at every refresh.
+        assert!(icons.take_new(urls(&["a", "b"])).is_empty());
+        icons.retry_failed();
+        assert_eq!(icons.take_new(urls(&["a", "b", "c"])), urls(&["b", "c"]));
+        icons.retry_failed();
+        assert!(icons.take_new(urls(&["b"])).is_empty());
+    }
+
+    #[test]
+    fn forgets_a_cached_icon_that_does_not_load() {
+        let dir = std::env::temp_dir().join(format!("tw-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = "https://example.org/logo.svg";
+        std::fs::write(icon_path(url, &dir), b"not a picture").unwrap();
+        assert_eq!(fetch_icon(url, &dir).unwrap(), b"not a picture");
+        forget_icon(url, &dir);
+        assert!(!icon_path(url, &dir).exists());
+        // Forgetting twice is fine; without the file only HTTPS is asked.
+        forget_icon(url, &dir);
+        assert!(fetch_icon("http://example.org/logo.svg", &dir).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restarts_only_while_nothing_dictates() {
+        assert!(may_restart(Phase::Idle, false, false));
+        assert!(!may_restart(Phase::Recording, false, false));
+        assert!(!may_restart(Phase::Transcribing, false, false));
+        // The text of the last dictation is still on its way.
+        assert!(!may_restart(Phase::Idle, true, false));
+        // A recording from Recovery is being transcribed.
+        assert!(!may_restart(Phase::Idle, false, true));
+    }
 
     #[test]
     fn names_cached_icons_the_same_every_time() {

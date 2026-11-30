@@ -480,6 +480,10 @@ msgid "Still transcribing a recording from Recovery."
 msgstr "復元の録音をまだ文字起こししています。"
 
 #: crates/typewhisper/src/app.rs
+msgid "TypeWhisper is restarting."
+msgstr "TypeWhisper を再起動しています。"
+
+#: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
 msgstr "前回の音声入力をまだ処理しています。"
 
