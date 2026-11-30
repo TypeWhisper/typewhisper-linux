@@ -12,7 +12,8 @@
 #
 # The packages land in $PACKAGES_OUT (default target/packages), toolchains,
 # downloads and builds stay in $PACKAGES_CACHE (default
-# ~/.cache/typewhisper-packages). CONTAINER_ENGINE picks podman or docker.
+# ~/.cache/typewhisper-packages). PACKAGE_RELEASE sets the packages' release
+# (default 1). CONTAINER_ENGINE picks podman or docker.
 # docs/native-packages.md describes the packages.
 set -euo pipefail
 
@@ -35,7 +36,8 @@ run() {
   local folder=$cache/$1-$arch image=$2 script=$3
   shift 3
   mkdir -p "$folder"
-  local options=(--rm --security-opt label=disable -v "$repo:/src:ro" -v "$out:/out" -v "$folder:/cache" "${extra[@]}")
+  local options=(--rm --security-opt label=disable -v "$repo:/src:ro" -v "$out:/out" -v "$folder:/cache"
+    -e "PACKAGE_RELEASE=${PACKAGE_RELEASE:-1}" "${extra[@]}")
   # Rootless podman maps the container's root to the caller; docker does not.
   if [ "$(basename "$engine")" = docker ]; then
     options+=(-e "OWNER=$(id -u):$(id -g)")

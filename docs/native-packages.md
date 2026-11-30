@@ -82,8 +82,9 @@ take it from the cache until its modules in the Parakeet manifest or
 took 12 minutes together with ONNX Runtime. `CONTAINER_ENGINE` picks podman
 or docker.
 
-The test installs the app and the four plugins with apt, dnf or zypper from the
-distribution's own repositories, runs `typewhisper --version` (the app loads
+The test installs the app and the four plugins from the packages in
+`PACKAGES_OUT` with apt, dnf or zypper, which take their dependencies from the
+distribution's own repositories. It runs `typewhisper --version` (the app loads
 every library it links before it answers), checks that the desktop file,
 metadata, icon, translations and GNOME Shell extension are in place, starts
 every plugin and each Whisper build and checks that it answers `initialize`,
