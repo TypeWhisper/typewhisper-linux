@@ -1,0 +1,37 @@
+{
+  "id": "com.typewhisper.TypeWhisper.Plugin.OpenAICompatible",
+  "runtime": "com.typewhisper.TypeWhisper",
+  "runtime-version": "master",
+  "sdk": "org.gnome.Sdk//51",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "build-extension": true,
+  "separate-locales": false,
+  "build-options": {
+    "prefix": "/app/plugins/OpenAICompatible",
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "modules": [
+    {
+      "name": "openai-compatible",
+      "license-files": ["LICENSE", "packaging/licenses/openai-compatible-crates.txt"],
+      "buildsystem": "simple",
+      "build-options": {
+        "env": {
+          "CARGO_HOME": "/run/build/openai-compatible/cargo",
+          "CARGO_NET_OFFLINE": "true"
+        }
+      },
+      "build-commands": [
+        "cargo build --release --locked --offline -p tw-plugin-openai-compatible",
+        "install -Dm755 target/release/tw-plugin-openai-compatible ${FLATPAK_DEST}/com.typewhisper.openai-compatible/bin/tw-plugin-openai-compatible",
+        "install -Dm644 plugins/openai-compatible/manifest.json ${FLATPAK_DEST}/com.typewhisper.openai-compatible/manifest.json",
+        "tools/i18n/translate-packaging.sh translated",
+        "install -Dm644 translated/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml ${FLATPAK_DEST}/share/metainfo/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml"
+      ],
+      "sources": [
+        { "type": "dir", "path": "../..", "skip": ["target", ".flatpak-builder", "build-dir", "repo", ".git"] },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

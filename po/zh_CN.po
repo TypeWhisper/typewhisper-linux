@@ -107,6 +107,10 @@ msgid "Runs on a server of your choice."
 msgstr "在你选择的服务器上运行。"
 
 #: crates/typewhisper/src/app.rs
+msgid "No Engine"
+msgstr "无引擎"
+
+#: crates/typewhisper/src/app.rs
 msgid "Starting…"
 msgstr "正在启动…"
 
@@ -254,12 +258,12 @@ msgstr "无法读取密钥环：{error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs
-msgid "The Parakeet add-on is not installed. Install {add_on}."
-msgstr "未安装 Parakeet 附加组件。请安装 {add_on}。"
+msgid "No speech engine is installed. Install an engine add-on, such as {add_on}, which runs offline with no API key."
+msgstr "未安装语音引擎。请安装一个引擎附加组件，例如 {add_on}，它无需 API 密钥即可离线运行。"
 
 #: crates/typewhisper/src/app.rs
-msgid "The Parakeet plugin is not installed."
-msgstr "未安装 Parakeet 插件。"
+msgid "No speech engine is installed."
+msgstr "未安装语音引擎。"
 
 #: crates/typewhisper/src/app.rs
 msgid "API key saved."
@@ -2056,3 +2060,15 @@ msgstr "这是早期开发版本。"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.metainfo.xml.in
 msgid "Local speech recognition for 25 European languages"
 msgstr "支持 25 种欧洲语言的本地语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in
+msgid "Local speech recognition for 99 languages"
+msgstr "支持 99 种语言的本地语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
+msgid "Cloud speech recognition with Whisper on Groq"
+msgstr "通过 Groq 上的 Whisper 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
+msgid "Speech recognition and language models from OpenAI-compatible servers"
+msgstr "来自 OpenAI 兼容服务器的语音识别和语言模型"

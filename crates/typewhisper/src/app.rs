@@ -1224,6 +1224,8 @@ impl App {
             }
             (Some(current), _) => current.label(),
             (None, Some(engine)) => engine.manifest.name.clone(),
+            // The search found no engine; the subtitle says what to install.
+            (None, None) if matches!(model, ModelState::Unavailable(_)) => tr("No Engine"),
             (None, None) => PARAKEET_NAME.to_owned(),
         };
         let subtitle = match &model {
@@ -2605,14 +2607,18 @@ async fn approve_typing(app: Rc<App>) {
 
 type PluginStart = Result<(PluginProcess, Vec<ModelInfo>), String>;
 
+/// Why there is no engine to dictate with. Inside Flatpak every engine is an
+/// add-on of its own (`com.typewhisper.TypeWhisper.Plugin.*`) that the app
+/// does not bring along, so this is what a new Flatpak user sees first; it
+/// names the add-on of the default engine.
 fn missing_plugin() -> String {
     if std::env::var_os("FLATPAK_ID").is_some() {
         tr_with(
-            "The Parakeet add-on is not installed. Install {add_on}.",
+            "No speech engine is installed. Install an engine add-on, such as {add_on}, which runs offline with no API key.",
             &[("add_on", "com.typewhisper.TypeWhisper.Plugin.Parakeet")],
         )
     } else {
-        tr("The Parakeet plugin is not installed.")
+        tr("No speech engine is installed.")
     }
 }
 

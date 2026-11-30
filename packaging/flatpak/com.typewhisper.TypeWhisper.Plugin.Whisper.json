@@ -1,0 +1,38 @@
+{
+  "id": "com.typewhisper.TypeWhisper.Plugin.Whisper",
+  "runtime": "com.typewhisper.TypeWhisper",
+  "runtime-version": "master",
+  "sdk": "org.gnome.Sdk//51",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "build-extension": true,
+  "separate-locales": false,
+  "build-options": {
+    "prefix": "/app/plugins/Whisper",
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "modules": [
+    {
+      "name": "whisper",
+      "license-files": ["LICENSE", "packaging/licenses/whisper-cpp-crates.txt"],
+      "buildsystem": "simple",
+      "build-options": {
+        "env": {
+          "CARGO_HOME": "/run/build/whisper/cargo",
+          "CARGO_NET_OFFLINE": "true",
+          "WHISPER_DONT_GENERATE_BINDINGS": "1",
+          "GGML_NATIVE": "OFF",
+          "GGML_CCACHE": "OFF"
+        }
+      },
+      "build-commands": [
+        "packaging/flatpak/whisper-cpp-build.sh",
+        "tools/i18n/translate-packaging.sh translated",
+        "install -Dm644 translated/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml ${FLATPAK_DEST}/share/metainfo/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml"
+      ],
+      "sources": [
+        { "type": "dir", "path": "../..", "skip": ["target", ".flatpak-builder", "build-dir", "repo", ".git"] },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

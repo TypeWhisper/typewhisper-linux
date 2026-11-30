@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Start an installed plugin and check that it answers `initialize` and shuts down.
 
-    plugin_smoke.py <plugin-folder>
+    plugin_smoke.py <plugin-folder> [<executable>...]
 
 The folder holds the plugin's manifest.json. CI runs this inside the Flatpak sandbox: it
 passes only if the add-on is mounted where the app looks for it and the executable finds
-its libraries there.
+its libraries there. Executables given after the folder run instead of the manifest's, for
+an add-on with several builds of a plugin that its executable chooses from.
 """
 import json
 import os
@@ -38,8 +39,12 @@ def main():
     folder = sys.argv[1]
     with open(os.path.join(folder, "manifest.json"), encoding="utf-8") as file:
         manifest = json.load(file)
-    process = subprocess.Popen([os.path.join(folder, manifest["executable"])],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    for executable in sys.argv[2:] or [os.path.join(folder, manifest["executable"])]:
+        check(manifest, executable)
+
+
+def check(manifest, executable):
+    process = subprocess.Popen([executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     # Killing the plugin ends a read that waits for its reply.
     watchdog = threading.Timer(DEADLINE_SECONDS, process.kill)
     watchdog.start()
@@ -56,7 +61,8 @@ def main():
         process.wait()
     if code != 0:
         sys.exit(f"the plugin exited with code {code}")
-    print(f"{manifest['id']} {manifest['version']} answers initialize and shuts down")
+    print(f"{manifest['id']} {manifest['version']} ({os.path.basename(executable)}) answers initialize "
+          "and shuts down")
 
 
 if __name__ == "__main__":

@@ -145,8 +145,8 @@ jobs:
             cargo install --locked --features cli --version 0.9.3 cargo-about
           tools/licenses/update-crate-licenses.sh --check
 
-  # Builds the app and the Parakeet add-on with the commands from the README, installs both
-  # and starts the plugin inside the app's sandbox.
+  # Builds the app and the engine add-ons with the commands from the README, installs them
+  # and starts each plugin inside the app's sandbox.
   flatpak:
     name: Flatpak (${{ matrix.arch }})
     strategy:
@@ -179,7 +179,7 @@ jobs:
           org.freedesktop.Sdk.Extension.rust-stable//26.08
       # flatpak-builder keeps the result of every module in .flatpak-builder/cache
       # and reuses it while the module and the ones before it are unchanged. The
-      # app and the plugin build from the checkout and rebuild every time; ONNX
+      # app and the plugins build from the checkout and rebuild every time; ONNX
       # Runtime, sherpa-onnx and gtk4-layer-shell come from the cache. A changed
       # manifest saves a new entry; pull requests read the entries of main.
       - name: Restore the flatpak-builder cache
@@ -198,11 +198,38 @@ jobs:
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
           build-dir-parakeet packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.json
-      - name: Start the plugin inside the app's sandbox
+      - name: Build and install the Whisper add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-whisper packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.json
+      - name: Build and install the Groq add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-groq packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.json
+      - name: Build and install the OpenAI Compatible add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-openai-compatible packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.json
+      - name: Start the plugins inside the app's sandbox
+        # The Whisper add-on's executable picks one of its builds; each must start.
         run: |
           flatpak run --command=sh com.typewhisper.TypeWhisper -c 'test -x /app/bin/typewhisper'
-          flatpak run --filesystem="$PWD:ro" --command=python3 com.typewhisper.TypeWhisper \
-            "$PWD/tools/ci/plugin_smoke.py" /app/plugins/Parakeet/com.typewhisper.parakeet
+          smoke() {
+            flatpak run --filesystem="$PWD:ro" --command=python3 com.typewhisper.TypeWhisper \
+              "$PWD/tools/ci/plugin_smoke.py" "$@"
+          }
+          smoke /app/plugins/Parakeet/com.typewhisper.parakeet
+          whisper=/app/plugins/Whisper/com.typewhisper.whisper-cpp
+          smoke "$whisper"
+          case "$(uname -m)" in
+            x86_64) variants="x86-64 x86-64-v3" ;;
+            aarch64) variants="armv8-a armv8.2-a" ;;
+          esac
+          for variant in $variants; do
+            smoke "$whisper" "$whisper/libexec/tw-plugin-whisper-cpp-$variant"
+          done
+          smoke /app/plugins/Groq/com.typewhisper.groq
+          smoke /app/plugins/OpenAICompatible/com.typewhisper.openai-compatible
 
   # Single required status check for the main ruleset.
   ci-ok:

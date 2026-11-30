@@ -107,6 +107,10 @@ msgid "Runs on a server of your choice."
 msgstr "Se ejecuta en un servidor de tu elección."
 
 #: crates/typewhisper/src/app.rs
+msgid "No Engine"
+msgstr "Ningún motor"
+
+#: crates/typewhisper/src/app.rs
 msgid "Starting…"
 msgstr "Iniciando…"
 
@@ -254,12 +258,12 @@ msgstr "No se pudo leer el depósito de claves: {error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs
-msgid "The Parakeet add-on is not installed. Install {add_on}."
-msgstr "El complemento de Parakeet no está instalado. Instala {add_on}."
+msgid "No speech engine is installed. Install an engine add-on, such as {add_on}, which runs offline with no API key."
+msgstr "No hay ningún motor de voz instalado. Instala un complemento de motor, como {add_on}, que funciona sin conexión y sin clave de API."
 
 #: crates/typewhisper/src/app.rs
-msgid "The Parakeet plugin is not installed."
-msgstr "El plugin de Parakeet no está instalado."
+msgid "No speech engine is installed."
+msgstr "No hay ningún motor de voz instalado."
 
 #: crates/typewhisper/src/app.rs
 msgid "API key saved."
@@ -2056,3 +2060,15 @@ msgstr "Esta es una versión temprana en desarrollo."
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.metainfo.xml.in
 msgid "Local speech recognition for 25 European languages"
 msgstr "Reconocimiento de voz local para 25 idiomas europeos"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in
+msgid "Local speech recognition for 99 languages"
+msgstr "Reconocimiento de voz local para 99 idiomas"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
+msgid "Cloud speech recognition with Whisper on Groq"
+msgstr "Reconocimiento de voz en la nube con Whisper en Groq"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
+msgid "Speech recognition and language models from OpenAI-compatible servers"
+msgstr "Reconocimiento de voz y modelos de lenguaje de servidores compatibles con OpenAI"

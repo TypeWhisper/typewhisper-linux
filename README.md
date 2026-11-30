@@ -135,9 +135,25 @@ flatpak run com.typewhisper.TypeWhisper
 ```
 
 The app defines the extension point `com.typewhisper.TypeWhisper.Plugin`, and each
-plugin is its own Flatpak mounted under `/app/plugins/<name>`. The second command
-builds Parakeet that way; it needs the app installed first. Whisper has no add-on
-yet.
+engine is an add-on of its own, mounted under `/app/plugins/<name>`. The app brings
+none along, so install at least one. The second command builds Parakeet that way;
+it needs the app installed first. The other add-ons build the same way from their
+manifests in `packaging/flatpak/`:
+
+| Add-on | Engine |
+| --- | --- |
+| `com.typewhisper.TypeWhisper.Plugin.Parakeet` | NVIDIA Parakeet, on this computer |
+| `com.typewhisper.TypeWhisper.Plugin.Whisper` | Whisper through whisper.cpp, on this computer |
+| `com.typewhisper.TypeWhisper.Plugin.Groq` | Groq's cloud |
+| `com.typewhisper.TypeWhisper.Plugin.OpenAICompatible` | A server with OpenAI's API, such as LM Studio |
+
+An add-on runs with the app's permissions, so the cloud engines use its network
+access and keep their API keys in its keyring. A Flatpak build cannot tune
+whisper.cpp for the CPU it later runs on, and without that whisper.cpp has no
+vector instructions on x86_64. So the Whisper add-on carries two builds per architecture, one for any CPU
+and one for x86-64-v3 or ARMv8.2 with dot products and half-precision arithmetic,
+and its executable is a script that starts the one the CPU runs. The SDK has no
+libclang, so it uses the bindings that the whisper-rs-sys crate ships.
 
 The builds have no network access, as on Flathub. flatpak-builder downloads every
 source beforehand and checks its hash. Cargo takes the crates from
@@ -145,8 +161,8 @@ source beforehand and checks its hash. Cargo takes the crates from
 `tools/flatpak/update-cargo-sources.sh` and commit the result; CI fails while the
 file is out of date. The same goes for the license notices of the Rust crates in
 `packaging/licenses/`, which the Flatpaks install: `tools/licenses/update-crate-licenses.sh`
-writes them with cargo-about 0.9.3. The add-on builds ONNX Runtime, sherpa-onnx and their C++
-libraries from source. github.com/microsoft/onnxruntime returns 404, so the ONNX
+writes them with cargo-about 0.9.3. The Parakeet add-on builds ONNX Runtime, sherpa-onnx and
+their C++ libraries from source. github.com/microsoft/onnxruntime returns 404, so the ONNX
 Runtime source comes from the matching release on
 [TypeWhisper/onnxruntime](https://github.com/TypeWhisper/onnxruntime), a
 `git archive` of the upstream release commit. Its CMake dependencies are sources

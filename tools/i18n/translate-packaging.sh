@@ -11,8 +11,9 @@ mkdir -p "$out"
 msgfmt --desktop -d "$repo/po" \
   --template="$repo/packaging/com.typewhisper.TypeWhisper.desktop.in" \
   -o "$out/com.typewhisper.TypeWhisper.desktop"
+# The app's metadata and that of every add-on.
 for template in \
   "$repo/packaging/com.typewhisper.TypeWhisper.metainfo.xml.in" \
-  "$repo/packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.metainfo.xml.in"; do
+  "$repo"/packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.*.metainfo.xml.in; do
   msgfmt --xml -d "$repo/po" --template="$template" -o "$out/$(basename "$template" .in)"
 done
