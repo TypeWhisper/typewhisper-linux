@@ -1200,9 +1200,10 @@ impl<P: Clone> EngineSetup<P> {
             return;
         }
         let Some(index) = self.engine else {
-            // Every engine is switched off; one that runs stops.
-            if self.plugin.is_some() {
-                self.stop_plugin(effects);
+            // Every engine is switched off. One that runs stops, and the
+            // models of the last one go, also when it was unloaded.
+            self.stop_plugin(effects);
+            if self.models_engine.is_some() || !self.models.is_empty() {
                 self.models.clear();
                 self.models_engine = None;
                 self.model_index = None;
@@ -1852,6 +1853,21 @@ mod tests {
         assert_eq!(
             test.finish(Outcome::Downloaded(Ok(()))),
             ["stop 1".to_owned(), format!("start {PARAKEET}")]
+        );
+    }
+
+    #[test]
+    fn the_last_engine_switched_off_while_unloaded_leaves_no_model() {
+        let mut test = Test::unloaded_whisper();
+        for id in [PARAKEET, GROQ, SERVER] {
+            assert!(test.enable(id, false).is_empty());
+        }
+        assert!(test.enable(WHISPER, false).is_empty());
+        assert!(test.setup.models().is_empty());
+        assert!(test.setup.current_model().is_none());
+        assert_eq!(
+            *test.setup.state(),
+            ModelState::Unavailable(ALL_DISABLED.into())
         );
     }
 
