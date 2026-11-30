@@ -550,8 +550,13 @@ pub fn startup(application: &adw::Application) {
     glib::spawn_future_local(drive_setup(Rc::clone(&app), inputs));
     glib::spawn_future_local(handle_tray(Rc::clone(&app), tray_inputs));
     show_status_menu(&app);
-    // The window shows the engines while the portals answer.
+    // The engine needs none of the desktop portals, so it starts while they
+    // answer and while the desktop may wait for the user to add the hotkeys.
+    // As on macOS, a model that unloads on its own loads with the first
+    // dictation, not at the start.
     app.request(Request::FindEngines);
+    let defer_load = app.auto_unload() != AutoUnload::Never;
+    app.request(Request::Start { defer_load });
     let bus = application.dbus_connection();
     glib::spawn_future_local(initialize(app, bus));
 }
@@ -1485,7 +1490,9 @@ impl App {
             ),
             hotkey: hotkeys.dictation_key(),
             activity,
-            can_start: idle && state.portal_error.is_none() && setup.can_dictate(),
+            // The text goes out through the portals, whose connection may
+            // still be opening while the engine is ready.
+            can_start: idle && state.connection.is_some() && setup.can_dictate(),
             default_microphone,
             microphones,
             microphone_enabled: idle,
@@ -2247,6 +2254,10 @@ fn is_gnome() -> bool {
         .is_ok_and(|desktops| desktops.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")))
 }
 
+/// Connects to the desktop portals and binds the hotkeys. Binding waits for
+/// the user while the desktop shows its dialog for new hotkeys; the engine
+/// has started already, and a dictation from the status menu can run as soon
+/// as the connection is there.
 async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
     // Known before the hotkeys bind, which asks a portal for Esc elsewhere.
     if let Some(bus) = bus {
@@ -2287,10 +2298,6 @@ async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
     }
     app.state.borrow_mut().starting = false;
     app.refresh_hero();
-    // As on macOS, a model that unloads on its own loads with the first
-    // dictation, not at the start.
-    let defer_load = app.auto_unload() != AutoUnload::Never;
-    app.request(Request::Start { defer_load });
 }
 
 /// On KDE Plasma, Esc goes through KGlobalAccel. A shortcut that a run that

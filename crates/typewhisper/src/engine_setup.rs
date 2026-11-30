@@ -227,10 +227,11 @@ pub enum ModelAction {
 #[derive(Debug)]
 pub enum Request {
     FindEngines,
-    /// Starts the chosen engine, once the desktop portals have answered.
-    /// With `defer_load`, a local engine's model waits for the first
-    /// dictation, as the macOS app loads models at its start only when they
-    /// never unload.
+    /// Starts the chosen engine once the engines are found. The app asks for
+    /// it at startup along with the search, as the engine needs none of the
+    /// desktop portals. With `defer_load`, a local engine's model waits for
+    /// the first dictation, as the macOS app loads models at its start only
+    /// when they never unload.
     Start {
         defer_load: bool,
     },
@@ -1567,10 +1568,32 @@ mod tests {
             saved: Some("com.example.uninstalled".into()),
         };
         assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
-        // A choice before the portals have answered waits for them.
+        // A choice before the app asks for the start waits for it.
         assert_eq!(test.choose_engine(GROQ), [format!("save engine {GROQ}")]);
         assert!(!test.setup.settled());
         assert_eq!(test.start(false), [format!("start {GROQ}")]);
+    }
+
+    #[test]
+    fn starts_as_soon_as_the_engines_are_found() {
+        // As the app asks: the start comes with the search, while the
+        // desktop may still wait for the user to add the hotkeys.
+        let mut test = Test::new();
+        assert!(test.start(false).is_empty());
+        let found = Found {
+            engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
+            saved: None,
+        };
+        assert_eq!(
+            test.finish(Outcome::Found(Ok(found))),
+            [format!("start {PARAKEET}")]
+        );
+        assert_eq!(
+            test.started(vec![model("v3", true)], false, "v3"),
+            ["load v3 in 1"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert!(test.setup.can_dictate());
     }
 
     #[test]
