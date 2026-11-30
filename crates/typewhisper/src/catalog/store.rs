@@ -122,14 +122,20 @@ impl Store {
     /// the staging folder, as when the app quit or crashed meanwhile. What
     /// this run staged stays.
     pub fn clean(&self) {
-        let Ok(entries) = std::fs::read_dir(&self.staging) else {
-            return;
-        };
-        let own = format!("{}-", run());
-        for entry in entries.flatten() {
-            if !entry.file_name().to_string_lossy().starts_with(&own) {
-                remove_tree(&entry.path());
-            }
+        clean_earlier_runs(&self.staging);
+    }
+}
+
+/// Removes what earlier runs left in `dir`, a folder whose entries are
+/// named with [`unique_name`], such as the staging or the download folder.
+pub fn clean_earlier_runs(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let own = format!("{}-", run());
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(&own) {
+            remove_tree(&entry.path());
         }
     }
 }
@@ -174,8 +180,9 @@ fn run() -> &'static str {
     })
 }
 
-/// A name no other staging folder of this or an earlier run has.
-fn unique_name() -> String {
+/// A name no other file or folder of this or an earlier run has, such as a
+/// staging folder or a download.
+pub fn unique_name() -> String {
     format!("{}-{}", run(), NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
@@ -317,6 +324,16 @@ mod tests {
         assert!(!earlier.exists());
         std::fs::remove_dir_all(&own).unwrap();
         assert!(staging_is_empty(&data));
+        // The same for the downloads, which are named alike.
+        let downloads = data.join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let current = downloads.join(format!("{}.zip", unique_name()));
+        let earlier = downloads.join("2.1764000000-3.zip");
+        std::fs::write(&current, b"zip").unwrap();
+        std::fs::write(&earlier, b"zip").unwrap();
+        clean_earlier_runs(&downloads);
+        assert!(current.exists());
+        assert!(!earlier.exists());
         // Without a staging folder there is nothing to clean.
         Store::at(&data.join("none")).clean();
         let _ = std::fs::remove_dir_all(data);

@@ -89,11 +89,23 @@ impl Installer {
     }
 }
 
-/// Removes what an earlier run left in the staging folder.
+/// Removes what an earlier run left in the staging and download folders.
 pub(super) fn start(app: &App) {
-    if let Some(store) = app.installer.borrow().store.clone() {
-        drop(gio::spawn_blocking(move || store.clean()));
-    }
+    let store = app.installer.borrow().store.clone();
+    let downloads = downloads_dir().ok();
+    drop(gio::spawn_blocking(move || {
+        if let Some(store) = store {
+            store.clean();
+        }
+        if let Some(downloads) = downloads {
+            store::clean_earlier_runs(&downloads);
+        }
+    }));
+}
+
+/// Where downloads land until they are unpacked, in the cache folder.
+fn downloads_dir() -> std::io::Result<PathBuf> {
+    Ok(tw_platform::cache_dir()?.join("catalog").join("downloads"))
 }
 
 /// The downloads that run, wait or failed, by plugin.
@@ -155,7 +167,7 @@ pub(super) fn install(
     let local = crate::catalog::file_path(&discover::url(app))
         .and_then(|path| path.parent().map(PathBuf::from));
     let source = download::source(&download.url, local.as_deref());
-    let downloads = tw_platform::cache_dir().map(|dir| dir.join("catalog").join("downloads"));
+    let downloads = downloads_dir();
     let (progress, received) = async_channel::unbounded::<f64>();
     glib::spawn_future_local(glib::clone!(
         #[weak]
@@ -196,7 +208,9 @@ pub(super) fn install(
         let downloads = downloads.map_err(disk)?;
         tw_platform::files::create_private_folder(&downloads).map_err(disk)?;
         let staged = store.stage().map_err(disk)?;
-        let zip = downloads.join(format!("{worker_id}.zip"));
+        // A name of its own: a cancelled download of the same plugin may
+        // still be writing its file until its next read returns.
+        let zip = downloads.join(format!("{}.zip", store::unique_name()));
         let mut last = None;
         let fetched = download::fetch(&source, &download, &zip, &cancel, &mut |bytes| {
             let fraction = bytes as f64 / download.size as f64;
