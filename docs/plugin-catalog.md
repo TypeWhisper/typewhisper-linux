@@ -92,6 +92,17 @@ Every field is required unless the table says otherwise.
 
 An entry needs `flatpak`, `package` or both.
 
+The app shows the description in the language gettext uses for its texts:
+the app language's catalog name (`de`, `zh_CN`), else the system's
+`LANGUAGE` list or locale (`de_AT:de`, `pt_BR.UTF-8`). For each language in
+turn it tries the whole tag, then shorter ones, so `de_AT` finds `de`,
+`pt_BR` finds `pt-BR` before `pt`, and `zh-Hans-CN` finds `zh-Hans`. Keys for
+Chinese name the script, as on macOS, so Chinese without a script takes it
+from the region: `zh_CN`, `zh_SG` and a bare `zh` find `zh-Hans`; `zh_TW`,
+`zh_HK` and `zh_MO` find `zh-Hant`. A language without a text passes to the
+next one in the list. English, `C` and `POSIX` stop the search; then, or when
+the list runs out, the app shows `description`.
+
 A version is one to four whole numbers separated by dots, without leading
 zeros, signs or suffixes: `0.2.0`, `1.10`, `2`. Versions compare number by
 number, and missing numbers count as zero, so `1.0` and `1.0.0` are equal and

@@ -269,32 +269,34 @@ impl Source {
 }
 
 impl Entry {
-    /// The description in the first language of `locale` that the entry has,
-    /// otherwise in English. `locale` may be a POSIX locale (`de_DE.UTF-8`)
-    /// or a language tag (`de-DE`).
-    pub fn description_for(&self, locale: &str) -> &str {
-        let tag = locale
-            .split(['.', '@'])
-            .next()
-            .unwrap_or_default()
-            .replace('_', "-");
-        let language = tag.split('-').next().unwrap_or_default();
-        // macOS writes Chinese by script; locales name the region.
-        let script = match tag.to_ascii_lowercase().as_str() {
-            "zh-cn" | "zh-sg" | "zh-hans" => Some("zh-Hans"),
-            "zh-tw" | "zh-hk" | "zh-mo" | "zh-hant" => Some("zh-Hant"),
-            _ => None,
-        };
-        let find = |wanted: &str| {
-            self.descriptions
+    /// The description in the language the app shows its texts in, otherwise
+    /// in English. `languages` is what gettext goes by: a locale
+    /// (`de_AT.UTF-8`), a catalog name (`zh_CN`), the list of `LANGUAGE`
+    /// (`de_AT:de:en`), or a language tag (`zh-Hans-CN`). The first language
+    /// with a description wins; English, `C` and `POSIX` stop the search.
+    pub fn description_for(&self, languages: &str) -> &str {
+        for language in languages.split(':') {
+            let tags = lookup_tags(language);
+            // The last tag is the bare language.
+            let Some(bare) = tags.last() else {
+                continue;
+            };
+            if ["en", "C", "POSIX"]
                 .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(wanted))
-                .map(|(_, text)| text.as_str())
-        };
-        find(&tag)
-            .or_else(|| script.and_then(find))
-            .or_else(|| find(language))
-            .unwrap_or(&self.description)
+                .any(|e| bare.eq_ignore_ascii_case(e))
+            {
+                break;
+            }
+            let found = tags.iter().find_map(|tag| {
+                self.descriptions
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(tag))
+            });
+            if let Some((_, text)) = found {
+                return text;
+            }
+        }
+        &self.description
     }
 
     /// Every rule of `docs/plugin-catalog.md` that the types alone do not enforce.
@@ -414,6 +416,41 @@ impl Entry {
         }
         Ok(())
     }
+}
+
+/// The `descriptions` keys to try for one language, most specific first:
+/// `de_AT.UTF-8` gives `de-AT`, `de`, and `zh-Hans-CN` gives `zh-Hans-CN`,
+/// `zh-Hans`, `zh`. macOS keys Chinese by script, while Linux locales name the
+/// region, so Chinese without a script gets one from its region as in CLDR:
+/// `zh_TW` gives `zh-TW`, `zh-Hant`, `zh`. A malformed language gives none.
+fn lookup_tags(language: &str) -> Vec<String> {
+    let base = language.split(['.', '@']).next().unwrap_or_default();
+    let subtags: Vec<&str> = base.split(['_', '-']).collect();
+    if subtags.iter().any(|subtag| subtag.is_empty()) {
+        return Vec::new();
+    }
+    let mut tags: Vec<String> = (1..=subtags.len())
+        .rev()
+        .map(|len| subtags[..len].join("-"))
+        .collect();
+    let has_script = subtags[1..].iter().any(|subtag| subtag.len() == 4);
+    if subtags[0].eq_ignore_ascii_case("zh") && !has_script {
+        let traditional = subtags[1..].iter().any(|region| {
+            ["TW", "HK", "MO"]
+                .iter()
+                .any(|r| region.eq_ignore_ascii_case(r))
+        });
+        let script = if traditional { "zh-Hant" } else { "zh-Hans" };
+        // After the region, before the bare language; a bare `zh` tries
+        // itself first.
+        let bare = tags.len() - 1;
+        if bare == 0 {
+            tags.push(script.to_owned());
+        } else {
+            tags.insert(bare, script.to_owned());
+        }
+    }
+    tags
 }
 
 /// A list of names: not empty, each well formed and only once. Names the app
@@ -978,21 +1015,77 @@ mod tests {
         ));
     }
 
+    /// An entry with these translations, keyed as on macOS.
+    fn translated(descriptions: Value) -> Entry {
+        let mut entry = whisper();
+        entry["description"] = json!("English");
+        entry["descriptions"] = descriptions;
+        let catalog = Catalog::parse(&feed(vec![entry])).unwrap();
+        catalog.plugins.into_iter().next().unwrap()
+    }
+
     #[test]
     fn picks_the_description_in_the_apps_language() {
-        let catalog = Catalog::parse(&feed(vec![whisper()])).unwrap();
-        let entry = &catalog.plugins[0];
-        let german = "Lokale Spracherkennung für 99 Sprachen.";
-        assert_eq!(entry.description_for("de"), german);
-        assert_eq!(entry.description_for("de_DE.UTF-8"), german);
-        assert_eq!(entry.description_for("de_AT@euro"), german);
-        assert_eq!(entry.description_for("de-CH"), german);
-        assert_eq!(entry.description_for("zh_CN.UTF-8"), "本地语音识别。");
-        assert_eq!(entry.description_for("zh-Hans"), "本地语音识别。");
-        let english = "Local speech recognition for 99 languages.";
-        assert_eq!(entry.description_for("zh_TW"), english);
-        assert_eq!(entry.description_for("es_ES.UTF-8"), english);
-        assert_eq!(entry.description_for("C"), english);
-        assert_eq!(entry.description_for(""), english);
+        let entry = translated(json!({
+            "de": "Deutsch", "es": "Español", "ja": "日本語",
+            "zh-Hans": "简体中文", "zh-Hant": "繁體中文", "pt-BR": "Português (Brasil)"
+        }));
+        let cases = [
+            // The app language's catalog name, which `LANGUAGE` then holds.
+            ("de", "Deutsch"),
+            ("zh_CN", "简体中文"),
+            // System locales and `LANGUAGE` values.
+            ("de_DE.UTF-8", "Deutsch"),
+            ("de_AT", "Deutsch"),
+            ("de_AT.UTF-8@euro", "Deutsch"),
+            ("ja_JP.UTF-8", "日本語"),
+            ("zh_CN.UTF-8", "简体中文"),
+            ("zh_SG", "简体中文"),
+            ("zh", "简体中文"),
+            ("zh_TW", "繁體中文"),
+            ("zh_HK.UTF-8", "繁體中文"),
+            ("pt_BR", "Português (Brasil)"),
+            ("pt_BR.UTF-8", "Português (Brasil)"),
+            // Language tags, the script one taking the shorter key.
+            ("zh-Hans", "简体中文"),
+            ("zh-Hans-CN", "简体中文"),
+            ("zh-Hant-TW", "繁體中文"),
+            ("de-CH", "Deutsch"),
+            // The list of `LANGUAGE`: the first language with a text wins,
+            // English stops the search.
+            ("de_AT:de:en", "Deutsch"),
+            ("fr_FR:es", "Español"),
+            ("en_GB:de", "English"),
+            ("fr:en:de", "English"),
+            (":zh_TW:", "繁體中文"),
+            // No text, or English on purpose.
+            ("pt_PT", "English"),
+            ("fr_FR.UTF-8", "English"),
+            ("en_US.UTF-8", "English"),
+            ("C.UTF-8", "English"),
+            ("POSIX", "English"),
+            ("", "English"),
+            ("de__AT", "English"),
+        ];
+        for (languages, expected) in cases {
+            assert_eq!(entry.description_for(languages), expected, "{languages:?}");
+        }
+    }
+
+    #[test]
+    fn prefers_the_exact_key_over_a_shorter_or_script_one() {
+        let entry = translated(json!({
+            "pt": "Português", "pt-BR": "Português (Brasil)",
+            "zh": "中文", "zh-CN": "中文（中国）", "zh-Hans": "简体中文"
+        }));
+        assert_eq!(entry.description_for("pt_BR"), "Português (Brasil)");
+        assert_eq!(entry.description_for("pt_PT"), "Português");
+        assert_eq!(entry.description_for("zh_CN"), "中文（中国）");
+        assert_eq!(entry.description_for("zh_SG"), "简体中文");
+        assert_eq!(entry.description_for("zh"), "中文");
+        // Traditional Chinese does not fall back to Simplified.
+        assert_eq!(entry.description_for("zh_TW"), "中文");
+        let simplified_only = translated(json!({"zh-Hans": "简体中文"}));
+        assert_eq!(simplified_only.description_for("zh_TW"), "English");
     }
 }
