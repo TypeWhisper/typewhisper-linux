@@ -278,6 +278,8 @@ pub fn startup(application: &adw::Application) {
         );
     }
 
+    // Before anything is read or written there.
+    tw_platform::make_app_files_private();
     let ui = build_ui(application);
     let bridge = application
         .dbus_connection()
@@ -743,7 +745,8 @@ impl App {
             let hotkeys = self.hotkeys.borrow();
             (hotkeys.stored().to_json(), hotkeys.is_paused())
         };
-        let written = hotkeys_path().and_then(|path| std::fs::write(path, stored));
+        let written = hotkeys_path()
+            .and_then(|path| tw_platform::files::write_private(&path, stored.as_bytes()));
         if let Err(error) = written {
             eprintln!("typewhisper: the hotkeys could not be saved: {error}");
         }
@@ -2562,8 +2565,8 @@ async fn find_engines(app: &App) -> Result<Found, String> {
 async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plugin>, String> {
     let starting = engine.clone();
     let started: PluginStart = gio::spawn_blocking(move || {
-        let data = tw_platform::data_dir().map_err(|e| e.to_string())?;
-        let plugin_data = data.join("plugin-data").join(&starting.manifest.id);
+        let plugin_data =
+            tw_platform::plugin_data_dir(&starting.manifest.id).map_err(|e| e.to_string())?;
         let (process, info) =
             PluginProcess::start(&starting, &plugin_data, env!("CARGO_PKG_VERSION"))
                 .map_err(|e| e.to_string())?;

@@ -382,7 +382,9 @@ impl TextInserter {
         // incomplete grant is dropped, so the next attempt shows the dialog again
         // and the app does not count it as approved.
         match (refusal, selected.restore_token()) {
-            (None, Some(token)) => write_private(&self.token_file, token),
+            (None, Some(token)) => {
+                let _ = crate::files::write_private(&self.token_file, token.as_bytes());
+            }
             _ => {
                 let _ = std::fs::remove_file(&self.token_file);
             }
@@ -732,17 +734,6 @@ impl Restored {
                 .get()
                 .is_some_and(|last| last.elapsed() >= RESTORE_QUIET)
     }
-}
-
-fn write_private(path: &std::path::Path, contents: &str) {
-    use std::os::unix::fs::OpenOptionsExt;
-    let _ = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut file| file.write_all(contents.as_bytes()));
 }
 
 #[cfg(test)]

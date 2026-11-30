@@ -1059,7 +1059,7 @@ impl Editor {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot.is_none() {
-                let data = tw_platform::data_dir()?.join("plugin-data").join(PLUGIN_ID);
+                let data = tw_platform::plugin_data_dir(PLUGIN_ID)?;
                 let (process, _) =
                     PluginProcess::start(&installed, &data, env!("CARGO_PKG_VERSION"))?;
                 *slot = Some(process);

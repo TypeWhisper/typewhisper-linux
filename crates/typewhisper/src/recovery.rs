@@ -11,15 +11,15 @@
 //! length from the size of the file. Only the user can read the folder and
 //! its files.
 
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tw_platform::audio::SAMPLE_RATE;
+use tw_platform::files;
 use tw_platform::i18n::tr;
 
 /// The folder in the app's data folder, the macOS app's name.
@@ -33,10 +33,6 @@ const RECENT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const HEADER_BYTES: u64 = 44;
 const BYTES_PER_SAMPLE: u64 = 2;
-/// The recordings hold what the user said, so the folder and the files are
-/// the user's alone, whatever the umask and the data folder allow.
-const FOLDER_MODE: u32 = 0o700;
-const FILE_MODE: u32 = 0o600;
 
 /// How long recovery recordings stay, with the macOS app's stored values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,13 +205,11 @@ impl Store {
         self.dir.join(ACTIVE)
     }
 
-    /// Creates the folder, and makes it the user's alone if it was not.
+    /// Creates the folder, and makes it the user's alone if it was not, as
+    /// the recordings hold what the user said.
     fn secure_folder(&self) -> io::Result<()> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(FOLDER_MODE)
-            .create(&self.dir)?;
-        fs::set_permissions(&self.dir, Permissions::from_mode(FOLDER_MODE))
+        files::create_private_folder(&self.dir)?;
+        files::make_folder_private(&self.dir)
     }
 
     /// Starts the active file for a new recording, unless `retention`
@@ -235,11 +229,7 @@ impl Store {
         let broken = Arc::new(AtomicBool::new(false));
         let started = (|| {
             self.secure_folder()?;
-            let mut file = File::options()
-                .write(true)
-                .create_new(true)
-                .mode(FILE_MODE)
-                .open(self.active())?;
+            let mut file = files::create_private_file(&self.active())?;
             file.write_all(&header(0))?;
             Ok::<_, io::Error>(ActiveWriter {
                 file: Some(BufWriter::new(file)),
@@ -339,7 +329,7 @@ impl Store {
             }
             Err(error) => eprintln!("typewhisper: finishing the recovery recording: {error}"),
         }
-        let _ = fs::set_permissions(&active, Permissions::from_mode(FILE_MODE));
+        let _ = files::make_file_private(&active);
         let path = self.unique_path(kind, modified.min(now));
         if let Err(error) = fs::rename(&active, &path) {
             eprintln!("typewhisper: keeping the recovery recording: {error}");
@@ -748,6 +738,9 @@ pub fn read_samples(path: &Path) -> io::Result<Vec<f32>> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     struct Folder(PathBuf);

@@ -13,6 +13,7 @@
 
 use std::cmp::Ordering;
 use std::io::{self, BufReader, BufWriter};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -316,7 +317,11 @@ impl PluginProcess {
         host_version: &str,
         limits: Limits,
     ) -> Result<(Self, Value), PluginError> {
-        std::fs::create_dir_all(data_dir)?;
+        // Its models and files are the user's alone.
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(data_dir)?;
         // A relative program path would be resolved after the change of directory.
         let executable = std::path::absolute(plugin.executable())?;
         let mut child = Command::new(executable)
@@ -807,6 +812,25 @@ mod tests {
         let transcribed = process.transcribe(&[0.0; 16_000], None).unwrap();
         assert_eq!(transcribed["text"], "hello");
         assert!(lock(&process.child).try_wait().unwrap().is_none());
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_the_user_can_read_the_plugins_data() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("data-mode");
+        let plugin = fake_plugin(
+            &root,
+            "cat initialize.frame\nexec cat > /dev/null",
+            &[("initialize.frame", response(1, json!({"models": []})))],
+        );
+        let (process, _) = start_fake(&plugin, &root, FAST).unwrap();
+        let mode = std::fs::metadata(root.join("data"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
         drop(process);
         let _ = std::fs::remove_dir_all(root);
     }

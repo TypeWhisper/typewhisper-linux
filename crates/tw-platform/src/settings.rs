@@ -3,7 +3,6 @@
 //! Keys use the names of the macOS app's settings, so a later sync can map them
 //! one to one. Keys this version does not know are kept when the file is written.
 
-use std::io::Write;
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
@@ -199,13 +198,10 @@ impl Settings {
     }
 
     /// Writes to a temporary file first, so a crash cannot leave half a file.
+    /// Only the user can read it, as it names the user's servers.
     fn save(&self) -> std::io::Result<()> {
         let text = serde_json::to_string_pretty(&self.values)?;
-        let temporary = self.path.with_extension("json.tmp");
-        let mut file = std::fs::File::create(&temporary)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temporary, &self.path)
+        crate::files::write_private(&self.path, text.as_bytes())
     }
 }
 
