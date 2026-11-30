@@ -1,6 +1,6 @@
 //! Dictation, in the order of the macOS app's page: the spoken language, the
-//! engine and its model, the clipboard, terminal apps, output formatting and
-//! the permissions. The output after recording follows the clipboard, as on
+//! engine and its model, the silence stop of toggle mode, the clipboard,
+//! terminal apps, output formatting and the permissions. The output after recording follows the clipboard, as on
 //! Windows; the macOS app has no such choice.
 
 use std::rc::Rc;
@@ -12,6 +12,7 @@ use super::spoken_language::SpokenLanguageGroup;
 use super::{AccessRow, button, granted, row, switch_row};
 use crate::engine_setup::{ModelAction, ModelState};
 use crate::output::Mode;
+use crate::silence;
 use crate::terminals;
 
 pub struct DictationPage {
@@ -31,6 +32,9 @@ pub struct DictationPage {
     model_progress_label: gtk::Label,
     model_spinner: adw::Spinner,
     model_ready: gtk::Box,
+    pub silence_stop: adw::SwitchRow,
+    /// The seconds of silence, shown only while the stop is on.
+    pub silence_duration: adw::SpinRow,
     pub preserve_clipboard: adw::SwitchRow,
     /// "After recording", with the modes in the order of `Mode::ALL`.
     pub output_mode: adw::ComboRow,
@@ -94,6 +98,43 @@ impl DictationPage {
         engine.add(&engine_picker);
         engine.add(&model_picker);
         engine.add(&model_row);
+
+        let silence_stop = switch_row(
+            &tr("Stop recording after silence"),
+            &tr(
+                "Ends a toggle dictation once you stay silent for the chosen duration, then \
+                 transcribes and inserts it as usual. The indicator counts down before it stops; \
+                 keep talking to continue recording. It never stops before you start speaking. \
+                 Push-to-talk and holding the Hybrid shortcut are not affected.",
+            ),
+            "media-playback-stop-symbolic",
+        );
+        let silence_duration =
+            adw::SpinRow::with_range(silence::MIN_DURATION, silence::MAX_DURATION, 0.5);
+        silence_duration.set_title(&tr("Silence duration"));
+        silence_duration.set_subtitle(&tr("Seconds, from 1 to 10"));
+        silence_duration.set_digits(1);
+        silence_duration.add_prefix(&gtk::Image::from_icon_name(
+            "preferences-system-time-symbolic",
+        ));
+        // As on macOS: "3" or "2.5". GTK's own text for 1.5 has the
+        // locale's decimal separator.
+        silence_duration.set_value(1.5);
+        let decimal = silence_duration
+            .text()
+            .chars()
+            .find(|c| !c.is_ascii_digit())
+            .unwrap_or('.');
+        silence_duration.connect_output(move |row| {
+            row.set_text(&silence::duration_text(row.value(), decimal));
+            true
+        });
+        silence_duration.connect_input(|row| silence::parse_duration(&row.text()).map(Ok));
+        let toggle_mode = adw::PreferencesGroup::builder()
+            .title(tr("Toggle Mode"))
+            .build();
+        toggle_mode.add(&silence_stop);
+        toggle_mode.add(&silence_duration);
 
         let preserve_clipboard = switch_row(
             &tr("Preserve clipboard content"),
@@ -168,6 +209,7 @@ impl DictationPage {
         let page = adw::PreferencesPage::new();
         page.add(&spoken_language.group);
         page.add(&engine);
+        page.add(&toggle_mode);
         page.add(&clipboard);
         page.add(&output);
         page.add(&terminal_apps);
@@ -188,6 +230,8 @@ impl DictationPage {
             model_progress_label,
             model_spinner,
             model_ready,
+            silence_stop,
+            silence_duration,
             preserve_clipboard,
             output_mode,
             lock_paste,

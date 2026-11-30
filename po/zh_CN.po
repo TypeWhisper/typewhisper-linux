@@ -130,7 +130,7 @@ msgstr "未连接到桌面"
 msgid "Recording"
 msgstr "录音"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "正在转录…"
 
@@ -253,6 +253,10 @@ msgid "The API key could not be saved in the keyring: {error}"
 msgstr "无法将 API 密钥保存到密钥环：{error}"
 
 #: crates/typewhisper/src/app.rs
+msgid "Still transcribing a recording from Recovery."
+msgstr "仍在转录“恢复”中的录音。"
+
+#: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
 msgstr "仍在处理上一次听写。"
 
@@ -275,6 +279,40 @@ msgstr "已复制到剪贴板"
 #: crates/typewhisper/src/app.rs
 msgid "Not inserted. Copy the text from the review window."
 msgstr "未插入。请从审阅窗口复制文本。"
+
+#: crates/typewhisper/src/app.rs
+msgid "The recording was saved to Dictation Recovery."
+msgstr "录音已保存到“听写恢复”。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Open Recovery"
+msgstr "打开听写恢复"
+
+#: crates/typewhisper/src/app.rs
+msgid "TypeWhisper quit before the dictation finished."
+msgstr "听写完成前 TypeWhisper 已退出。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Discard All Recordings?"
+msgstr "要丢弃所有录音吗？"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "This will permanently delete all {count} recovery recordings."
+msgstr "这将永久删除全部 {count} 个恢复录音。"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "取消"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs
+msgid "Discard All"
+msgstr "全部丢弃"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "The recording could not be read: {error}"
+msgstr "无法读取录音：{error}"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -389,10 +427,6 @@ msgstr "按住说话"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Toggle"
 msgstr "切换模式"
-
-#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "取消"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Copy last transcription shortcut"
@@ -960,12 +994,20 @@ msgid "Text could not be inserted"
 msgstr "无法插入文本"
 
 #: crates/typewhisper/src/output.rs
+msgid "Recovered dictation"
+msgstr "已恢复的听写"
+
+#: crates/typewhisper/src/output.rs
 msgid "Automatic insertion is off. Copy the text, then paste it into the field you want to use."
 msgstr "自动插入已关闭。请复制文本，然后粘贴到你要使用的输入框中。"
 
 #: crates/typewhisper/src/output.rs
 msgid "TypeWhisper could not complete automatic insertion. Copy the text, check the intended field, and paste any missing text there."
 msgstr "TypeWhisper 无法完成自动插入。请复制文本，检查目标输入框，并将缺失的文本粘贴到其中。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Transcribed from a recovery recording. Copy the text, then paste it into the field you want to use."
+msgstr "已从恢复录音转录。请复制文本，然后粘贴到你要使用的输入框中。"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
@@ -1010,6 +1052,26 @@ msgstr "已就绪"
 #: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
 msgstr "引擎"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Stop recording after silence"
+msgstr "静音后停止录音"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes and inserts it as usual. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
+msgstr "静音持续达到所选时长后，结束切换模式下的听写，并照常转录和插入。停止前指示器会倒计时，继续说话即可继续录音。在你开始说话之前绝不会停止。按住说话和按住混合模式快捷键不受影响。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Silence duration"
+msgstr "静音时长"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Seconds, from 1 to 10"
+msgstr "秒数，1 到 10"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Toggle Mode"
+msgstr "切换模式"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Preserve clipboard content"
@@ -1148,6 +1210,60 @@ msgstr "当前引擎"
 msgid "Details"
 msgstr "详细信息"
 
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Auto-delete recovery recordings"
+msgstr "自动删除恢复录音"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Storage"
+msgstr "存储"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recovery recordings are stored only on this computer. Immediately prevents TypeWhisper from creating local recovery audio files. Cloud engines may still receive audio for transcription."
+msgstr "恢复录音仅存储在这台电脑上。选择“立即”后，TypeWhisper 不会创建本地恢复音频文件。云端引擎仍可能接收音频以进行转录。"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "The last three successful dictations are also kept for up to 24 hours so you can retry an incomplete result. Immediately disables this retry buffer too."
+msgstr "最近三次成功的听写也会保留最多24小时，以便重新转写不完整的结果。选择“立即”也会禁用此临时保存功能。"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recordings"
+msgstr "录音"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Transcribe uses the engine and the spoken language set on Dictation."
+msgstr "“转录”使用“听写”中设置的引擎和口语语言。"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "No Recording to Recover"
+msgstr "没有可恢复的录音"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recovery recording is disabled"
+msgstr "恢复录音已停用"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recent successful dictation"
+msgstr "最近成功的听写"
+
+#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Transcribe"
+msgstr "转录"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Transcribe the recording from {date}"
+msgstr "转录 {date} 的录音"
+
+#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard"
+msgstr "放弃"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Discard the recording from {date}"
+msgstr "丢弃 {date} 的录音"
+
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Auto-detect all languages"
 msgstr "自动检测所有语言"
@@ -1171,10 +1287,6 @@ msgstr "尚未选择语言。"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Add Language…"
 msgstr "添加语言…"
-
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Transcribe"
-msgstr "转录"
 
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Translate to English"
@@ -1238,6 +1350,38 @@ msgstr "完成"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "选择语言"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "Immediately (disable recovery)"
+msgstr "立即（停用恢复）"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "1 day"
+msgstr "1 天"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "7 days"
+msgstr "7 天"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "30 days"
+msgstr "30 天"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "60 days"
+msgstr "60 天"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "90 days"
+msgstr "90 天"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "180 days"
+msgstr "180 天"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "Never"
+msgstr "从不"
 
 #: crates/typewhisper/src/review.rs
 msgid "Dictation result"
@@ -1510,10 +1654,6 @@ msgstr "对此配置文件的更改尚未保存。"
 msgid "Keep Editing"
 msgstr "继续编辑"
 
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Discard"
-msgstr "放弃"
-
 #. Leave {name} as it is.
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Delete “{name}”?"
@@ -1559,6 +1699,15 @@ msgstr "服务器配置文件不完整。请输入其服务器 URL 和转录模�
 #: crates/typewhisper/src/server_profiles.rs
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "OpenAI 兼容插件已停止：{error}"
+
+#: crates/typewhisper/src/silence.rs
+msgid "Stopping in 1 second. Keep talking to continue."
+msgstr "1 秒后停止。继续说话即可继续录音。"
+
+#. Leave {seconds} as it is.
+#: crates/typewhisper/src/silence.rs
+msgid "Stopping in {seconds} seconds. Keep talking to continue."
+msgstr "{seconds} 秒后停止。继续说话即可继续录音。"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Recording…"

@@ -13,6 +13,7 @@ use crate::APP_ID;
 
 pub const HOME: &str = "home";
 pub const DICTATION: &str = "dictation";
+pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
 pub const ADVANCED: &str = "advanced";
 
@@ -33,7 +34,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
             n_("Dictation"),
             "audio-input-microphone-symbolic",
         ),
-        ("recovery", n_("Recovery"), "document-revert-symbolic"),
+        (RECOVERY, n_("Recovery"), "document-revert-symbolic"),
         (HOTKEYS, n_("Hotkeys"), "input-keyboard-symbolic"),
         (
             "file-transcription",
@@ -384,6 +385,21 @@ impl SettingsWindow {
     pub fn toast(&self, text: &str) {
         self.toasts
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+    }
+
+    /// A toast with a button that runs the action `action`, such as
+    /// `app.open-recovery`. It stays 12 seconds, as long as the macOS app
+    /// offers its button.
+    pub fn toast_with_action(&self, text: &str, button: &str, action: &str) {
+        self.toasts.add_toast(
+            adw::Toast::builder()
+                .title(text)
+                .use_markup(false)
+                .button_label(button)
+                .action_name(action)
+                .timeout(12)
+                .build(),
+        );
     }
 }
 

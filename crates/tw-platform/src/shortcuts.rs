@@ -417,6 +417,14 @@ impl PressInterpreter {
         self.holder = None;
     }
 
+    /// A push-to-talk or hybrid shortcut is held for the recording, which
+    /// then ends with its release. A recording that runs without one is in
+    /// toggle mode: started by the toggle shortcut, a short hybrid press or
+    /// the menu.
+    pub fn holds_recording(&self) -> bool {
+        self.holder.is_some()
+    }
+
     pub fn on_event(
         &mut self,
         trigger: Trigger,
@@ -627,6 +635,31 @@ mod tests {
             p.on_event(PushToTalk, Released, true, t + Duration::from_secs(1)),
             Some(Stop)
         );
+    }
+
+    #[test]
+    fn only_a_recording_without_a_held_shortcut_is_in_toggle_mode() {
+        let t = Instant::now();
+        let ms = |ms| t + Duration::from_millis(ms);
+        let mut p = PressInterpreter::default();
+        p.on_event(Toggle, Pressed, false, t);
+        assert!(!p.holds_recording());
+        p.on_event(Toggle, Pressed, true, ms(500));
+
+        // A short hybrid press turns into toggle mode at its release.
+        p.on_event(Hybrid, Pressed, false, t);
+        assert!(p.holds_recording());
+        assert_eq!(p.on_event(Hybrid, Released, true, ms(200)), None);
+        assert!(!p.holds_recording());
+        p.on_event(Hybrid, Pressed, true, ms(900));
+
+        // Push-to-talk and a held hybrid press hold it until the release.
+        p.on_event(PushToTalk, Pressed, false, t);
+        assert!(p.holds_recording());
+        p.on_event(PushToTalk, Released, true, ms(5000));
+        p.on_event(Hybrid, Pressed, false, t);
+        assert!(p.on_event(Hybrid, Released, true, ms(800)).is_some());
+        assert!(!p.holds_recording());
     }
 
     #[test]

@@ -130,7 +130,7 @@ msgstr "デスクトップに接続できません"
 msgid "Recording"
 msgstr "録音"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "文字起こし中…"
 
@@ -253,6 +253,10 @@ msgid "The API key could not be saved in the keyring: {error}"
 msgstr "APIキーをキーリングに保存できませんでした: {error}"
 
 #: crates/typewhisper/src/app.rs
+msgid "Still transcribing a recording from Recovery."
+msgstr "復元の録音をまだ文字起こししています。"
+
+#: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
 msgstr "前回の音声入力をまだ処理しています。"
 
@@ -275,6 +279,40 @@ msgstr "クリップボードにコピーしました"
 #: crates/typewhisper/src/app.rs
 msgid "Not inserted. Copy the text from the review window."
 msgstr "挿入されませんでした。確認ウィンドウからテキストをコピーしてください。"
+
+#: crates/typewhisper/src/app.rs
+msgid "The recording was saved to Dictation Recovery."
+msgstr "録音は「音声入力の復元」に保存されました。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Open Recovery"
+msgstr "音声入力の復元を開く"
+
+#: crates/typewhisper/src/app.rs
+msgid "TypeWhisper quit before the dictation finished."
+msgstr "音声入力が終わる前にTypeWhisperが終了しました。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Discard All Recordings?"
+msgstr "すべての録音を破棄しますか？"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "This will permanently delete all {count} recovery recordings."
+msgstr "{count}件の復元用録音がすべて完全に削除されます。"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "キャンセル"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs
+msgid "Discard All"
+msgstr "すべて破棄"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "The recording could not be read: {error}"
+msgstr "録音を読み込めませんでした: {error}"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -389,10 +427,6 @@ msgstr "プッシュトゥトーク"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Toggle"
 msgstr "切り替え"
-
-#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "キャンセル"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Copy last transcription shortcut"
@@ -960,12 +994,20 @@ msgid "Text could not be inserted"
 msgstr "テキストを挿入できませんでした"
 
 #: crates/typewhisper/src/output.rs
+msgid "Recovered dictation"
+msgstr "復元した音声入力"
+
+#: crates/typewhisper/src/output.rs
 msgid "Automatic insertion is off. Copy the text, then paste it into the field you want to use."
 msgstr "自動挿入はオフです。テキストをコピーして、使用したいフィールドに貼り付けてください。"
 
 #: crates/typewhisper/src/output.rs
 msgid "TypeWhisper could not complete automatic insertion. Copy the text, check the intended field, and paste any missing text there."
 msgstr "TypeWhisperは自動挿入を完了できませんでした。テキストをコピーし、挿入先のフィールドを確認して、不足しているテキストを貼り付けてください。"
+
+#: crates/typewhisper/src/output.rs
+msgid "Transcribed from a recovery recording. Copy the text, then paste it into the field you want to use."
+msgstr "復元用録音から文字起こししました。テキストをコピーして、使用したいフィールドに貼り付けてください。"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
@@ -1010,6 +1052,26 @@ msgstr "準備完了"
 #: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
 msgstr "エンジン"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Stop recording after silence"
+msgstr "無音が続いたら録音を停止"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes and inserts it as usual. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
+msgstr "選択した時間だけ無音が続くと、切り替えモードのディクテーションを終了し、通常どおり文字起こしして挿入します。停止前にインジケーターがカウントダウンします。録音を続けるには話し続けてください。話し始める前に停止することはありません。プッシュトゥトークとハイブリッドショートカットの長押しには影響しません。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Silence duration"
+msgstr "無音の長さ"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Seconds, from 1 to 10"
+msgstr "秒数（1〜10）"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Toggle Mode"
+msgstr "切り替えモード"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Preserve clipboard content"
@@ -1148,6 +1210,60 @@ msgstr "使用中のエンジン"
 msgid "Details"
 msgstr "詳細"
 
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Auto-delete recovery recordings"
+msgstr "復元用録音を自動削除"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Storage"
+msgstr "ストレージ"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recovery recordings are stored only on this computer. Immediately prevents TypeWhisper from creating local recovery audio files. Cloud engines may still receive audio for transcription."
+msgstr "復元用録音はこのコンピュータにのみ保存されます。「すぐに」を選ぶと、TypeWhisperはローカルの復元用音声ファイルを作成しません。クラウドエンジンは文字起こしのために音声を受信する場合があります。"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "The last three successful dictations are also kept for up to 24 hours so you can retry an incomplete result. Immediately disables this retry buffer too."
+msgstr "不完全な結果を再度文字起こしできるよう、直近3件の成功した音声入力も最大24時間保存されます。「即時」を選ぶと、この一時保存も無効になります。"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recordings"
+msgstr "録音"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Transcribe uses the engine and the spoken language set on Dictation."
+msgstr "「文字起こし」には、「ディクテーション」で設定したエンジンと話す言語が使われます。"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "No Recording to Recover"
+msgstr "復元する録音がありません"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recovery recording is disabled"
+msgstr "復元用録音は無効です"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recent successful dictation"
+msgstr "最近成功した音声入力"
+
+#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Transcribe"
+msgstr "文字起こし"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Transcribe the recording from {date}"
+msgstr "{date}の録音を文字起こし"
+
+#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard"
+msgstr "破棄"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Discard the recording from {date}"
+msgstr "{date}の録音を破棄"
+
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Auto-detect all languages"
 msgstr "すべての言語を自動検出"
@@ -1171,10 +1287,6 @@ msgstr "まだ選択された言語はありません。"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Add Language…"
 msgstr "言語を追加…"
-
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Transcribe"
-msgstr "文字起こし"
 
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Translate to English"
@@ -1238,6 +1350,38 @@ msgstr "完了"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "言語を選択"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "Immediately (disable recovery)"
+msgstr "すぐに（復元を無効化）"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "1 day"
+msgstr "1 日"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "7 days"
+msgstr "7 日"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "30 days"
+msgstr "30 日"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "60 days"
+msgstr "60 日"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "90 days"
+msgstr "90 日"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "180 days"
+msgstr "180 日"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "Never"
+msgstr "しない"
 
 #: crates/typewhisper/src/review.rs
 msgid "Dictation result"
@@ -1510,10 +1654,6 @@ msgstr "このプロファイルの変更は保存されていません。"
 msgid "Keep Editing"
 msgstr "編集を続ける"
 
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Discard"
-msgstr "破棄"
-
 #. Leave {name} as it is.
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Delete “{name}”?"
@@ -1559,6 +1699,15 @@ msgstr "サーバープロファイルが未完成です。サーバーURLと音
 #: crates/typewhisper/src/server_profiles.rs
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "OpenAI互換プラグインが停止しました: {error}"
+
+#: crates/typewhisper/src/silence.rs
+msgid "Stopping in 1 second. Keep talking to continue."
+msgstr "1秒後に停止します。続けるには話し続けてください。"
+
+#. Leave {seconds} as it is.
+#: crates/typewhisper/src/silence.rs
+msgid "Stopping in {seconds} seconds. Keep talking to continue."
+msgstr "{seconds}秒後に停止します。続けるには話し続けてください。"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Recording…"

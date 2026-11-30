@@ -2,9 +2,12 @@
 //! transcription to insertion.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use adw::prelude::*;
 use futures_util::StreamExt;
@@ -45,11 +48,14 @@ use crate::pages::dictation::DictationPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
+use crate::pages::recovery::{self as recovery_page, RecoveryPage};
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
+use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
 use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
 use crate::shell_bridge::{FocusedApp, ShellBridge};
+use crate::silence::{self, Detector};
 use crate::status_menu::{Action, Activity, Choice, LanguageChoice, Menu, MenuState, Status};
 use crate::terminals::{self, TerminalApps};
 use crate::tray::{self, Tray};
@@ -78,12 +84,16 @@ const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
 const CONFIGURE_PAUSE: Duration = Duration::from_secs(3);
 /// How long "No recent transcriptions" shows, as on macOS.
 const NOTHING_TO_PASTE_FEEDBACK: Duration = Duration::from_millis(2500);
+/// How often recovery recordings past their time are removed while the app
+/// runs; it also does so at the start, at each recording and on Recovery.
+const RECOVERY_CLEANUP: Duration = Duration::from_secs(60 * 60);
 
 /// The window and the pages whose content the app keeps up to date.
 struct Ui {
     window: Rc<SettingsWindow>,
     home: HomePage,
     dictation: DictationPage,
+    recovery: RecoveryPage,
     hotkeys: HotkeysPage,
     advanced: AdvancedPage,
 }
@@ -164,6 +174,15 @@ struct State {
     /// The status menu's tray icon, while the GNOME Shell extension does not
     /// show the menu.
     tray: Option<Tray>,
+    /// The whole seconds the silence countdown shows, while it runs.
+    countdown: Option<u32>,
+    /// The recovery recordings as Recovery lists them.
+    recordings: Vec<Kept>,
+    /// The recovery recording that is being transcribed. No dictation
+    /// starts meanwhile.
+    recovering: Option<PathBuf>,
+    /// Why the last try of a recovery recording failed, by recording.
+    recovery_errors: HashMap<PathBuf, String>,
 }
 
 struct App {
@@ -189,6 +208,8 @@ struct App {
     configuring: Cell<bool>,
     /// What the user does with the tray icon, for `handle_tray`.
     tray_events: async_channel::Sender<tray::Event>,
+    /// The recovery recordings, and the file of the recording that runs.
+    recovery: RefCell<Store>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -254,6 +275,9 @@ pub fn startup(application: &adw::Application) {
         load_hotkeys(),
         settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
     );
+    let recovery = tw_platform::data_dir()
+        .map(|dir| dir.join(recovery::DIRECTORY))
+        .unwrap_or_else(|_| PathBuf::from(recovery::DIRECTORY));
     let app = Rc::new(App {
         ui,
         plugin_pages: RefCell::default(),
@@ -272,7 +296,9 @@ pub fn startup(application: &adw::Application) {
         hotkeys: RefCell::new(hotkeys),
         configuring: Cell::new(false),
         tray_events,
+        recovery: RefCell::new(Store::new(recovery)),
     });
+    start_recovery(&app);
     app.refresh_model();
     app.refresh_typing_row();
     app.refresh_hotkeys();
@@ -361,6 +387,9 @@ pub fn startup(application: &adw::Application) {
             if page == window::HOTKEYS {
                 glib::spawn_future_local(list_hotkeys(Rc::clone(&app)));
             }
+            if page == window::RECOVERY {
+                app.clean_up_recovery();
+            }
         }
     ));
     for (row, key, default) in [
@@ -383,6 +412,7 @@ pub fn startup(application: &adw::Application) {
     ] {
         bind_setting(&app, row, key, default);
     }
+    bind_silence_stop(&app);
     dictation.show_output_mode(Preferences::load(&app.settings.borrow()).mode());
     dictation.output_mode.connect_selected_notify(glib::clone!(
         #[weak]
@@ -515,6 +545,7 @@ pub fn activate(application: &adw::Application) {
 fn build_ui(application: &adw::Application) -> Ui {
     let home = HomePage::new();
     let dictation = DictationPage::new();
+    let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
     let advanced = AdvancedPage::new();
     let window = SettingsWindow::new(
@@ -522,6 +553,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         &[
             (window::HOME, home.page.clone().upcast()),
             (window::DICTATION, dictation.page.clone().upcast()),
+            (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
         ],
@@ -530,6 +562,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         window,
         home,
         dictation,
+        recovery,
         hotkeys,
         advanced,
     }
@@ -759,7 +792,7 @@ impl App {
             state.escape.clear();
             state.warning_generation += 1;
         }
-        self.warning("");
+        self.warning(&self.countdown_text());
     }
 
     /// What Esc and the Cancel hotkey would cancel now, if anything.
@@ -817,9 +850,110 @@ impl App {
         let app = Rc::clone(self);
         glib::timeout_add_local_once(hotkeys::CONFIRMATION_WINDOW, move || {
             if app.state.borrow().warning_generation == generation {
-                app.warning("");
+                app.warning(&app.countdown_text());
             }
         });
+    }
+
+    /// The silence countdown's text, or none while it does not run.
+    fn countdown_text(&self) -> String {
+        self.state
+            .borrow()
+            .countdown
+            .map(silence::countdown_text)
+            .unwrap_or_default()
+    }
+
+    /// Shows the silence countdown in the indicator, or removes it. The
+    /// warning after a first Esc press comes first, as on macOS; the
+    /// countdown shows again once it ends.
+    fn show_countdown(&self, countdown: Option<u32>) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let changed = state.countdown != countdown;
+            state.countdown = countdown;
+            changed
+        };
+        let target = self.cancel_target();
+        let warned = self
+            .state
+            .borrow()
+            .escape
+            .warning(target, Instant::now())
+            .is_some();
+        if changed && !warned {
+            self.warning(&self.countdown_text());
+        }
+    }
+
+    /// How long recovery recordings stay, as saved.
+    fn retention(&self) -> Retention {
+        Retention::from_value(
+            self.settings
+                .borrow()
+                .integer(settings::DICTATION_RECOVERY_RETENTION_DAYS),
+        )
+    }
+
+    /// Removes the recovery recordings past their time, and lists the rest.
+    fn clean_up_recovery(&self) {
+        let retention = self.retention();
+        self.recovery
+            .borrow()
+            .apply_retention(retention, SystemTime::now());
+        self.refresh_recovery();
+    }
+
+    /// Reads the recovery recordings again and shows them.
+    fn refresh_recovery(&self) {
+        let recordings = self.recovery.borrow().recordings();
+        {
+            let mut state = self.state.borrow_mut();
+            // The errors of recordings that are gone go with them.
+            state
+                .recovery_errors
+                .retain(|path, _| recordings.iter().any(|r| &r.path == path));
+            state.recordings = recordings;
+        }
+        self.show_recovery();
+    }
+
+    /// A recovery recording can be transcribed now: no dictation and no
+    /// other recording is being transcribed, and the engine is ready.
+    fn can_transcribe_recovery(&self) -> bool {
+        let state = self.state.borrow();
+        state.phase == Phase::Idle
+            && !state.busy
+            && state.recovering.is_none()
+            && self.setup.borrow().can_dictate()
+    }
+
+    fn show_recovery(&self) {
+        let can_transcribe = self.can_transcribe_recovery();
+        let retention = self.retention();
+        let state = self.state.borrow();
+        self.ui.recovery.show(
+            &state.recordings,
+            &recovery_page::View {
+                retention,
+                transcribing: state.recovering.as_deref(),
+                can_transcribe,
+                errors: &state.recovery_errors,
+            },
+        );
+    }
+
+    /// Keeps or removes the file of the dictation that just ended. Returns
+    /// the recording kept for a failed dictation.
+    fn finish_recovery(&self, end: End<'_>) -> Option<PathBuf> {
+        let retention = self.retention();
+        let kept = self.recovery.borrow_mut().finish_active(
+            recovery::keep_as(end),
+            retention,
+            SystemTime::now(),
+        );
+        self.refresh_recovery();
+        kept.filter(|_| matches!(end, End::Empty(_) | End::Failed(_)))
     }
 
     /// The engine in use.
@@ -929,6 +1063,7 @@ impl App {
     fn refresh_picker_sensitivity(&self) {
         let state = self.state.borrow();
         let sensitive = self.setup.borrow().settled() && state.phase == Phase::Idle && !state.busy;
+        drop(state);
         self.ui.dictation.set_pickers_sensitive(sensitive);
         for page in self.plugin_pages.borrow().iter() {
             page.set_use_sensitive(sensitive);
@@ -936,6 +1071,8 @@ impl App {
         for group in self.api_keys.borrow().iter() {
             group.set_sensitive(sensitive);
         }
+        // Transcribe on Recovery waits for the same.
+        self.show_recovery();
     }
 
     fn refresh_model(&self) {
@@ -1505,10 +1642,14 @@ fn cancel_dictation(app: &Rc<App>) {
         state.escape.clear();
         state.warning_generation += 1;
         state.busy = false;
+        state.countdown = None;
         // A hotkey still held from this recording must not end the next one.
         state.interpreter.reset();
         state.recorder.take()
     };
+    // As on macOS, a cancelled dictation leaves no recovery recording. The
+    // recorder may still finish into the removed file.
+    app.finish_recovery(End::Cancelled);
     if let Some(Recording { recorder, .. }) = recorder {
         // Stopping waits for the recording thread, so it happens off the
         // main thread.
@@ -2686,6 +2827,10 @@ async fn download_model(
 }
 
 fn start_recording(app: &Rc<App>) {
+    if app.state.borrow().recovering.is_some() {
+        app.dictation_failed(&tr("Still transcribing a recording from Recovery."));
+        return;
+    }
     let mut state = app.state.borrow_mut();
     let setup = app.setup.borrow();
     // The setup may not have taken in the end of the last dictation yet.
@@ -2714,7 +2859,8 @@ fn start_recording(app: &Rc<App>) {
         }
         return;
     }
-    match Recorder::start() {
+    let (tap, phases) = recording_tap(app);
+    match Recorder::start_with(tap) {
         Ok(recorder) => {
             let meter = recorder.level_meter();
             // The engine and model that transcribe it stay until it ends, as
@@ -2740,11 +2886,96 @@ fn start_recording(app: &Rc<App>) {
             app.set_phase(Phase::Recording);
             app.indicator("recording", &tr("Recording"));
             report_levels(app, meter);
+            watch_silence(app, run, phases);
         }
         Err(error) => {
             drop(state);
+            app.recovery.borrow().discard_active();
             app.dictation_failed(&error);
         }
+    }
+}
+
+/// What the recorder hands each chunk to: the recovery file, and the
+/// silence detector while the silence stop is on. The detector's phase
+/// changes come out of the channel.
+fn recording_tap(
+    app: &App,
+) -> (
+    impl FnMut(&[f32]) + Send + 'static,
+    async_channel::Receiver<silence::Phase>,
+) {
+    let mut detector = {
+        let settings = app.settings.borrow();
+        settings
+            .bool(settings::TOGGLE_SILENCE_STOP_ENABLED, false)
+            .then(|| {
+                Detector::new(silence::clamped_duration(
+                    settings.number(settings::TOGGLE_SILENCE_STOP_DURATION),
+                ))
+            })
+    };
+    let retention = app.retention();
+    let mut writer = app
+        .recovery
+        .borrow_mut()
+        .begin(retention, SystemTime::now());
+    let (sender, phases) = async_channel::unbounded();
+    let tap = move |samples: &[f32]| {
+        if let Some(file) = writer.as_mut()
+            && let Err(error) = file.write(samples)
+        {
+            // What was written so far stays recoverable.
+            eprintln!("typewhisper: writing the recovery recording: {error}");
+            writer = None;
+        }
+        if let Some(detector) = detector.as_mut() {
+            let before = detector.phase();
+            let after = detector.append(samples);
+            if after != before {
+                let _ = sender.try_send(after);
+            }
+        }
+    };
+    (tap, phases)
+}
+
+/// Follows the silence detector of the recording `run` until it ends.
+fn watch_silence(app: &Rc<App>, run: u64, phases: async_channel::Receiver<silence::Phase>) {
+    let app = Rc::downgrade(app);
+    glib::spawn_future_local(async move {
+        while let Ok(phase) = phases.recv().await {
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            silence_phase(&app, run, phase);
+        }
+    });
+}
+
+/// Counts down and ends a recording in toggle mode, as on macOS. Push-to-talk
+/// and a held hybrid shortcut end with the release instead, and turning the
+/// setting off stops the count at once.
+fn silence_phase(app: &Rc<App>, run: u64, phase: silence::Phase) {
+    let toggle = {
+        let state = app.state.borrow();
+        state.phase == Phase::Recording
+            && state.recorder.as_ref().is_some_and(|r| r.run == run)
+            && !state.interpreter.holds_recording()
+    };
+    let applies = toggle
+        && app
+            .settings
+            .borrow()
+            .bool(settings::TOGGLE_SILENCE_STOP_ENABLED, false);
+    if applies && phase == silence::Phase::EndpointReached {
+        // The same stop as a second press: the next press starts anew.
+        app.state.borrow_mut().interpreter.reset();
+        stop_recording(Rc::clone(app));
+        return;
+    }
+    if toggle {
+        app.show_countdown(phase.countdown().filter(|_| applies));
     }
 }
 
@@ -2770,6 +3001,7 @@ fn stop_recording(app: Rc<App>) {
             return;
         };
         state.busy = true;
+        state.countdown = None;
         (recording, state.inserter.clone())
     };
     let Recording {
@@ -2787,18 +3019,23 @@ fn stop_recording(app: Rc<App>) {
     app.set_phase(Phase::Transcribing);
     app.indicator("processing", &tr("Transcribing…"));
     glib::spawn_future_local(async move {
-        let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
+        // `None` for a recording too short to transcribe. A silent one is
+        // transcribed too, but leaves no recovery recording.
+        let silent = Arc::new(AtomicBool::new(false));
+        let measured = Arc::clone(&silent);
+        let transcribed = gio::spawn_blocking(move || -> Result<Option<String>, CallError> {
             let samples = recorder.stop().map_err(CallError::Failed)?;
             if samples.len() < MIN_SAMPLES {
-                return Ok(String::new());
+                return Ok(None);
             }
+            measured.store(silence::without_speech(&samples), Ordering::Relaxed);
             let plugin =
                 plugin.ok_or_else(|| CallError::Failed(tr("The speech model is not loaded.")))?;
             let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
             let result = process
                 .transcribe_with(&samples, &options)
                 .map_err(|e| CallError::from_plugin(e, &source))?;
-            Ok(result["text"].as_str().unwrap_or_default().to_owned())
+            Ok(Some(result["text"].as_str().unwrap_or_default().to_owned()))
         })
         .await
         .unwrap_or(Err(CallError::Lost));
@@ -2819,11 +3056,24 @@ fn stop_recording(app: Rc<App>) {
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
+        // The recording has ended, so its file is complete.
+        let no_speech = tr("No speech detected");
+        let lost = tr("The speech model stopped unexpectedly.");
+        let needs_key = tr("An API key is required for transcription.");
+        let kept = app.finish_recovery(match &transcribed {
+            Ok(None) => End::TooShort,
+            Ok(Some(text)) if text.is_empty() && silent.load(Ordering::Relaxed) => End::Silent,
+            Ok(Some(text)) if text.is_empty() => End::Empty(&no_speech),
+            Ok(Some(_)) => End::Transcribed,
+            Err(CallError::Failed(error)) => End::Failed(error),
+            Err(CallError::NeedsKey) => End::Failed(&needs_key),
+            Err(CallError::Lost) => End::Failed(&lost),
+        });
 
         // What the indicator ends on: how the text left, or `Err` with the
         // reason it did not.
-        let outcome = match transcribed {
-            Ok(text) if text.is_empty() => Err(tr("No speech detected")),
+        let outcome = match transcribed.map(Option::unwrap_or_default) {
+            Ok(text) if text.is_empty() => Err(no_speech),
             Ok(text) => {
                 app.ui.home.show_last(&text);
                 app.state.borrow_mut().last_transcription = Some(text.clone());
@@ -2833,7 +3083,7 @@ fn stop_recording(app: Rc<App>) {
                     .map(|delivered| (delivered, text))
             }
             Err(CallError::Failed(error)) => Err(error),
-            Err(CallError::NeedsKey) => Err(tr("An API key is required for transcription.")),
+            Err(CallError::NeedsKey) => Err(needs_key),
             // The setup starts a new process, which loads the model again.
             Err(CallError::Lost) => Err(tr("The speech model stopped. Starting it again…")),
         };
@@ -2861,9 +3111,265 @@ fn stop_recording(app: Rc<App>) {
                 }
                 review::show(app.ui.window.window.application().as_ref(), &text, reason);
             }
+            // The window says where the recording went, as macOS does; the
+            // reason stays in the indicator and on Recovery.
+            Err(error) if kept.is_some() => {
+                app.indicator_feedback("error", &error, ERROR_FEEDBACK);
+                app.ui.window.toast_with_action(
+                    &tr("The recording was saved to Dictation Recovery."),
+                    &tr("Open Recovery"),
+                    "app.open-recovery",
+                );
+            }
             Err(error) => app.dictation_failed(&error),
         }
     });
+}
+
+/// Recovers the recording of a dictation that the app did not live to end,
+/// removes recordings past their time, now and every hour, and wires up
+/// Recovery.
+fn start_recovery(app: &Rc<App>) {
+    let retention = app.retention();
+    let recovered = app.recovery.borrow_mut().recover_crashed(
+        &tr("TypeWhisper quit before the dictation finished."),
+        retention,
+        SystemTime::now(),
+    );
+    if let Some(path) = recovered {
+        eprintln!("typewhisper: recovered {}", path.display());
+    }
+    app.clean_up_recovery();
+    let weak = Rc::downgrade(app);
+    glib::timeout_add_local(RECOVERY_CLEANUP, move || {
+        let Some(app) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let removed = app
+            .recovery
+            .borrow()
+            .apply_retention(app.retention(), SystemTime::now());
+        if removed {
+            app.refresh_recovery();
+        }
+        glib::ControlFlow::Continue
+    });
+
+    let open = gio::SimpleAction::new("open-recovery", None);
+    open.connect_activate(glib::clone!(
+        #[weak]
+        app,
+        move |_, _| app.present(Some(window::RECOVERY), None)
+    ));
+    if let Some(application) = app.ui.window.window.application() {
+        application.add_action(&open);
+    }
+
+    let page = &app.ui.recovery;
+    page.show_retention(retention);
+    page.retention.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            let retention = app.ui.recovery.chosen_retention();
+            let saved = app.settings.borrow_mut().set_integer(
+                settings::DICTATION_RECOVERY_RETENTION_DAYS,
+                retention.value(),
+            );
+            if let Err(error) = saved {
+                app.toast(&tr_with(
+                    "The setting could not be saved: {error}",
+                    &[("error", &error.to_string())],
+                ));
+            }
+            app.clean_up_recovery();
+        }
+    ));
+    let weak = Rc::downgrade(app);
+    page.connect_requests(move |request| {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+        match request {
+            recovery_page::Request::Transcribe(path) => transcribe_recovery(&app, path),
+            recovery_page::Request::Discard(path) => {
+                if app.state.borrow().recovering.is_none() {
+                    app.recovery.borrow().discard(&path);
+                    app.refresh_recovery();
+                }
+            }
+        }
+    });
+    page.discard_all.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            glib::spawn_future_local(discard_all_recoveries(Rc::clone(&app)));
+        }
+    ));
+}
+
+/// Asks before every recovery recording goes, as on macOS.
+async fn discard_all_recoveries(app: Rc<App>) {
+    let count = app.state.borrow().recordings.len();
+    let alert = adw::AlertDialog::new(
+        Some(&tr("Discard All Recordings?")),
+        Some(&tr_with(
+            "This will permanently delete all {count} recovery recordings.",
+            &[("count", &count.to_string())],
+        )),
+    );
+    alert.add_responses(&[("cancel", &tr("Cancel")), ("discard", &tr("Discard All"))]);
+    alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+    alert.set_default_response(Some("cancel"));
+    alert.set_close_response("cancel");
+    if alert.choose_future(Some(&app.ui.window.window)).await != "discard" {
+        return;
+    }
+    if app.state.borrow().recovering.is_none() {
+        app.recovery.borrow().discard_all();
+        app.refresh_recovery();
+    }
+}
+
+/// Transcribes a recovery recording with the dictation's engine, language
+/// and task, and shows the text for review. It counts as a dictation for
+/// the engine setup, so neither a dictation nor a setup step runs
+/// meanwhile. A failed dictation's recording has served its purpose once it
+/// gives text; a recent success stays for another try, as on macOS.
+fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
+    if !app.can_transcribe_recovery() {
+        return;
+    }
+    let kind = app
+        .state
+        .borrow()
+        .recordings
+        .iter()
+        .find(|r| r.path == path)
+        .map(|r| r.kind);
+    let Some(kind) = kind else {
+        return;
+    };
+    let plugin = app.setup.borrow().plugin().cloned();
+    let source = app.source();
+    let options = app.transcription_options();
+    app.setup.borrow_mut().begin_dictation();
+    {
+        let mut state = app.state.borrow_mut();
+        state.recovering = Some(path.clone());
+        state.recovery_errors.remove(&path);
+    }
+    app.refresh_picker_sensitivity();
+    let app = Rc::clone(app);
+    glib::spawn_future_local(async move {
+        let file = path.clone();
+        let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
+            let samples = recovery::read_samples(&file).map_err(|e| {
+                CallError::Failed(tr_with(
+                    "The recording could not be read: {error}",
+                    &[("error", &e.to_string())],
+                ))
+            })?;
+            let plugin =
+                plugin.ok_or_else(|| CallError::Failed(tr("The speech model is not loaded.")))?;
+            let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
+            let result = process
+                .transcribe_with(&samples, &options)
+                .map_err(|e| CallError::from_plugin(e, &source))?;
+            Ok(result["text"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned())
+        })
+        .await
+        .unwrap_or(Err(CallError::Lost));
+        let ending = match &transcribed {
+            Err(CallError::NeedsKey) => Ending::NeedsKey,
+            Err(CallError::Lost) => Ending::Lost,
+            _ => Ending::Done,
+        };
+        app.state.borrow_mut().recovering = None;
+        app.request(Request::DictationEnded(ending));
+        let error = match transcribed {
+            Ok(text) if !text.is_empty() => {
+                if kind == Kind::Failed {
+                    app.recovery.borrow().discard(&path);
+                }
+                review::show(
+                    app.ui.window.window.application().as_ref(),
+                    &text,
+                    ReviewReason::Recovered,
+                );
+                None
+            }
+            Ok(_) => Some(tr("No speech detected")),
+            Err(CallError::Failed(error)) => Some(error),
+            Err(CallError::NeedsKey) => Some(tr("An API key is required for transcription.")),
+            Err(CallError::Lost) => Some(tr("The speech model stopped unexpectedly.")),
+        };
+        if let Some(error) = error {
+            app.toast(&error);
+            app.state.borrow_mut().recovery_errors.insert(path, error);
+        }
+        app.refresh_recovery();
+    });
+}
+
+/// The silence stop on Dictation: the switch, and the duration while it is
+/// on.
+fn bind_silence_stop(app: &Rc<App>) {
+    let dictation = &app.ui.dictation;
+    let (enabled, duration) = {
+        let settings = app.settings.borrow();
+        (
+            settings.bool(settings::TOGGLE_SILENCE_STOP_ENABLED, false),
+            silence::clamped_duration(settings.number(settings::TOGGLE_SILENCE_STOP_DURATION)),
+        )
+    };
+    bind_setting(
+        app,
+        &dictation.silence_stop,
+        settings::TOGGLE_SILENCE_STOP_ENABLED,
+        false,
+    );
+    dictation.silence_duration.set_visible(enabled);
+    dictation.silence_duration.set_value(duration);
+    dictation.silence_stop.connect_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |row| {
+            app.ui
+                .dictation
+                .silence_duration
+                .set_visible(row.is_active());
+            // Turned off, it also ends the countdown of the recording that runs.
+            if !row.is_active() {
+                app.show_countdown(None);
+            }
+        }
+    ));
+    // The duration applies from the next recording, as on macOS.
+    dictation
+        .silence_duration
+        .connect_value_notify(glib::clone!(
+            #[weak]
+            app,
+            move |row| {
+                let duration = silence::clamped_duration(Some(row.value()));
+                let saved = app
+                    .settings
+                    .borrow_mut()
+                    .set_number(settings::TOGGLE_SILENCE_STOP_DURATION, duration);
+                if let Err(error) = saved {
+                    app.toast(&tr_with(
+                        "The setting could not be saved: {error}",
+                        &[("error", &error.to_string())],
+                    ));
+                }
+            }
+        ));
 }
 
 impl CallError {

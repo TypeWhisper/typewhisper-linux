@@ -6,6 +6,7 @@ pub mod dictation;
 pub mod home;
 pub mod hotkeys;
 pub mod plugin;
+pub mod recovery;
 pub mod spoken_language;
 
 use adw::prelude::*;
@@ -37,6 +38,63 @@ pub fn button(label: &str) -> gtk::Button {
         .label(label)
         .valign(gtk::Align::Center)
         .build()
+}
+
+/// Shows a combo row's choices in full, in the row and in its list, where
+/// libadwaita cuts them after 20 characters. The list marks the chosen one.
+pub fn show_full_choices(combo: &adw::ComboRow) {
+    fn text(item: &gtk::ListItem) -> String {
+        item.item()
+            .and_downcast::<gtk::StringObject>()
+            .map(|s| s.string().to_string())
+            .unwrap_or_default()
+    }
+    fn label() -> gtk::Label {
+        gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build()
+    }
+    let row = gtk::SignalListItemFactory::new();
+    row.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            item.set_child(Some(&label()));
+        }
+    });
+    row.connect_bind(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>()
+            && let Some(label) = item.child().and_downcast::<gtk::Label>()
+        {
+            label.set_label(&text(item));
+        }
+    });
+    let list = gtk::SignalListItemFactory::new();
+    list.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        item.bind_property("selected", &check, "opacity")
+            .transform_to(|_, selected: bool| Some(if selected { 1.0 } else { 0.0 }))
+            .sync_create()
+            .build();
+        let content = gtk::Box::builder().spacing(6).build();
+        content.append(&label());
+        content.append(&check);
+        item.set_child(Some(&content));
+    });
+    list.connect_bind(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>()
+            && let Some(label) = item
+                .child()
+                .and_then(|content| content.first_child())
+                .and_downcast::<gtk::Label>()
+        {
+            label.set_label(&text(item));
+        }
+    });
+    combo.set_factory(Some(&row));
+    combo.set_list_factory(Some(&list));
 }
 
 /// A check mark with a word such as "Granted", where a button was.

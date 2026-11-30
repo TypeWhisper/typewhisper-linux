@@ -188,6 +188,8 @@ pub enum ReviewReason {
     AutomaticPasteOff,
     /// The lock kept the text from going where the focus is now.
     PasteBlocked,
+    /// A recording from Recovery was transcribed again.
+    Recovered,
 }
 
 impl ReviewReason {
@@ -195,6 +197,7 @@ impl ReviewReason {
         match self {
             ReviewReason::AutomaticPasteOff => tr("Your dictation"),
             ReviewReason::PasteBlocked => tr("Text could not be inserted"),
+            ReviewReason::Recovered => tr("Recovered dictation"),
         }
     }
 
@@ -205,6 +208,9 @@ impl ReviewReason {
             ),
             ReviewReason::PasteBlocked => tr(
                 "TypeWhisper could not complete automatic insertion. Copy the text, check the intended field, and paste any missing text there.",
+            ),
+            ReviewReason::Recovered => tr(
+                "Transcribed from a recovery recording. Copy the text, then paste it into the field you want to use.",
             ),
         }
     }

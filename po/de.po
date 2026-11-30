@@ -130,7 +130,7 @@ msgstr "Keine Verbindung zur Arbeitsumgebung"
 msgid "Recording"
 msgstr "Aufnahme"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "Transkription läuft …"
 
@@ -253,6 +253,10 @@ msgid "The API key could not be saved in the keyring: {error}"
 msgstr "Der API-Schlüssel konnte nicht im Schlüsselbund gespeichert werden: {error}"
 
 #: crates/typewhisper/src/app.rs
+msgid "Still transcribing a recording from Recovery."
+msgstr "Eine Aufnahme aus der Wiederherstellung wird noch transkribiert."
+
+#: crates/typewhisper/src/app.rs
 msgid "Still working on the last dictation."
 msgstr "Das letzte Diktat wird noch verarbeitet."
 
@@ -275,6 +279,40 @@ msgstr "In Zwischenablage kopiert"
 #: crates/typewhisper/src/app.rs
 msgid "Not inserted. Copy the text from the review window."
 msgstr "Nicht eingefügt. Kopiere den Text aus dem Prüffenster."
+
+#: crates/typewhisper/src/app.rs
+msgid "The recording was saved to Dictation Recovery."
+msgstr "Die Aufnahme wurde in der Diktat-Wiederherstellung gespeichert."
+
+#: crates/typewhisper/src/app.rs
+msgid "Open Recovery"
+msgstr "Wiederherstellung öffnen"
+
+#: crates/typewhisper/src/app.rs
+msgid "TypeWhisper quit before the dictation finished."
+msgstr "TypeWhisper wurde beendet, bevor das Diktat fertig war."
+
+#: crates/typewhisper/src/app.rs
+msgid "Discard All Recordings?"
+msgstr "Alle Aufnahmen verwerfen?"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "This will permanently delete all {count} recovery recordings."
+msgstr "Dadurch werden alle {count} Wiederherstellungsaufnahmen dauerhaft gelöscht."
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs
+msgid "Discard All"
+msgstr "Alle verwerfen"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "The recording could not be read: {error}"
+msgstr "Die Aufnahme konnte nicht gelesen werden: {error}"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -389,10 +427,6 @@ msgstr "Push-to-Talk"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Toggle"
 msgstr "Umschalten"
-
-#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "Abbrechen"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Copy last transcription shortcut"
@@ -960,12 +994,20 @@ msgid "Text could not be inserted"
 msgstr "Text konnte nicht eingefügt werden"
 
 #: crates/typewhisper/src/output.rs
+msgid "Recovered dictation"
+msgstr "Wiederhergestelltes Diktat"
+
+#: crates/typewhisper/src/output.rs
 msgid "Automatic insertion is off. Copy the text, then paste it into the field you want to use."
 msgstr "Automatisches Einfügen ist aus. Kopiere den Text und füge ihn in das gewünschte Feld ein."
 
 #: crates/typewhisper/src/output.rs
 msgid "TypeWhisper could not complete automatic insertion. Copy the text, check the intended field, and paste any missing text there."
 msgstr "TypeWhisper konnte das automatische Einfügen nicht abschließen. Kopiere den Text, prüfe das gewünschte Feld und füge dort fehlenden Text ein."
+
+#: crates/typewhisper/src/output.rs
+msgid "Transcribed from a recovery recording. Copy the text, then paste it into the field you want to use."
+msgstr "Aus einer Wiederherstellungsaufnahme transkribiert. Kopiere den Text und füge ihn in das gewünschte Feld ein."
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
@@ -1010,6 +1052,26 @@ msgstr "Bereit"
 #: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
 msgstr "Engine"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Stop recording after silence"
+msgstr "Aufnahme nach Stille beenden"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes and inserts it as usual. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
+msgstr "Beendet ein Diktat im Umschaltmodus, sobald du für die gewählte Dauer still bist, und transkribiert und fügt es wie gewohnt ein. Vor dem Stoppen zählt der Indikator herunter; sprich weiter, um die Aufnahme fortzusetzen. Bevor du zu sprechen beginnst, stoppt die Aufnahme nie. Push-to-Talk und das Gedrückthalten des Hybrid-Tastenkürzels sind nicht betroffen."
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Silence duration"
+msgstr "Dauer der Stille"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Seconds, from 1 to 10"
+msgstr "Sekunden, von 1 bis 10"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Toggle Mode"
+msgstr "Umschaltmodus"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Preserve clipboard content"
@@ -1148,6 +1210,60 @@ msgstr "Aktive Engine"
 msgid "Details"
 msgstr "Details"
 
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Auto-delete recovery recordings"
+msgstr "Wiederherstellungsaufnahmen automatisch löschen"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Storage"
+msgstr "Speicher"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recovery recordings are stored only on this computer. Immediately prevents TypeWhisper from creating local recovery audio files. Cloud engines may still receive audio for transcription."
+msgstr "Wiederherstellungsaufnahmen werden nur auf diesem Computer gespeichert. „Sofort“ verhindert, dass TypeWhisper lokale Wiederherstellungs-Audiodateien erstellt. Cloud-Engines können weiterhin Audio zur Transkription erhalten."
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "The last three successful dictations are also kept for up to 24 hours so you can retry an incomplete result. Immediately disables this retry buffer too."
+msgstr "Die letzten drei erfolgreichen Diktate werden ebenfalls bis zu 24 Stunden aufbewahrt, damit du unvollständige Ergebnisse erneut transkribieren kannst. „Sofort“ deaktiviert auch diesen Puffer."
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recordings"
+msgstr "Aufnahmen"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Transcribe uses the engine and the spoken language set on Dictation."
+msgstr "„Transkribieren“ verwendet die Engine und die gesprochene Sprache, die unter „Diktat“ eingestellt sind."
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "No Recording to Recover"
+msgstr "Keine Aufnahme zur Wiederherstellung"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recovery recording is disabled"
+msgstr "Wiederherstellungsaufnahme ist deaktiviert"
+
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recent successful dictation"
+msgstr "Kürzlich erfolgreiches Diktat"
+
+#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Transcribe"
+msgstr "Transkribieren"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Transcribe the recording from {date}"
+msgstr "Aufnahme vom {date} transkribieren"
+
+#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard"
+msgstr "Verwerfen"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Discard the recording from {date}"
+msgstr "Aufnahme vom {date} verwerfen"
+
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Auto-detect all languages"
 msgstr "Alle Sprachen automatisch erkennen"
@@ -1171,10 +1287,6 @@ msgstr "Noch keine Sprachen ausgewählt."
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Add Language…"
 msgstr "Sprache hinzufügen…"
-
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Transcribe"
-msgstr "Transkribieren"
 
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Translate to English"
@@ -1238,6 +1350,38 @@ msgstr "Fertig"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "Sprachen auswählen"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "Immediately (disable recovery)"
+msgstr "Sofort (Wiederherstellung deaktivieren)"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "1 day"
+msgstr "1 Tag"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "7 days"
+msgstr "7 Tage"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "30 days"
+msgstr "30 Tage"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "60 days"
+msgstr "60 Tage"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "90 days"
+msgstr "90 Tage"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "180 days"
+msgstr "180 Tage"
+
+#: crates/typewhisper/src/recovery.rs
+msgid "Never"
+msgstr "Nie"
 
 #: crates/typewhisper/src/review.rs
 msgid "Dictation result"
@@ -1510,10 +1654,6 @@ msgstr "Die Änderungen an diesem Profil sind nicht gespeichert."
 msgid "Keep Editing"
 msgstr "Weiter bearbeiten"
 
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Discard"
-msgstr "Verwerfen"
-
 #. Leave {name} as it is.
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Delete “{name}”?"
@@ -1559,6 +1699,15 @@ msgstr "Das Serverprofil ist unvollständig. Gib die Server-URL und das Transkri
 #: crates/typewhisper/src/server_profiles.rs
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "Das OpenAI-kompatible Plugin wurde beendet: {error}"
+
+#: crates/typewhisper/src/silence.rs
+msgid "Stopping in 1 second. Keep talking to continue."
+msgstr "Stoppt in 1 Sekunde. Sprich weiter, um fortzufahren."
+
+#. Leave {seconds} as it is.
+#: crates/typewhisper/src/silence.rs
+msgid "Stopping in {seconds} seconds. Keep talking to continue."
+msgstr "Stoppt in {seconds} Sekunden. Sprich weiter, um fortzufahren."
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Recording…"

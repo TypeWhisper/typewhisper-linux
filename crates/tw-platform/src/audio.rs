@@ -125,6 +125,13 @@ impl Recorder {
     /// microphone, so the caller's main loop does not wait for the audio server;
     /// a failure to open it is reported by [`Recorder::stop`].
     pub fn start() -> Result<Self, String> {
+        Self::start_with(|_| {})
+    }
+
+    /// Like [`Recorder::start`], and hands each chunk to `tap` as it arrives,
+    /// on the recording thread, the tail after the stop included. The tap is
+    /// dropped when the thread ends, before [`Recorder::stop`] returns.
+    pub fn start_with(mut tap: impl FnMut(&[f32]) + Send + 'static) -> Result<Self, String> {
         let running = Arc::new(AtomicBool::new(true));
         let flag = Arc::clone(&running);
         let meter = LevelMeter::default();
@@ -140,13 +147,17 @@ impl Recorder {
                         let start = samples.len();
                         read_chunk(&simple, &mut bytes, &mut samples)?;
                         levels.set(level_of(&samples[start..]));
+                        tap(&samples[start..]);
                     }
                     for _ in 0..TAIL_CHUNKS {
+                        let start = samples.len();
                         read_chunk(&simple, &mut bytes, &mut samples)?;
+                        tap(&samples[start..]);
                     }
                     Ok(samples)
                 })();
                 levels.set(0.0);
+                drop(tap);
                 recorded
             })
             .map_err(|e| {

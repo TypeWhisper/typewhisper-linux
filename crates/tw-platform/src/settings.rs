@@ -51,6 +51,15 @@ pub const COPY_INSTEAD_OF_REVIEW: &str = "copyInsteadOfReview";
 /// began. Off by default, as on Windows.
 pub const LOCK_PASTE_TO_FOCUSED_FIELD: &str = "lockPasteToFocusedField";
 
+/// End a toggle dictation after silence, once the user has spoken. Off by
+/// default, as on macOS.
+pub const TOGGLE_SILENCE_STOP_ENABLED: &str = "toggleDictationSilenceStopEnabled";
+/// The seconds of silence that end it, a number from 1 to 10. The macOS key.
+pub const TOGGLE_SILENCE_STOP_DURATION: &str = "toggleDictationSilenceStopDuration";
+/// How many days recovery recordings stay: 1, 7, 30 (the default), 60, 90 or
+/// 180, 0 for ever, or -1 to write none. The macOS key and values.
+pub const DICTATION_RECOVERY_RETENTION_DAYS: &str = "dictationRecoveryRetentionDays";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {
@@ -91,6 +100,15 @@ impl Settings {
             .get(key)
             .and_then(Value::as_str)
             .map(str::to_owned)
+    }
+
+    pub fn number(&self, key: &str) -> Option<f64> {
+        self.values.get(key).and_then(Value::as_f64)
+    }
+
+    /// A whole number; a number with a fraction gives `None`.
+    pub fn integer(&self, key: &str) -> Option<i64> {
+        self.values.get(key).and_then(Value::as_i64)
     }
 
     /// A list of strings. Entries that are not strings are skipped.
@@ -156,6 +174,20 @@ impl Settings {
     pub fn set_string(&mut self, key: &str, value: &str) -> std::io::Result<()> {
         self.values
             .insert(key.to_owned(), Value::String(value.to_owned()));
+        self.save()
+    }
+
+    /// Changes one number and writes the file right away. A number that is
+    /// not finite is not saved.
+    pub fn set_number(&mut self, key: &str, value: f64) -> std::io::Result<()> {
+        let number = serde_json::Number::from_f64(value)
+            .ok_or_else(|| std::io::Error::other("not a finite number"))?;
+        self.values.insert(key.to_owned(), Value::Number(number));
+        self.save()
+    }
+
+    pub fn set_integer(&mut self, key: &str, value: i64) -> std::io::Result<()> {
+        self.values.insert(key.to_owned(), Value::from(value));
         self.save()
     }
 
@@ -275,6 +307,35 @@ mod tests {
                 .plugin_values("com.typewhisper.groq")
                 .is_empty()
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keeps_numbers() {
+        let dir = std::env::temp_dir().join(format!("tw-settings-number-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"toggleDictationSilenceStopDuration": "3", "dictationRecoveryRetentionDays": 7.5}"#,
+        )
+        .unwrap();
+
+        let mut settings = Settings::load_from(path.clone());
+        assert_eq!(settings.number(TOGGLE_SILENCE_STOP_DURATION), None);
+        assert_eq!(settings.integer(DICTATION_RECOVERY_RETENTION_DAYS), None);
+        settings
+            .set_number(TOGGLE_SILENCE_STOP_DURATION, 2.5)
+            .unwrap();
+        settings
+            .set_integer(DICTATION_RECOVERY_RETENTION_DAYS, -1)
+            .unwrap();
+        assert!(settings.set_number("nan", f64::NAN).is_err());
+        let again = Settings::load_from(path);
+        assert_eq!(again.number(TOGGLE_SILENCE_STOP_DURATION), Some(2.5));
+        assert_eq!(again.integer(DICTATION_RECOVERY_RETENTION_DAYS), Some(-1));
+        // A whole number reads as a number too, as macOS writes 3 for 3.0.
+        assert_eq!(again.number(DICTATION_RECOVERY_RETENTION_DAYS), Some(-1.0));
         let _ = std::fs::remove_dir_all(dir);
     }
 
