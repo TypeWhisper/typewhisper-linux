@@ -1,0 +1,752 @@
+//! Discover Plugins: loads the catalog when the page opens, shows what each
+//! plugin offers here, and counts the installed plugins' updates in the
+//! sidebar, as on macOS.
+//!
+//! This version installs Flatpak add-ons only: "Install…" opens GNOME
+//! Software or Discover on the add-on, "Copy Command" gives the `flatpak`
+//! command. Flatpak mounts add-ons when a sandbox starts, so the page asks a
+//! new sandbox which add-ons it would have whenever the window comes back,
+//! and offers to restart in one. Native installs show the package manager's
+//! command.
+
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime};
+
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+use tw_platform::i18n::{self, n_, tr, tr_with};
+use tw_plugin_catalog::{Catalog, Host, Installation, SystemFacts, Version};
+
+use super::{App, Phase};
+use crate::catalog::{self, Cache, LoadError, Loaded, Offer, Row};
+use crate::pages::discover::{Action, Banner};
+use crate::window::{self, Mark};
+use crate::{restart, sandbox};
+
+/// The page loads the catalog again when it opens after this long.
+const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
+/// After a failure, sooner, but not each time the page opens.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Coming back to the window asks a new sandbox again after this long.
+const PROBE_PAUSE: Duration = Duration::from_secs(2);
+/// Brand icons are small pictures.
+const MOST_ICON_BYTES: u64 = 512 * 1024;
+
+pub(super) struct Discover {
+    host: Host,
+    url: String,
+    cache: Option<Cache>,
+    catalog: Option<Catalog>,
+    /// The catalog is the cached copy from then, as the server failed.
+    stale: Option<SystemTime>,
+    /// Why there is no catalog.
+    error: Option<LoadError>,
+    loading: bool,
+    loaded_at: Option<Instant>,
+    /// Add-ons a new sandbox has and this one does not.
+    new_addons: BTreeSet<String>,
+    probing: bool,
+    probed_at: Option<Instant>,
+    /// The page to open once the plugins' pages exist, after a restart.
+    pending_page: Option<String>,
+    /// Brand icons asked for, by address.
+    icons: BTreeSet<String>,
+    /// A restart is starting the new sandbox.
+    restarting: bool,
+}
+
+impl Discover {
+    pub(super) fn new() -> Self {
+        // Plugin downloads come in a later version, and with them the
+        // Cargo feature that a Flathub build switches off; until then every
+        // Flatpak takes the add-ons.
+        let installation = Installation::detect(&SystemFacts::read(false));
+        let host = Host {
+            version: Version::parse(env!("CARGO_PKG_VERSION")).expect("a catalog version"),
+            protocol_version: tw_plugin_protocol::PROTOCOL_VERSION,
+            architecture: tw_plugin_catalog::current_architecture().to_owned(),
+            installation,
+        };
+        let cache = Cache::open()
+            .inspect_err(|error| eprintln!("typewhisper: plugin catalog cache: {error}"))
+            .ok();
+        Self {
+            host,
+            url: catalog::url(),
+            cache,
+            catalog: None,
+            stale: None,
+            error: None,
+            loading: false,
+            loaded_at: None,
+            new_addons: BTreeSet::new(),
+            probing: false,
+            probed_at: None,
+            pending_page: None,
+            icons: BTreeSet::new(),
+            restarting: false,
+        }
+    }
+}
+
+pub(super) fn start(app: &Rc<App>, restart_page: Option<&str>) {
+    let page = &app.ui.discover;
+    page.connect_action(glib::clone!(
+        #[weak]
+        app,
+        move |action| act(&app, action)
+    ));
+    page.connect_banner_retry(glib::clone!(
+        #[weak]
+        app,
+        move || load(&app)
+    ));
+    page.retry.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |_| load(&app)
+    ));
+    app.ui.window.window.connect_is_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |window| {
+            if window.is_active() && app.ui.window.showing(window::DISCOVER_PLUGINS) {
+                probe(&app);
+            }
+        }
+    ));
+    // A plugin's page is there once the plugins are found.
+    if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_some()) {
+        app.discover.borrow_mut().pending_page = Some(page.to_owned());
+    }
+    // The copy is enough for the sidebar's updates; the server is asked
+    // when the page opens.
+    let (url, cache) = {
+        let discover = app.discover.borrow();
+        (
+            discover.url.clone(),
+            discover.cache.as_ref().map(|c| c.dir()),
+        )
+    };
+    glib::spawn_future_local(glib::clone!(
+        #[weak]
+        app,
+        async move {
+            let cached = gio::spawn_blocking(move || {
+                let cache = cache.map(Cache::at);
+                catalog::load_cached(&url, cache.as_ref())
+            })
+            .await
+            .ok()
+            .flatten();
+            let mut discover = app.discover.borrow_mut();
+            if discover.catalog.is_none()
+                && let Some(catalog) = cached
+            {
+                discover.catalog = Some(catalog);
+                drop(discover);
+                refresh(&app);
+            }
+        }
+    ));
+}
+
+/// Discover Plugins opened. It asks the server again after a while, and
+/// sooner after a failure; Retry asks at once.
+pub(super) fn shown(app: &Rc<App>) {
+    let due = {
+        let discover = app.discover.borrow();
+        let failed = discover.stale.is_some() || discover.error.is_some();
+        let wait = if failed { RETRY_AFTER } else { FRESH_FOR };
+        !discover.loading && discover.loaded_at.is_none_or(|at| at.elapsed() > wait)
+    };
+    if due {
+        load(app);
+    } else {
+        refresh(app);
+    }
+    probe(app);
+}
+
+/// The plugins are found and have their pages.
+pub(super) fn plugins_found(app: &Rc<App>) {
+    refresh(app);
+    let page = app.discover.borrow_mut().pending_page.take();
+    if let Some(page) = page {
+        if app.ui.window.has_page(&page) {
+            app.ui.window.show(&page);
+        } else {
+            app.ui.window.show(window::DISCOVER_PLUGINS);
+        }
+    }
+}
+
+/// Asks the server for the catalog; the page shows the copy meanwhile.
+fn load(app: &Rc<App>) {
+    let (url, cache) = {
+        let mut discover = app.discover.borrow_mut();
+        if discover.loading {
+            return;
+        }
+        discover.loading = true;
+        (
+            discover.url.clone(),
+            discover.cache.as_ref().map(|c| c.dir()),
+        )
+    };
+    if app.discover.borrow().catalog.is_none() {
+        app.ui.discover.show_loading();
+    }
+    glib::spawn_future_local(glib::clone!(
+        #[weak]
+        app,
+        async move {
+            let loaded = gio::spawn_blocking(move || {
+                let cache = cache.map(Cache::at);
+                catalog::load(&url, cache.as_ref())
+            })
+            .await
+            .unwrap_or_else(|_| Loaded::Failed(LoadError::Network("the loader crashed".into())));
+            loaded_catalog(&app, loaded);
+        }
+    ));
+}
+
+fn loaded_catalog(app: &Rc<App>, loaded: Loaded) {
+    {
+        let mut discover = app.discover.borrow_mut();
+        discover.loading = false;
+        discover.loaded_at = Some(Instant::now());
+        let (catalog, stale, error) = match loaded {
+            Loaded::Fresh(catalog) => (Some(catalog), None, None),
+            Loaded::Cached {
+                catalog,
+                fetched,
+                error,
+            } => {
+                log_failure(&discover.url, &error);
+                (Some(catalog), Some(fetched), None)
+            }
+            Loaded::Failed(error) => {
+                log_failure(&discover.url, &error);
+                (None, None, Some(error))
+            }
+        };
+        if let Some(catalog) = &catalog {
+            for rejected in &catalog.rejected {
+                eprintln!("typewhisper: plugin catalog leaves out {rejected}");
+            }
+        }
+        // A failure without a copy keeps a catalog shown before, such as
+        // the fixture read at startup.
+        if catalog.is_some() || discover.catalog.is_none() {
+            discover.catalog = catalog;
+            discover.stale = stale;
+            discover.error = error;
+        } else if error.is_some() {
+            discover.stale = discover.stale.or(Some(SystemTime::now()));
+        }
+    }
+    refresh(app);
+    probe(app);
+}
+
+/// One line per attempt.
+fn log_failure(url: &str, error: &LoadError) {
+    eprintln!("typewhisper: plugin catalog {url}: {error}");
+}
+
+fn error_text(error: &LoadError) -> String {
+    match error {
+        LoadError::Address => tr("The catalog's address must start with https:// or file://."),
+        LoadError::Status(status) => tr_with(
+            "The server answered with error {status}.",
+            &[("status", &status.to_string())],
+        ),
+        LoadError::Network(message) | LoadError::File(message) => message.clone(),
+        LoadError::Feed(message) => {
+            tr_with("The catalog is damaged: {error}", &[("error", message)])
+        }
+    }
+}
+
+/// The installed plugins and their versions.
+fn installed(app: &App) -> HashMap<String, Option<Version>> {
+    app.state
+        .borrow()
+        .plugins
+        .iter()
+        .map(|plugin| {
+            (
+                plugin.manifest.id.clone(),
+                Version::parse(&plugin.manifest.version).ok(),
+            )
+        })
+        .collect()
+}
+
+/// Shows the catalog as it is now, on the page and in the sidebar.
+pub(super) fn refresh(app: &Rc<App>) {
+    let installed = installed(app);
+    let discover = app.discover.borrow();
+    let page = &app.ui.discover;
+    let Some(catalog) = &discover.catalog else {
+        mark_updates(app, &[]);
+        if let Some(error) = &discover.error {
+            page.show_error(&error_text(error));
+        }
+        return;
+    };
+    let context = catalog::Context {
+        host: &discover.host,
+        installed: &installed,
+        new_addons: &discover.new_addons,
+        user_installation: sandbox::user_installation(),
+    };
+    let rows = catalog::rows(catalog, &context);
+    let updates = catalog::updates(catalog, &discover.host, &installed);
+    let counts = catalog::counts(&rows, installed.len(), updates.len());
+    let banner = banner(&discover);
+    let package_form = package_form(&discover.host.installation);
+    let icons: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.entry.icon_url.clone())
+        .filter(|url| !discover.icons.contains(url))
+        .collect();
+    drop(discover);
+    page.show_rows(rows, &counts, &i18n::message_languages(), &package_form);
+    page.show_banner(banner.as_ref());
+    mark_updates(app, &updates);
+    // Only the page needs them, so the app asks the web for nothing before.
+    if app.ui.window.showing(window::DISCOVER_PLUGINS) {
+        load_icons(app, icons);
+    }
+}
+
+/// The count on Discover Plugins and an arrow at each plugin with an update.
+fn mark_updates(app: &App, updates: &[(String, Version)]) {
+    let window = &app.ui.window;
+    let note = match updates.len() {
+        0 => None,
+        1 => Some(tr("1 update")),
+        n => Some(tr_with("{count} updates", &[("count", &n.to_string())])),
+    };
+    let mark = match updates.len() {
+        0 => Mark::None,
+        n => Mark::Count(n),
+    };
+    window.mark(window::DISCOVER_PLUGINS, mark, note.as_deref());
+    for plugin in app.state.borrow().plugins.iter() {
+        let id = &plugin.manifest.id;
+        let update = updates.iter().find(|(updated, _)| updated == id);
+        match update {
+            Some((_, version)) => {
+                let note = tr_with(
+                    "Version {version} is available.",
+                    &[("version", &version.to_string())],
+                );
+                window.mark(&window::plugin_page(id), Mark::Update, Some(&note));
+            }
+            None => window.mark(&window::plugin_page(id), Mark::None, None),
+        }
+    }
+}
+
+/// At most one note above the list: an old copy first, as it has Retry.
+fn banner(discover: &Discover) -> Option<Banner> {
+    if let Some(fetched) = discover.stale {
+        return Some(Banner {
+            text: tr_with(
+                "Showing the plugin list from {date}. TypeWhisper could not reach the catalog.",
+                &[("date", &date(fetched))],
+            ),
+            retry: true,
+        });
+    }
+    let text = match discover.host.installation {
+        Installation::FlatpakAddons => Some(match software_center() {
+            SoftwareCenter::GnomeSoftware => {
+                tr("Plugins install through GNOME Software and update with TypeWhisper.")
+            }
+            SoftwareCenter::Discover => {
+                tr("Plugins install through Discover and update with TypeWhisper.")
+            }
+            SoftwareCenter::Either => tr(
+                "Plugins install through GNOME Software or Discover and update with TypeWhisper.",
+            ),
+        }),
+        // Until TypeWhisper's package repositories exist, nothing installs
+        // packages from the app.
+        Installation::Native(_) => Some(tr("Install plugins with your package manager.")),
+        Installation::ArchLinux => Some(tr("On Arch Linux, plugins come from the AUR.")),
+        Installation::Unsupported => {
+            Some(tr("TypeWhisper has no plugin packages for this system."))
+        }
+        Installation::FlatpakDownloads { .. } => None,
+    };
+    text.map(|text| Banner { text, retry: false })
+}
+
+/// What a row without a build for this installation says.
+fn package_form(installation: &Installation) -> String {
+    match installation {
+        Installation::FlatpakDownloads { .. } | Installation::FlatpakAddons => {
+            tr("Not available as Flatpak")
+        }
+        Installation::ArchLinux => tr("Not available in the AUR"),
+        Installation::Native(_) | Installation::Unsupported => tr("Not available as a package"),
+    }
+}
+
+/// The date of the copy, in the app's language.
+fn date(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    glib::DateTime::from_unix_local(seconds)
+        .and_then(|date| date.format(&tr(DATE_FORMAT)))
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// A date such as "Nov 28, 2026", in GLib's format; translations keep the
+/// month a number where GLib would name it in the system's language.
+const DATE_FORMAT: &str = n_("%b %-d, %Y");
+
+enum SoftwareCenter {
+    GnomeSoftware,
+    Discover,
+    Either,
+}
+
+/// KDE Plasma has Discover; GNOME and most other desktops GNOME Software.
+fn software_center() -> SoftwareCenter {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let names: Vec<String> = desktop.split(':').map(str::to_ascii_lowercase).collect();
+    if names.iter().any(|n| n == "kde") {
+        SoftwareCenter::Discover
+    } else if names.iter().any(|n| n == "gnome") {
+        SoftwareCenter::GnomeSoftware
+    } else {
+        SoftwareCenter::Either
+    }
+}
+
+fn act(app: &Rc<App>, action: Action) {
+    match action {
+        Action::Install(row) => open_in_software(app, &row),
+        Action::CopyCommand(row) => {
+            if let Some(command) = command(&row) {
+                show_command(
+                    app,
+                    &row,
+                    &command,
+                    &tr("Run this in a terminal, then restart TypeWhisper."),
+                );
+            }
+        }
+        Action::Restart(row) => restart_with_addon(app, &row),
+        Action::Details(url) => open_uri(app, &url, |_| {}),
+    }
+}
+
+fn command(row: &Row) -> Option<String> {
+    match &row.offer {
+        Offer::AddOn { command, .. } | Offer::Command(command) => Some(command.clone()),
+        _ => None,
+    }
+}
+
+fn open_uri(app: &App, uri: &str, done: impl FnOnce(Result<(), glib::Error>) + 'static) {
+    gtk::UriLauncher::new(uri).launch(Some(&app.ui.window.window), gio::Cancellable::NONE, done);
+}
+
+/// Opens the add-on in the software center through the OpenURI portal. On
+/// KDE Plasma it opens TypeWhisper's page, which lists the add-ons: whether
+/// Discover finds an add-on by its own ID is not known.
+fn open_in_software(app: &Rc<App>, row: &Row) {
+    let Offer::AddOn { extension, .. } = &row.offer else {
+        return;
+    };
+    let discover = matches!(software_center(), SoftwareCenter::Discover);
+    let id = if discover { crate::APP_ID } else { extension };
+    let row = row.clone();
+    open_uri(
+        app,
+        &format!("appstream://{id}"),
+        glib::clone!(
+            #[weak]
+            app,
+            move |opened| match opened {
+                Ok(()) if discover => app.ui.window.toast_long(&tr_with(
+                    "In Discover, open Add-ons and install {plugin}.",
+                    &[("plugin", &row.entry.name)],
+                )),
+                Ok(()) => {}
+                Err(error) => {
+                    eprintln!("typewhisper: opening the software center: {error}");
+                    if let Some(command) = command(&row) {
+                        show_command(
+                            &app,
+                            &row,
+                            &command,
+                            &tr(
+                                "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper.",
+                            ),
+                        );
+                    }
+                }
+            }
+        ),
+    );
+}
+
+/// Shows the command that installs the plugin, with a button that copies it.
+fn show_command(app: &Rc<App>, row: &Row, command: &str, body: &str) {
+    // Selectable for the mouse; the focus goes to the buttons, so the whole
+    // command does not start out selected.
+    let text = gtk::Label::builder()
+        .label(command)
+        .selectable(true)
+        .focusable(false)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .xalign(0.0)
+        .hexpand(true)
+        .css_classes(["monospace"])
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(10)
+        .margin_end(10)
+        .build();
+    let frame = gtk::Box::builder().css_classes(["card"]).build();
+    frame.append(&text);
+    let dialog = adw::AlertDialog::builder()
+        .heading(tr_with("Install {plugin}", &[("plugin", &row.entry.name)]))
+        .body(body)
+        .extra_child(&frame)
+        .default_response("copy")
+        .close_response("close")
+        .build();
+    dialog.add_responses(&[("close", &tr("Close")), ("copy", &tr("Copy"))]);
+    dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
+    let command = command.to_owned();
+    dialog.connect_response(
+        Some("copy"),
+        glib::clone!(
+            #[weak]
+            app,
+            move |_, _| {
+                app.ui.window.window.clipboard().set_text(&command);
+                app.toast(&tr("Command copied."));
+            }
+        ),
+    );
+    dialog.present(Some(&app.ui.window.window));
+}
+
+/// Asks a new sandbox which add-ons it would have, if a row offers one.
+fn probe(app: &Rc<App>) {
+    if !sandbox::in_flatpak() {
+        return;
+    }
+    {
+        let mut discover = app.discover.borrow_mut();
+        let offers_addons = matches!(
+            discover.host.installation,
+            Installation::FlatpakAddons | Installation::FlatpakDownloads { .. }
+        ) && discover.catalog.as_ref().is_some_and(|catalog| {
+            catalog.plugins.iter().any(|entry| {
+                entry
+                    .flatpak
+                    .as_ref()
+                    .is_some_and(|f| f.extension.is_some())
+            })
+        });
+        let rested = discover
+            .probed_at
+            .is_none_or(|at| at.elapsed() > PROBE_PAUSE);
+        if discover.probing || !offers_addons || !rested {
+            return;
+        }
+        discover.probing = true;
+    }
+    let Some(bus) = app
+        .ui
+        .window
+        .window
+        .application()
+        .and_then(|a| a.dbus_connection())
+    else {
+        app.discover.borrow_mut().probing = false;
+        return;
+    };
+    glib::spawn_future_local(glib::clone!(
+        #[weak]
+        app,
+        async move {
+            let found = sandbox::addons_in_new_sandbox(&bus).await;
+            let changed = {
+                let mut discover = app.discover.borrow_mut();
+                discover.probing = false;
+                discover.probed_at = Some(Instant::now());
+                match found {
+                    Ok(found) => {
+                        let mounted = sandbox::mounted_addons();
+                        let new: BTreeSet<String> = found.difference(&mounted).cloned().collect();
+                        let changed = new != discover.new_addons;
+                        discover.new_addons = new;
+                        changed
+                    }
+                    Err(error) => {
+                        eprintln!("typewhisper: asking a new sandbox for its add-ons: {error}");
+                        false
+                    }
+                }
+            };
+            if changed {
+                refresh(&app);
+            }
+        }
+    ));
+}
+
+/// Starts the app again in a new sandbox, which has the new add-on, on the
+/// plugin's page.
+fn restart_with_addon(app: &Rc<App>, row: &Row) {
+    if app.state.borrow().phase != Phase::Idle {
+        app.toast(&tr("Restart TypeWhisper once the dictation is done."));
+        return;
+    }
+    let Some(application) = app.ui.window.window.application() else {
+        return;
+    };
+    let Some(bus) = application.dbus_connection() else {
+        return;
+    };
+    // A second press would start a second app.
+    if std::mem::replace(&mut app.discover.borrow_mut().restarting, true) {
+        return;
+    }
+    let page = window::plugin_page(&row.entry.id);
+    glib::spawn_future_local(glib::clone!(
+        #[weak]
+        app,
+        async move {
+            let started = match tw_platform::executable() {
+                Ok(program) => {
+                    sandbox::start_in_new_sandbox(
+                        &bus,
+                        &program,
+                        &[(restart::PAGE_VARIABLE, &page)],
+                    )
+                    .await
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            match started {
+                Ok(()) => application.quit(),
+                Err(error) => {
+                    app.discover.borrow_mut().restarting = false;
+                    app.toast(&tr_with(
+                        "TypeWhisper could not restart: {error}",
+                        &[("error", &error)],
+                    ));
+                }
+            }
+        }
+    ));
+}
+
+/// Loads the brand icons of the catalog, from the cache folder or the web.
+fn load_icons(app: &Rc<App>, urls: Vec<String>) {
+    let dir = {
+        let mut discover = app.discover.borrow_mut();
+        discover.icons.extend(urls.iter().cloned());
+        discover
+            .cache
+            .as_ref()
+            .map(|cache| cache.dir().join("icons"))
+    };
+    let Some(dir) = dir else {
+        return;
+    };
+    for url in urls {
+        let dir = dir.clone();
+        glib::spawn_future_local(glib::clone!(
+            #[weak]
+            app,
+            async move {
+                let fetched = {
+                    let url = url.clone();
+                    gio::spawn_blocking(move || fetch_icon(&url, &dir)).await
+                };
+                let bytes = match fetched {
+                    Ok(Ok(bytes)) => bytes,
+                    Ok(Err(error)) => {
+                        eprintln!("typewhisper: plugin icon {url}: {error}");
+                        return;
+                    }
+                    Err(_) => return,
+                };
+                match gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) {
+                    Ok(texture) => app.ui.discover.add_icon(&url, &texture),
+                    Err(error) => eprintln!("typewhisper: plugin icon {url}: {error}"),
+                }
+            }
+        ));
+    }
+}
+
+/// The icon's bytes, from the cache folder or over HTTPS.
+fn fetch_icon(url: &str, dir: &std::path::Path) -> Result<Vec<u8>, String> {
+    let path = dir.join(format!("{:016x}", fnv1a(url.as_bytes())));
+    if let Ok(bytes) = std::fs::read(&path) {
+        return Ok(bytes);
+    }
+    if !url.starts_with("https://") {
+        return Err("not an https:// address".into());
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let bytes = agent
+        .get(url)
+        .call()
+        .and_then(|mut response| {
+            response
+                .body_mut()
+                .with_config()
+                .limit(MOST_ICON_BYTES)
+                .read_to_vec()
+        })
+        .map_err(|error| error.to_string())?;
+    tw_platform::files::create_private_folder(dir).map_err(|e| e.to_string())?;
+    tw_platform::files::write_private(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+/// A stable name for a cached file: FNV-1a over the address.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_cached_icons_the_same_every_time() {
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_ne!(
+            fnv1a(b"https://example.org/a.svg"),
+            fnv1a(b"https://example.org/b.svg")
+        );
+    }
+}

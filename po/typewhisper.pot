@@ -67,6 +67,118 @@ msgstr ""
 msgid "Shift"
 msgstr ""
 
+#: crates/typewhisper/src/app/discover.rs
+msgid "The catalog's address must start with https:// or file://."
+msgstr ""
+
+#. Leave {status} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "The server answered with error {status}."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "The catalog is damaged: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/discover.rs
+msgid "1 update"
+msgstr ""
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/discover.rs
+msgid "{count} updates"
+msgstr ""
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Version {version} is available."
+msgstr ""
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Showing the plugin list from {date}. TypeWhisper could not reach the catalog."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Plugins install through GNOME Software and update with TypeWhisper."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Plugins install through Discover and update with TypeWhisper."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Plugins install through GNOME Software or Discover and update with TypeWhisper."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Install plugins with your package manager."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "On Arch Linux, plugins come from the AUR."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "TypeWhisper has no plugin packages for this system."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Not available as Flatpak"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Not available in the AUR"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Not available as a package"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "%b %-d, %Y"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Run this in a terminal, then restart TypeWhisper."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "In Discover, open Add-ons and install {plugin}."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Install {plugin}"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/review.rs
+msgid "Close"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Copy"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Command copied."
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Restart TypeWhisper once the dictation is done."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper could not restart: {error}"
+msgstr ""
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
@@ -111,11 +223,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app/general.rs
 msgid "Restart Now"
-msgstr ""
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/general.rs
-msgid "TypeWhisper could not restart: {error}"
 msgstr ""
 
 #. Leave {error} as it is.
@@ -1306,12 +1413,165 @@ msgstr ""
 msgid "Permissions"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/discover.rs
 msgid "Restart"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Try Again"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+msgid "Transcription"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "LLM"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "TTS"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Post-processing"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "File automation"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Actions"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Memory"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Local"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Cloud"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Local or Cloud"
+msgstr ""
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Requires TypeWhisper {version} or later"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Requires a newer TypeWhisper"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not compatible with this TypeWhisper"
+msgstr ""
+
+#. Leave {architecture} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not available for {architecture}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not available as an add-on"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not available for this system"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "1 installed"
+msgstr ""
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "{count} installed"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "1 available"
+msgstr ""
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "{count} available"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/window.rs
+msgid "Discover Plugins"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Search Plugins"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "All Functions"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Filter by function"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Local & Cloud"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Filter by local or cloud"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "No plugins match this search or filter."
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Plugins"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Loading Plugins"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Retry"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Could not load plugins."
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Every plugin of the catalog is installed."
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Open the plugin's page on the web"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Install…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Copy Command"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Install"
+msgstr ""
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "{count} Functions"
 msgstr ""
 
 #: crates/typewhisper/src/pages/general.rs
@@ -1491,18 +1751,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Dictation Hotkey"
-msgstr ""
-
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Cloud"
-msgstr ""
-
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Local or Cloud"
-msgstr ""
-
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Local"
 msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs
@@ -1808,10 +2056,6 @@ msgid "Dictation result"
 msgstr ""
 
 #: crates/typewhisper/src/review.rs
-msgid "Close"
-msgstr ""
-
-#: crates/typewhisper/src/review.rs
 msgid "Copy text"
 msgstr ""
 
@@ -1918,10 +2162,6 @@ msgstr ""
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Refresh Models"
-msgstr ""
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Transcription"
 msgstr ""
 
 #: crates/typewhisper/src/server_profiles.rs
@@ -2312,10 +2552,6 @@ msgstr ""
 
 #: crates/typewhisper/src/window.rs
 msgid "Premium"
-msgstr ""
-
-#: crates/typewhisper/src/window.rs
-msgid "Discover Plugins"
 msgstr ""
 
 #: crates/typewhisper/src/window.rs

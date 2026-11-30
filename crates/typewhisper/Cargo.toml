@@ -16,8 +16,11 @@ tw-platform.workspace = true
 tw-plugin-host.workspace = true
 tw-plugin-protocol.workspace = true
 tw-openai-compatible.workspace = true
+tw-plugin-catalog.workspace = true
 async-channel = "2"
 futures-util = "0.3"
 regex = "1"
 unicode-segmentation = "1"
 gtk4-layer-shell = "0.8"
+# Fetches the plugin catalog; the plugins use it already.
+ureq = "3"

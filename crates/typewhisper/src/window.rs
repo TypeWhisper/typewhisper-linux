@@ -17,6 +17,7 @@ pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
 pub const ADVANCED: &str = "advanced";
+pub const DISCOVER_PLUGINS: &str = "discover-plugins";
 
 /// The built-in pages in the macOS app's order: name, title and icon. A line
 /// separates the sections, without headings, as on macOS and Windows. The
@@ -66,7 +67,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
         ("premium", n_("Premium"), "starred-symbolic"),
     ],
     &[(
-        "discover-plugins",
+        DISCOVER_PLUGINS,
         n_("Discover Plugins"),
         "application-x-addon-symbolic",
     )],
@@ -100,6 +101,39 @@ struct Entry {
     name: String,
     title: String,
     section: usize,
+    /// After the title: a count or a mark, see [`SettingsWindow::mark`].
+    marks: gtk::Box,
+    /// Why a plugin does not run, see [`SettingsWindow::dim_plugin`].
+    dim_note: RefCell<Option<String>>,
+    /// What the mark means.
+    mark_note: RefCell<Option<String>>,
+}
+
+impl Entry {
+    /// Tells screen readers what the dimming and the marks show.
+    fn describe(&self) {
+        let notes: Vec<String> = [&self.dim_note, &self.mark_note]
+            .iter()
+            .filter_map(|note| note.borrow().clone())
+            .collect();
+        if notes.is_empty() {
+            self.row
+                .reset_property(gtk::AccessibleProperty::Description);
+        } else {
+            self.row
+                .update_property(&[gtk::accessible::Property::Description(&notes.join(", "))]);
+        }
+    }
+}
+
+/// What follows a page's title in the sidebar.
+pub enum Mark {
+    None,
+    /// A number in a pill, as on Discover Plugins for its updates.
+    Count(usize),
+    /// The arrow of a plugin with an update. The icon theme has no plain
+    /// arrow, only chevrons.
+    Update,
 }
 
 type Shown = Box<dyn Fn(&str)>;
@@ -320,14 +354,55 @@ impl SettingsWindow {
                 content.remove_css_class("dim-label");
             }
         }
-        match note {
-            Some(note) => entry
-                .row
-                .update_property(&[gtk::accessible::Property::Description(note)]),
-            None => entry
-                .row
-                .reset_property(gtk::AccessibleProperty::Description),
+        *entry.dim_note.borrow_mut() = note.map(str::to_owned);
+        entry.describe();
+    }
+
+    /// Shows `mark` after the title of the page `name`; `note` says what it
+    /// means, for screen readers and as its tooltip.
+    pub fn mark(&self, name: &str, mark: Mark, note: Option<&str>) {
+        let entries = self.entries.borrow();
+        let Some(entry) = entries.iter().find(|e| e.name == name) else {
+            return;
+        };
+        while let Some(child) = entry.marks.first_child() {
+            entry.marks.remove(&child);
         }
+        let widget: Option<gtk::Widget> = match mark {
+            Mark::None => None,
+            Mark::Count(count) => Some(
+                gtk::Label::builder()
+                    .label(count.to_string())
+                    .css_classes(["tw-count"])
+                    .valign(gtk::Align::Center)
+                    .build()
+                    .upcast(),
+            ),
+            Mark::Update => Some(
+                gtk::Label::builder()
+                    .label("↑")
+                    .css_classes(["accent", "heading"])
+                    .build()
+                    .upcast(),
+            ),
+        };
+        if let Some(widget) = &widget {
+            widget.set_tooltip_text(note);
+            entry.marks.append(widget);
+        }
+        entry.marks.set_visible(widget.is_some());
+        *entry.mark_note.borrow_mut() = widget.and(note.map(str::to_owned));
+        entry.describe();
+    }
+
+    /// Whether the page `name` is the one open.
+    pub fn showing(&self, name: &str) -> bool {
+        self.stack.visible_child_name().as_deref() == Some(name)
+    }
+
+    /// Whether the page `name` exists, such as a plugin's.
+    pub fn has_page(&self, name: &str) -> bool {
+        self.entries.borrow().iter().any(|e| e.name == name)
     }
 
     fn insert(
@@ -342,11 +417,14 @@ impl SettingsWindow {
         let label = gtk::Label::builder()
             .label(title)
             .xalign(0.0)
+            .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
+        let marks = gtk::Box::builder().visible(false).build();
         let content = gtk::Box::builder().spacing(12).build();
         content.append(&gtk::Image::from_icon_name(icon));
         content.append(&label);
+        content.append(&marks);
         let row = gtk::ListBoxRow::builder().child(&content).build();
         row.update_property(&[gtk::accessible::Property::Label(title)]);
         self.stack.add_named(page, Some(name));
@@ -355,6 +433,9 @@ impl SettingsWindow {
             name: name.to_owned(),
             title: title.to_owned(),
             section,
+            marks,
+            dim_note: RefCell::default(),
+            mark_note: RefCell::default(),
         };
         // The sidebar asks for the sections while it inserts the row.
         let position = {
@@ -534,6 +615,6 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), 18);
-        assert_eq!(SECTIONS[PLUGIN_SECTION][0].0, "discover-plugins");
+        assert_eq!(SECTIONS[PLUGIN_SECTION][0].0, DISCOVER_PLUGINS);
     }
 }

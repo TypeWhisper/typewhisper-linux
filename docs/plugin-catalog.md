@@ -225,6 +225,34 @@ The route says nothing about plugins that are already installed. The app
 leaves those out of "Discover Plugins" and offers an update when the feed has
 a higher `version` than the installed manifest.
 
+## In the app
+
+"Discover Plugins" loads the feed when the page opens, again after five
+minutes, and after one minute while the last try failed; Retry asks at once.
+The app keeps a copy with the server's ETag in
+`$XDG_CACHE_HOME/typewhisper/catalog/`, so an unchanged feed is not sent
+again. While the server cannot be reached, the page shows the copy and says
+from when it is; without a copy it shows the error. At startup the copy alone
+counts the installed plugins' updates for the sidebar, so the app contacts no
+server before the page opens. Brand icons from `iconURL` are cached next to
+the feed.
+
+`TYPEWHISPER_CATALOG_URL` replaces the feed's address for tests: another
+`https://` address, or a file such as the fixture,
+`file:///path/to/plugins-v1.json`. A file is read as it is, without a copy.
+
+For now the app installs nothing itself. Every Flatpak takes the add-on
+route until plugin downloads arrive: "Install…" opens
+`appstream://<add-on ID>` through the OpenURI portal, so GNOME Software shows
+the add-on (on KDE Plasma, Discover shows TypeWhisper's page with its
+add-ons), and "Copy Command" gives `flatpak install [--user] <add-on ID>`.
+Flatpak mounts add-ons only when a sandbox starts, so the app asks a new
+sandbox through the Flatpak portal (`org.freedesktop.portal.Flatpak.Spawn`)
+which add-ons it has whenever the page opens or the window comes back, and a
+new one turns its row into "Restart". Restart starts the app in a new
+sandbox through the same portal and quits; neither needs a permission in
+the manifest. Native installs show the package manager's command.
+
 ## Test fixture
 
 `crates/tw-plugin-catalog/tests/fixtures/plugins-v1.json` has one entry for

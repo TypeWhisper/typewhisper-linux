@@ -7,6 +7,8 @@
 //! once per session, so the new program waits until that name is free
 //! before it takes it. The old program's plugins end as their input closes;
 //! they are children of the new program then, which collects them.
+//!
+//! A new Flatpak add-on needs a new sandbox instead, see `sandbox`.
 
 use std::cell::RefCell;
 use std::os::unix::process::CommandExt;
@@ -19,7 +21,7 @@ use gtk::{gio, glib};
 
 /// The page the new program opens. It also tells the program that it starts
 /// again.
-const PAGE_VARIABLE: &str = "TYPEWHISPER_RESTART_PAGE";
+pub const PAGE_VARIABLE: &str = "TYPEWHISPER_RESTART_PAGE";
 /// The bus frees the old program's name right after it is gone, but the new
 /// program does not wait for ever.
 const NAME_WAIT: Duration = Duration::from_secs(5);

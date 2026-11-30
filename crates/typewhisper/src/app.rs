@@ -1,6 +1,7 @@
 //! The app: the settings window, the hotkeys, and the flow from recording to
 //! transcription to insertion.
 
+mod discover;
 mod feedback;
 mod general;
 mod microphone;
@@ -50,6 +51,7 @@ use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
 use crate::pages::dictation::DictationPage;
+use crate::pages::discover::DiscoverPage;
 use crate::pages::general::GeneralPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
@@ -123,6 +125,7 @@ struct Ui {
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
     advanced: AdvancedPage,
+    discover: Rc<DiscoverPage>,
 }
 
 /// Transcription plugins that can run here, NVIDIA Parakeet first as the
@@ -261,6 +264,8 @@ struct App {
     preroll: RefCell<preroll::Preroll>,
     /// The sounds, audio ducking and media pause.
     feedback: RefCell<feedback::Feedback>,
+    /// The plugin catalog on Discover Plugins.
+    discover: RefCell<discover::Discover>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -345,7 +350,14 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     css.load_from_string(
         ".tw-key { padding: 2px 8px; border-radius: 6px; font-weight: 500; \
          background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent); } \
-         row.tw-disconnected .subtitle { color: var(--warning-color); opacity: 1; }",
+         row.tw-disconnected .subtitle { color: var(--warning-color); opacity: 1; } \
+         .tw-badge { padding: 1px 7px; border-radius: 999px; \
+         background-color: color-mix(in srgb, currentColor 10%, transparent); } \
+         .tw-badge-accent { color: var(--accent-color); \
+         background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent); } \
+         .tw-count { font-size: smaller; font-weight: bold; min-width: 12px; padding: 1px 5px; \
+         border-radius: 999px; background-color: var(--accent-bg-color); \
+         color: var(--accent-fg-color); }",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -395,6 +407,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         setup_waiters: RefCell::default(),
         preroll: RefCell::default(),
         feedback: RefCell::new(feedback::Feedback::new()),
+        discover: RefCell::new(discover::Discover::new()),
     });
     start_recovery(&app);
     app.refresh_model();
@@ -518,6 +531,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if page == window::GENERAL {
                 general::refresh(&app);
             }
+            if page == window::DISCOVER_PLUGINS {
+                discover::shown(&app);
+            }
         }
     ));
     for (row, key, default) in [
@@ -626,7 +642,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     let defer_load = app.auto_unload() != AutoUnload::Never;
     app.request(Request::Start { defer_load });
     general::start(&app);
-    if let Some(page) = restart_page {
+    discover::start(&app, restart_page);
+    // A plugin's page opens once the plugins are found.
+    if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
         app.ui.window.show(page);
     }
     if IN_BACKGROUND.get() {
@@ -731,6 +749,7 @@ fn build_ui(application: &adw::Application) -> Ui {
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
     let advanced = AdvancedPage::new();
+    let discover = DiscoverPage::new();
     let window = SettingsWindow::new(
         application,
         &[
@@ -740,6 +759,7 @@ fn build_ui(application: &adw::Application) -> Ui {
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
+            (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
         ],
     );
     Ui {
@@ -750,6 +770,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         recovery,
         hotkeys,
         advanced,
+        discover,
     }
 }
 
@@ -2219,13 +2240,18 @@ impl server_profiles::Host for ServerHost {
     }
 }
 
-/// Adds a page for each installed plugin once the plugins are found. A cloud
-/// engine's page holds its API key, the OpenAI-compatible engine's page its
-/// server profiles.
+/// The plugins are found: each gets its page, and the catalog leaves them
+/// out and counts their updates.
 fn show_plugin_pages(app: &Rc<App>) {
-    if !app.plugin_pages.borrow().is_empty() {
-        return;
+    if app.plugin_pages.borrow().is_empty() {
+        add_plugin_pages(app);
     }
+    discover::plugins_found(app);
+}
+
+/// Adds a page for each installed plugin. A cloud engine's page holds its
+/// API key, the OpenAI-compatible engine's page its server profiles.
+fn add_plugin_pages(app: &Rc<App>) {
     let plugins = app.state.borrow().plugins.clone();
     let engines: Vec<String> = app
         .setup

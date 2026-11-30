@@ -1,4 +1,5 @@
 mod app;
+mod catalog;
 mod cloud;
 mod dbusmenu;
 mod engine_setup;
@@ -16,6 +17,7 @@ mod paste_key;
 mod recovery;
 mod restart;
 mod review;
+mod sandbox;
 mod server_profiles;
 mod shell_bridge;
 mod silence;

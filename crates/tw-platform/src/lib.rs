@@ -40,6 +40,12 @@ pub fn config_dir() -> std::io::Result<PathBuf> {
     xdg_dir("XDG_CONFIG_HOME", ".config")
 }
 
+/// `$XDG_CACHE_HOME/typewhisper`, created on first use for the user alone.
+/// What it holds can be fetched again.
+pub fn cache_dir() -> std::io::Result<PathBuf> {
+    xdg_dir("XDG_CACHE_HOME", ".cache")
+}
+
 /// The program that runs, to start it again. A program that an update
 /// replaced while it ran is gone, and Linux names it `<path> (deleted)`; the
 /// new one is at the old path.

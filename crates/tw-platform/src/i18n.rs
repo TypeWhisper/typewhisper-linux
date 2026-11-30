@@ -250,6 +250,38 @@ pub fn system_language_variable() -> Option<OsString> {
     }
 }
 
+/// The languages the app's texts show in, as gettext reads them, for texts
+/// that come with their own translations, such as the descriptions in the
+/// plugin catalog: `LANGUAGE`, which holds the app language when one shows,
+/// else the locale of messages. `C` while gettext translates nothing.
+pub fn message_languages() -> String {
+    let shown = STARTED.get().is_some_and(|s| s.chosen.is_some() && s.shown);
+    languages_for(shown, app_language_unavailable(), |name| {
+        std::env::var(name).ok()
+    })
+}
+
+fn languages_for(
+    app_language_shown: bool,
+    app_language_unavailable: bool,
+    variable: impl Fn(&str) -> Option<String>,
+) -> String {
+    if app_language_unavailable {
+        return "C".to_owned();
+    }
+    let set = |name: &str| variable(name).filter(|value| !value.is_empty());
+    let locale = set("LC_ALL")
+        .or_else(|| set("LC_MESSAGES"))
+        .or_else(|| set("LANG"))
+        .unwrap_or_else(|| "C".to_owned());
+    // glibc ignores `LANGUAGE` in these locales. An app language that shows
+    // has moved the locale of messages to one that translates.
+    if !app_language_shown && !translates(&locale) {
+        return "C".to_owned();
+    }
+    set("LANGUAGE").unwrap_or(locale)
+}
+
 /// Binds the domain to the installed catalogs. Call it before any text is
 /// translated; without catalogs, every text stays English.
 pub fn init() {
@@ -349,6 +381,36 @@ fn has_catalogs(directory: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_languages_gettext_shows() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            }
+        };
+        let de = env(&[("LANG", "de_DE.UTF-8"), ("LANGUAGE", "de_AT:de")]);
+        assert_eq!(languages_for(false, false, de), "de_AT:de");
+        // LC_ALL wins over LC_MESSAGES and LANG, and an empty LANGUAGE counts as unset.
+        let all = env(&[
+            ("LANG", "en_US.UTF-8"),
+            ("LC_MESSAGES", "ja_JP.UTF-8"),
+            ("LC_ALL", "pt_BR.UTF-8"),
+            ("LANGUAGE", ""),
+        ]);
+        assert_eq!(languages_for(false, false, all), "pt_BR.UTF-8");
+        assert_eq!(languages_for(false, false, env(&[])), "C");
+        // glibc ignores LANGUAGE in the C locale, unless the app moved the
+        // locale of messages for its own language.
+        let c = env(&[("LC_ALL", "C.UTF-8"), ("LANGUAGE", "de")]);
+        assert_eq!(languages_for(false, false, c), "C");
+        assert_eq!(languages_for(true, false, c), "de");
+        // An app language without a locale that translates leaves English.
+        assert_eq!(languages_for(false, true, de), "C");
+    }
 
     #[test]
     fn fills_named_placeholders_in_any_order() {

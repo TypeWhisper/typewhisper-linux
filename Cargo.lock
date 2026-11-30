@@ -2670,9 +2670,11 @@ dependencies = [
  "serde_json",
  "tw-openai-compatible",
  "tw-platform",
+ "tw-plugin-catalog",
  "tw-plugin-host",
  "tw-plugin-protocol",
  "unicode-segmentation",
+ "ureq 3.5.2",
 ]
 
 [[package]]

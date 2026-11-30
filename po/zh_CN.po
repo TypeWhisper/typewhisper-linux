@@ -67,6 +67,118 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#: crates/typewhisper/src/app/discover.rs
+msgid "The catalog's address must start with https:// or file://."
+msgstr "目录地址必须以 https:// 或 file:// 开头。"
+
+#. Leave {status} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "The server answered with error {status}."
+msgstr "服务器返回了错误 {status}。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "The catalog is damaged: {error}"
+msgstr "目录已损坏：{error}"
+
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/discover.rs
+msgid "1 update"
+msgstr "1 个更新"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/discover.rs
+msgid "{count} updates"
+msgstr "{count} 个更新"
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Version {version} is available."
+msgstr "版本 {version} 可用。"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Showing the plugin list from {date}. TypeWhisper could not reach the catalog."
+msgstr "正在显示 {date} 的插件列表。TypeWhisper 无法连接到目录。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Plugins install through GNOME Software and update with TypeWhisper."
+msgstr "插件通过 GNOME Software 安装，并随 TypeWhisper 一起更新。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Plugins install through Discover and update with TypeWhisper."
+msgstr "插件通过 Discover 安装，并随 TypeWhisper 一起更新。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Plugins install through GNOME Software or Discover and update with TypeWhisper."
+msgstr "插件通过 GNOME Software 或 Discover 安装，并随 TypeWhisper 一起更新。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Install plugins with your package manager."
+msgstr "请使用软件包管理器安装插件。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "On Arch Linux, plugins come from the AUR."
+msgstr "在 Arch Linux 上，插件来自 AUR。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "TypeWhisper has no plugin packages for this system."
+msgstr "TypeWhisper 没有适用于此系统的插件软件包。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Not available as Flatpak"
+msgstr "没有 Flatpak 版本"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Not available in the AUR"
+msgstr "AUR 中没有"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Not available as a package"
+msgstr "没有软件包版本"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "%b %-d, %Y"
+msgstr "%Y年%-m月%-d日"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Run this in a terminal, then restart TypeWhisper."
+msgstr "请在终端中运行以下命令，然后重启 TypeWhisper。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "In Discover, open Add-ons and install {plugin}."
+msgstr "在 Discover 中打开“附加组件”，然后安装 {plugin}。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper."
+msgstr "GNOME Software 或 Discover 无法打开该附加组件。请改为在终端中运行以下命令，然后重启 TypeWhisper。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Install {plugin}"
+msgstr "安装 {plugin}"
+
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/review.rs
+msgid "Close"
+msgstr "关闭"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Copy"
+msgstr "复制"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Command copied."
+msgstr "已复制命令。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Restart TypeWhisper once the dictation is done."
+msgstr "请在听写完成后重启 TypeWhisper。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper could not restart: {error}"
+msgstr "无法重启 TypeWhisper：{error}"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
@@ -112,11 +224,6 @@ msgstr "稍后"
 #: crates/typewhisper/src/app/general.rs
 msgid "Restart Now"
 msgstr "立即重启"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/general.rs
-msgid "TypeWhisper could not restart: {error}"
-msgstr "无法重启 TypeWhisper：{error}"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/general.rs
@@ -1306,13 +1413,166 @@ msgstr "输出格式化"
 msgid "Permissions"
 msgstr "权限"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/discover.rs
 msgid "Restart"
 msgstr "重新启动"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Try Again"
 msgstr "重试"
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+msgid "Transcription"
+msgstr "转录"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "LLM"
+msgstr "LLM"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "TTS"
+msgstr "TTS"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Post-processing"
+msgstr "后处理"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "File automation"
+msgstr "文件自动化"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Actions"
+msgstr "操作"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Memory"
+msgstr "记忆"
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Local"
+msgstr "本地"
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Cloud"
+msgstr "云端"
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Local or Cloud"
+msgstr "本地或云端"
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Requires TypeWhisper {version} or later"
+msgstr "需要 TypeWhisper {version} 或更高版本"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Requires a newer TypeWhisper"
+msgstr "需要更新版本的 TypeWhisper"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not compatible with this TypeWhisper"
+msgstr "与此版本的 TypeWhisper 不兼容"
+
+#. Leave {architecture} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not available for {architecture}"
+msgstr "不适用于 {architecture}"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not available as an add-on"
+msgstr "没有附加组件版本"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Not available for this system"
+msgstr "不适用于此系统"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "1 installed"
+msgstr "已安装 1 个"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "{count} installed"
+msgstr "已安装 {count} 个"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "1 available"
+msgstr "1 个可用"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "{count} available"
+msgstr "{count} 个可用"
+
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/window.rs
+msgid "Discover Plugins"
+msgstr "发现插件"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Search Plugins"
+msgstr "搜索插件"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "All Functions"
+msgstr "全部功能"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Filter by function"
+msgstr "按功能筛选"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Local & Cloud"
+msgstr "本地和云端"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Filter by local or cloud"
+msgstr "按本地或云端筛选"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "No plugins match this search or filter."
+msgstr "没有符合此搜索或筛选条件的插件。"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Plugins"
+msgstr "插件"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Loading Plugins"
+msgstr "正在加载插件"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Retry"
+msgstr "重试"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Could not load plugins."
+msgstr "无法加载插件。"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Every plugin of the catalog is installed."
+msgstr "目录中的插件已全部安装。"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Open the plugin's page on the web"
+msgstr "在网页上打开插件页面"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Install…"
+msgstr "安装…"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Copy Command"
+msgstr "复制命令"
+
+#: crates/typewhisper/src/pages/discover.rs
+msgid "Install"
+msgstr "安装"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/discover.rs
+msgid "{count} Functions"
+msgstr "{count} 个功能"
 
 #: crates/typewhisper/src/pages/general.rs
 msgid "App Language"
@@ -1492,18 +1752,6 @@ msgstr "将文本粘贴到其他应用。请在桌面的对话框中开启远程
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Dictation Hotkey"
 msgstr "听写快捷键"
-
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Cloud"
-msgstr "云端"
-
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Local or Cloud"
-msgstr "本地或云端"
-
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Local"
-msgstr "本地"
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Development folder"
@@ -1808,10 +2056,6 @@ msgid "Dictation result"
 msgstr "听写结果"
 
 #: crates/typewhisper/src/review.rs
-msgid "Close"
-msgstr "关闭"
-
-#: crates/typewhisper/src/review.rs
 msgid "Copy text"
 msgstr "复制文本"
 
@@ -1919,10 +2163,6 @@ msgstr "部署范围"
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Refresh Models"
 msgstr "刷新模型"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Transcription"
-msgstr "转录"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "When this profile is the engine, recorded audio is sent to this server for transcription."
@@ -2313,10 +2553,6 @@ msgstr "工作流"
 #: crates/typewhisper/src/window.rs
 msgid "Premium"
 msgstr "高级"
-
-#: crates/typewhisper/src/window.rs
-msgid "Discover Plugins"
-msgstr "发现插件"
 
 #: crates/typewhisper/src/window.rs
 msgid "Advanced"
