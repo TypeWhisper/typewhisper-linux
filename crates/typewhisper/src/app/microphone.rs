@@ -1,18 +1,21 @@
 //! The microphone dictations record from, as on macOS: the input device and
 //! the priority list on Dictation and in the status menu, the microphones the
-//! audio server reports as they come and go, the microphone test, and a
-//! microphone that goes away while it records.
+//! audio server reports as they come and go, the microphone gain, the
+//! microphone test, and a microphone that goes away while it records.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::glib;
+use serde_json::Value;
 use tw_platform::audio::LevelMonitor;
+use tw_platform::gain::{self, GainMode, GainSetting, SharedGain};
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::microphones::{self, Microphones};
+use tw_platform::settings::{self, Settings};
 
-use super::{App, Phase, discard_dictation};
+use super::{App, Phase, discard_dictation, preroll};
 use crate::microphone_priority::{Edit, Priority};
 use crate::pages::microphone::Notice;
 use crate::status_menu::MicrophoneChoice;
@@ -38,6 +41,9 @@ pub(super) struct Microphone {
     /// Saving the list failed. The settings in memory already have it, so
     /// the next change saves again instead of finding it saved.
     unsaved: bool,
+    /// The gain that dictations and the test apply, which they read as it
+    /// changes.
+    gain: SharedGain,
 }
 
 /// Microphones that went missing, each with the timer that confirms its
@@ -85,11 +91,23 @@ struct Test {
     name: String,
 }
 
-/// Shows the saved list and follows the microphones the audio server reports.
+/// Shows the saved list and gain, and follows the microphones the audio
+/// server reports.
 pub(super) fn start(app: &Rc<App>) {
-    app.microphone.borrow_mut().priority = Priority::load(&app.settings.borrow());
+    let gain = load_gain(&app.settings.borrow());
+    {
+        let mut microphone = app.microphone.borrow_mut();
+        microphone.priority = Priority::load(&app.settings.borrow());
+        microphone.gain.set(gain);
+    }
     let group = &app.ui.dictation.microphone;
     group.show(&app.microphone.borrow().priority);
+    group.show_gain(gain);
+    group.connect_gain(glib::clone!(
+        #[weak]
+        app,
+        move |setting| set_gain(&app, setting)
+    ));
     group.connect_edit(glib::clone!(
         #[weak]
         app,
@@ -134,6 +152,86 @@ pub(super) fn start(app: &Rc<App>) {
 /// The source the next recording opens; `None` for the default input.
 pub(super) fn source(app: &App) -> Option<String> {
     app.microphone.borrow().priority.source()
+}
+
+/// The microphone a dictation that starts now records from.
+pub(super) struct Input {
+    /// The source it opens; `None` for the default input.
+    pub source: Option<String>,
+    /// The microphone behind it, see [`recording_device`].
+    pub device: Option<String>,
+    /// That microphone is a Bluetooth headset.
+    pub bluetooth: bool,
+}
+
+pub(super) fn input(app: &App) -> Input {
+    let microphone = app.microphone.borrow();
+    let priority = &microphone.priority;
+    let device = device(priority);
+    let bluetooth = device
+        .as_ref()
+        .and_then(|id| priority.connected().get(id))
+        .is_some_and(|m| m.bluetooth);
+    Input {
+        source: priority.source(),
+        device,
+        bluetooth,
+    }
+}
+
+/// The gain dictations apply, which they read as it changes.
+pub(super) fn gain(app: &App) -> SharedGain {
+    app.microphone.borrow().gain.clone()
+}
+
+/// The microphone gain as saved, as on macOS: a saved mode, or Whisper Mode
+/// from the former switch while none is saved.
+fn load_gain(settings: &Settings) -> GainSetting {
+    let mode = settings
+        .string(settings::MICROPHONE_GAIN_MODE)
+        .and_then(|mode| GainMode::from_raw(&mode))
+        .unwrap_or(
+            if settings.bool(settings::MICROPHONE_BOOST_ENABLED, false) {
+                GainMode::Automatic
+            } else {
+                GainMode::Off
+            },
+        );
+    let gain_db = settings
+        .number(settings::MICROPHONE_MANUAL_GAIN_DB)
+        .unwrap_or(gain::DEFAULT_MANUAL_GAIN_DB);
+    GainSetting::new(mode, gain_db)
+}
+
+/// The keys and values that save `setting`. The former switch is written
+/// too, as the macOS app does, so that older versions and backups keep it.
+fn stored_gain(setting: GainSetting) -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            settings::MICROPHONE_GAIN_MODE,
+            Value::String(setting.mode.raw().to_owned()),
+        ),
+        (
+            settings::MICROPHONE_BOOST_ENABLED,
+            Value::Bool(setting.mode == GainMode::Automatic),
+        ),
+        (
+            settings::MICROPHONE_MANUAL_GAIN_DB,
+            Value::from(setting.manual_gain_db()),
+        ),
+    ]
+}
+
+/// A new gain applies at once, also to a dictation and a test that run.
+fn set_gain(app: &Rc<App>, setting: GainSetting) {
+    app.microphone.borrow().gain.set(setting);
+    let saved = app.settings.borrow_mut().set_values(stored_gain(setting));
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
 }
 
 /// The microphone a dictation that starts now records from: the chosen one,
@@ -288,6 +386,7 @@ fn changed(app: &Rc<App>) {
         .microphone
         .show(&app.microphone.borrow().priority);
     follow_test(app);
+    preroll::refresh(app);
     app.refresh_status_menu();
 }
 
@@ -370,15 +469,18 @@ fn start_test(app: &Rc<App>) {
     }
     stop_test(app);
     show_notice(app, None);
-    let (source, device, name) = {
+    let (source, device, name, gain) = {
         let microphone = app.microphone.borrow();
         (
             microphone.priority.source(),
             device(&microphone.priority),
             test_name(&microphone.priority),
+            microphone.gain.clone(),
         )
     };
-    let monitor = match LevelMonitor::start(source.as_deref()) {
+    // As on macOS, the test shows the level with the gain, so that the
+    // boost can be set while one speaks.
+    let monitor = match LevelMonitor::start(source.as_deref(), gain) {
         Ok(monitor) => monitor,
         Err(error) => {
             show_notice(app, Some((&error, Notice::Error)));
@@ -473,6 +575,7 @@ mod tests {
         let input = |id: &str| microphones::Microphone {
             id: id.into(),
             name: id.into(),
+            bluetooth: false,
         };
         let mut priority = Priority::default();
         priority.set_connected(Microphones {
@@ -486,6 +589,37 @@ mod tests {
             default: Some(input("monitor")),
         });
         assert_eq!(device(&priority), None);
+    }
+
+    #[test]
+    fn reads_and_writes_the_gain_with_the_macos_keys() {
+        let dir = std::env::temp_dir().join(format!("tw-gain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let _ = std::fs::remove_file(&path);
+        let mut settings = Settings::load_from(path.clone());
+        assert_eq!(load_gain(&settings), GainSetting::new(GainMode::Off, 6.0));
+        // The former Whisper Mode switch, while no mode is saved.
+        settings
+            .set_bool(settings::MICROPHONE_BOOST_ENABLED, true)
+            .unwrap();
+        assert_eq!(load_gain(&settings).mode, GainMode::Automatic);
+        settings
+            .set_values(stored_gain(GainSetting::new(GainMode::Manual, 12.0)))
+            .unwrap();
+        let again = Settings::load_from(path.clone());
+        assert_eq!(load_gain(&again), GainSetting::new(GainMode::Manual, 12.0));
+        assert!(!again.bool(settings::MICROPHONE_BOOST_ENABLED, true));
+        assert_eq!(
+            again.string(settings::MICROPHONE_GAIN_MODE).as_deref(),
+            Some("manual")
+        );
+        // A gain out of range is clamped as on macOS.
+        settings
+            .set_number(settings::MICROPHONE_MANUAL_GAIN_DB, 35.0)
+            .unwrap();
+        assert_eq!(load_gain(&settings).manual_gain_db(), 20.0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

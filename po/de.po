@@ -68,7 +68,7 @@ msgid "Shift"
 msgstr "Umschalt"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
 
@@ -1257,6 +1257,38 @@ msgid "Add Microphone"
 msgstr "Mikrofon hinzufügen"
 
 #: crates/typewhisper/src/pages/microphone.rs
+msgid "Start speaking right away"
+msgstr "Sofort losreden"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the microphone running between dictations and holds the last half second of audio in memory only, so your first words are not cut off. Nothing is saved, sent, or processed until you start dictating. The desktop shows the microphone as in use while this is enabled."
+msgstr "Hält das Mikrofon zwischen Diktaten aktiv und speichert nur die letzte halbe Sekunde Audio im Arbeitsspeicher, damit deine ersten Wörter nicht abgeschnitten werden. Bis du ein Diktat startest, wird nichts gespeichert, gesendet oder verarbeitet. Solange die Option aktiv ist, zeigt der Desktop das Mikrofon als verwendet an."
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Faster Bluetooth start"
+msgstr "Schnellerer Bluetooth-Start"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the Bluetooth microphone active between dictations. Audio between dictations is discarded. The desktop shows the microphone as in use, the headset uses more battery, and its audio stays in call-quality mode."
+msgstr "Hält das Bluetooth-Mikrofon zwischen Diktaten aktiv. Audio zwischen Diktaten wird verworfen. Der Desktop zeigt das Mikrofon als verwendet an, das Headset verbraucht mehr Akku und seine Audioqualität bleibt im Telefonie-Modus."
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone gain"
+msgstr "Mikrofonverstärkung"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Raises the microphone level before the level meter and transcription. Automatic (Whisper Mode) lifts quiet speech on its own. Manual adds a fixed boost; a limiter keeps loud sounds from clipping. Louder settings also raise room noise. Use Test Microphone to check the level."
+msgstr "Hebt den Mikrofonpegel vor Pegelanzeige und Transkription an. Automatisch (Whisper-Modus) hebt leise Sprache selbstständig an. Manuell verstärkt um einen festen Wert; ein Limiter verhindert Übersteuerung bei lauten Geräuschen. Höhere Werte verstärken auch Umgebungsgeräusche. Mit „Mikrofon testen“ lässt sich der Pegel prüfen."
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone boost"
+msgstr "Mikrofonverstärkung"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Boost"
+msgstr "Verstärkung"
+
+#: crates/typewhisper/src/pages/microphone.rs
 msgid "Microphone level"
 msgstr "Mikrofonpegel"
 
@@ -1306,6 +1338,18 @@ msgstr "{microphone} entfernen"
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Stop Preview"
 msgstr "Vorschau stoppen"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "Aus"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Automatic (Whisper Mode)"
+msgstr "Automatisch (Whisper-Modus)"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Manual"
+msgstr "Manuell"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"

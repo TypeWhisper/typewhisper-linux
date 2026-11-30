@@ -68,7 +68,7 @@ msgid "Shift"
 msgstr ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr ""
 
@@ -1257,6 +1257,38 @@ msgid "Add Microphone"
 msgstr ""
 
 #: crates/typewhisper/src/pages/microphone.rs
+msgid "Start speaking right away"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the microphone running between dictations and holds the last half second of audio in memory only, so your first words are not cut off. Nothing is saved, sent, or processed until you start dictating. The desktop shows the microphone as in use while this is enabled."
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Faster Bluetooth start"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the Bluetooth microphone active between dictations. Audio between dictations is discarded. The desktop shows the microphone as in use, the headset uses more battery, and its audio stays in call-quality mode."
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone gain"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Raises the microphone level before the level meter and transcription. Automatic (Whisper Mode) lifts quiet speech on its own. Manual adds a fixed boost; a limiter keeps loud sounds from clipping. Louder settings also raise room noise. Use Test Microphone to check the level."
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone boost"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Boost"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
 msgid "Microphone level"
 msgstr ""
 
@@ -1305,6 +1337,18 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Stop Preview"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Automatic (Whisper Mode)"
+msgstr ""
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Manual"
 msgstr ""
 
 #: crates/typewhisper/src/pages/mod.rs

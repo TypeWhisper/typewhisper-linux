@@ -66,6 +66,21 @@ pub const MODEL_AUTO_UNLOAD_SECONDS: &str = "modelAutoUnloadSeconds";
 /// no speech. On by default, as on macOS.
 pub const TRANSCRIBE_SHORT_QUIET_CLIPS_AGGRESSIVELY: &str = "transcribeShortQuietClipsAggressively";
 
+/// Keep the microphone open between dictations and begin each with the last
+/// half second, "Start speaking right away". Off by default, as on macOS.
+pub const MICROPHONE_PREROLL_ENABLED: &str = "microphonePrerollEnabled";
+/// Keep a Bluetooth microphone open between dictations, without that half
+/// second, "Faster Bluetooth start". Off by default; the macOS key.
+pub const BLUETOOTH_INSTANT_START_ENABLED: &str = "airPodsInstantStartEnabled";
+/// The microphone gain: `off` (the default), `automatic` for Whisper Mode, or
+/// `manual`. The macOS key and values.
+pub const MICROPHONE_GAIN_MODE: &str = "microphoneGainMode";
+/// The former Whisper Mode switch, which the macOS app still writes as true
+/// for `automatic`, and reads while no mode is saved.
+pub const MICROPHONE_BOOST_ENABLED: &str = "microphoneBoostEnabled";
+/// The manual gain in decibels, from 0 to 20; 6 by default. The macOS key.
+pub const MICROPHONE_MANUAL_GAIN_DB: &str = "microphoneManualGainDB";
+
 /// The microphones in the order the user prefers them. Dictations record from
 /// the first that is connected, and from the system's default input when none
 /// is. The macOS key and format, a list of objects with the device's `uid`,

@@ -2,6 +2,7 @@
 //! transcription to insertion.
 
 mod microphone;
+mod preroll;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -230,6 +231,8 @@ struct App {
     unload_timer: RefCell<Option<(Idle, glib::SourceId)>>,
     /// Waits for the next change of the setup, see `App::setup_changed`.
     setup_waiters: RefCell<Vec<async_channel::Sender<()>>>,
+    /// The microphone kept open between dictations.
+    preroll: RefCell<preroll::Preroll>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -338,6 +341,7 @@ pub fn startup(application: &adw::Application) {
         microphone: RefCell::default(),
         unload_timer: RefCell::default(),
         setup_waiters: RefCell::default(),
+        preroll: RefCell::default(),
     });
     start_recovery(&app);
     app.refresh_model();
@@ -535,6 +539,7 @@ pub fn startup(application: &adw::Application) {
     );
     app.state.borrow_mut().terminal_apps = Some(terminal_apps);
     microphone::start(&app);
+    preroll::start(&app);
     application.connect_shutdown(glib::clone!(
         #[weak]
         app,
@@ -1328,6 +1333,7 @@ impl App {
         self.refresh_hotkeys();
         self.refresh_cancel_key();
         microphone::refresh_test(self);
+        preroll::refresh(self);
     }
 
     /// Picks the one thing the status card says: an activity first, then the
@@ -3048,8 +3054,15 @@ fn start_recording(app: &Rc<App>) {
     // The test does not run while a dictation records.
     microphone::stop_test(app);
     let source = microphone::source(app);
+    let gain = microphone::gain(app);
     let (tap, phases, watched) = recording_tap(app);
-    match Recorder::start_with(source.as_deref(), tap) {
+    // The microphone kept open between dictations, with the last half
+    // second before the hotkey, or a stream of its own.
+    let started = match preroll::record(app, &source, gain.clone(), tap) {
+        Ok(recorder) => Ok(recorder),
+        Err(tap) => Recorder::start_with(source.as_deref(), gain, tap),
+    };
+    match started {
         Ok(recorder) => {
             let meter = recorder.level_meter();
             // The engine and model that transcribe it stay until it ends, as
@@ -3091,8 +3104,9 @@ fn start_recording(app: &Rc<App>) {
 }
 
 /// What the recorder hands each chunk to: the recovery file, and the
-/// silence detector while the silence stop is on. The detector's phase
-/// changes come out of the channel; the flag says whether it runs.
+/// silence detector while the silence stop is on. Both get the samples with
+/// the microphone gain, as on macOS. The detector's phase changes come out
+/// of the channel; the flag says whether it runs.
 fn recording_tap(
     app: &App,
 ) -> (
@@ -3228,6 +3242,9 @@ fn stop_recording(app: Rc<App>) {
     );
     glib::spawn_future_local(async move {
         let heard = Heard::from_recording(recorder, aggressive).await;
+        if heard.is_ok() {
+            preroll::recorded(&app);
+        }
         let (transcribed, plugin_id) = match heard {
             Ok(Ok(samples)) => {
                 let shown = Some((run, began));
@@ -3331,10 +3348,13 @@ impl Heard {
         aggressive: bool,
     ) -> Result<Result<Vec<f32>, Heard>, CallError> {
         gio::spawn_blocking(move || {
-            let samples = recorder.stop().map_err(CallError::Failed)?;
+            let recorded = recorder.stop().map_err(CallError::Failed)?;
+            let samples = recorded.samples;
+            // As on macOS, the input before the microphone gain tells
+            // whether there is speech.
             Ok(if samples.len() < MIN_SAMPLES {
                 Err(Heard::TooShort)
-            } else if silence::no_speech(&samples, aggressive) {
+            } else if silence::no_speech(&samples, recorded.input_peak, aggressive) {
                 Err(Heard::Silent)
             } else {
                 Ok(samples)

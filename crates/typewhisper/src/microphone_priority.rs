@@ -243,6 +243,7 @@ mod tests {
         Microphone {
             id: id.to_owned(),
             name: name.to_owned(),
+            bluetooth: false,
         }
     }
 

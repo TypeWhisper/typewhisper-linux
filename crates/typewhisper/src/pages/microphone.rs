@@ -1,6 +1,6 @@
 //! "Microphone" on Dictation, after the macOS app's section: the input
-//! device, the microphone priority list and the microphone test with its
-//! level.
+//! device, the microphone priority list, the pre-roll, the microphone gain
+//! and the microphone test with its level.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -9,6 +9,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use tw_platform::audio::LevelMeter;
+use tw_platform::gain::{self, GainMode, GainSetting};
 use tw_platform::i18n::{tr, tr_with};
 
 use crate::microphone_priority::{Edit, Priority};
@@ -18,6 +19,7 @@ use level::LevelBars;
 
 type OnEdit = Box<dyn Fn(Edit)>;
 type OnTest = Box<dyn Fn()>;
+type OnGain = Box<dyn Fn(GainSetting)>;
 
 /// How often screen readers learn the level, which changes 30 times a second.
 const LEVEL_ANNOUNCEMENT: Duration = Duration::from_millis(250);
@@ -40,6 +42,15 @@ pub struct MicrophoneGroup {
     priority: adw::ExpanderRow,
     priority_rows: RefCell<Vec<adw::ActionRow>>,
     add_menu: gio::Menu,
+    /// "Start speaking right away", or "Faster Bluetooth start" in its place
+    /// while dictations record from a Bluetooth headset, as on macOS.
+    pub preroll: adw::SwitchRow,
+    pub bluetooth_start: adw::SwitchRow,
+    gain_mode: adw::ComboRow,
+    /// The manual gain, shown only for "Manual".
+    boost_row: adw::ActionRow,
+    boost: gtk::Scale,
+    boost_value: gtk::Label,
     level_row: adw::ActionRow,
     level: LevelBars,
     /// The tick that draws the level, while the test runs.
@@ -53,6 +64,7 @@ pub struct MicrophoneGroup {
     showing: Cell<bool>,
     on_edit: RefCell<Option<OnEdit>>,
     on_test: RefCell<Option<OnTest>>,
+    on_gain: RefCell<Option<OnGain>>,
 }
 
 impl MicrophoneGroup {
@@ -86,6 +98,70 @@ impl MicrophoneGroup {
             .activatable_widget(&add_button)
             .build();
         add.add_suffix(&add_button);
+
+        let preroll = adw::SwitchRow::builder()
+            .title(tr("Start speaking right away"))
+            .subtitle(tr(
+                "Keeps the microphone running between dictations and holds the last half \
+                 second of audio in memory only, so your first words are not cut off. Nothing \
+                 is saved, sent, or processed until you start dictating. The desktop shows the \
+                 microphone as in use while this is enabled.",
+            ))
+            .build();
+        preroll.add_prefix(&gtk::Image::from_icon_name("media-seek-backward-symbolic"));
+        let bluetooth_start = adw::SwitchRow::builder()
+            .title(tr("Faster Bluetooth start"))
+            .subtitle(tr(
+                "Keeps the Bluetooth microphone active between dictations. Audio between \
+                 dictations is discarded. The desktop shows the microphone as in use, the \
+                 headset uses more battery, and its audio stays in call-quality mode.",
+            ))
+            .visible(false)
+            .build();
+        bluetooth_start.add_prefix(&gtk::Image::from_icon_name("bluetooth-active-symbolic"));
+
+        let modes: Vec<String> = GainMode::ALL.iter().map(|m| gain_mode_title(*m)).collect();
+        let modes: Vec<&str> = modes.iter().map(String::as_str).collect();
+        let gain_mode = adw::ComboRow::builder()
+            .title(tr("Microphone gain"))
+            .subtitle(tr(
+                "Raises the microphone level before the level meter and transcription. \
+                 Automatic (Whisper Mode) lifts quiet speech on its own. Manual adds a fixed \
+                 boost; a limiter keeps loud sounds from clipping. Louder settings also raise \
+                 room noise. Use Test Microphone to check the level.",
+            ))
+            .model(&gtk::StringList::new(&modes))
+            .build();
+        gain_mode.add_prefix(&gtk::Image::from_icon_name(
+            "microphone-sensitivity-high-symbolic",
+        ));
+        // The explanation beside it would cut "Automatic (Whisper Mode)" short.
+        super::show_whole_choices(&gain_mode);
+        let boost = gtk::Scale::with_range(
+            gtk::Orientation::Horizontal,
+            gain::MIN_MANUAL_GAIN_DB,
+            gain::MAX_MANUAL_GAIN_DB,
+            1.0,
+        );
+        boost.set_digits(0);
+        boost.set_round_digits(0);
+        boost.set_draw_value(false);
+        boost.set_hexpand(true);
+        boost.set_width_request(160);
+        boost.set_valign(gtk::Align::Center);
+        boost.update_property(&[gtk::accessible::Property::Label(&tr("Microphone boost"))]);
+        // The value beside it, which screen readers hear from the slider.
+        let boost_value = gtk::Label::builder()
+            .css_classes(["numeric", "dim-label"])
+            .width_chars(6)
+            .xalign(1.0)
+            .build();
+        let boost_row = adw::ActionRow::builder()
+            .title(tr("Boost"))
+            .visible(false)
+            .build();
+        boost_row.add_suffix(&boost);
+        boost_row.add_suffix(&boost_value);
 
         // Green bars as on macOS; screen readers get a meter with the level.
         let level = LevelBars::new();
@@ -122,6 +198,10 @@ impl MicrophoneGroup {
         group.add(&device);
         group.add(&priority);
         group.add(&add);
+        group.add(&preroll);
+        group.add(&bluetooth_start);
+        group.add(&gain_mode);
+        group.add(&boost_row);
         group.add(&level_row);
         group.add(&test);
         group.add(&notice);
@@ -134,6 +214,12 @@ impl MicrophoneGroup {
             priority,
             priority_rows: RefCell::default(),
             add_menu,
+            preroll,
+            bluetooth_start,
+            gain_mode,
+            boost_row,
+            boost,
+            boost_value,
             level_row,
             level,
             tick: RefCell::default(),
@@ -143,6 +229,7 @@ impl MicrophoneGroup {
             showing: Cell::new(false),
             on_edit: RefCell::default(),
             on_test: RefCell::default(),
+            on_gain: RefCell::default(),
         });
 
         let actions = gio::SimpleActionGroup::new();
@@ -171,6 +258,18 @@ impl MicrophoneGroup {
             }
         });
         let weak = Rc::downgrade(&this);
+        this.gain_mode.connect_selected_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.gain_changed();
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.boost.connect_value_changed(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.gain_changed();
+            }
+        });
+        let weak = Rc::downgrade(&this);
         this.test.connect_activated(move |_| {
             if let Some(this) = weak.upgrade()
                 && let Some(test) = this.on_test.borrow().as_ref()
@@ -190,6 +289,59 @@ impl MicrophoneGroup {
     /// `test` gets each press of "Test Microphone" or "Stop Preview".
     pub fn connect_test(&self, test: impl Fn() + 'static) {
         *self.on_test.borrow_mut() = Some(Box::new(test));
+    }
+
+    /// `gain` gets each change of the microphone gain.
+    pub fn connect_gain(&self, gain: impl Fn(GainSetting) + 'static) {
+        *self.on_gain.borrow_mut() = Some(Box::new(gain));
+    }
+
+    /// Shows the microphone gain; the slider only for "Manual".
+    pub fn show_gain(&self, setting: GainSetting) {
+        self.showing.set(true);
+        let index = GainMode::ALL
+            .iter()
+            .position(|m| *m == setting.mode)
+            .unwrap_or_default();
+        self.gain_mode.set_selected(index as u32);
+        self.boost.set_value(setting.manual_gain_db());
+        self.show_boost(setting);
+        self.showing.set(false);
+    }
+
+    fn show_boost(&self, setting: GainSetting) {
+        let text = gain::gain_db_text(setting.manual_gain_db());
+        self.boost_value.set_label(&text);
+        self.boost
+            .update_property(&[gtk::accessible::Property::ValueText(&text)]);
+        self.boost_row.set_visible(setting.mode == GainMode::Manual);
+    }
+
+    /// The gain as the user set it.
+    fn gain(&self) -> GainSetting {
+        let mode = GainMode::ALL
+            .get(self.gain_mode.selected() as usize)
+            .copied()
+            .unwrap_or_default();
+        GainSetting::new(mode, self.boost.value().round())
+    }
+
+    fn gain_changed(&self) {
+        if self.showing.get() {
+            return;
+        }
+        let setting = self.gain();
+        self.show_boost(setting);
+        if let Some(changed) = self.on_gain.borrow().as_ref() {
+            changed(setting);
+        }
+    }
+
+    /// Offers "Faster Bluetooth start" in place of "Start speaking right
+    /// away" while dictations record from a Bluetooth headset.
+    pub fn show_bluetooth(&self, bluetooth: bool) {
+        self.preroll.set_visible(!bluetooth);
+        self.bluetooth_start.set_visible(bluetooth);
     }
 
     /// `hidden` runs when the group leaves the screen, with its page or the
@@ -401,6 +553,15 @@ impl MicrophoneGroup {
         };
         self.notice.remove_css_class(hidden);
         self.notice.add_css_class(shown);
+    }
+}
+
+/// What the gain picker calls a mode, as on macOS.
+fn gain_mode_title(mode: GainMode) -> String {
+    match mode {
+        GainMode::Off => tr("Off"),
+        GainMode::Automatic => tr("Automatic (Whisper Mode)"),
+        GainMode::Manual => tr("Manual"),
     }
 }
 

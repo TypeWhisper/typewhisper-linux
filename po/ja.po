@@ -68,7 +68,7 @@ msgid "Shift"
 msgstr "Shift"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
@@ -1257,6 +1257,38 @@ msgid "Add Microphone"
 msgstr "マイクを追加"
 
 #: crates/typewhisper/src/pages/microphone.rs
+msgid "Start speaking right away"
+msgstr "すぐに話し始める"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the microphone running between dictations and holds the last half second of audio in memory only, so your first words are not cut off. Nothing is saved, sent, or processed until you start dictating. The desktop shows the microphone as in use while this is enabled."
+msgstr "音声入力の合間もマイクを動作させ、直近0.5秒分の音声だけをメモリ内に保持します。これにより最初の言葉が切れません。音声入力を開始するまで、何も保存・送信・処理されません。この設定が有効な間は、デスクトップにマイクが使用中と表示されます。"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Faster Bluetooth start"
+msgstr "Bluetoothの起動を高速化"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the Bluetooth microphone active between dictations. Audio between dictations is discarded. The desktop shows the microphone as in use, the headset uses more battery, and its audio stays in call-quality mode."
+msgstr "音声入力の合間もBluetoothマイクを有効に保ちます。入力の合間の音声は破棄されます。デスクトップにマイクが使用中と表示され、ヘッドセットのバッテリー消費が増え、音質は通話品質のままになります。"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone gain"
+msgstr "マイクゲイン"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Raises the microphone level before the level meter and transcription. Automatic (Whisper Mode) lifts quiet speech on its own. Manual adds a fixed boost; a limiter keeps loud sounds from clipping. Louder settings also raise room noise. Use Test Microphone to check the level."
+msgstr "レベルメーターと文字起こしの前に、マイクの入力レベルを上げます。「自動（Whisperモード）」は小さな声を自動的に持ち上げます。「手動」は一定量だけ増幅し、リミッターが大きな音の音割れを防ぎます。設定を上げると周囲の雑音も大きくなります。レベルは「マイクをテスト」で確認できます。"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone boost"
+msgstr "マイクブースト"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Boost"
+msgstr "ブースト"
+
+#: crates/typewhisper/src/pages/microphone.rs
 msgid "Microphone level"
 msgstr "マイクレベル"
 
@@ -1306,6 +1338,18 @@ msgstr "{microphone} を削除"
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Stop Preview"
 msgstr "プレビューを停止"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "オフ"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Automatic (Whisper Mode)"
+msgstr "自動（Whisperモード）"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Manual"
+msgstr "手動"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"

@@ -7,6 +7,7 @@ pub mod accessibility;
 pub mod audio;
 pub mod data_control;
 pub mod files;
+pub mod gain;
 pub mod i18n;
 pub mod insert;
 pub mod microphones;

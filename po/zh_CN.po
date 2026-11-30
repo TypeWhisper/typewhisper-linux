@@ -68,7 +68,7 @@ msgid "Shift"
 msgstr "Shift"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
@@ -1257,6 +1257,38 @@ msgid "Add Microphone"
 msgstr "添加麦克风"
 
 #: crates/typewhisper/src/pages/microphone.rs
+msgid "Start speaking right away"
+msgstr "立即开始说话"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the microphone running between dictations and holds the last half second of audio in memory only, so your first words are not cut off. Nothing is saved, sent, or processed until you start dictating. The desktop shows the microphone as in use while this is enabled."
+msgstr "在两次听写之间保持麦克风运行，仅在内存中保留最近半秒的音频，这样开头的几个字不会被截掉。在你开始听写之前，不会保存、发送或处理任何内容。启用期间，桌面会一直显示麦克风正在使用。"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Faster Bluetooth start"
+msgstr "更快启动蓝牙麦克风"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Keeps the Bluetooth microphone active between dictations. Audio between dictations is discarded. The desktop shows the microphone as in use, the headset uses more battery, and its audio stays in call-quality mode."
+msgstr "在两次听写之间保持蓝牙麦克风处于启用状态。两次听写之间的音频会被丢弃。桌面会显示麦克风正在使用，耳机耗电量会增加，其音频会保持通话音质模式。"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone gain"
+msgstr "麦克风增益"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Raises the microphone level before the level meter and transcription. Automatic (Whisper Mode) lifts quiet speech on its own. Manual adds a fixed boost; a limiter keeps loud sounds from clipping. Louder settings also raise room noise. Use Test Microphone to check the level."
+msgstr "在电平表和转录之前提高麦克风电平。“自动（Whisper 模式）”会自动提升较小的语音。“手动”会添加固定增益，限幅器可防止响亮的声音削波。较高的设置也会放大环境噪音。可以用“测试麦克风”检查电平。"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone boost"
+msgstr "麦克风增强"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Boost"
+msgstr "增强"
+
+#: crates/typewhisper/src/pages/microphone.rs
 msgid "Microphone level"
 msgstr "麦克风电平"
 
@@ -1306,6 +1338,18 @@ msgstr "移除 {microphone}"
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Stop Preview"
 msgstr "停止预览"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "关闭"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Automatic (Whisper Mode)"
+msgstr "自动（Whisper 模式）"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Manual"
+msgstr "手动"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"

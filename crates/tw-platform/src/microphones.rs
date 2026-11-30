@@ -21,6 +21,9 @@ pub struct Microphone {
     pub id: String,
     /// What the desktop calls it, such as "USB Microphone".
     pub name: String,
+    /// A Bluetooth headset, which an open stream holds in its call-quality
+    /// mode.
+    pub bluetooth: bool,
 }
 
 /// The microphones at one moment.
@@ -71,13 +74,23 @@ pub fn watch() -> async_channel::Receiver<Microphones> {
     receiver
 }
 
+/// A source as the server lists it.
+#[derive(Clone, Debug)]
+struct Source {
+    name: String,
+    description: String,
+    /// The monitor of an output.
+    monitor: bool,
+    bluetooth: bool,
+}
+
 /// What a listing has collected so far.
 #[derive(Default)]
 struct Listing {
     default: Option<Option<String>>,
-    /// Name, description and whether it is a monitor, once the list is complete.
-    sources: Option<Vec<(String, String, bool)>>,
-    collecting: Vec<(String, String, bool)>,
+    /// The sources, once the list is complete.
+    sources: Option<Vec<Source>>,
+    collecting: Vec<Source>,
     /// The server could not list the sources. A partial list would make
     /// microphones look disconnected, so none is sent.
     failed: bool,
@@ -145,11 +158,13 @@ fn follow(
                             return;
                         };
                         let description = info.description.as_deref().unwrap_or(name);
-                        listing.collecting.push((
-                            name.to_owned(),
-                            description.to_owned(),
-                            info.monitor_of_sink.is_some(),
-                        ));
+                        let property = |key: &str| info.proplist.get_str(key);
+                        listing.collecting.push(Source {
+                            name: name.to_owned(),
+                            description: description.to_owned(),
+                            monitor: info.monitor_of_sink.is_some(),
+                            bluetooth: is_bluetooth(name, property),
+                        });
                     }
                     ListResult::End => {
                         listing.sources = Some(std::mem::take(&mut listing.collecting));
@@ -177,6 +192,15 @@ fn iterate(mainloop: &mut Mainloop) -> Result<(), String> {
     }
 }
 
+/// Whether a source is a Bluetooth device: PulseAudio and PipeWire name the
+/// bus, PipeWire also the BlueZ API, and both name such sources `bluez_…`.
+fn is_bluetooth(name: &str, property: impl Fn(&str) -> Option<String>) -> bool {
+    property("device.bus").as_deref() == Some("bluetooth")
+        || property("device.api").as_deref() == Some("bluez5")
+        || property("api.bluez5.address").is_some()
+        || name.starts_with("bluez_")
+}
+
 /// The microphones, once both answers are in.
 fn finished(listing: &Listing) -> Option<Microphones> {
     let default = listing.default.as_ref()?;
@@ -184,22 +208,23 @@ fn finished(listing: &Listing) -> Option<Microphones> {
     Some(microphones(sources, default.as_deref()))
 }
 
-/// The inputs among `sources` (name, description, monitor) and the default.
-fn microphones(sources: &[(String, String, bool)], default: Option<&str>) -> Microphones {
-    let microphone = |(id, name, _): &(String, String, bool)| Microphone {
-        id: id.clone(),
-        name: name.clone(),
+/// The inputs among `sources` and the default.
+fn microphones(sources: &[Source], default: Option<&str>) -> Microphones {
+    let microphone = |source: &Source| Microphone {
+        id: source.name.clone(),
+        name: source.description.clone(),
+        bluetooth: source.bluetooth,
     };
     Microphones {
         inputs: sources
             .iter()
-            .filter(|(_, _, monitor)| !monitor)
+            .filter(|source| !source.monitor)
             .map(microphone)
             .collect(),
         default: default.and_then(|id| {
             sources
                 .iter()
-                .find(|(name, _, _)| name == id)
+                .find(|source| source.name == id)
                 .map(microphone)
         }),
     }
@@ -209,8 +234,13 @@ fn microphones(sources: &[(String, String, bool)], default: Option<&str>) -> Mic
 mod tests {
     use super::*;
 
-    fn source(name: &str, description: &str, monitor: bool) -> (String, String, bool) {
-        (name.to_owned(), description.to_owned(), monitor)
+    fn source(name: &str, description: &str, monitor: bool) -> Source {
+        Source {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            monitor,
+            bluetooth: false,
+        }
     }
 
     #[test]
@@ -245,5 +275,22 @@ mod tests {
         // PipeWire without any source.
         assert_eq!(microphones(&[], Some("@DEFAULT_SOURCE@")).default, None);
         assert_eq!(microphones(&sources, None).default, None);
+    }
+
+    #[test]
+    fn knows_bluetooth_headsets() {
+        let none = |_: &str| None;
+        assert!(!is_bluetooth("alsa_input.usb-mic", none));
+        assert!(is_bluetooth("bluez_input.00_11_22_33_44_55.0", none));
+        assert!(is_bluetooth(
+            "bluez_source.00_11_22_33_44_55.handsfree_head_unit",
+            none
+        ));
+        let bus = |key: &str| (key == "device.bus").then(|| "bluetooth".to_owned());
+        assert!(is_bluetooth("headset", bus));
+        let api = |key: &str| (key == "device.api").then(|| "bluez5".to_owned());
+        assert!(is_bluetooth("headset", api));
+        let usb = |key: &str| (key == "device.bus").then(|| "usb".to_owned());
+        assert!(!is_bluetooth("alsa_input.usb-mic", usb));
     }
 }

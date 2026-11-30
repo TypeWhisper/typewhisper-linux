@@ -7,6 +7,7 @@ mod hotkeys;
 mod kglobalaccel;
 mod kwin_script;
 mod languages;
+mod login1;
 mod microphone_priority;
 mod output;
 mod overlay;
