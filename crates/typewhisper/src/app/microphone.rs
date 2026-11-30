@@ -3,6 +3,7 @@
 //! audio server reports as they come and go, the microphone test, and a
 //! microphone that goes away while it records.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -33,6 +34,39 @@ pub(super) struct Microphone {
     test_generation: u64,
     /// Counts notices, so that a timer only hides its own.
     notice_generation: u64,
+    absences: Absences,
+}
+
+/// Microphones that went missing, each with the timer that confirms its
+/// absence. A reconnect forgets the absence, so only an uninterrupted one can
+/// end a recording, not one that started before the device came back.
+#[derive(Default)]
+struct Absences {
+    timers: HashMap<String, u64>,
+    generation: u64,
+}
+
+impl Absences {
+    /// The generation of a new timer when `id` just went missing, or `None`
+    /// while a timer for its current absence runs or has fired.
+    fn went_missing(&mut self, id: &str) -> Option<u64> {
+        if self.timers.contains_key(id) {
+            return None;
+        }
+        self.generation += 1;
+        self.timers.insert(id.to_owned(), self.generation);
+        Some(self.generation)
+    }
+
+    /// Forgets the absences of the microphones that are back.
+    fn keep_missing(&mut self, missing: impl Fn(&str) -> bool) {
+        self.timers.retain(|id, _| missing(id));
+    }
+
+    /// Whether the timer `generation` still describes the absence of `id`.
+    fn current(&self, id: &str, generation: u64) -> bool {
+        self.timers.get(id) == Some(&generation)
+    }
 }
 
 /// The running microphone test.
@@ -171,6 +205,10 @@ fn connected_changed(app: &Rc<App>, connected: Microphones) {
         let mut microphone = app.microphone.borrow_mut();
         let selected = microphone.priority.source();
         microphone.priority.set_connected(connected);
+        let Microphone {
+            priority, absences, ..
+        } = &mut *microphone;
+        absences.keep_missing(|id| !priority.connected().is_connected(id));
         selected
     };
     let recording = app
@@ -226,18 +264,17 @@ fn changed(app: &Rc<App>) {
 /// the recording that uses it with "Microphone disconnected", and, if it was
 /// the `selected` one, Dictation says which microphone is used instead.
 fn confirm_disconnect(app: &Rc<App>, id: String, selected: bool) {
+    let Some(generation) = app.microphone.borrow_mut().absences.went_missing(&id) else {
+        return;
+    };
     let app = Rc::downgrade(app);
     glib::timeout_add_local_once(DISCONNECT_CONFIRMATION, move || {
         let Some(app) = app.upgrade() else {
             return;
         };
-        if app
-            .microphone
-            .borrow()
-            .priority
-            .connected()
-            .is_connected(&id)
-        {
+        // The microphone came back since, possibly to go away again later:
+        // that later absence has its own timer.
+        if !app.microphone.borrow().absences.current(&id, generation) {
             return;
         }
         let records = {
@@ -375,5 +412,34 @@ fn follow_test(app: &Rc<App>) {
         start_test(app);
     } else if let Some(name) = renamed {
         app.ui.dictation.microphone.rename_test(&name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_uninterrupted_absence_counts() {
+        let mut absences = Absences::default();
+        // Gone at 0 ms: a timer starts. More reports while it is gone start none.
+        let first = absences.went_missing("usb").unwrap();
+        assert_eq!(absences.went_missing("usb"), None);
+        // Back at 1000 ms, gone again at 1400 ms.
+        absences.keep_missing(|_| false);
+        let second = absences.went_missing("usb").unwrap();
+        // At 1500 ms the first timer no longer counts; the second does at 2900 ms.
+        assert!(!absences.current("usb", first));
+        assert!(absences.current("usb", second));
+    }
+
+    #[test]
+    fn a_fired_timer_is_not_repeated_while_the_microphone_stays_away() {
+        let mut absences = Absences::default();
+        let generation = absences.went_missing("usb").unwrap();
+        absences.keep_missing(|id| id == "usb");
+        assert!(absences.current("usb", generation));
+        assert_eq!(absences.went_missing("usb"), None);
+        assert!(absences.went_missing("bluetooth").is_some());
     }
 }
