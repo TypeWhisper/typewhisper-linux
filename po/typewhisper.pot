@@ -255,7 +255,22 @@ msgstr ""
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is being installed. Try again once that is done."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "Cancel the download of {plugin} first."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is still being uninstalled."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
 msgstr ""
 
 #: crates/typewhisper/src/app/installer.rs
@@ -294,11 +309,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
 msgid "Retry"
-msgstr ""
-
-#. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} is installed again, so its data stays."
 msgstr ""
 
 #. Leave {plugin} as it is.

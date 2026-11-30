@@ -255,8 +255,23 @@ msgstr "デスクトップが変更を許可しなかったため、TypeWhisper 
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is being installed. Try again once that is done."
+msgstr "{plugin} はインストール中です。完了してからもう一度お試しください。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "Cancel the download of {plugin} first."
+msgstr "先に {plugin} のダウンロードをキャンセルしてください。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is still being uninstalled."
 msgstr "{plugin} はまだアンインストール中です。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
+msgstr "{plugin} が再びインストールされているため、データはそのまま残ります。"
 
 #: crates/typewhisper/src/app/installer.rs
 msgid "The plugin folder cannot be found."
@@ -295,11 +310,6 @@ msgstr "{plugin} をアンインストールしましたが、データの一部
 #: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
 msgid "Retry"
 msgstr "再試行"
-
-#. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} is installed again, so its data stays."
-msgstr "{plugin} が再びインストールされているため、データはそのまま残ります。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs

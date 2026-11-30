@@ -298,14 +298,22 @@ over.
 only the plugin's folder and `plugin.<id>.enabled` go. On, its folder in
 `plugin-data`, every `plugin.<id>.<name>` setting and its secrets in the
 keyring go too, whatever the plugin's `locality`, as an earlier version may
-have kept a key. The plugin can be installed again only once its secrets are
-gone, so the removal cannot take a key saved for the new installation. What
-cannot be removed, such as models on a read-only disk, stays named in the log,
-and the toast offers "Retry". If the plugin is the engine in use, the first
-other engine that is on takes over and is saved, as when its plugin is
-switched off. Installing or updating another plugin keeps the engine in use. The pages of add-ons and packages show how to
-remove them instead: "Open in Software" for an add-on, the package manager's
-command for a package the catalog names.
+have kept a key. What cannot be removed, such as models on a read-only disk,
+stays named in the log, and the toast offers "Retry". If the plugin is the
+engine in use, the first other engine that is on takes over and is saved, as
+when its plugin is switched off. Installing or updating another plugin keeps
+the engine in use.
+
+At most one operation runs per plugin: a download until the plugin is in
+place, a removal or a retry of what one left until its secrets are gone.
+Anything else for the same plugin is refused meanwhile with a toast; only
+Cancel stops a download. So a removal cannot take a key or models saved for
+a new installation, and Retry is refused once the plugin is being installed
+again, as what is left then belongs to the new installation.
+
+The pages of add-ons and packages show how to remove them instead: "Open in
+Software" for an add-on, the package manager's command for a package the
+catalog names.
 
 ### Builds without downloads
 

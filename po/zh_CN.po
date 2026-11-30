@@ -255,8 +255,23 @@ msgstr "桌面不允许此更改，因此 TypeWhisper 仍会在登录时启动�
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is being installed. Try again once that is done."
+msgstr "{plugin} 正在安装。请在安装完成后重试。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "Cancel the download of {plugin} first."
+msgstr "请先取消 {plugin} 的下载。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is still being uninstalled."
 msgstr "{plugin} 仍在卸载中。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
+msgstr "{plugin} 已重新安装，因此其数据会保留。"
 
 #: crates/typewhisper/src/app/installer.rs
 msgid "The plugin folder cannot be found."
@@ -295,11 +310,6 @@ msgstr "{plugin} 已卸载，但无法移除它的部分数据。"
 #: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
 msgid "Retry"
 msgstr "重试"
-
-#. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} is installed again, so its data stays."
-msgstr "{plugin} 已重新安装，因此其数据会保留。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs

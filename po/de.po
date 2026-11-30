@@ -255,8 +255,23 @@ msgstr "Die Arbeitsumgebung hat die Änderung nicht erlaubt, TypeWhisper startet
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is being installed. Try again once that is done."
+msgstr "{plugin} wird gerade installiert. Versuche es danach noch einmal."
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "Cancel the download of {plugin} first."
+msgstr "Brich zuerst den Download von {plugin} ab."
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is still being uninstalled."
 msgstr "{plugin} wird gerade noch deinstalliert."
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
+msgstr "{plugin} ist wieder installiert, daher bleiben seine Daten erhalten."
 
 #: crates/typewhisper/src/app/installer.rs
 msgid "The plugin folder cannot be found."
@@ -295,11 +310,6 @@ msgstr "{plugin} ist deinstalliert, aber einige Daten konnten nicht entfernt wer
 #: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
 msgid "Retry"
 msgstr "Erneut versuchen"
-
-#. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} is installed again, so its data stays."
-msgstr "{plugin} ist wieder installiert, daher bleiben seine Daten erhalten."
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs

@@ -451,10 +451,11 @@ impl PluginPage {
         }
     }
 
-    /// The plugin is about to go; Uninstall takes no second press.
-    pub fn show_removing(&self, removing: bool) {
+    /// An operation runs for the plugin, such as its update or removal, so
+    /// Uninstall waits until it is over.
+    pub fn show_busy(&self, busy: bool) {
         if let Some(uninstall) = &self.uninstall {
-            uninstall.button.set_sensitive(!removing);
+            uninstall.button.set_sensitive(!busy);
         }
     }
 

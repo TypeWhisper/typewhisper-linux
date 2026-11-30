@@ -444,7 +444,7 @@ pub(super) fn show_jobs(app: &App) {
     let discover = app.discover.borrow();
     for page in app.plugin_pages.borrow().iter() {
         page.show_update(discover.updates.get(&page.id), jobs.get(&page.id).copied());
-        page.show_removing(installer::removing(app, &page.id));
+        page.show_busy(installer::busy(app, &page.id));
         let package = discover
             .catalog
             .as_ref()

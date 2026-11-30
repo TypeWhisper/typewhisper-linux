@@ -9,8 +9,13 @@
 //! uninstalled, so a plugin never changes under a dictation, and a plugin
 //! whose files changed starts again from the new ones. The app keeps
 //! running.
+//!
+//! At most one operation runs per plugin, from its start to its very end:
+//! a download until its plugin is in place, a removal or a retry of what one
+//! left until the keyring is cleaned. Anything else for the same plugin is
+//! refused meanwhile with a toast, see [`admit`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -30,24 +35,177 @@ use crate::window;
 #[derive(Default)]
 pub(super) struct Installer {
     store: Option<Store>,
-    /// The downloads that run, wait to be put in place or failed, by plugin.
-    jobs: BTreeMap<String, Job>,
+    /// The one operation that runs for each plugin, by plugin ID.
+    running: BTreeMap<String, Operation>,
+    /// Why the last download of a plugin failed, until the next operation
+    /// for it starts.
+    failed: BTreeMap<String, Problem>,
     /// What the next search of the engines does first.
     pending: Vec<Change>,
     /// What the last search did, with how it went, for after it.
     done: Vec<Done>,
-    /// Plugins whose removal runs, until their secrets are gone too. They
-    /// cannot be installed meanwhile.
-    removing: BTreeSet<String>,
     /// Tells a download from an earlier one of the same plugin.
     #[cfg_attr(not(feature = "plugin-downloads"), allow(dead_code))]
     generation: u64,
 }
 
-struct Job {
-    generation: u64,
-    cancel: Arc<AtomicBool>,
-    state: JobState,
+/// What runs for one plugin. Without plugin downloads, only removals.
+#[derive(Debug)]
+#[cfg_attr(not(feature = "plugin-downloads"), allow(dead_code))]
+enum Operation {
+    /// The download and unpacking of a version, with the fraction received.
+    Download {
+        generation: u64,
+        cancel: Arc<AtomicBool>,
+        fraction: f64,
+    },
+    /// The unpacked plugin waits for the next search to be put in place.
+    Install { generation: u64 },
+    /// A removal, until the plugin's secrets are gone too.
+    Remove,
+    /// A retry of what a removal left, until the secrets are gone too.
+    Cleanup,
+}
+
+/// What runs, as [`admit`] judges it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Running {
+    Download,
+    Install,
+    Remove,
+    Cleanup,
+}
+
+impl Operation {
+    fn running(&self) -> Running {
+        match self {
+            Operation::Download { .. } => Running::Download,
+            Operation::Install { .. } => Running::Install,
+            Operation::Remove => Running::Remove,
+            Operation::Cleanup => Running::Cleanup,
+        }
+    }
+}
+
+/// What the user asks for one plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "plugin-downloads"), allow(dead_code))]
+enum Ask {
+    /// Install or update it.
+    Download,
+    Remove,
+    /// Retry what a removal left.
+    Cleanup,
+    /// Stop its download.
+    Cancel,
+}
+
+/// Why an operation cannot start for a plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// Its download runs, or the downloaded plugin waits to be put in place.
+    Installing,
+    /// Its download runs, which can be cancelled first.
+    Downloading,
+    /// Its removal runs, or the retry of what one left.
+    Uninstalling,
+    /// It is installed again, or being installed, so what an earlier
+    /// removal left is its data now.
+    InstalledAgain,
+    /// No download runs that could be stopped.
+    NothingToCancel,
+}
+
+impl Refusal {
+    /// What the toast says, if anything.
+    fn text(self, plugin: &str) -> Option<String> {
+        let plugin = [("plugin", plugin)];
+        Some(match self {
+            Refusal::Installing => tr_with(
+                "{plugin} is being installed. Try again once that is done.",
+                &plugin,
+            ),
+            Refusal::Downloading => tr_with("Cancel the download of {plugin} first.", &plugin),
+            Refusal::Uninstalling => tr_with("{plugin} is still being uninstalled.", &plugin),
+            Refusal::InstalledAgain => {
+                tr_with("{plugin} is installed again, so its data stays.", &plugin)
+            }
+            Refusal::NothingToCancel => return None,
+        })
+    }
+}
+
+/// Whether `ask` may start for a plugin while `running` runs for it, which
+/// is `installed` or not. One operation runs per plugin, so nothing else for
+/// it starts while one runs; only Cancel stops a download. What a removal
+/// left belongs to a new installation once one starts, so a retry never
+/// takes it.
+fn admit(ask: Ask, running: Option<Running>, installed: bool) -> Result<(), Refusal> {
+    match (ask, running) {
+        (Ask::Cancel, Some(Running::Download)) => Ok(()),
+        (Ask::Cancel, _) => Err(Refusal::NothingToCancel),
+        (_, Some(Running::Remove | Running::Cleanup)) => Err(Refusal::Uninstalling),
+        (Ask::Download, Some(Running::Download | Running::Install)) => Err(Refusal::Installing),
+        (Ask::Remove, Some(Running::Download)) => Err(Refusal::Downloading),
+        (Ask::Remove, Some(Running::Install)) => Err(Refusal::Installing),
+        (Ask::Cleanup, Some(Running::Download | Running::Install)) => Err(Refusal::InstalledAgain),
+        (Ask::Cleanup, None) if installed => Err(Refusal::InstalledAgain),
+        (_, None) => Ok(()),
+    }
+}
+
+impl Installer {
+    /// Starts `operation` for the plugin if [`admit`] lets `ask` start. The
+    /// failure the plugin's row showed goes.
+    fn begin(
+        &mut self,
+        id: &str,
+        ask: Ask,
+        installed: bool,
+        operation: Operation,
+    ) -> Result<(), Refusal> {
+        admit(ask, self.running(id), installed)?;
+        self.failed.remove(id);
+        self.running.insert(id.to_owned(), operation);
+        Ok(())
+    }
+
+    fn running(&self, id: &str) -> Option<Running> {
+        self.running.get(id).map(Operation::running)
+    }
+
+    /// The plugin's operation is over.
+    fn end(&mut self, id: &str) -> Option<Operation> {
+        self.running.remove(id)
+    }
+
+    /// Stops the plugin's download, if one runs. Its worker may still be
+    /// reading, but it writes only its own files, and its result counts no
+    /// more.
+    fn cancel(&mut self, id: &str) -> bool {
+        if admit(Ask::Cancel, self.running(id), false).is_err() {
+            return false;
+        }
+        if let Some(Operation::Download { cancel, .. }) = self.end(id) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        true
+    }
+
+    /// Whether the download with this generation is the plugin's operation.
+    #[cfg_attr(not(feature = "plugin-downloads"), allow(dead_code))]
+    fn downloads(&self, id: &str, generation: u64) -> bool {
+        matches!(self.running.get(id), Some(Operation::Download { generation: g, .. }) if *g == generation)
+    }
+}
+
+/// Whether a plugin with this ID is installed, from wherever.
+fn is_installed(app: &App, id: &str) -> bool {
+    app.state
+        .borrow()
+        .plugins
+        .iter()
+        .any(|plugin| plugin.manifest.id == id)
 }
 
 /// A change of the plugin folder, which the search of the engines makes.
@@ -107,11 +265,7 @@ impl Installer {
             .ok();
         Self {
             store,
-            jobs: BTreeMap::new(),
-            pending: Vec::new(),
-            done: Vec::new(),
-            removing: BTreeSet::new(),
-            generation: 0,
+            ..Self::default()
         }
     }
 }
@@ -135,19 +289,28 @@ fn downloads_dir() -> std::io::Result<PathBuf> {
     Ok(tw_platform::cache_dir()?.join("catalog").join("downloads"))
 }
 
-/// The downloads that run, wait or failed, by plugin.
+/// The downloads that run, wait or failed, by plugin, for their rows.
 pub(super) fn jobs(app: &App) -> HashMap<String, JobState> {
-    app.installer
-        .borrow()
-        .jobs
+    let installer = app.installer.borrow();
+    let mut jobs: HashMap<String, JobState> = installer
+        .failed
         .iter()
-        .map(|(id, job)| (id.clone(), job.state))
-        .collect()
+        .map(|(id, problem)| (id.clone(), JobState::Failed(*problem)))
+        .collect();
+    for (id, operation) in &installer.running {
+        let state = match operation {
+            Operation::Download { fraction, .. } => JobState::Downloading(*fraction),
+            Operation::Install { .. } => JobState::Installing,
+            Operation::Remove | Operation::Cleanup => continue,
+        };
+        jobs.insert(id.clone(), state);
+    }
+    jobs
 }
 
-/// The plugin is about to be removed.
-pub(super) fn removing(app: &App, id: &str) -> bool {
-    app.installer.borrow().removing.contains(id)
+/// An operation runs for the plugin, so its page offers no other.
+pub(super) fn busy(app: &App, id: &str) -> bool {
+    app.installer.borrow().running.contains_key(id)
 }
 
 /// Downloads the plugin of `entry` and installs it, or replaces the
@@ -163,38 +326,29 @@ pub(super) fn install(
     use crate::catalog::job::percent;
 
     let id = entry.id.clone();
+    let installed = is_installed(app, &id);
     let (store, generation, cancel) = {
         let mut installer = app.installer.borrow_mut();
-        let busy = installer.jobs.get(&id).is_some_and(|job| {
-            matches!(job.state, JobState::Downloading(_) | JobState::Installing)
-        });
-        if busy {
-            return;
-        }
-        if installer.removing.contains(&id) {
-            drop(installer);
-            app.toast(&tr_with(
-                "{plugin} is still being uninstalled.",
-                &[("plugin", &entry.name)],
-            ));
-            return;
-        }
         let Some(store) = installer.store.clone() else {
             drop(installer);
             app.toast(&tr("The plugin folder cannot be found."));
             return;
         };
-        installer.generation += 1;
-        let generation = installer.generation;
+        let generation = installer.generation + 1;
         let cancel = Arc::new(AtomicBool::new(false));
-        installer.jobs.insert(
-            id.clone(),
-            Job {
-                generation,
-                cancel: Arc::clone(&cancel),
-                state: JobState::Downloading(0.0),
-            },
-        );
+        let operation = Operation::Download {
+            generation,
+            cancel: Arc::clone(&cancel),
+            fraction: 0.0,
+        };
+        if let Err(refusal) = installer.begin(&id, Ask::Download, installed, operation) {
+            drop(installer);
+            if let Some(text) = refusal.text(&entry.name) {
+                app.toast(&text);
+            }
+            return;
+        }
+        installer.generation = generation;
         (store, generation, cancel)
     };
     show(app);
@@ -210,15 +364,16 @@ pub(super) fn install(
         #[strong]
         id,
         async move {
-            while let Ok(fraction) = received.recv().await {
+            while let Ok(received) = received.recv().await {
                 let shown = {
                     let mut installer = app.installer.borrow_mut();
-                    match installer.jobs.get_mut(&id) {
-                        Some(job)
-                            if job.generation == generation
-                                && matches!(job.state, JobState::Downloading(_)) =>
-                        {
-                            job.state = JobState::Downloading(fraction);
+                    match installer.running.get_mut(&id) {
+                        Some(Operation::Download {
+                            generation: g,
+                            fraction,
+                            ..
+                        }) if *g == generation => {
+                            *fraction = received;
                             true
                         }
                         _ => false,
@@ -293,20 +448,18 @@ fn downloaded(
     result: Result<PathBuf, crate::catalog::download::Failure>,
 ) {
     let mut installer = app.installer.borrow_mut();
-    let Some(job) = installer
-        .jobs
-        .get_mut(id)
-        .filter(|job| job.generation == generation)
-    else {
+    if !installer.downloads(id, generation) {
         // Cancelled, and maybe started again since.
         if let Ok(staged) = result {
             drop(gio::spawn_blocking(move || store::remove_tree(&staged)));
         }
         return;
-    };
+    }
     match result {
         Ok(staged) => {
-            job.state = JobState::Installing;
+            installer
+                .running
+                .insert(id.to_owned(), Operation::Install { generation });
             // An installed copy in the plugin folder goes, whatever its
             // folder is called.
             let replaces = app
@@ -328,12 +481,13 @@ fn downloaded(
             app.request(Request::FindEngines);
         }
         Err(failure) if failure.problem == Problem::Cancelled => {
-            installer.jobs.remove(id);
+            installer.end(id);
             drop(installer);
         }
         Err(failure) => {
             eprintln!("typewhisper: downloading the plugin {id}: {failure}");
-            job.state = JobState::Failed(failure.problem);
+            installer.end(id);
+            installer.failed.insert(id.to_owned(), failure.problem);
             drop(installer);
         }
     }
@@ -342,20 +496,10 @@ fn downloaded(
 
 /// Stops the download of a plugin.
 pub(super) fn cancel(app: &Rc<App>, id: &str) {
-    {
-        let mut installer = app.installer.borrow_mut();
-        let downloading = installer
-            .jobs
-            .get(id)
-            .is_some_and(|job| matches!(job.state, JobState::Downloading(_)));
-        if !downloading {
-            return;
-        }
-        if let Some(job) = installer.jobs.remove(id) {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
+    let cancelled = app.installer.borrow_mut().cancel(id);
+    if cancelled {
+        show(app);
     }
-    show(app);
 }
 
 /// Uninstalls the plugin with this ID from the catalog: its folder goes once
@@ -386,20 +530,17 @@ pub(super) fn uninstall(app: &Rc<App>, id: &str, data: bool) {
                 return;
             }
         };
-        if let Some(job) = installer.jobs.remove(id) {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
-        // An update that waits to be put in place goes too.
-        let (dropped, pending): (Vec<Change>, Vec<Change>) = std::mem::take(&mut installer.pending)
-            .into_iter()
-            .partition(|change| matches!(change, Change::Put { id: put, .. } if put == id));
-        installer.pending = pending;
-        for change in dropped {
-            if let Change::Put { staged, .. } = change {
-                drop(gio::spawn_blocking(move || store::remove_tree(&staged)));
+        let name = match &change {
+            Change::Remove { name, .. } => name.clone(),
+            _ => id.to_owned(),
+        };
+        if let Err(refusal) = installer.begin(id, Ask::Remove, true, Operation::Remove) {
+            drop(installer);
+            if let Some(text) = refusal.text(&name) {
+                app.toast(&text);
             }
+            return;
         }
-        installer.removing.insert(id.to_owned());
         installer.pending.push(change);
     }
     app.request(Request::FindEngines);
@@ -564,10 +705,15 @@ fn record(settings: &mut Settings, installer: &mut Installer, done: Vec<Done>) {
 /// it shows as failed, so it can be tried again.
 pub(super) fn lost(app: &App) {
     let mut installer = app.installer.borrow_mut();
-    installer.removing.clear();
-    for job in installer.jobs.values_mut() {
-        if job.state == JobState::Installing {
-            job.state = JobState::Failed(Problem::Disk);
+    let lost: Vec<String> = installer
+        .running
+        .iter()
+        .filter(|(_, operation)| !matches!(operation, Operation::Download { .. }))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in lost {
+        if let Some(Operation::Install { .. }) = installer.end(&id) {
+            installer.failed.insert(id, Problem::Disk);
         }
     }
 }
@@ -588,20 +734,14 @@ pub(super) fn after_search(app: &Rc<App>) {
             } => {
                 {
                     let mut installer = app.installer.borrow_mut();
-                    let ours = installer
-                        .jobs
-                        .get(&id)
-                        .is_some_and(|job| job.generation == generation);
+                    let ours = matches!(
+                        installer.running.get(&id),
+                        Some(Operation::Install { generation: g }) if *g == generation
+                    );
                     if ours {
-                        match &result {
-                            Ok(_) => {
-                                installer.jobs.remove(&id);
-                            }
-                            Err(_) => {
-                                if let Some(job) = installer.jobs.get_mut(&id) {
-                                    job.state = JobState::Failed(Problem::Disk);
-                                }
-                            }
+                        installer.end(&id);
+                        if result.is_err() {
+                            installer.failed.insert(id.clone(), Problem::Disk);
                         }
                     }
                 }
@@ -612,7 +752,7 @@ pub(super) fn after_search(app: &Rc<App>) {
             Change::Remove { id, name, .. } => match result {
                 Ok(left) => finish_removal(app, id, name, left, false),
                 Err(error) => {
-                    app.installer.borrow_mut().removing.remove(&id);
+                    app.installer.borrow_mut().end(&id);
                     app.toast(&tr_with(
                         "{plugin} could not be uninstalled: {error}",
                         &[("plugin", &name), ("error", &error)],
@@ -628,10 +768,9 @@ pub(super) fn after_search(app: &Rc<App>) {
     show(app);
 }
 
-/// Ends a removal: the secrets go if they are to, and only then may the
-/// plugin be installed again, as the keyring cleanup would also take a key
-/// saved for a new installation. What could not be removed can be tried
-/// again from the toast.
+/// Ends a removal: the secrets go if they are to, and only then does the
+/// operation end, so a new installation cannot save a key that the cleanup
+/// would take. What could not be removed can be tried again from the toast.
 fn finish_removal(app: &Rc<App>, id: String, name: String, mut left: Leftovers, cleanup: bool) {
     glib::spawn_future_local(glib::clone!(
         #[strong]
@@ -647,7 +786,7 @@ fn finish_removal(app: &Rc<App>, id: String, name: String, mut left: Leftovers, 
                     Err(error) => eprintln!("typewhisper: removing the keys of {id}: {error}"),
                 }
             }
-            app.installer.borrow_mut().removing.remove(&id);
+            app.installer.borrow_mut().end(&id);
             show(&app);
             if left.is_empty() {
                 app.toast(&if cleanup {
@@ -681,24 +820,17 @@ fn finish_removal(app: &Rc<App>, id: String, name: String, mut left: Leftovers, 
 }
 
 /// Tries again to remove what a removal left, unless the plugin is
-/// installed again: then the data is the new installation's.
+/// installed again or being installed: then the data is the new
+/// installation's. See [`admit`].
 fn retry_cleanup(app: &Rc<App>, id: &str, name: &str, left: &Leftovers) {
-    let installed = app
-        .state
-        .borrow()
-        .plugins
-        .iter()
-        .any(|plugin| plugin.manifest.id == id);
-    if installed {
-        app.toast(&tr_with(
-            "{plugin} is installed again, so its data stays.",
-            &[("plugin", name)],
-        ));
-        return;
-    }
+    let installed = is_installed(app, id);
     {
         let mut installer = app.installer.borrow_mut();
-        if !installer.removing.insert(id.to_owned()) {
+        if let Err(refusal) = installer.begin(id, Ask::Cleanup, installed, Operation::Cleanup) {
+            drop(installer);
+            if let Some(text) = refusal.text(name) {
+                app.toast(&text);
+            }
             return;
         }
         installer.pending.push(Change::Cleanup {
@@ -939,7 +1071,10 @@ mod tests {
         let path = data.join("settings.json");
         let mut settings = Settings::load_from(path);
         let mut installer = Installer::default();
-        installer.removing.insert("com.typewhisper.groq".into());
+        let groq = "com.typewhisper.groq";
+        installer
+            .begin(groq, Ask::Remove, true, Operation::Remove)
+            .unwrap();
         let with_data = Change::Remove {
             id: "com.typewhisper.groq".into(),
             name: "Groq".into(),
@@ -964,10 +1099,140 @@ mod tests {
         // and stay without it.
         assert!(installer.done[0].1.as_ref().unwrap().keys);
         assert!(!installer.done[1].1.as_ref().unwrap().keys);
-        // The plugin stays out of reach of a new installation until the
-        // keys are gone, which happens after the search.
-        assert!(installer.removing.contains("com.typewhisper.groq"));
+        // The removal still runs until the keys are gone, which happens
+        // after the search, so a new installation cannot start.
+        assert_eq!(installer.running(groq), Some(Running::Remove));
+        assert_eq!(
+            installer.begin(groq, Ask::Download, false, download(1)),
+            Err(Refusal::Uninstalling)
+        );
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    fn download(generation: u64) -> Operation {
+        Operation::Download {
+            generation,
+            cancel: Arc::new(AtomicBool::new(false)),
+            fraction: 0.0,
+        }
+    }
+
+    type Outcome = Result<(), Refusal>;
+
+    /// Every pair of what runs for a plugin and what the user asks for it.
+    #[test]
+    fn one_operation_runs_per_plugin() {
+        use Refusal::{Downloading, InstalledAgain, Installing, NothingToCancel, Uninstalling};
+        const ASKS: [Ask; 4] = [Ask::Download, Ask::Remove, Ask::Cleanup, Ask::Cancel];
+        let ok = Ok(());
+        #[rustfmt::skip]
+        let table: [(Option<Running>, [Outcome; 4]); 5] = [
+            // runs                    Download            Remove              Cleanup              Cancel
+            (None,                    [ok,                ok,                 ok,                  Err(NothingToCancel)]),
+            (Some(Running::Download), [Err(Installing),   Err(Downloading),   Err(InstalledAgain), ok]),
+            (Some(Running::Install),  [Err(Installing),   Err(Installing),    Err(InstalledAgain), Err(NothingToCancel)]),
+            (Some(Running::Remove),   [Err(Uninstalling), Err(Uninstalling),  Err(Uninstalling),   Err(NothingToCancel)]),
+            (Some(Running::Cleanup),  [Err(Uninstalling), Err(Uninstalling),  Err(Uninstalling),   Err(NothingToCancel)]),
+        ];
+        for (running, expected) in table {
+            for (ask, want) in ASKS.into_iter().zip(expected) {
+                assert_eq!(
+                    admit(ask, running, false),
+                    want,
+                    "{ask:?} while {running:?}"
+                );
+            }
+        }
+        // What a removal left belongs to an installed plugin; the rest does
+        // not depend on whether it is installed.
+        assert_eq!(admit(Ask::Cleanup, None, true), Err(InstalledAgain));
+        for (running, _) in table {
+            for ask in [Ask::Download, Ask::Remove, Ask::Cancel] {
+                assert_eq!(
+                    admit(ask, running, true),
+                    admit(ask, running, false),
+                    "{ask:?} while {running:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_retry_never_takes_the_data_of_a_reinstall() {
+        let id = "com.typewhisper.groq";
+        let mut installer = Installer::default();
+        // A removal left data; its keyring cleanup still runs.
+        installer
+            .begin(id, Ask::Remove, true, Operation::Remove)
+            .unwrap();
+        assert_eq!(
+            installer.begin(id, Ask::Download, false, download(1)),
+            Err(Refusal::Uninstalling)
+        );
+        installer.end(id);
+        // A reinstall downloads, then waits to be put in place, then is
+        // installed: Retry is refused all along.
+        installer
+            .begin(id, Ask::Download, false, download(2))
+            .unwrap();
+        let retry = |installer: &mut Installer, installed| {
+            installer.begin(id, Ask::Cleanup, installed, Operation::Cleanup)
+        };
+        assert_eq!(retry(&mut installer, false), Err(Refusal::InstalledAgain));
+        installer
+            .running
+            .insert(id.into(), Operation::Install { generation: 2 });
+        assert_eq!(retry(&mut installer, false), Err(Refusal::InstalledAgain));
+        installer.end(id);
+        assert_eq!(retry(&mut installer, true), Err(Refusal::InstalledAgain));
+        // Uninstalled again, the retry runs, and nothing starts beside it.
+        assert_eq!(retry(&mut installer, false), Ok(()));
+        assert_eq!(
+            installer.begin(id, Ask::Download, false, download(3)),
+            Err(Refusal::Uninstalling)
+        );
+        // Another plugin is not held up.
+        assert_eq!(
+            installer.begin(
+                "com.typewhisper.whisper-cpp",
+                Ask::Download,
+                false,
+                download(4)
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn cancel_stops_only_a_download_and_clears_the_way() {
+        let id = "com.typewhisper.groq";
+        let mut installer = Installer::default();
+        installer.failed.insert(id.into(), Problem::Mismatch);
+        let flag = Arc::new(AtomicBool::new(false));
+        let running = Operation::Download {
+            generation: 7,
+            cancel: Arc::clone(&flag),
+            fraction: 0.3,
+        };
+        installer.begin(id, Ask::Download, true, running).unwrap();
+        // A new operation clears the failure the row showed.
+        assert!(!installer.failed.contains_key(id));
+        assert!(installer.downloads(id, 7));
+        assert!(!installer.downloads(id, 6));
+        assert_eq!(
+            installer.begin(id, Ask::Remove, true, Operation::Remove),
+            Err(Refusal::Downloading)
+        );
+        assert!(installer.cancel(id));
+        assert!(flag.load(Ordering::Relaxed));
+        // The cancelled download's result counts no more.
+        assert!(!installer.downloads(id, 7));
+        assert!(!installer.cancel(id));
+        installer
+            .begin(id, Ask::Remove, true, Operation::Remove)
+            .unwrap();
+        assert!(!installer.cancel(id));
+        assert_eq!(installer.running(id), Some(Running::Remove));
     }
 
     fn installed(id: &str, dir: PathBuf) -> InstalledPlugin {
