@@ -11,3 +11,8 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+
+# The release workflow checks every feed with it before publishing.
+[[example]]
+name = "check_feed"
+test = true

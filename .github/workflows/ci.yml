@@ -49,6 +49,14 @@ jobs:
       - name: Test the translation tools
         run: python3 -m unittest discover -s tools/i18n -p 'test_*.py'
 
+      - name: Test the plugin release tools against the test feed
+        # check_feed is the check the release workflow runs before it publishes a feed.
+        run: |
+          cargo build --locked -p tw-plugin-catalog --example check_feed
+          target/debug/examples/check_feed crates/tw-plugin-catalog/tests/fixtures/plugins-v1.json
+          TW_CHECK_FEED="$PWD/target/debug/examples/check_feed" \
+            python3 -m unittest discover -s tools/catalog -p 'test_*.py'
+
       - name: Check the translations
         # Every text the app passes to tr(), tr_with() or n_() needs a translation in each catalog.
         run: |
@@ -201,7 +209,7 @@ jobs:
       - name: Build and install the Whisper add-on
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
-          build-dir-whisper packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.json
+          build-dir-whisper-cpp packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.json
       - name: Build and install the Groq add-on
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
@@ -230,6 +238,14 @@ jobs:
           done
           smoke /app/plugins/Groq/com.typewhisper.groq
           smoke /app/plugins/OpenAICompatible/com.typewhisper.openai-compatible
+      - name: Pack the plugins as catalog ZIPs and start them in the bare runtime
+        # As the release workflow does. The app unpacks a ZIP outside /app, so
+        # the plugin must not need anything of the app or its add-on.
+        run: |
+          for slug in parakeet whisper-cpp groq openai-compatible; do
+            zip=$(python3 tools/catalog/plugin_release.py pack "$slug" "build-dir-$slug" zips)
+            tools/catalog/test-plugin-zip.sh "$zip"
+          done
 
   # Single required status check for the main ruleset.
   ci-ok:

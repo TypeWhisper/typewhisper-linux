@@ -29,4 +29,9 @@ file pointing at the build, which the portals need, and the Parakeet plugin.
 `Cargo.lock` with `flatpak-cargo-generator.py`, so the Flatpak builds get every crate
 without network access. `--check` fails if the file does not match the lockfile.
 
+`catalog/plugin_release.py` packs a plugin's Flatpak add-on as the ZIP of the plugin
+catalog and writes its entry into `plugins-v1.json`; `catalog/test-plugin-zip.sh` starts a
+ZIP in the bare GNOME runtime. The release workflow runs both, see
+[docs/plugin-releases.md](../docs/plugin-releases.md).
+
 Results of the first run are in [docs/spike-2026-11.md](../docs/spike-2026-11.md).

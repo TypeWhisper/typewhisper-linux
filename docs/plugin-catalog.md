@@ -128,9 +128,11 @@ The object needs `extension`, `downloads` or both. Each download is:
 | `sha256` | string | 64 lowercase hexadecimal characters, as `sha256sum` prints them. |
 | `size` | number | The exact length of the file in bytes, from 1 byte to 1 GiB. |
 
-The ZIP is the plugin folder of the add-on build from the GNOME SDK. A plugin
-built against one runtime branch runs on that branch and every newer one of
-the same runtime, not on older ones.
+The ZIP is the plugin folder of the add-on build from the GNOME SDK, with
+`manifest.json` at its top and the add-on's license notices under `licenses/`.
+A plugin built against one runtime branch runs on that branch and every newer
+one of the same runtime, not on older ones. [plugin-releases.md](plugin-releases.md)
+describes how a release builds the ZIPs and publishes the feed.
 
 ### `package`
 

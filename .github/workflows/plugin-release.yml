@@ -1,0 +1,285 @@
+name: Plugin release
+
+# Builds one plugin's Flatpak add-on for x86_64 and aarch64, packs its plugin
+# folder as the ZIPs that the app downloads, and publishes them as a GitHub
+# release together with the catalog feed plugins-v1.json on gh-pages.
+# docs/plugin-releases.md describes how to use it and what it needs first.
+#
+# A tag plugin-<slug>-v<version> publishes. By hand, a dry run builds, packs
+# and checks everything and publishes nothing; publishing by hand needs main.
+
+on:
+  push:
+    tags: ['plugin-*-v*']
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: Plugin, by its folder under plugins/
+        required: true
+        type: choice
+        options: [groq, openai-compatible, parakeet, whisper-cpp]
+      dry_run:
+        description: Build, pack and check the feed, but publish nothing
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}-${{ inputs.plugin }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Name the release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      slug: ${{ steps.names.outputs.slug }}
+      name: ${{ steps.names.outputs.name }}
+      version: ${{ steps.names.outputs.version }}
+      tag: ${{ steps.names.outputs.tag }}
+      addon_manifest: ${{ steps.names.outputs.addon_manifest }}
+      runtime: ${{ steps.names.outputs.runtime }}
+      publish: ${{ steps.names.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Name the release
+        id: names
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # The tag must name the version in the plugin's manifest.json.
+            python3 tools/catalog/plugin_release.py info --tag "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+            publish=true
+          else
+            python3 tools/catalog/plugin_release.py info --plugin "$PLUGIN" | tee -a "$GITHUB_OUTPUT"
+            publish=false
+            if [ "$DRY_RUN" = false ]; then
+              if [ "$GITHUB_REF" != refs/heads/main ]; then
+                echo "::error::Publishing by hand only works from main, not from $GITHUB_REF."
+                exit 1
+              fi
+              publish=true
+            fi
+          fi
+          echo "publish=$publish" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: prepare
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    container:
+      # The image of the Flatpak job in ci.yml: flatpak-builder and the GNOME 51 SDK.
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust SDK extension
+        run: >
+          flatpak install --system --noninteractive -y flathub
+          org.freedesktop.Sdk.Extension.rust-stable//26.08
+      # The Flatpak job of ci.yml saves this cache on main; a release only reads it.
+      - name: Restore the flatpak-builder cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .flatpak-builder/cache
+            .flatpak-builder/downloads
+          key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/com.typewhisper.*.json', 'packaging/flatpak/*.cmake') }}
+          restore-keys: flatpak-builder-${{ matrix.arch }}-
+      - name: Build and install the app
+        # The add-on builds against the installed app.
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir packaging/flatpak/com.typewhisper.TypeWhisper.json
+      - name: Build the add-on
+        env:
+          MANIFEST: ${{ needs.prepare.outputs.addon_manifest }}
+        run: flatpak-builder --force-clean --disable-rofiles-fuse build-dir-addon "$MANIFEST"
+      - name: Pack the plugin folder as a ZIP
+        env:
+          SLUG: ${{ needs.prepare.outputs.slug }}
+        run: python3 tools/catalog/plugin_release.py pack "$SLUG" build-dir-addon zips
+      - name: Start the plugin from the ZIP in the bare runtime
+        run: |
+          for zip in zips/*.zip; do
+            tools/catalog/test-plugin-zip.sh "$zip"
+          done
+      - name: Keep the ZIP for the feed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zip-${{ matrix.arch }}
+          path: zips/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # Writes the feed with the new ZIPs and checks it, also in a dry run.
+  feed:
+    name: Feed
+    needs: [prepare, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the ZIPs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: zip-*
+          merge-multiple: true
+          path: zips
+      - name: Fetch the published feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          tools/catalog/gh-pages.sh "$RUNNER_TEMP/gh-pages"
+      - name: Build the feed check
+        run: cargo build --locked -p tw-plugin-catalog --example check_feed
+      - name: Write the feed and check it
+        env:
+          SLUG: ${{ needs.prepare.outputs.slug }}
+        run: |
+          set -o pipefail
+          published="$RUNNER_TEMP/gh-pages/plugins-v1.json"
+          set -- --checker target/debug/examples/check_feed
+          if [ -f "$published" ]; then
+            set -- "$@" --published "$published"
+          fi
+          python3 tools/catalog/plugin_release.py feed "$SLUG" zips feed/plugins-v1.json "$@" | tee entry.json
+          {
+            echo "### Feed entry"
+            echo '```json'
+            cat entry.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the feed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugins-v1
+          path: feed/plugins-v1.json
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish
+    needs: [prepare, feed]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    # Holds the write access. GitHub creates the environment without any
+    # protection when a run first names it, so the first step checks it.
+    environment:
+      name: release
+      url: https://typewhisper.github.io/typewhisper-linux/plugins-v1.json
+    # One release at a time writes gh-pages.
+    concurrency:
+      group: plugin-release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      # Reading the environment's protection rules.
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.prepare.outputs.slug }}
+      NAME: ${{ needs.prepare.outputs.name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      RUNTIME: ${{ needs.prepare.outputs.runtime }}
+    steps:
+      - name: Require a reviewer on the release environment
+        run: |
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+            --jq '[(.protection_rules // [])[] | select(.type == "required_reviewers") | (.reviewers // [])[]] | length')
+          if [ "$reviewers" -lt 1 ]; then
+            echo "::error::The environment release has no required reviewer, so this run was not approved by anyone. Add one under Settings > Environments > release, then run the workflow again."
+            exit 1
+          fi
+          echo "The environment release has $reviewers required reviewer(s)."
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the ZIPs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: zip-*
+          merge-multiple: true
+          path: zips
+      - name: Fetch the published feed
+        run: |
+          gh auth setup-git
+          tools/catalog/gh-pages.sh "$RUNNER_TEMP/gh-pages"
+      - name: Build the feed check
+        run: cargo build --locked -p tw-plugin-catalog --example check_feed
+      # Again, against gh-pages as it is now: another release may have
+      # changed it while this run waited for approval.
+      - name: Write the feed and check it
+        run: |
+          published="$RUNNER_TEMP/gh-pages/plugins-v1.json"
+          set -- --checker target/debug/examples/check_feed
+          if [ -f "$published" ]; then
+            set -- "$@" --published "$published"
+          fi
+          python3 tools/catalog/plugin_release.py feed "$SLUG" zips "$RUNNER_TEMP/plugins-v1.json" "$@"
+      - name: Publish the release
+        run: |
+          # The commit of an existing tag; an annotated tag lists it as <tag>^{}.
+          tagged=$(git ls-remote --tags origin "$TAG" | awk -v ref="refs/tags/$TAG" '
+            $2 == ref { plain = $1 } $2 == ref "^{}" { peeled = $1 }
+            END { print (peeled != "" ? peeled : plain) }')
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag $TAG points at $tagged, not at $GITHUB_SHA."
+            exit 1
+          fi
+          notes="$NAME $VERSION for TypeWhisper on Linux, built against $RUNTIME. The app's plugin catalog downloads these files."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # A rerun after the feed failed to go out. The feed check above
+            # passed, so the feed does not point at these files yet.
+            gh release upload "$TAG" zips/*.zip --clobber
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release create "$TAG" zips/*.zip --verify-tag --latest=false \
+              --title "$NAME plugin $VERSION" --notes "$notes"
+          else
+            gh release create "$TAG" zips/*.zip --target "$GITHUB_SHA" --latest=false \
+              --title "$NAME plugin $VERSION" --notes "$notes"
+          fi
+      - name: Check the downloads against the feed
+        run: python3 tools/catalog/plugin_release.py verify "$RUNNER_TEMP/plugins-v1.json" "$SLUG"
+      - name: Publish the feed
+        run: |
+          cd "$RUNNER_TEMP/gh-pages"
+          cp "$RUNNER_TEMP/plugins-v1.json" plugins-v1.json
+          # GitHub Pages serves the files as they are.
+          touch .nojekyll
+          git add plugins-v1.json .nojekyll
+          if git diff --cached --quiet; then
+            echo "The published feed already has $NAME $VERSION."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Publish $NAME $VERSION"
+          git push origin gh-pages

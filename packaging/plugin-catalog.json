@@ -1,0 +1,19 @@
+{
+  "groq": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Groq",
+    "detailsURL": "https://www.typewhisper.com/addons/groq/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/groq/logo.svg"
+  },
+  "openai-compatible": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.OpenAICompatible",
+    "detailsURL": "https://www.typewhisper.com/addons/openai-compatible/"
+  },
+  "parakeet": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Parakeet",
+    "detailsURL": "https://www.typewhisper.com/addons/parakeet/"
+  },
+  "whisper-cpp": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Whisper",
+    "detailsURL": "https://www.typewhisper.com/addons/whisper-cpp/"
+  }
+}
