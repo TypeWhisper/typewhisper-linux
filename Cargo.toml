@@ -11,8 +11,10 @@ rust-version = "1.95"
 publish = false
 
 [workspace.dependencies]
+# The oldest GTK and libadwaita the native packages support: Debian 13 and
+# openSUSE Leap 16.0 ship GTK 4.18 and libadwaita 1.7.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 libpulse-binding = "2"

@@ -50,6 +50,10 @@ fn main() -> gtk::glib::ExitCode {
     }
     tw_platform::i18n::init();
     let application = adw::Application::builder().application_id(APP_ID).build();
+    // GLib 2.80 and later answer --version with it.
+    if application.find_property("version").is_some() {
+        application.set_property("version", env!("CARGO_PKG_VERSION"));
+    }
     application.add_main_option(
         tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-'),
         gtk::glib::Char::from(0),
