@@ -138,7 +138,14 @@ impl Ducking {
         let mut restoring = Vec::new();
         let before = self.pending.len();
         self.pending.retain(|entry| {
-            let matching: Vec<&Stream> = streams.iter().filter(|s| s.key == entry.key).collect();
+            // A stream at volume 0 may still be opening, as PipeWire reports
+            // a new stream at 0 first; unless 0 is what it was lowered to,
+            // it does not tell that the user changed the volume.
+            let matching: Vec<&Stream> = streams
+                .iter()
+                .filter(|s| s.key == entry.key)
+                .filter(|s| audible(s) || same(&s.volume, &entry.ducked))
+                .collect();
             for stream in &matching {
                 if same(&stream.volume, &entry.ducked) {
                     changes.push(Change {
@@ -561,19 +568,12 @@ fn session(
     let mut watch_until = None;
     match factor {
         Some(factor) => {
-            if !lower(audio, ducking, factor, &mut seen) {
+            if !lower(audio, ducking, factor, &mut seen, &mut settling, timing) {
                 return;
             }
         }
         None => {
-            let listed = audio.streams();
-            seen.extend(
-                listed
-                    .iter()
-                    .flatten()
-                    .filter(|s| audible(s))
-                    .map(|s| s.index),
-            );
+            let listed = audible_streams(audio, &mut seen, &mut settling, timing);
             let changes = listed.map(|s| ducking.recover(&s));
             if !settle(ducking, changes.and_then(|c| audio.apply(&c))) {
                 return;
@@ -598,7 +598,7 @@ fn session(
             }
             Ok(Command::Duck(factor)) => {
                 if !ducking.is_ducked() {
-                    if !lower(audio, ducking, factor, &mut seen) {
+                    if !lower(audio, ducking, factor, &mut seen, &mut settling, timing) {
                         return;
                     }
                     watch_until = None;
@@ -661,25 +661,37 @@ fn session(
     }
 }
 
-/// Lowers the streams to `factor` and takes them as known. False after an
-/// error, which ends the session.
+/// Lowers the streams to `factor`. False after an error, which ends the
+/// session.
 fn lower(
     audio: &mut impl Audio,
     ducking: &mut Ducking,
     factor: f64,
     seen: &mut HashSet<u32>,
+    settling: &mut HashMap<u32, Instant>,
+    timing: &Timing,
 ) -> bool {
-    let listed = audio.streams();
-    seen.clear();
-    seen.extend(
-        listed
-            .iter()
-            .flatten()
-            .filter(|s| audible(s))
-            .map(|s| s.index),
-    );
+    let listed = audible_streams(audio, seen, settling, timing);
     let lowered = listed.map(|s| ducking.duck(factor, &s));
     settle(ducking, lowered.and_then(|c| audio.apply(&c)))
+}
+
+/// The audible streams, which become known. A stream at volume 0 may still
+/// be opening, as PipeWire reports a new stream at 0 first, so it waits
+/// like a new one before it counts.
+fn audible_streams(
+    audio: &mut impl Audio,
+    seen: &mut HashSet<u32>,
+    settling: &mut HashMap<u32, Instant>,
+    timing: &Timing,
+) -> Result<Vec<Stream>, String> {
+    let (loud, silent): (Vec<Stream>, Vec<Stream>) =
+        audio.streams()?.into_iter().partition(audible);
+    seen.clear();
+    seen.extend(loud.iter().map(|s| s.index));
+    let at = Instant::now() + timing.settle;
+    settling.extend(silent.iter().map(|s| (s.index, at)));
+    Ok(loud)
 }
 
 /// Takes in what became of the changes: the streams that refused them, or
@@ -1187,6 +1199,16 @@ mod tests {
             state.streams.push(stream);
         }
 
+        /// The server applies a stream's volume, as PipeWire does a moment
+        /// after it reported the stream at volume 0.
+        fn set(&self, index: u32, volume: &[u32]) {
+            let mut state = self.0.lock().unwrap();
+            for stream in state.streams.iter_mut().filter(|s| s.index == index) {
+                stream.volume = volume.to_vec();
+            }
+            state.events.push((Operation::Changed, index));
+        }
+
         fn stop(&self, index: u32) {
             let mut state = self.0.lock().unwrap();
             state.streams.retain(|s| s.index != index);
@@ -1331,6 +1353,46 @@ mod tests {
     }
 
     #[test]
+    fn a_start_waits_for_a_stream_that_is_still_opening() {
+        let left = vec![Entry {
+            key: "player".into(),
+            saved: vec![FULL],
+            ducked: vec![HALF],
+        }];
+        let audio = FakeAudio::default();
+        // Listed while it opens, before the server applied its volume.
+        audio.play(stream(7, "player", &[0, 0]));
+        let (ducking, journal, _) = ducking(left);
+        let (_send, end) = run_session(&audio, ducking, None);
+        std::thread::sleep(Duration::from_millis(10));
+        audio.set(7, &[HALF, HALF]);
+        eventually(|| audio.volume(7) == Some(vec![FULL, FULL]));
+        end.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(journal.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_recording_waits_for_a_stream_that_is_still_opening() {
+        let left = vec![Entry {
+            key: "player".into(),
+            saved: vec![FULL],
+            ducked: vec![HALF],
+        }];
+        let audio = FakeAudio::default();
+        audio.play(stream(7, "player", &[0]));
+        let (ducking, journal, _) = ducking(left);
+        let (send, _end) = run_session(&audio, ducking, Some(0.25));
+        std::thread::sleep(Duration::from_millis(10));
+        audio.set(7, &[HALF]);
+        // Lowered from its saved volume, not from the one an earlier run
+        // left.
+        eventually(|| audio.volume(7) == Some(vec![FULL / 4]));
+        assert_eq!(journal.lock().unwrap()[0].saved, [FULL]);
+        restore_now(&send);
+        assert_eq!(audio.volume(7), Some(vec![FULL]));
+    }
+
+    #[test]
     fn the_watch_ends_after_its_time_and_keeps_the_journal() {
         let audio = FakeAudio::default();
         audio.play(stream(1, "player", &[FULL]));
@@ -1384,6 +1446,24 @@ mod tests {
         eventually(|| audio.volume(7) == Some(vec![FULL]));
         end.recv_timeout(Duration::from_secs(1)).unwrap();
         assert!(journal.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_stream_still_opening_at_volume_0_keeps_the_entry() {
+        let left = vec![Entry {
+            key: "music".into(),
+            saved: vec![FULL, FULL],
+            ducked: vec![HALF, HALF],
+        }];
+        let (mut ducking, journal, _) = ducking(left.clone());
+        assert_eq!(ducking.recover(&[stream(4, "music", &[0, 0])]), []);
+        assert_eq!(*journal.lock().unwrap(), left);
+        assert!(ducking.has_pending());
+        // Once it has its volume, it gets the saved one back.
+        assert_eq!(
+            ducking.recover(&[stream(4, "music", &[HALF, HALF])]),
+            [change(4, &[FULL, FULL])]
+        );
     }
 
     #[test]
