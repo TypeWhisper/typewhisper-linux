@@ -302,6 +302,29 @@ msgstr "暂无最近转录"
 msgid "Inserted"
 msgstr "已插入"
 
+#. Leave {engine} and {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine. Dictation switches to {engine}."
+msgstr "{plugin} 是你的听写引擎。听写将切换到 {engine}。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine, and no other engine is enabled. You cannot dictate until you enable one."
+msgstr "{plugin} 是你的听写引擎，且没有其他已启用的引擎。启用一个引擎之前无法听写。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "Disable {plugin}?"
+msgstr "要禁用 {plugin} 吗？"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "取消"
+
+#: crates/typewhisper/src/app.rs
+msgid "Disable"
+msgstr "停用"
+
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
 msgstr "服务器"
@@ -335,6 +358,10 @@ msgstr "API 密钥已移除。"
 #: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "插件主机崩溃了。"
+
+#: crates/typewhisper/src/app.rs
+msgid "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why."
+msgstr "已安装的语音引擎无法在此版本的 TypeWhisper 中运行。原因见各插件页面。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
@@ -389,10 +416,6 @@ msgstr "要丢弃所有录音吗？"
 #: crates/typewhisper/src/app.rs
 msgid "This will permanently delete all {count} recovery recordings."
 msgstr "这将永久删除全部 {count} 个恢复录音。"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "取消"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs
 msgid "Discard All"
@@ -513,6 +536,10 @@ msgstr "30分钟后"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "After 1 hour"
 msgstr "1小时后"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "All installed speech engines are disabled. Enable one on its plugin page."
+msgstr "已安装的语音引擎均已禁用。请在插件页面上启用一个。"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
@@ -648,7 +675,7 @@ msgstr "单次"
 msgid "Instant"
 msgstr "即时"
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/plugin.rs
 msgid "Disabled"
 msgstr "禁用"
 
@@ -1478,6 +1505,44 @@ msgstr "本地或云端"
 msgid "Local"
 msgstr "本地"
 
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Development folder"
+msgstr "开发文件夹"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "From the TypeWhisper catalog"
+msgstr "来自 TypeWhisper 目录"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Flatpak add-on"
+msgstr "Flatpak 附加组件"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "System package"
+msgstr "系统软件包"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run until you update TypeWhisper."
+msgstr "更新 TypeWhisper 后才能运行。"
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires TypeWhisper {version} or later."
+msgstr "此插件需要 TypeWhisper {version} 或更高版本。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires a newer version of TypeWhisper."
+msgstr "此插件需要更新版本的 TypeWhisper。"
+
+#. Leave {architecture} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is not built for {architecture}."
+msgstr "此插件未针对 {architecture} 构建。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run on this computer."
+msgstr "无法在此电脑上运行。"
+
 #. Leave {version} as it is.
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Version {version}"
@@ -1492,8 +1557,32 @@ msgid "Active Engine"
 msgstr "当前引擎"
 
 #: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is disabled."
+msgstr "此插件已停用。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run and is not offered as an engine."
+msgstr "不会运行，也不会作为引擎提供。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run."
+msgstr "不会运行。"
+
+#: crates/typewhisper/src/pages/plugin.rs
 msgid "Details"
 msgstr "详细信息"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Enabled"
+msgstr "已启用"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Plugin"
+msgstr "插件"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Not compatible"
+msgstr "不兼容"
 
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"

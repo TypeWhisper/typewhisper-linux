@@ -302,6 +302,29 @@ msgstr ""
 msgid "Inserted"
 msgstr ""
 
+#. Leave {engine} and {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine. Dictation switches to {engine}."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine, and no other engine is enabled. You cannot dictate until you enable one."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "Disable {plugin}?"
+msgstr ""
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr ""
+
+#: crates/typewhisper/src/app.rs
+msgid "Disable"
+msgstr ""
+
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
 msgstr ""
@@ -334,6 +357,10 @@ msgstr ""
 
 #: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
+msgstr ""
+
+#: crates/typewhisper/src/app.rs
+msgid "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why."
 msgstr ""
 
 #. Leave {error} as it is.
@@ -388,10 +415,6 @@ msgstr ""
 #. Leave {count} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "This will permanently delete all {count} recovery recordings."
-msgstr ""
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
 msgstr ""
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs
@@ -512,6 +535,10 @@ msgstr ""
 
 #: crates/typewhisper/src/engine_setup.rs
 msgid "After 1 hour"
+msgstr ""
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "All installed speech engines are disabled. Enable one on its plugin page."
 msgstr ""
 
 #: crates/typewhisper/src/hotkeys.rs
@@ -648,7 +675,7 @@ msgstr ""
 msgid "Instant"
 msgstr ""
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/plugin.rs
 msgid "Disabled"
 msgstr ""
 
@@ -1478,6 +1505,44 @@ msgstr ""
 msgid "Local"
 msgstr ""
 
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Development folder"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "From the TypeWhisper catalog"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Flatpak add-on"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "System package"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run until you update TypeWhisper."
+msgstr ""
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires TypeWhisper {version} or later."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires a newer version of TypeWhisper."
+msgstr ""
+
+#. Leave {architecture} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is not built for {architecture}."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run on this computer."
+msgstr ""
+
 #. Leave {version} as it is.
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Version {version}"
@@ -1492,7 +1557,31 @@ msgid "Active Engine"
 msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is disabled."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run and is not offered as an engine."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
 msgid "Details"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Enabled"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Plugin"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Not compatible"
 msgstr ""
 
 #: crates/typewhisper/src/pages/recovery.rs

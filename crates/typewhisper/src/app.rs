@@ -28,7 +28,7 @@ use tw_platform::shortcuts::{
 };
 use tw_platform::sound::{self, Clip};
 use tw_platform::zbus;
-use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess, discover, plugin_dirs};
+use tw_plugin_host::{Host, InstalledPlugin, PluginError, PluginProcess, discover, plugin_dirs};
 use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, error_kind};
 
 use crate::APP_ID;
@@ -125,11 +125,20 @@ struct Ui {
     advanced: AdvancedPage,
 }
 
-/// Transcription plugins, NVIDIA Parakeet first as the default, then by name.
+/// Transcription plugins that can run here, NVIDIA Parakeet first as the
+/// default, then by name.
 fn engines(mut plugins: Vec<InstalledPlugin>) -> Vec<InstalledPlugin> {
-    plugins.retain(|p| p.manifest.categories.iter().any(|c| c == "transcription"));
+    plugins.retain(|p| is_transcription(p) && p.is_compatible());
     plugins.sort_by_cached_key(|p| (p.manifest.id != PARAKEET, p.manifest.name.to_lowercase()));
     plugins
+}
+
+fn is_transcription(plugin: &InstalledPlugin) -> bool {
+    plugin
+        .manifest
+        .categories
+        .iter()
+        .any(|c| c == "transcription")
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -1275,17 +1284,13 @@ impl App {
     /// Shows the engines and the running engine's models in the pickers.
     fn refresh_pickers(&self) {
         let setup = self.setup.borrow();
-        let engines: Vec<&str> = setup
-            .engines()
-            .iter()
-            .map(|e| e.manifest.name.as_str())
-            .collect();
+        let engines: Vec<&str> = setup.offered().map(|e| e.manifest.name.as_str()).collect();
         let models: Vec<String> = setup.models().iter().map(ModelInfo::label).collect();
         let models: Vec<&str> = models.iter().map(String::as_str).collect();
         self.filling_pickers.set(true);
         self.ui.dictation.show_pickers(
             &engines,
-            setup.engine_index(),
+            setup.offered_index(),
             &models,
             setup.model_index(),
         );
@@ -1385,6 +1390,18 @@ impl App {
         self.refresh_plugin_pages();
         self.refresh_picker_sensitivity();
         self.refresh_hero();
+    }
+
+    /// Shows on a plugin's page and in the sidebar whether it is on.
+    fn show_plugin_enabled(&self, id: &str, enabled: bool) {
+        for page in self.plugin_pages.borrow().iter() {
+            if page.id == id {
+                page.show_enabled(enabled);
+                self.ui
+                    .window
+                    .dim_plugin(id, page.sidebar_note().as_deref());
+            }
+        }
     }
 
     /// Marks the engine's page as the one in use, with the model it runs.
@@ -1580,13 +1597,12 @@ impl App {
         };
         let hotkeys = self.hotkeys.borrow();
         let engines = setup
-            .engines()
-            .iter()
+            .offered()
             .enumerate()
             .map(|(index, engine)| Choice {
                 id: engine.manifest.id.clone(),
                 label: engine.manifest.name.clone(),
-                selected: setup.engine_index() == Some(index),
+                selected: setup.offered_index() == Some(index),
             })
             .collect();
         let models = setup
@@ -2241,6 +2257,13 @@ fn show_plugin_pages(app: &Rc<App>) {
             id,
             move || app.request(Request::ChooseEngine(id.clone()))
         ));
+        page.connect_enabled(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            id,
+            move |enabled| switch_plugin(&app, &id, enabled)
+        ));
         app.ui.window.add_plugin_page(
             &id,
             &plugin.manifest.name,
@@ -2248,6 +2271,96 @@ fn show_plugin_pages(app: &Rc<App>) {
             page.page.upcast_ref(),
         );
         app.plugin_pages.borrow_mut().push(page);
+        let enabled = app.settings.borrow().plugin_enabled(&id);
+        app.show_plugin_enabled(&id, enabled);
+    }
+}
+
+/// The user switched a plugin on or off on its page. Switching off the
+/// engine in use asks first, as dictation changes to another engine.
+fn switch_plugin(app: &Rc<App>, id: &str, enabled: bool) {
+    let in_use = app.engine().is_some_and(|e| e.manifest.id == id);
+    if !enabled && in_use {
+        // The switch stays on until the user confirms.
+        app.show_plugin_enabled(id, true);
+        confirm_disable(app, id);
+        return;
+    }
+    set_plugin_enabled(app, id, enabled);
+}
+
+/// Asks before switching off the engine in use. As on macOS, dictation goes
+/// on with another engine, here the first that is on, and without one if
+/// none is.
+fn confirm_disable(app: &Rc<App>, id: &str) {
+    let (name, replacement) = {
+        let setup = app.setup.borrow();
+        let name = setup
+            .engines()
+            .iter()
+            .find(|e| e.manifest.id == id)
+            .map(|e| e.manifest.name.clone())
+            .unwrap_or_default();
+        (name, setup.replacement(id).map(|e| e.manifest.name.clone()))
+    };
+    let body = match replacement {
+        Some(engine) => tr_with(
+            "{plugin} is your dictation engine. Dictation switches to {engine}.",
+            &[("plugin", &name), ("engine", &engine)],
+        ),
+        None => tr_with(
+            "{plugin} is your dictation engine, and no other engine is enabled. You cannot dictate until you enable one.",
+            &[("plugin", &name)],
+        ),
+    };
+    let dialog = adw::AlertDialog::builder()
+        .heading(tr_with("Disable {plugin}?", &[("plugin", &name)]))
+        .body(body)
+        .default_response("cancel")
+        .close_response("cancel")
+        .build();
+    dialog.add_responses(&[("cancel", &tr("Cancel")), ("disable", &tr("Disable"))]);
+    dialog.set_response_appearance("disable", adw::ResponseAppearance::Destructive);
+    let id = id.to_owned();
+    dialog.connect_response(
+        None,
+        glib::clone!(
+            #[weak]
+            app,
+            move |_, response| {
+                if response == "disable" {
+                    set_plugin_enabled(&app, &id, false);
+                }
+            }
+        ),
+    );
+    dialog.present(Some(&app.ui.window.window));
+}
+
+/// Saves whether a plugin is on, as `plugin.<id>.enabled` like macOS, and
+/// tells the engine setup. A plugin that is off does not start.
+fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
+    let saved = app.settings.borrow_mut().set_plugin_value(
+        id,
+        settings::PLUGIN_ENABLED,
+        Value::Bool(enabled),
+    );
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+        app.show_plugin_enabled(id, !enabled);
+        return;
+    }
+    app.show_plugin_enabled(id, enabled);
+    app.request(Request::SetEngineEnabled {
+        engine: id.to_owned(),
+        enabled,
+    });
+    // Its page is open and shows the key field again.
+    if enabled {
+        read_api_key(app, id);
     }
 }
 
@@ -2309,6 +2422,10 @@ fn show_server_profiles(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::Prefere
 /// field shows a saved key while another engine is in use. A locked keyring
 /// asks to be unlocked only then.
 fn read_api_key(app: &Rc<App>, engine: &str) {
+    // The page of a plugin that is off hides the key.
+    if !app.settings.borrow().plugin_enabled(engine) {
+        return;
+    }
     let asked = app
         .api_keys
         .borrow()
@@ -2818,11 +2935,12 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
 }
 
 /// Finds the transcription plugins, or why there are none. Keeps every
-/// plugin for the sidebar.
+/// plugin for the sidebar, also those that cannot run here.
 async fn find_engines(app: &App) -> Result<Found, String> {
     let plugins = gio::spawn_blocking(|| -> Result<Vec<InstalledPlugin>, String> {
         let data = tw_platform::data_dir().map_err(|e| e.to_string())?;
-        Ok(discover(&plugin_dirs(&data.join("plugins"))))
+        let host = Host::this(env!("CARGO_PKG_VERSION"));
+        Ok(discover(&plugin_dirs(&data.join("plugins")), host))
     })
     .await
     .unwrap_or_else(|_| Err(tr("The plugin host crashed.")))?;
@@ -2830,12 +2948,27 @@ async fn find_engines(app: &App) -> Result<Found, String> {
     let mut listed = plugins.clone();
     listed.sort_by_cached_key(|p| p.manifest.name.to_lowercase());
     app.state.borrow_mut().plugins = listed;
+    let installed = plugins.iter().any(is_transcription);
     let engines = engines(plugins);
+    if engines.is_empty() && installed {
+        return Err(tr(
+            "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why.",
+        ));
+    }
     if engines.is_empty() {
         return Err(missing_plugin());
     }
-    let saved = app.settings.borrow().string(settings::SELECTED_ENGINE);
-    Ok(Found { engines, saved })
+    let stored = app.settings.borrow();
+    let disabled = engines
+        .iter()
+        .map(|e| e.manifest.id.clone())
+        .filter(|id| !stored.plugin_enabled(id))
+        .collect();
+    Ok(Found {
+        engines,
+        saved: stored.string(settings::SELECTED_ENGINE),
+        disabled,
+    })
 }
 
 /// Starts the engine's plugin, which lists its models.
@@ -2884,7 +3017,7 @@ fn choose_engine(app: &App, index: u32) {
     if app.filling_pickers.get() {
         return;
     }
-    let engine = app.setup.borrow().engines().get(index as usize).cloned();
+    let engine = app.setup.borrow().offered().nth(index as usize).cloned();
     if let Some(engine) = engine {
         app.request(Request::ChooseEngine(engine.manifest.id));
     }
@@ -3891,7 +4024,8 @@ mod tests {
         InstalledPlugin {
             manifest: serde_json::from_value(manifest).unwrap(),
             dir: id.into(),
-            is_system: false,
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
         }
     }
 
@@ -3911,11 +4045,14 @@ mod tests {
 
     #[test]
     fn lists_parakeet_first_and_only_transcription_engines() {
+        let mut newer = plugin("com.example.newer", "Newer", "transcription");
+        newer.incompatible = Some(tw_plugin_host::Incompatible::HostVersion("9.0".into()));
         let found = engines(vec![
             plugin("com.typewhisper.whisper-cpp", "Whisper", "transcription"),
             plugin("com.example.formatter", "Formatter", "llm"),
             plugin(PARAKEET, "NVIDIA Parakeet", "transcription"),
             plugin("com.example.another", "Another", "transcription"),
+            newer,
         ]);
         let ids: Vec<&str> = found.iter().map(|p| p.manifest.id.as_str()).collect();
         assert_eq!(

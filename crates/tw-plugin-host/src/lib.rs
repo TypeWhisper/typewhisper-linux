@@ -1,15 +1,18 @@
 //! Finds installed plugins and runs each as its own process.
 //!
 //! Plugins live in one folder each, with `manifest.json` at the root. They come
-//! from three places, searched in this order:
+//! from four places, searched in this order, see [`Origin`]:
 //!
 //! 1. folders in `$TYPEWHISPER_PLUGIN_PATH` (colon-separated, for development),
 //! 2. the user's plugin folder, filled by the in-app catalog,
-//! 3. system folders: Flatpak extensions, each mounted at `/app/plugins/<Name>`
-//!    with the plugin folder inside, and distribution packages under
-//!    `/usr/lib/typewhisper/plugins`.
+//! 3. Flatpak extensions, each mounted at `/app/plugins/<Name>` with the
+//!    plugin folder inside,
+//! 4. distribution packages under `/usr/lib/typewhisper/plugins`.
 //!
-//! For the same plugin ID the highest version wins; on a tie a system copy wins.
+//! A plugin that needs a newer TypeWhisper or another processor is listed with
+//! the reason, see [`Incompatible`], so that its page can say why it does not
+//! run. For the same plugin ID a compatible copy wins, then the highest
+//! version; on a tie a system copy wins.
 
 use std::cmp::Ordering;
 use std::io::{self, BufReader, BufWriter};
@@ -31,43 +34,131 @@ use tw_plugin_protocol::{
 /// extension, so each extension holds its plugin folders one level down.
 pub const FLATPAK_EXTENSIONS_DIR: &str = "/app/plugins";
 
+/// Distribution packages install into the first, an administrator's own
+/// builds into the second.
 pub const SYSTEM_PLUGIN_DIRS: &[&str] = &[
     "/usr/lib/typewhisper/plugins",
     "/usr/local/lib/typewhisper/plugins",
 ];
 
+/// This build's processor in the manifests' names, `x64` or `arm64`, as in
+/// the Windows plugin catalog.
+pub const ARCHITECTURE: &str = if cfg!(target_arch = "x86_64") {
+    "x64"
+} else if cfg!(target_arch = "aarch64") {
+    "arm64"
+} else {
+    std::env::consts::ARCH
+};
+
+/// Where an installed plugin comes from, which tells who updates and removes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// A folder in `$TYPEWHISPER_PLUGIN_PATH`.
+    Development,
+    /// The user's plugin folder, which the in-app catalog fills.
+    Catalog,
+    /// A Flatpak add-on, `com.typewhisper.TypeWhisper.Plugin.<Name>`.
+    AddOn,
+    /// A distribution package, or a build the administrator installed under
+    /// `/usr/local`.
+    Package,
+}
+
+impl Origin {
+    /// Installed for the whole system rather than by this user.
+    pub fn is_system(self) -> bool {
+        matches!(self, Origin::AddOn | Origin::Package)
+    }
+}
+
+/// Why a plugin does not run with this TypeWhisper. Such a plugin is never
+/// started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Incompatible {
+    /// It speaks a newer version of the plugin protocol than this one.
+    Protocol(u32),
+    /// It needs at least this version of TypeWhisper, its `minHostVersion`.
+    HostVersion(String),
+    /// It is built only for these processors, in the manifest's names.
+    Architecture(Vec<String>),
+}
+
+/// The TypeWhisper that runs plugins: its version and its processor.
+#[derive(Debug, Clone, Copy)]
+pub struct Host<'a> {
+    pub version: &'a str,
+    /// In the manifests' names, see [`ARCHITECTURE`].
+    pub architecture: &'a str,
+}
+
+impl<'a> Host<'a> {
+    /// This build, with the app's version.
+    pub fn this(version: &'a str) -> Self {
+        Self {
+            version,
+            architecture: ARCHITECTURE,
+        }
+    }
+
+    /// Why the plugin with this manifest cannot run here, if it cannot.
+    pub fn incompatibility(&self, manifest: &Manifest) -> Option<Incompatible> {
+        if manifest.protocol_version > PROTOCOL_VERSION {
+            return Some(Incompatible::Protocol(manifest.protocol_version));
+        }
+        if compare_versions(&manifest.min_host_version, self.version) == Ordering::Greater {
+            return Some(Incompatible::HostVersion(manifest.min_host_version.clone()));
+        }
+        let runs_here = manifest
+            .architectures
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(self.architecture));
+        (!runs_here).then(|| Incompatible::Architecture(manifest.architectures.clone()))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct InstalledPlugin {
     pub manifest: Manifest,
     pub dir: PathBuf,
-    pub is_system: bool,
+    pub origin: Origin,
+    /// Why it cannot run here; `None` for a plugin that can.
+    pub incompatible: Option<Incompatible>,
 }
 
 impl InstalledPlugin {
     pub fn executable(&self) -> PathBuf {
         self.dir.join(&self.manifest.executable)
     }
+
+    pub fn is_compatible(&self) -> bool {
+        self.incompatible.is_none()
+    }
 }
 
 /// Search folders: development folders first, then the user folder, then system folders.
-pub fn plugin_dirs(user_dir: &Path) -> Vec<(PathBuf, bool)> {
-    let mut dirs: Vec<(PathBuf, bool)> = std::env::var("TYPEWHISPER_PLUGIN_PATH")
+pub fn plugin_dirs(user_dir: &Path) -> Vec<(PathBuf, Origin)> {
+    let mut dirs: Vec<(PathBuf, Origin)> = std::env::var("TYPEWHISPER_PLUGIN_PATH")
         .ok()
         .map(|value| {
             value
                 .split(':')
                 .filter(|s| !s.is_empty())
-                .map(|s| (PathBuf::from(s), false))
+                .map(|s| (PathBuf::from(s), Origin::Development))
                 .collect()
         })
         .unwrap_or_default();
-    dirs.push((user_dir.to_path_buf(), false));
+    dirs.push((user_dir.to_path_buf(), Origin::Catalog));
     dirs.extend(
         subfolders(Path::new(FLATPAK_EXTENSIONS_DIR))
             .into_iter()
-            .map(|d| (d, true)),
+            .map(|d| (d, Origin::AddOn)),
     );
-    dirs.extend(SYSTEM_PLUGIN_DIRS.iter().map(|d| (PathBuf::from(d), true)));
+    dirs.extend(
+        SYSTEM_PLUGIN_DIRS
+            .iter()
+            .map(|d| (PathBuf::from(d), Origin::Package)),
+    );
     dirs
 }
 
@@ -84,10 +175,11 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Reads every `*/manifest.json` below the given folders.
-pub fn discover(dirs: &[(PathBuf, bool)]) -> Vec<InstalledPlugin> {
+/// Reads every `*/manifest.json` below the given folders. Plugins that cannot
+/// run with `host` are listed too, with the reason.
+pub fn discover(dirs: &[(PathBuf, Origin)], host: Host<'_>) -> Vec<InstalledPlugin> {
     let mut found: Vec<InstalledPlugin> = Vec::new();
-    for (root, is_system) in dirs {
+    for (root, origin) in dirs {
         let Ok(entries) = std::fs::read_dir(root) else {
             continue;
         };
@@ -99,13 +191,15 @@ pub fn discover(dirs: &[(PathBuf, bool)]) -> Vec<InstalledPlugin> {
             let Ok(manifest) = serde_json::from_str::<Manifest>(&text) else {
                 continue;
             };
-            if manifest.protocol_version != PROTOCOL_VERSION || !is_inside(&manifest.executable) {
+            // An older protocol than the first is no plugin of ours.
+            if manifest.protocol_version < PROTOCOL_VERSION || !is_inside(&manifest.executable) {
                 continue;
             }
             let candidate = InstalledPlugin {
+                incompatible: host.incompatibility(&manifest),
                 manifest,
                 dir,
-                is_system: *is_system,
+                origin: *origin,
             };
             match found
                 .iter_mut()
@@ -128,10 +222,13 @@ fn is_inside(path: &str) -> bool {
 }
 
 fn prefer(candidate: &InstalledPlugin, existing: &InstalledPlugin) -> bool {
+    if candidate.is_compatible() != existing.is_compatible() {
+        return candidate.is_compatible();
+    }
     match compare_versions(&candidate.manifest.version, &existing.manifest.version) {
         Ordering::Greater => true,
         Ordering::Less => false,
-        Ordering::Equal => candidate.is_system && !existing.is_system,
+        Ordering::Equal => candidate.origin.is_system() && !existing.origin.is_system(),
     }
 }
 
@@ -317,6 +414,11 @@ impl PluginProcess {
         host_version: &str,
         limits: Limits,
     ) -> Result<(Self, Value), PluginError> {
+        if !plugin.is_compatible() {
+            return Err(PluginError::Protocol(
+                "the plugin does not run with this version of TypeWhisper".into(),
+            ));
+        }
         // Its models and files are the user's alone.
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -642,13 +744,20 @@ mod tests {
     use super::*;
 
     fn write_plugin(root: &Path, folder: &str, version: &str, executable: &str) {
+        write_manifest(
+            root,
+            folder,
+            json!({
+                "id": "com.typewhisper.example", "name": "Example", "version": version, "protocolVersion": 1,
+                "minHostVersion": "0.1.0", "executable": executable, "categories": ["transcription"],
+                "locality": "local", "architectures": ["x64", "arm64"]
+            }),
+        );
+    }
+
+    fn write_manifest(root: &Path, folder: &str, manifest: Value) {
         let dir = root.join(folder);
         std::fs::create_dir_all(&dir).unwrap();
-        let manifest = json!({
-            "id": "com.typewhisper.example", "name": "Example", "version": version, "protocolVersion": 1,
-            "minHostVersion": "0.1.0", "executable": executable, "categories": ["transcription"],
-            "locality": "local", "architectures": ["x64", "arm64"]
-        });
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
     }
 
@@ -659,19 +768,27 @@ mod tests {
         root
     }
 
+    /// Version 1.2.0 on an ARM computer.
+    const HOST: Host<'static> = Host {
+        version: "1.2.0",
+        architecture: "arm64",
+    };
+
     #[test]
     fn highest_version_wins_and_system_wins_ties() {
         let root = temp_root("versions");
         let (user, system) = (root.join("user"), root.join("system"));
         write_plugin(&user, "a", "1.10.0", "bin/example");
         write_plugin(&system, "a", "1.9.3", "bin/example");
-        let found = discover(&[(user.clone(), false), (system.clone(), true)]);
+        let dirs = [(user, Origin::Catalog), (system.clone(), Origin::Package)];
+        let found = discover(&dirs, HOST);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].manifest.version, "1.10.0");
+        assert_eq!(found[0].origin, Origin::Catalog);
 
         write_plugin(&system, "a", "1.10.0", "bin/example");
-        let found = discover(&[(user, false), (system, true)]);
-        assert!(found[0].is_system);
+        let found = discover(&dirs, HOST);
+        assert_eq!(found[0].origin, Origin::Package);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -680,7 +797,7 @@ mod tests {
         let root = temp_root("paths");
         write_plugin(&root, "a", "1.0.0", "../../bin/sh");
         write_plugin(&root, "b", "1.0.0", "/bin/sh");
-        assert!(discover(&[(root.clone(), false)]).is_empty());
+        assert!(discover(&[(root.clone(), Origin::Catalog)], HOST).is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -700,9 +817,112 @@ mod tests {
 
         let roots = subfolders(&root);
         assert_eq!(roots, std::slice::from_ref(&extension));
-        let found = discover(&[(extension, true)]);
+        let found = discover(&[(extension, Origin::AddOn)], HOST);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].manifest.id, "com.typewhisper.example");
+        assert_eq!(found[0].origin, Origin::AddOn);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn names_where_each_folder_comes_from() {
+        let dirs = plugin_dirs(Path::new("/home/user/.local/share/typewhisper/plugins"));
+        let origin = |dir: &str| dirs.iter().find(|(d, _)| d == Path::new(dir)).map(|d| d.1);
+        assert_eq!(
+            origin("/home/user/.local/share/typewhisper/plugins"),
+            Some(Origin::Catalog)
+        );
+        assert_eq!(
+            origin("/usr/lib/typewhisper/plugins"),
+            Some(Origin::Package)
+        );
+        assert!(Origin::Package.is_system() && Origin::AddOn.is_system());
+        assert!(!Origin::Catalog.is_system() && !Origin::Development.is_system());
+    }
+
+    #[test]
+    fn says_why_a_plugin_cannot_run_here() {
+        let manifest = |protocol: u32, min_host: &str, architectures: Value| -> Manifest {
+            serde_json::from_value(json!({
+                "id": "com.typewhisper.example", "name": "Example", "version": "1.0.0",
+                "protocolVersion": protocol, "minHostVersion": min_host, "executable": "bin/example",
+                "categories": ["transcription"], "locality": "local", "architectures": architectures
+            }))
+            .unwrap()
+        };
+        let both = json!(["x64", "arm64"]);
+        assert_eq!(
+            HOST.incompatibility(&manifest(1, "1.2", both.clone())),
+            None
+        );
+        assert_eq!(
+            HOST.incompatibility(&manifest(1, "1.10.0", both.clone())),
+            Some(Incompatible::HostVersion("1.10.0".into()))
+        );
+        assert_eq!(
+            HOST.incompatibility(&manifest(2, "0.1.0", both)),
+            Some(Incompatible::Protocol(2))
+        );
+        assert_eq!(
+            HOST.incompatibility(&manifest(1, "0.1.0", json!(["x64"]))),
+            Some(Incompatible::Architecture(vec!["x64".into()]))
+        );
+        assert_eq!(
+            HOST.incompatibility(&manifest(1, "0.1.0", json!([]))),
+            Some(Incompatible::Architecture(vec![]))
+        );
+        // As the Windows catalog compares them.
+        assert_eq!(
+            HOST.incompatibility(&manifest(1, "0.1.0", json!(["ARM64"]))),
+            None
+        );
+    }
+
+    #[test]
+    fn lists_a_plugin_that_cannot_run_and_prefers_one_that_can() {
+        let root = temp_root("compatibility");
+        let (user, system) = (root.join("user"), root.join("system"));
+        let manifest = |version: &str, min_host: &str| {
+            json!({
+                "id": "com.typewhisper.example", "name": "Example", "version": version,
+                "protocolVersion": 1, "minHostVersion": min_host, "executable": "bin/example",
+                "categories": ["transcription"], "locality": "local", "architectures": ["arm64"]
+            })
+        };
+        // A newer copy that needs a newer TypeWhisper.
+        write_manifest(&user, "a", manifest("2.0.0", "9.0.0"));
+        let found = discover(&[(user.clone(), Origin::Catalog)], HOST);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].incompatible,
+            Some(Incompatible::HostVersion("9.0.0".into()))
+        );
+
+        write_manifest(&system, "a", manifest("1.0.0", "1.0.0"));
+        let found = discover(
+            &[(user.clone(), Origin::Catalog), (system, Origin::Package)],
+            HOST,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].manifest.version, "1.0.0");
+        assert!(found[0].is_compatible());
+
+        // A plugin of an older protocol than the first is none of ours.
+        let mut old = manifest("1.0.0", "1.0.0");
+        old["protocolVersion"] = json!(0);
+        write_manifest(&user, "a", old);
+        assert!(discover(&[(user, Origin::Catalog)], HOST).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn does_not_start_a_plugin_that_cannot_run_here() {
+        let root = temp_root("refuse");
+        let mut plugin = fake_plugin(&root, "touch started", &[]);
+        plugin.incompatible = Some(Incompatible::HostVersion("9.0.0".into()));
+        let result = PluginProcess::start(&plugin, &root.join("data"), "1.0.0");
+        assert!(matches!(result, Err(PluginError::Protocol(_))));
+        assert!(!root.join("fake/started").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -748,7 +968,11 @@ mod tests {
         let executable = dir.join("plugin");
         std::fs::write(&executable, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-        discover(&[(root.to_path_buf(), false)]).remove(0)
+        discover(
+            &[(root.to_path_buf(), Origin::Catalog)],
+            Host::this("0.1.0"),
+        )
+        .remove(0)
     }
 
     /// Starts a fake plugin. While one test writes its script, another may be

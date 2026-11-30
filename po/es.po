@@ -302,6 +302,29 @@ msgstr "No hay transcripciones recientes"
 msgid "Inserted"
 msgstr "Insertado"
 
+#. Leave {engine} and {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine. Dictation switches to {engine}."
+msgstr "{plugin} es tu motor de dictado. El dictado pasará a usar {engine}."
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine, and no other engine is enabled. You cannot dictate until you enable one."
+msgstr "{plugin} es tu motor de dictado y no hay ningún otro motor activado. No podrás dictar hasta que actives uno."
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "Disable {plugin}?"
+msgstr "¿Desactivar {plugin}?"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "Cancelar"
+
+#: crates/typewhisper/src/app.rs
+msgid "Disable"
+msgstr "Desactivar"
+
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
 msgstr "Servidores"
@@ -335,6 +358,10 @@ msgstr "Clave de API eliminada."
 #: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "El host de plugins se bloqueó."
+
+#: crates/typewhisper/src/app.rs
+msgid "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why."
+msgstr "Los motores de voz instalados no funcionan con esta versión de TypeWhisper. Sus páginas de plugin indican el motivo."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
@@ -389,10 +416,6 @@ msgstr "¿Descartar todas las grabaciones?"
 #: crates/typewhisper/src/app.rs
 msgid "This will permanently delete all {count} recovery recordings."
 msgstr "Esto eliminará de forma permanente las {count} grabaciones de recuperación."
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "Cancelar"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs
 msgid "Discard All"
@@ -513,6 +536,10 @@ msgstr "Después de 30 minutos"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "After 1 hour"
 msgstr "Después de 1 hora"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "All installed speech engines are disabled. Enable one on its plugin page."
+msgstr "Todos los motores de voz instalados están desactivados. Activa uno en su página de plugin."
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
@@ -648,7 +675,7 @@ msgstr "Simple"
 msgid "Instant"
 msgstr "Instantáneo"
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/plugin.rs
 msgid "Disabled"
 msgstr "Desactivado"
 
@@ -1478,6 +1505,44 @@ msgstr "Local o en la nube"
 msgid "Local"
 msgstr "Local"
 
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Development folder"
+msgstr "Carpeta de desarrollo"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "From the TypeWhisper catalog"
+msgstr "Del catálogo de TypeWhisper"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Flatpak add-on"
+msgstr "Complemento de Flatpak"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "System package"
+msgstr "Paquete del sistema"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run until you update TypeWhisper."
+msgstr "No funcionará hasta que actualices TypeWhisper."
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires TypeWhisper {version} or later."
+msgstr "Este plugin requiere TypeWhisper {version} o posterior."
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires a newer version of TypeWhisper."
+msgstr "Este plugin requiere una versión más reciente de TypeWhisper."
+
+#. Leave {architecture} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is not built for {architecture}."
+msgstr "Este plugin no está compilado para {architecture}."
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run on this computer."
+msgstr "No funciona en este equipo."
+
 #. Leave {version} as it is.
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Version {version}"
@@ -1492,8 +1557,32 @@ msgid "Active Engine"
 msgstr "Motor activo"
 
 #: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is disabled."
+msgstr "Este plugin está desactivado."
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run and is not offered as an engine."
+msgstr "No funciona ni se ofrece como motor."
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run."
+msgstr "No funciona."
+
+#: crates/typewhisper/src/pages/plugin.rs
 msgid "Details"
 msgstr "Detalles"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Enabled"
+msgstr "Activado"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Plugin"
+msgstr "Plugin"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Not compatible"
+msgstr "No compatible"
 
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"

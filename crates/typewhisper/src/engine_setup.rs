@@ -15,13 +15,18 @@
 //! starts it again and loads the model while the user speaks. Those steps are
 //! the only ones that run during a dictation.
 //!
+//! An engine whose plugin the user switched off stays in the list, so that
+//! the steps under way keep their engine, but it is not offered or started.
+//! As on macOS, switching off the chosen engine hands dictation to another
+//! one, here the first that is on.
+//!
 //! The state machine knows nothing of GTK or of plugin processes, so the tests
 //! replay the flows with numbers for plugins.
 
 use std::time::Duration;
 
 use serde_json::Value;
-use tw_platform::i18n::{tr, tr_with};
+use tw_platform::i18n::{n_, tr, tr_with};
 use tw_plugin_host::InstalledPlugin;
 use tw_plugin_protocol::SpokenLanguages;
 
@@ -237,6 +242,11 @@ pub enum Request {
     },
     /// The engine with this ID.
     ChooseEngine(String),
+    /// The user switched the plugin of the engine with this ID on or off.
+    SetEngineEnabled {
+        engine: String,
+        enabled: bool,
+    },
     /// A model of those an engine lists. [`EngineSetup::choose_model`] makes it.
     ChooseModel {
         engine: String,
@@ -339,6 +349,8 @@ pub struct Found {
     pub engines: Vec<InstalledPlugin>,
     /// The ID of the engine chosen last time.
     pub saved: Option<String>,
+    /// The IDs of the engines whose plugins the user switched off.
+    pub disabled: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -475,6 +487,11 @@ enum Kind {
 pub struct EngineSetup<P> {
     /// The transcription plugins, the default engine first.
     engines: Vec<InstalledPlugin>,
+    /// Whether the user has each engine's plugin on, by index into `engines`.
+    /// Only those that are on are offered and started.
+    enabled: Vec<bool>,
+    /// The ID of the engine saved as chosen, for the next start.
+    saved: Option<String>,
     find_asked: bool,
     /// The engines have been looked for.
     searched: bool,
@@ -529,6 +546,8 @@ impl<P: Clone> Default for EngineSetup<P> {
     fn default() -> Self {
         Self {
             engines: Vec::new(),
+            enabled: Vec::new(),
+            saved: None,
             find_asked: false,
             searched: false,
             started: false,
@@ -557,17 +576,45 @@ impl<P: Clone> Default for EngineSetup<P> {
 }
 
 impl<P: Clone> EngineSetup<P> {
+    /// Every engine, also those whose plugins are off.
     pub fn engines(&self) -> &[InstalledPlugin] {
         &self.engines
+    }
+
+    /// The engines to choose from: those whose plugins are on.
+    pub fn offered(&self) -> impl Iterator<Item = &InstalledPlugin> {
+        self.engines
+            .iter()
+            .zip(&self.enabled)
+            .filter_map(|(engine, enabled)| enabled.then_some(engine))
+    }
+
+    /// The chosen engine's position among [`Self::offered`].
+    pub fn offered_index(&self) -> Option<usize> {
+        let engine = self.engine.filter(|&i| self.enabled[i])?;
+        Some(self.enabled[..engine].iter().filter(|on| **on).count())
+    }
+
+    /// The engine that takes over when the user switches off the plugin of
+    /// the engine with the ID `disabling`, if it is the chosen one: the first
+    /// other engine that is on, as at a start without a saved engine.
+    pub fn replacement(&self, disabling: &str) -> Option<&InstalledPlugin> {
+        self.offered().find(|e| e.manifest.id != disabling)
+    }
+
+    /// The saved engine if it is on, otherwise the first that is on.
+    fn preferred(&self) -> Option<usize> {
+        let on = |i: &usize| self.enabled[*i];
+        self.saved
+            .as_ref()
+            .and_then(|id| self.engines.iter().position(|e| &e.manifest.id == id))
+            .filter(on)
+            .or_else(|| (0..self.engines.len()).find(on))
     }
 
     /// The chosen engine.
     pub fn engine(&self) -> Option<&InstalledPlugin> {
         self.engine.and_then(|i| self.engines.get(i))
-    }
-
-    pub fn engine_index(&self) -> Option<usize> {
-        self.engine
     }
 
     pub fn models(&self) -> &[ModelInfo] {
@@ -809,16 +856,45 @@ impl<P: Clone> EngineSetup<P> {
                 self.defer_load = defer_load;
             }
             Request::ChooseEngine(id) => {
-                let Some(index) = self.engines.iter().position(|e| e.manifest.id == id) else {
-                    // The picker shows something the setup does not know.
+                let index = self.engines.iter().position(|e| e.manifest.id == id);
+                let Some(index) = index.filter(|&i| self.enabled[i]) else {
+                    // The picker shows something the setup does not know, or
+                    // an engine that was switched off meanwhile.
                     return effects.push(Effect::Pickers);
                 };
                 if self.engine != Some(index) {
                     self.engine = Some(index);
                     self.want.asked += 1;
                     self.want.restarts += 1;
+                    self.saved = Some(id.clone());
                     effects.push(Effect::SaveEngine(id));
                 }
+            }
+            Request::SetEngineEnabled { engine, enabled } => {
+                let Some(index) = self.engines.iter().position(|e| e.manifest.id == engine) else {
+                    return;
+                };
+                if self.enabled[index] == enabled {
+                    return;
+                }
+                self.enabled[index] = enabled;
+                effects.push(Effect::Pickers);
+                if enabled && self.engine.is_none() {
+                    // The first engine that is on again: as at a start.
+                    self.engine = self.preferred();
+                } else if !enabled && self.engine == Some(index) {
+                    // As on macOS, another engine takes over, and it is
+                    // saved: the first that is on, see `replacement`.
+                    self.engine = self.enabled.iter().position(|on| *on);
+                    if let Some(id) = self.engine_id().map(str::to_owned) {
+                        self.saved = Some(id.clone());
+                        effects.push(Effect::SaveEngine(id));
+                    }
+                } else {
+                    return;
+                }
+                self.want.asked += 1;
+                self.want.restarts += 1;
             }
             Request::ChooseModel { engine, model: id } => {
                 // A choice from the list of an engine that is no longer the
@@ -929,17 +1005,22 @@ impl<P: Clone> EngineSetup<P> {
         match (step.kind, outcome) {
             (Kind::Find, Outcome::Found(found)) => {
                 self.searched = true;
+                // Every plugin gets its page, also without an engine.
+                effects.push(Effect::EnginesFound);
                 match found {
                     Ok(found) => {
-                        // A saved engine that is no longer installed leaves the
-                        // choice saved, in case it comes back, and dictation
-                        // uses the default engine meanwhile.
-                        let saved = found
-                            .saved
-                            .and_then(|id| found.engines.iter().position(|e| e.manifest.id == id));
-                        self.engine = saved.or((!found.engines.is_empty()).then_some(0));
+                        // A saved engine that is no longer installed or is
+                        // switched off leaves the choice saved, in case it
+                        // comes back, and dictation uses the default engine
+                        // meanwhile.
+                        self.enabled = found
+                            .engines
+                            .iter()
+                            .map(|e| !found.disabled.contains(&e.manifest.id))
+                            .collect();
                         self.engines = found.engines;
-                        effects.push(Effect::EnginesFound);
+                        self.saved = found.saved;
+                        self.engine = self.preferred();
                         effects.push(Effect::Pickers);
                     }
                     Err(error) => self.model = ModelState::Unavailable(error),
@@ -1119,6 +1200,18 @@ impl<P: Clone> EngineSetup<P> {
             return;
         }
         let Some(index) = self.engine else {
+            // Every engine is switched off; one that runs stops.
+            if self.plugin.is_some() {
+                self.stop_plugin(effects);
+                self.models.clear();
+                self.models_engine = None;
+                self.model_index = None;
+                effects.push(Effect::Pickers);
+            }
+            self.parked = None;
+            if !self.engines.is_empty() {
+                self.model = ModelState::Unavailable(tr(ALL_DISABLED));
+            }
             return;
         };
         if self.plugin.as_ref().is_some_and(|p| p.engine != index) {
@@ -1271,6 +1364,10 @@ impl<P: Clone> EngineSetup<P> {
     }
 }
 
+/// Why there is no engine although engines are installed.
+const ALL_DISABLED: &str =
+    n_("All installed speech engines are disabled. Enable one on its plugin page.");
+
 /// The engine runs on this computer and has a model to unload. A cloud
 /// engine or a server of the user's choice has none.
 fn is_local(engine: &InstalledPlugin) -> bool {
@@ -1281,6 +1378,7 @@ fn is_local(engine: &InstalledPlugin) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+    use tw_plugin_host::Origin;
 
     const PARAKEET: &str = "com.typewhisper.parakeet";
     const WHISPER: &str = "com.typewhisper.whisper-cpp";
@@ -1297,7 +1395,8 @@ mod tests {
         InstalledPlugin {
             manifest: serde_json::from_value(manifest).unwrap(),
             dir: id.into(),
-            is_system: false,
+            origin: Origin::Catalog,
+            incompatible: None,
         }
     }
 
@@ -1370,6 +1469,7 @@ mod tests {
             let found = Found {
                 engines,
                 saved: Some(saved.into()),
+                disabled: vec![],
             };
             assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
             test
@@ -1530,6 +1630,22 @@ mod tests {
             self.ask(Request::ChooseEngine(id.into()))
         }
 
+        /// Switches the plugin of an engine on or off, as its page does.
+        fn enable(&mut self, id: &str, enabled: bool) -> Vec<String> {
+            self.ask(Request::SetEngineEnabled {
+                engine: id.into(),
+                enabled,
+            })
+        }
+
+        /// The engines the pickers offer.
+        fn offered(&self) -> Vec<&str> {
+            self.setup
+                .offered()
+                .map(|e| e.manifest.id.as_str())
+                .collect()
+        }
+
         /// Chooses a model as the window does, from the list it shows.
         fn choose_model(&mut self, id: &str) -> Vec<String> {
             let engine = self
@@ -1566,6 +1682,7 @@ mod tests {
         let found = Found {
             engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
             saved: Some("com.example.uninstalled".into()),
+            disabled: vec![],
         };
         assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
         // A choice before the app asks for the start waits for it.
@@ -1583,6 +1700,7 @@ mod tests {
         let found = Found {
             engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
             saved: None,
+            disabled: vec![],
         };
         assert_eq!(
             test.finish(Outcome::Found(Ok(found))),
@@ -1607,6 +1725,146 @@ mod tests {
             ModelState::Unavailable("The Parakeet plugin is not installed.".into())
         );
         assert!(test.setup.settled());
+    }
+
+    #[test]
+    fn switching_off_the_chosen_engine_hands_dictation_to_the_first_other() {
+        let mut test = Test::whisper();
+        assert_eq!(
+            test.setup
+                .replacement(WHISPER)
+                .map(|e| e.manifest.id.as_str()),
+            Some(PARAKEET)
+        );
+        assert_eq!(
+            test.enable(WHISPER, false),
+            [
+                format!("save engine {PARAKEET}"),
+                "stop 1".into(),
+                format!("start {PARAKEET}")
+            ]
+        );
+        assert_eq!(test.offered(), [PARAKEET, GROQ, SERVER]);
+        assert_eq!(test.setup.offered_index(), Some(0));
+        // The picker cannot choose it while it is off.
+        assert!(test.choose_engine(WHISPER).is_empty());
+        assert_eq!(test.setup.engine_id(), Some(PARAKEET));
+        // Switched on again, it is offered, and Parakeet stays.
+        assert!(test.enable(WHISPER, true).is_empty());
+        assert_eq!(test.offered(), [PARAKEET, GROQ, SERVER, WHISPER]);
+        assert_eq!(test.setup.engine_id(), Some(PARAKEET));
+    }
+
+    #[test]
+    fn switching_another_engine_leaves_the_chosen_one_alone() {
+        let mut test = Test::whisper();
+        assert!(test.enable(GROQ, false).is_empty());
+        assert!(test.enable(GROQ, false).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        assert!(test.setup.can_dictate());
+        assert_eq!(test.setup.offered_index(), Some(2));
+        assert!(test.enable(GROQ, true).is_empty());
+        assert_eq!(test.setup.offered_index(), Some(3));
+        assert!(test.enable("com.example.unknown", false).is_empty());
+    }
+
+    #[test]
+    fn has_no_engine_while_every_engine_is_off() {
+        let mut test = Test::parakeet();
+        for id in [GROQ, SERVER, WHISPER] {
+            assert!(test.enable(id, false).is_empty());
+        }
+        assert!(test.setup.replacement(PARAKEET).is_none());
+        assert_eq!(test.enable(PARAKEET, false), ["stop 1"]);
+        assert!(test.setup.engine().is_none());
+        assert!(test.setup.models().is_empty());
+        assert_eq!(
+            *test.setup.state(),
+            ModelState::Unavailable(ALL_DISABLED.into())
+        );
+        assert!(test.setup.settled());
+        assert!(!test.setup.can_dictate());
+        assert_eq!(test.setup.offered_index(), None);
+
+        // The first engine switched on again takes over, unsaved, as at a
+        // start; Parakeet stays the saved one.
+        assert_eq!(test.enable(WHISPER, true), [format!("start {WHISPER}")]);
+        assert!(test.enable(PARAKEET, true).is_empty());
+        assert_eq!(test.setup.engine_id(), Some(WHISPER));
+    }
+
+    #[test]
+    fn starts_with_the_first_engine_on_when_the_saved_one_is_off() {
+        let mut test = Test::new();
+        let found = Found {
+            engines: vec![plugin(PARAKEET, "local"), plugin(WHISPER, "local")],
+            saved: Some(WHISPER.into()),
+            disabled: vec![WHISPER.into()],
+        };
+        assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
+        assert_eq!(test.start(false), [format!("start {PARAKEET}")]);
+        assert_eq!(test.offered(), [PARAKEET]);
+
+        let mut test = Test::new();
+        let found = Found {
+            engines: vec![plugin(PARAKEET, "local")],
+            saved: None,
+            disabled: vec![PARAKEET.into()],
+        };
+        assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
+        assert!(test.start(false).is_empty());
+        assert_eq!(
+            *test.setup.state(),
+            ModelState::Unavailable(ALL_DISABLED.into())
+        );
+        // The saved engine takes over when it is switched on.
+        assert_eq!(test.enable(PARAKEET, true), [format!("start {PARAKEET}")]);
+    }
+
+    #[test]
+    fn a_dictation_keeps_the_engine_it_began_with_when_it_is_switched_off() {
+        let mut test = Test::whisper();
+        assert!(test.dictate().is_empty());
+        assert_eq!(
+            test.enable(WHISPER, false),
+            [format!("save engine {PARAKEET}")]
+        );
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 1, id: 1 }
+        );
+        assert_eq!(
+            test.ask(Request::DictationEnded(Ending::Done)),
+            ["stop 1".to_owned(), format!("start {PARAKEET}")]
+        );
+    }
+
+    #[test]
+    fn an_engine_switched_off_during_a_step_stops_after_it() {
+        let mut test = Test::whisper();
+        assert_eq!(test.choose_model("base"), ["save model base"]);
+        assert_eq!(*test.setup.state(), ModelState::NotDownloaded);
+        assert_eq!(test.press(ModelAction::Download), ["download base in 1"]);
+        assert_eq!(
+            test.enable(WHISPER, false),
+            [format!("save engine {PARAKEET}")]
+        );
+        assert_eq!(
+            test.finish(Outcome::Downloaded(Ok(()))),
+            ["stop 1".to_owned(), format!("start {PARAKEET}")]
+        );
+    }
+
+    #[test]
+    fn an_unloaded_engine_switched_off_starts_the_next() {
+        let mut test = Test::unloaded_whisper();
+        assert_eq!(
+            test.enable(WHISPER, false),
+            [
+                format!("save engine {PARAKEET}"),
+                format!("start {PARAKEET}")
+            ]
+        );
     }
 
     #[test]

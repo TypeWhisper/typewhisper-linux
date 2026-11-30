@@ -302,6 +302,29 @@ msgstr "最近の文字起こしはありません"
 msgid "Inserted"
 msgstr "挿入しました"
 
+#. Leave {engine} and {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine. Dictation switches to {engine}."
+msgstr "{plugin} はディクテーションのエンジンとして使用中です。ディクテーションは {engine} に切り替わります。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "{plugin} is your dictation engine, and no other engine is enabled. You cannot dictate until you enable one."
+msgstr "{plugin} はディクテーションのエンジンとして使用中で、ほかに有効なエンジンはありません。エンジンを有効にするまでディクテーションはできません。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "Disable {plugin}?"
+msgstr "{plugin} を無効にしますか？"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "キャンセル"
+
+#: crates/typewhisper/src/app.rs
+msgid "Disable"
+msgstr "無効にする"
+
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
 msgstr "サーバー"
@@ -335,6 +358,10 @@ msgstr "APIキーを削除しました。"
 #: crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "プラグインホストがクラッシュしました。"
+
+#: crates/typewhisper/src/app.rs
+msgid "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why."
+msgstr "インストールされている音声エンジンは、このバージョンの TypeWhisper では動作しません。理由は各プラグインのページに表示されます。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
@@ -389,10 +416,6 @@ msgstr "すべての録音を破棄しますか？"
 #: crates/typewhisper/src/app.rs
 msgid "This will permanently delete all {count} recovery recordings."
 msgstr "{count}件の復元用録音がすべて完全に削除されます。"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "キャンセル"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs
 msgid "Discard All"
@@ -513,6 +536,10 @@ msgstr "30分後"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "After 1 hour"
 msgstr "1時間後"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "All installed speech engines are disabled. Enable one on its plugin page."
+msgstr "インストールされている音声エンジンはすべて無効です。プラグインのページでいずれかを有効にしてください。"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
@@ -648,7 +675,7 @@ msgstr "1回"
 msgid "Instant"
 msgstr "即時"
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/plugin.rs
 msgid "Disabled"
 msgstr "無効"
 
@@ -1478,6 +1505,44 @@ msgstr "ローカルまたはクラウド"
 msgid "Local"
 msgstr "ローカル"
 
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Development folder"
+msgstr "開発用フォルダ"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "From the TypeWhisper catalog"
+msgstr "TypeWhisper カタログから"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Flatpak add-on"
+msgstr "Flatpak アドオン"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "System package"
+msgstr "システムパッケージ"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run until you update TypeWhisper."
+msgstr "TypeWhisper をアップデートするまで動作しません。"
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires TypeWhisper {version} or later."
+msgstr "このプラグインには TypeWhisper {version} 以降が必要です。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin requires a newer version of TypeWhisper."
+msgstr "このプラグインには新しいバージョンの TypeWhisper が必要です。"
+
+#. Leave {architecture} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is not built for {architecture}."
+msgstr "このプラグインは {architecture} 向けにビルドされていません。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run on this computer."
+msgstr "このコンピュータでは動作しません。"
+
 #. Leave {version} as it is.
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Version {version}"
@@ -1492,8 +1557,32 @@ msgid "Active Engine"
 msgstr "使用中のエンジン"
 
 #: crates/typewhisper/src/pages/plugin.rs
+msgid "This plugin is disabled."
+msgstr "このプラグインは無効です。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run and is not offered as an engine."
+msgstr "動作せず、エンジンとしても選択できません。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It does not run."
+msgstr "動作しません。"
+
+#: crates/typewhisper/src/pages/plugin.rs
 msgid "Details"
 msgstr "詳細"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Enabled"
+msgstr "有効"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Plugin"
+msgstr "プラグイン"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Not compatible"
+msgstr "互換性なし"
 
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"

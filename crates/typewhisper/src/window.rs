@@ -305,6 +305,31 @@ impl SettingsWindow {
         );
     }
 
+    /// Dims a plugin's entry while the plugin does not run, as macOS dims a
+    /// disabled plugin. `note` says why, for screen readers.
+    pub fn dim_plugin(&self, id: &str, note: Option<&str>) {
+        let name = plugin_page(id);
+        let entries = self.entries.borrow();
+        let Some(entry) = entries.iter().find(|e| e.name == name) else {
+            return;
+        };
+        if let Some(content) = entry.row.child() {
+            if note.is_some() {
+                content.add_css_class("dim-label");
+            } else {
+                content.remove_css_class("dim-label");
+            }
+        }
+        match note {
+            Some(note) => entry
+                .row
+                .update_property(&[gtk::accessible::Property::Description(note)]),
+            None => entry
+                .row
+                .reset_property(gtk::AccessibleProperty::Description),
+        }
+    }
+
     fn insert(
         &self,
         position: Option<usize>,
