@@ -131,10 +131,12 @@ fn exec_argument(argument: &str) -> String {
     quoted
 }
 
-/// Why the Background portal did not change the autostart.
-#[derive(Debug)]
+/// Why the Background portal did not change the autostart. Either way the
+/// autostart file on the host stays as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackgroundError {
-    /// The user, or the desktop's settings, did not allow it.
+    /// The user, or the desktop's settings, did not allow the app in the
+    /// background. xdg-desktop-portal then answers "cancelled".
     Declined,
     Failed(String),
 }
@@ -178,9 +180,7 @@ pub async fn request_from_portal(
 
 fn failed(error: ashpd::Error) -> BackgroundError {
     match error {
-        ashpd::Error::Response(ResponseError::Cancelled | ResponseError::Other) => {
-            BackgroundError::Declined
-        }
+        ashpd::Error::Response(ResponseError::Cancelled) => BackgroundError::Declined,
         error => BackgroundError::Failed(error.to_string()),
     }
 }

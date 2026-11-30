@@ -3,8 +3,8 @@
 //!
 //! Outside Flatpak, Launch at Login writes the XDG autostart file and the
 //! switch shows whether it is there. A Flatpak asks the Background portal,
-//! and the switch shows what the portal last answered, as the sandbox cannot
-//! see the file. Either way the app then starts at login without its window,
+//! and the switch shows what the portal last confirmed, as the sandbox
+//! cannot see the file. Either way the app then starts at login without its window,
 //! see `start_in_background`.
 
 use std::rc::Rc;
@@ -164,8 +164,42 @@ fn change_launch_at_login(app: &Rc<App>, enable: bool) {
     ));
 }
 
-/// Asks the Background portal for the Flatpak, and remembers its answer.
-/// The switch waits for it.
+/// What the user hears about a change of Launch at Login that the
+/// Background portal did not make.
+#[derive(Debug, PartialEq, Eq)]
+enum PortalNotice {
+    /// TypeWhisper was to start at login, and does not.
+    NotStarted,
+    /// TypeWhisper was no longer to start at login, and still does.
+    StillStarts,
+    Failed(String),
+}
+
+/// Whether TypeWhisper starts at login after the portal answered a request
+/// to turn it on or off, and what to tell the user. `confirmed` is the state
+/// the portal confirmed last. A declined or failed request leaves the
+/// autostart file on the host as it was, so that state stays.
+fn portal_outcome(
+    confirmed: bool,
+    requested: bool,
+    answer: Result<bool, BackgroundError>,
+) -> (bool, Option<PortalNotice>) {
+    let (enabled, error) = match answer {
+        Ok(enabled) => (enabled, None),
+        Err(BackgroundError::Declined) => (confirmed, None),
+        Err(BackgroundError::Failed(error)) => (confirmed, Some(error)),
+    };
+    let notice = match error {
+        Some(error) => Some(PortalNotice::Failed(error)),
+        None if enabled == requested => None,
+        None if requested => Some(PortalNotice::NotStarted),
+        None => Some(PortalNotice::StillStarts),
+    };
+    (enabled, notice)
+}
+
+/// Asks the Background portal for the Flatpak, and remembers what it
+/// confirms. The switch waits for it.
 async fn ask_portal(app: Rc<App>, enable: bool) {
     let row = app.ui.general.launch_at_login.clone();
     row.set_sensitive(false);
@@ -187,25 +221,26 @@ async fn ask_portal(app: Rc<App>, enable: bool) {
         Err(error) => Err(BackgroundError::Failed(error.to_string())),
     };
     row.set_sensitive(true);
-    let enabled = match answer {
-        Ok(enabled) => Some(enabled),
-        // The portal turns the autostart off when the desktop does not allow
-        // the app in the background.
-        Err(BackgroundError::Declined) => Some(false),
-        Err(BackgroundError::Failed(error)) => {
-            app.toast(&tr_with(
-                "Launch at Login could not be changed: {error}",
-                &[("error", &error)],
-            ));
-            None
-        }
-    };
-    if let Some(enabled) = enabled {
-        if enable && !enabled {
-            app.toast(&tr(
-                "The desktop did not allow TypeWhisper to start at login.",
-            ));
-        }
+    let confirmed = app
+        .settings
+        .borrow()
+        .bool(settings::LAUNCH_AT_LOGIN_USER_CHOICE, false);
+    let answered = answer.is_ok();
+    let (enabled, notice) = portal_outcome(confirmed, enable, answer);
+    match notice {
+        None => {}
+        Some(PortalNotice::NotStarted) => app.toast_long(&tr(
+            "The desktop did not allow TypeWhisper to start at login.",
+        )),
+        Some(PortalNotice::StillStarts) => app.toast_long(&tr(
+            "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings.",
+        )),
+        Some(PortalNotice::Failed(error)) => app.toast_long(&tr_with(
+            "Launch at Login could not be changed: {error}",
+            &[("error", &error)],
+        )),
+    }
+    if answered {
         let saved = app
             .settings
             .borrow_mut()
@@ -218,4 +253,51 @@ async fn ask_portal(app: Rc<App>, enable: bool) {
         }
     }
     show_launch_at_login(&app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_confirmed_state_when_the_portal_declines() {
+        // Turning it off while the desktop denies the background: the
+        // autostart file stays, and so does the switch.
+        assert_eq!(
+            portal_outcome(true, false, Err(BackgroundError::Declined)),
+            (true, Some(PortalNotice::StillStarts))
+        );
+        assert_eq!(
+            portal_outcome(false, true, Err(BackgroundError::Declined)),
+            (false, Some(PortalNotice::NotStarted))
+        );
+    }
+
+    #[test]
+    fn keeps_the_confirmed_state_when_the_portal_fails() {
+        let failed = || Err(BackgroundError::Failed("no portal".to_owned()));
+        assert_eq!(
+            portal_outcome(true, false, failed()),
+            (true, Some(PortalNotice::Failed("no portal".to_owned())))
+        );
+        assert_eq!(
+            portal_outcome(false, true, failed()),
+            (false, Some(PortalNotice::Failed("no portal".to_owned())))
+        );
+    }
+
+    #[test]
+    fn takes_what_the_portal_confirms() {
+        assert_eq!(portal_outcome(false, true, Ok(true)), (true, None));
+        assert_eq!(portal_outcome(true, false, Ok(false)), (false, None));
+        // Allowed in the background, but the autostart was not written.
+        assert_eq!(
+            portal_outcome(false, true, Ok(false)),
+            (false, Some(PortalNotice::NotStarted))
+        );
+        assert_eq!(
+            portal_outcome(true, false, Ok(true)),
+            (true, Some(PortalNotice::StillStarts))
+        );
+    }
 }

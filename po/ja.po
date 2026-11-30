@@ -106,6 +106,10 @@ msgstr "「ログイン時に起動」を変更できませんでした: {error}
 msgid "The desktop did not allow TypeWhisper to start at login."
 msgstr "デスクトップが、ログイン時の TypeWhisper の起動を許可しませんでした。"
 
+#: crates/typewhisper/src/app/general.rs
+msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
+msgstr "デスクトップが変更を許可しなかったため、TypeWhisper は引き続きログイン時に起動します。デスクトップの自動起動またはバックグラウンドアプリの設定で削除してください。"
+
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
 msgstr "マイクが切断されました"

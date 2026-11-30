@@ -388,6 +388,23 @@ impl SettingsWindow {
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
+    /// A toast whose text wraps to more lines, for a notice that must be
+    /// read in full, such as where to change a setting. It stays 10 seconds.
+    pub fn toast_long(&self, text: &str) {
+        let title = gtk::Label::builder()
+            .label(text)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .css_classes(["heading"])
+            .build();
+        self.toasts.add_toast(
+            adw::Toast::builder()
+                .custom_title(&title)
+                .timeout(10)
+                .build(),
+        );
+    }
+
     /// A toast with a button that runs the action `action`, such as
     /// `app.open-recovery`. It stays 12 seconds, as long as the macOS app
     /// offers its button.

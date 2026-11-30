@@ -106,6 +106,10 @@ msgstr ""
 msgid "The desktop did not allow TypeWhisper to start at login."
 msgstr ""
 
+#: crates/typewhisper/src/app/general.rs
+msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
+msgstr ""
+
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
 msgstr ""

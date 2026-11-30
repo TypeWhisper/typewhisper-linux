@@ -801,6 +801,10 @@ impl App {
         self.ui.window.toast(text);
     }
 
+    fn toast_long(&self, text: &str) {
+        self.ui.window.toast_long(text);
+    }
+
     /// Dictation always shows the access row, Home while access is missing.
     fn access_rows(&self) -> [&AccessRow; 2] {
         [&self.ui.dictation.access, &self.ui.home.access]
