@@ -61,6 +61,7 @@ from the status menu frees their keys until they are resumed.
 | `crates/tw-formats` | Formats shared with the macOS, Windows and iOS apps, with conformance tests against fixtures written by the Mac app |
 | `crates/tw-plugin-protocol` | Wire protocol between the app and plugin processes |
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |
+| `crates/tw-plugin-catalog` | Reads and checks the plugin catalog and picks how this installation gets each plugin; the format is in [docs/plugin-catalog.md](docs/plugin-catalog.md) |
 | `crates/tw-openai-transcription` | Speech to text over OpenAI-style `/audio/transcriptions` endpoints, shared by the cloud plugins |
 | `crates/tw-openai-compatible` | Server profiles of the OpenAI-compatible engine and the rules its requests follow, shared by the app and the plugin |
 | `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |

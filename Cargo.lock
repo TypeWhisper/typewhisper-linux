@@ -2574,6 +2574,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-plugin-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "tw-plugin-groq"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,501 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "com.typewhisper.parakeet",
+      "name": "NVIDIA Parakeet",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Local speech recognition with NVIDIA Parakeet TDT. Fast and accurate, 25 languages.",
+      "descriptions": {
+        "de": "Lokale Spracherkennung mit NVIDIA Parakeet TDT. Schnell und präzise, 25 Sprachen."
+      },
+      "categories": ["transcription"],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/parakeet/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Parakeet",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-parakeet-v0.1.0/com.typewhisper.parakeet-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "8bc2686486f233134a2cbcdc4b55038284602a8425b5475763f2e3b43559b17e",
+            "size": 12418203
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-parakeet-v0.1.0/com.typewhisper.parakeet-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "ac5a15817af47e11d758c07f17819418fc5074a8c14ee3f4c6689985374e56fa",
+            "size": 11902554
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-parakeet",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.whisper-cpp",
+      "name": "Whisper",
+      "version": "0.2.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Local speech recognition with OpenAI Whisper through whisper.cpp, 99 languages.",
+      "descriptions": {
+        "de": "Lokale Spracherkennung mit OpenAI Whisper über whisper.cpp, 99 Sprachen."
+      },
+      "categories": ["transcription"],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/whisper/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Whisper",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-whisper-cpp-v0.2.0/com.typewhisper.whisper-cpp-0.2.0-flatpak-gnome51-x64.zip",
+            "sha256": "90e5ef22a0c17ac558752a134e30248dc72099e0b6c85147b9e4e9ef97b3200f",
+            "size": 4231877
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-whisper-cpp-v0.2.0/com.typewhisper.whisper-cpp-0.2.0-flatpak-gnome51-arm64.zip",
+            "sha256": "c094982d4c5011ebf0a25eebad08588b19e9cea1b3dfa59e22d557153c4d72c2",
+            "size": 3876120
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-whisper",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.groq",
+      "name": "Groq",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud transcription through the Groq API. Fast, requires an API key.",
+      "descriptions": {
+        "de": "Cloud-Transkription über die Groq-API. Schnell, erfordert einen API-Key."
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/groq/logo.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/groq/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Groq",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-groq-v0.1.0/com.typewhisper.groq-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "870566ec9f8e32facd6c8ec57fc5fc45d703b72f225a909403d894366dd04ec3",
+            "size": 2640311
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-groq-v0.1.0/com.typewhisper.groq-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "b3491ba65cab330be4364bb02db80b45f313b30d383a7df4f57bd3e38f69f5e8",
+            "size": 2512908
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-groq",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.openai-compatible",
+      "name": "OpenAI Compatible",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Transcription and language models from any server with OpenAI's API, such as LM Studio, Ollama or vLLM.",
+      "descriptions": {
+        "de": "Transkription und Sprachmodelle von jedem Server mit der API von OpenAI, etwa LM Studio, Ollama oder vLLM."
+      },
+      "categories": ["transcription", "llm"],
+      "locality": "configurable",
+      "detailsURL": "https://www.typewhisper.com/addons/openai-compatible/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.OpenAICompatible",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.1.0/com.typewhisper.openai-compatible-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "abad4b24cc1d53742475637eb52a83e9fd193868a6c4d095bb98bbfbe3222edc",
+            "size": 3105442
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.1.0/com.typewhisper.openai-compatible-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "40191dab84598814b7f0895d38b7e9e8c81ddbe8230bd43fba55a5e2ee7e1d64",
+            "size": 2958016
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-openai-compatible",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.openai",
+      "name": "OpenAI",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Transcription, text models and voices from OpenAI. Requires an API key.",
+      "descriptions": {
+        "de": "Transkription, Textmodelle und Stimmen von OpenAI. Erfordert einen API-Key."
+      },
+      "categories": ["transcription", "llm", "tts"],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/openai/logo-light.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/openai/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.OpenAI",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-v0.1.0/com.typewhisper.openai-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "42b54477ac0c37dce8503e9d6bb991ca6ccc4ef72257133be3c3448774ed533a",
+            "size": 3912004
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-v0.1.0/com.typewhisper.openai-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "77b8efbbbdc1ca01ebdecb9b44731721a79e53d36574813670a35f63d77c388a",
+            "size": 3744517
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-openai",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.deepgram",
+      "name": "Deepgram",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Fast cloud transcription with live streaming. Requires an API key.",
+      "descriptions": {
+        "de": "Schnelle Cloud-Transkription mit Live-Streaming. Erfordert einen API-Key."
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/deepgram/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-deepgram-v0.1.0/com.typewhisper.deepgram-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "17291a4c038b920376c19b29f46e3104417c48033c8c4baf86cb264383c67be6",
+            "size": 2870455
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-deepgram-v0.1.0/com.typewhisper.deepgram-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "b1da0eaeade0067d773cf3ed10cb642cdb07cdf0773d95419a0a2e5a0233c97b",
+            "size": 2731093
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-deepgram",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.claude",
+      "name": "Claude",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Anthropic's Claude models for workflows. Requires an API key.",
+      "descriptions": {
+        "de": "Die Claude-Modelle von Anthropic für Workflows. Erfordert einen API-Key."
+      },
+      "categories": ["llm"],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/claude-ai/logo.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/claude/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Claude",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-claude-v0.1.0/com.typewhisper.claude-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "31744f20d0ba9337e72accb96728c73b0fdd8649dce3abe2b3b7f54b6b697de1",
+            "size": 2581300
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-claude-v0.1.0/com.typewhisper.claude-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "28b6a068655d39fef1ec0d38b8ec6ec97fb5cf1d39fc2fbb53d138163025b153",
+            "size": 2466871
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-claude",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.gemini",
+      "name": "Gemini",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Google Gemini for transcription and workflows. Requires an API key.",
+      "descriptions": {
+        "de": "Google Gemini für Transkription und Workflows. Erfordert einen API-Key."
+      },
+      "categories": ["transcription", "llm"],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/gemini/logo.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/gemini/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Gemini",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gemini-v0.1.0/com.typewhisper.gemini-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "4d4eaa5584e6631a820208a8fc1422dd9451336e30c614fe0a67aa982c01b53a",
+            "size": 2633780
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gemini-v0.1.0/com.typewhisper.gemini-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "62ca6b066e2d0c73292990984114eed50c87823eedbc640fc667f039689c3402",
+            "size": 2519342
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-gemini",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.filler-words",
+      "name": "Filler Words",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Removes “um”, “uh” and similar words from dictations.",
+      "descriptions": {
+        "de": "Entfernt Füllwörter wie „ähm“ und „äh“ aus Diktaten."
+      },
+      "categories": ["post-processor"],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/filler-words/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.FillerWords",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-filler-words-v0.1.0/com.typewhisper.filler-words-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "353871dc87044eaabacb06efb1dd2023ddfab0165fe881f064a20b3b32d59515",
+            "size": 1204566
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-filler-words-v0.1.0/com.typewhisper.filler-words-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "6b57a64d5ee4a8f0931ef2de6eeea5f32ddd3ca620feae5ef229995cd5dae4e2",
+            "size": 1150209
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-filler-words",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.memory.file",
+      "name": "File Memory",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Keeps facts from your dictations in a local file.",
+      "descriptions": {
+        "de": "Speichert Fakten aus deinen Diktaten in einer lokalen Datei."
+      },
+      "categories": ["memory"],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/file-memory/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.FileMemory",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-file-memory-v0.1.0/com.typewhisper.memory.file-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "ce1b2ff4eca223a8b9265f23b35041ababc12ae8ff2ec19a178e10bb73aea705",
+            "size": 1318442
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-file-memory-v0.1.0/com.typewhisper.memory.file-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "3d5f1f644ee4c860041782b18105a940076bb9c7937aa2a298bf03a15e54f4a1",
+            "size": 1260115
+          }
+        }
+      }
+    },
+    {
+      "id": "com.typewhisper.webhook",
+      "name": "Webhook",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Sends each dictation to a URL of your choice.",
+      "descriptions": {
+        "de": "Sendet jedes Diktat an eine Adresse deiner Wahl."
+      },
+      "categories": ["action"],
+      "locality": "configurable",
+      "detailsURL": "https://www.typewhisper.com/addons/webhook/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Webhook",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-webhook-v0.1.0/com.typewhisper.webhook-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "8f4b108e77fd43b6b1f6f0e0128f89dedae92b92e1f973597d69bc0d41391a85",
+            "size": 1842710
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-webhook-v0.1.0/com.typewhisper.webhook-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "38f99a2ef9d6ef217da32b0cb8a3a2f2018331e32242e88cb75fe9b2dee39e44",
+            "size": 1760384
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-webhook",
+        "formats": ["deb", "rpm"]
+      }
+    },
+    {
+      "id": "com.typewhisper.tts.supertonic",
+      "name": "Supertonic",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Natural voices that run on this computer.",
+      "descriptions": {
+        "de": "Natürliche Stimmen, die auf diesem Computer laufen."
+      },
+      "categories": ["tts"],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/supertonic/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "package": {
+        "name": "typewhisper-plugin-supertonic",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.qwen3",
+      "name": "Qwen3 ASR",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Local speech recognition for 52 languages.",
+      "descriptions": {
+        "de": "Lokale Spracherkennung für 52 Sprachen."
+      },
+      "categories": ["transcription"],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/qwen3-asr/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Qwen3",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-qwen3-asr-v0.1.0/com.typewhisper.qwen3-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "5f20e24a90c36f9f62137926343f6c39de984033746f304302297a2b018b0261",
+            "size": 38207115
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-qwen3",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.canary",
+      "name": "NVIDIA Canary",
+      "version": "0.1.0",
+      "minHostVersion": "1.0.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Local transcription and translation for 25 languages.",
+      "descriptions": {
+        "de": "Lokale Transkription und Übersetzung für 25 Sprachen."
+      },
+      "categories": ["transcription"],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/canary/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Canary",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-canary-v0.1.0/com.typewhisper.canary-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "827df8a696c7b728b750607c9da1dc8cb44aa07df0ef7ce30df96f86da4d77f6",
+            "size": 29114870
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-canary-v0.1.0/com.typewhisper.canary-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "1eb409b4bc9d6872ab62751f9a2dd9ba908e0dab37324261f78987356f15e592",
+            "size": 28309552
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-canary",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    }
+  ]
+}
