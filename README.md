@@ -69,7 +69,7 @@ from the status menu frees their keys until they are resumed.
 | `plugins/groq` | Groq's hosted Whisper models, as a plugin process |
 | `plugins/openai-compatible` | Any server with OpenAI's API (LM Studio, Ollama, vLLM, OpenAI, Azure): transcription in batch or over the Realtime WebSocket, and language models |
 | `gnome-shell-extension` | Indicator overlay, status menu and focused-app reporting on GNOME |
-| `packaging` | Flatpak manifest, desktop file, AppStream metadata |
+| `packaging` | Flatpak manifests, `.deb` and `.rpm` packages, desktop file, AppStream metadata |
 | `tools` | Headless VM sessions, probes for portal behaviour, Flatpak helpers |
 
 ## Translations
@@ -97,9 +97,10 @@ Every plugin is its own executable with a `manifest.json`. The app starts it and
 talks to it over stdin and stdout (see `crates/tw-plugin-protocol`). A plugin
 crash cannot take the app down. The Flatpak downloads plugins from the in-app
 catalog on Discover Plugins into its data folder; they also come as Flatpak
-extensions (`com.typewhisper.TypeWhisper.Plugin.*`) and later as `.deb`/`.rpm`
-packages. [docs/plugin-catalog.md](docs/plugin-catalog.md) describes the catalog,
-the checks of a download, and the build without downloads for Flathub.
+extensions (`com.typewhisper.TypeWhisper.Plugin.*`) and as `.deb` and `.rpm`
+packages that install into `/usr/lib/typewhisper/plugins`.
+[docs/plugin-catalog.md](docs/plugin-catalog.md) describes the catalog, the
+checks of a download, and the build without downloads for Flathub.
 
 A plugin that needs settings, such as the API key of a cloud service, gets them
 from the app over the same connection and stores nothing itself. The app keeps
@@ -185,6 +186,19 @@ under `mirror/`, where ONNX Runtime looks for local copies before it downloads
 anything; when ONNX Runtime changes version, take them from its `cmake/deps.txt`.
 The build joins ONNX Runtime's static libraries into one `libonnxruntime.a`, the
 library the sherpa-onnx crate links.
+
+Packages for Debian, Ubuntu, Fedora and openSUSE:
+
+```sh
+packaging/native/build.sh
+packaging/native/test.sh
+```
+
+The first builds the app and the plugins as `.deb` and `.rpm` in containers
+with podman or docker, the second installs them in containers of Debian 13,
+Ubuntu 26.04, Fedora 45 and openSUSE Leap 16.0 and checks them.
+[docs/native-packages.md](docs/native-packages.md) describes the packages,
+the distributions they are for, and the repository packages.
 
 ## Related
 

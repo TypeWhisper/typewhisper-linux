@@ -1,0 +1,212 @@
+name: Packages
+
+# Builds the .deb and .rpm packages of the app and the plugins for x86_64 and
+# aarch64 and installs them in containers of Debian 13, Ubuntu 26.04, Fedora 45
+# and openSUSE Leap 16.0. It publishes nothing; the packages stay as workflow
+# artifacts. docs/native-packages.md describes the packages and the scripts.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/packages.yml
+      - packaging/native/**
+      - packaging/repo/**
+      - packaging/*.in
+      - packaging/*.svg
+      - packaging/licenses/**
+      - packaging/plugin-catalog.json
+      # gtk4-layer-shell, ONNX Runtime and sherpa-onnx come from these manifests.
+      - packaging/flatpak/com.typewhisper.TypeWhisper.json
+      - packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.json
+      - packaging/flatpak/onnxruntime-link-probe.cmake
+      - packaging/flatpak/whisper-cpp-*.sh
+      - gnome-shell-extension/typewhisper@typewhisper.com/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/typewhisper/Cargo.toml
+      - plugins/*/Cargo.toml
+      - plugins/*/manifest.json
+      - tools/catalog/plugin_release.py
+      - tools/ci/plugin_smoke.py
+      - tools/i18n/**
+  # On main it also saves the ONNX Runtime build that pull requests read.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/packages.yml
+      - packaging/native/**
+      - packaging/repo/**
+      - packaging/*.in
+      - packaging/*.svg
+      - packaging/licenses/**
+      - packaging/plugin-catalog.json
+      - packaging/flatpak/com.typewhisper.TypeWhisper.json
+      - packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.json
+      - packaging/flatpak/onnxruntime-link-probe.cmake
+      - packaging/flatpak/whisper-cpp-*.sh
+      - gnome-shell-extension/typewhisper@typewhisper.com/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/typewhisper/Cargo.toml
+      - plugins/*/Cargo.toml
+      - plugins/*/manifest.json
+      - tools/catalog/plugin_release.py
+      - tools/ci/plugin_smoke.py
+      - tools/i18n/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plugins:
+    name: Plugins (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Without the cache, ONNX Runtime alone takes about half of it.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Name the ONNX Runtime build
+        id: sherpa
+        run: >
+          echo "key=$(python3 packaging/native/flatpak_module.py key
+          packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.json onnxruntime sherpa-onnx)"
+          >> "$GITHUB_OUTPUT"
+      # The build installs ONNX Runtime and sherpa-onnx into a folder named by
+      # the manifest's modules and keeps it while they stay the same.
+      - name: Restore ONNX Runtime and sherpa-onnx
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/packages-cache/plugins-${{ matrix.arch }}/sherpa-onnx-${{ steps.sherpa.outputs.key }}
+          key: native-sherpa-onnx-${{ matrix.arch }}-${{ steps.sherpa.outputs.key }}
+      - name: Build the plugin packages
+        env:
+          CONTAINER_ENGINE: docker
+          PACKAGES_CACHE: ${{ runner.temp }}/packages-cache
+          PACKAGES_OUT: ${{ runner.temp }}/packages
+        run: packaging/native/build.sh plugins
+      - name: Keep the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugins-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+          retention-days: 14
+
+  app:
+    name: App ${{ matrix.format }} (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [deb, rpm]
+        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the app package
+        env:
+          CONTAINER_ENGINE: docker
+          PACKAGES_CACHE: ${{ runner.temp }}/packages-cache
+          PACKAGES_OUT: ${{ runner.temp }}/packages
+          FORMAT: ${{ matrix.format }}
+        run: packaging/native/build.sh "$FORMAT"
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ matrix.format }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+          retention-days: 14
+
+  # Only with TypeWhisper's real public key in packaging/repo/; until then the
+  # file is a placeholder and the build would stop.
+  repo:
+    name: Repository packages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the repository packages
+        env:
+          CONTAINER_ENGINE: docker
+          PACKAGES_CACHE: ${{ runner.temp }}/packages-cache
+          PACKAGES_OUT: ${{ runner.temp }}/packages
+        run: |
+          if ! grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' packaging/repo/typewhisper-archive-keyring.asc; then
+            echo "::notice::packaging/repo/typewhisper-archive-keyring.asc is still the placeholder for TypeWhisper's repository key, so typewhisper-archive-keyring and typewhisper-repo are not built."
+            exit 0
+          fi
+          packaging/native/build.sh repo
+      - name: Keep the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repo-packages
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: ignore
+          retention-days: 14
+
+  test:
+    name: Install on ${{ matrix.distribution }} (${{ matrix.arch }})
+    needs: [plugins, app, repo]
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [debian-13, ubuntu-26.04, fedora-45, leap-16]
+        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the packages for ${{ matrix.arch }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ matrix.arch }}'
+          merge-multiple: true
+          path: ${{ runner.temp }}/packages
+      - name: Download the repository packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: repo-packages
+          merge-multiple: true
+          path: ${{ runner.temp }}/packages
+      - name: Install, check and remove the packages
+        env:
+          CONTAINER_ENGINE: docker
+          PACKAGES_OUT: ${{ runner.temp }}/packages
+          DISTRIBUTION: ${{ matrix.distribution }}
+        run: packaging/native/test.sh "$DISTRIBUTION"

@@ -41,13 +41,17 @@ jobs:
 
       - name: Lint the Python tools
         # Syntax errors and pyflakes only: undefined names, unused imports and the like.
-        run: pipx run ruff==0.17.6 check --isolated --select E9,F tools
+        run: pipx run ruff==0.17.6 check --isolated --select E9,F tools packaging
 
       - name: Test the CI scripts
         run: python3 -m unittest discover -s tools/ci -p 'test_*.py'
 
       - name: Test the translation tools
         run: python3 -m unittest discover -s tools/i18n -p 'test_*.py'
+
+      - name: Test the package tools
+        # The checks of the repository key and where package files land; see docs/native-packages.md.
+        run: python3 -m unittest discover -s packaging/native -p 'test_*.py'
 
       - name: Test the plugin release tools against the test feed
         # check_feed is the check the release workflow runs before it publishes a feed.

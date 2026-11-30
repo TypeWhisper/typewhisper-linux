@@ -1,0 +1,6 @@
+# TypeWhisper's package repository, installed by typewhisper-archive-keyring.
+Types: deb
+URIs: https://packages.typewhisper.com/apt/
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/typewhisper-archive-keyring.asc

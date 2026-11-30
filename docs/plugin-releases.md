@@ -65,6 +65,7 @@ release, publishes the feed when it runs again.
 | Key | Meaning |
 | --- | --- |
 | `addon` | The plugin's Flatpak add-on; the workflow builds `packaging/flatpak/<addon>.json`. Required. |
+| `packageName` | The name of the plugin's `.deb` and `.rpm` package, `typewhisper-plugin-<name>`; see [native-packages.md](native-packages.md). Required. |
 | `detailsURL`, `iconURL` | Optional `https://` addresses for the feed. |
 | `addonPublished` | `true` once users can install the add-on from Flathub or another remote; then Flatpak builds without downloads offer it. Default `false`. |
 | `package` | The feed's `package` object, such as `{"name": "typewhisper-plugin-groq", "formats": ["deb", "rpm"]}`, once TypeWhisper's package repositories carry the plugin. |
