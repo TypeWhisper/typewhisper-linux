@@ -253,6 +253,11 @@ msgstr ""
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr ""
 
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is still being uninstalled."
+msgstr ""
+
 #: crates/typewhisper/src/app/installer.rs
 msgid "The plugin folder cannot be found."
 msgstr ""
@@ -262,14 +267,38 @@ msgstr ""
 msgid "{plugin} could not be uninstalled."
 msgstr ""
 
+#. Leave {error} and {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled: {error}"
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "The data of {plugin} is removed."
+msgstr ""
+
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is uninstalled."
 msgstr ""
 
-#. Leave {error} and {plugin} as it is.
+#. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} could not be uninstalled: {error}"
+msgid "Some of the data of {plugin} could not be removed."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is uninstalled, but some of its data could not be removed."
+msgstr ""
+
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
+msgid "Retry"
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
 msgstr ""
 
 #. Leave {plugin} as it is.
@@ -284,11 +313,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app/installer.rs
 msgid "Open"
-msgstr ""
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "The API key could not be removed from the keyring: {error}"
 msgstr ""
 
 #: crates/typewhisper/src/app/microphone.rs
@@ -1629,10 +1653,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Loading Plugins"
-msgstr ""
-
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
-msgid "Retry"
 msgstr ""
 
 #: crates/typewhisper/src/pages/discover.rs

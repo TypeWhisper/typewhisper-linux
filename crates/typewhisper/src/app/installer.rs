@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
+use tw_platform::settings::Settings;
 use tw_plugin_host::InstalledPlugin;
 
 use super::{App, discover, is_transcription};
@@ -26,6 +27,7 @@ use crate::catalog::store::{self, Store};
 use crate::engine_setup::Request;
 use crate::window;
 
+#[derive(Default)]
 pub(super) struct Installer {
     store: Option<Store>,
     /// The downloads that run, wait to be put in place or failed, by plugin.
@@ -33,8 +35,9 @@ pub(super) struct Installer {
     /// What the next search of the engines does first.
     pending: Vec<Change>,
     /// What the last search did, with how it went, for after it.
-    done: Vec<(Change, Result<(), String>)>,
-    /// Plugins that are about to be removed.
+    done: Vec<Done>,
+    /// Plugins whose removal runs, until their secrets are gone too. They
+    /// cannot be installed meanwhile.
     removing: BTreeSet<String>,
     /// Tells a download from an earlier one of the same plugin.
     #[cfg_attr(not(feature = "plugin-downloads"), allow(dead_code))]
@@ -62,16 +65,40 @@ pub(super) enum Change {
         generation: u64,
     },
     /// An uninstalled plugin. With `data`, its folder in `plugin-data`,
-    /// the models, goes too, and so do its settings and, with `keys`, its
-    /// secrets.
+    /// the models, goes too, and so do all its settings and its secrets.
     Remove {
         id: String,
         name: String,
         dir: PathBuf,
         data: Option<PathBuf>,
-        keys: bool,
+    },
+    /// What a removal could not remove, to try again.
+    Cleanup {
+        id: String,
+        name: String,
+        left: Leftovers,
     },
 }
+
+/// What a removal could not remove yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Leftovers {
+    /// The plugin's folder in `plugin-data`, with its models.
+    models: Option<PathBuf>,
+    /// Its settings: all of them, or only those the app keeps about it.
+    settings: Option<bool>,
+    /// Its secrets in the keyring.
+    keys: bool,
+}
+
+impl Leftovers {
+    fn is_empty(&self) -> bool {
+        self.models.is_none() && self.settings.is_none() && !self.keys
+    }
+}
+
+/// A change the search made, with what a removal left.
+type Done = (Change, Result<Leftovers, String>);
 
 impl Installer {
     pub(super) fn new() -> Self {
@@ -141,7 +168,15 @@ pub(super) fn install(
         let busy = installer.jobs.get(&id).is_some_and(|job| {
             matches!(job.state, JobState::Downloading(_) | JobState::Installing)
         });
-        if busy || installer.removing.contains(&id) {
+        if busy {
+            return;
+        }
+        if installer.removing.contains(&id) {
+            drop(installer);
+            app.toast(&tr_with(
+                "{plugin} is still being uninstalled.",
+                &[("plugin", &entry.name)],
+            ));
             return;
         }
         let Some(store) = installer.store.clone() else {
@@ -367,8 +402,6 @@ pub(super) fn uninstall(app: &Rc<App>, plugin: &InstalledPlugin, data: bool) {
             name: plugin.manifest.name.clone(),
             dir: plugin.dir.clone(),
             data: models,
-            // A local engine has no API key, and its keyring is left closed.
-            keys: plugin.manifest.locality != "local",
         });
     }
     app.request(Request::FindEngines);
@@ -383,15 +416,17 @@ pub(super) fn take_pending(app: &App) -> (Option<Store>, Vec<Change>) {
     (installer.store.clone(), pending)
 }
 
-/// Makes the changes, on the search's worker thread.
-pub(super) fn apply(
-    store: Option<&Store>,
-    changes: Vec<Change>,
-) -> Vec<(Change, Result<(), String>)> {
+/// Makes the changes, on the search's worker thread. An update the app left
+/// half done when it quit is finished first.
+pub(super) fn apply(store: Option<&Store>, changes: Vec<Change>) -> Vec<Done> {
+    if let Some(store) = store {
+        store.recover();
+    }
     changes
         .into_iter()
         .map(|change| {
             let result = match (&change, store) {
+                (Change::Cleanup { left, .. }, _) => Ok(remove_models(left.clone())),
                 (_, None) => Err("the plugin folder cannot be found".to_owned()),
                 (
                     Change::Put {
@@ -406,22 +441,24 @@ pub(super) fn apply(
                     if put.is_err() {
                         store::remove_tree(staged);
                     }
-                    put.map(drop).map_err(|error| error.to_string())
+                    put.map(|_| Leftovers::default())
+                        .map_err(|error| error.to_string())
                 }
                 (Change::Remove { dir, data, .. }, Some(store)) => {
-                    let removed = store.remove(dir).map_err(|error| error.to_string());
-                    if removed.is_ok()
-                        && let Some(models) = data
-                    {
-                        store::remove_tree(models);
-                    }
-                    removed
+                    let left = Leftovers {
+                        models: data.clone(),
+                        ..Leftovers::default()
+                    };
+                    store
+                        .remove(dir)
+                        .map(|()| remove_models(left))
+                        .map_err(|error| error.to_string())
                 }
             };
             if let Err(error) = &result {
                 let (verb, id) = match &change {
                     Change::Put { id, .. } => ("installing", id),
-                    Change::Remove { id, .. } => ("removing", id),
+                    Change::Remove { id, .. } | Change::Cleanup { id, .. } => ("removing", id),
                 };
                 eprintln!("typewhisper: {verb} the plugin {id}: {error}");
             }
@@ -430,33 +467,71 @@ pub(super) fn apply(
         .collect()
 }
 
-/// The changes are made, and the search reads the settings next: a new
-/// plugin is on, and a removed one leaves what the app kept about it, or
-/// all its settings with its data.
-pub(super) fn applied(app: &App, done: Vec<(Change, Result<(), String>)>) {
-    for (change, result) in &done {
-        if result.is_err() {
-            continue;
-        }
-        let saved = match change {
-            Change::Put {
-                id, update: false, ..
-            } => app.settings.borrow_mut().set_plugin_value(
-                id,
-                tw_platform::settings::PLUGIN_ENABLED,
-                true.into(),
-            ),
-            Change::Put { .. } => Ok(()),
-            Change::Remove { id, data, .. } => app
-                .settings
-                .borrow_mut()
-                .remove_plugin_values(id, data.is_some()),
-        };
-        if let Err(error) = saved {
-            eprintln!("typewhisper: plugin settings: {error}");
+/// Removes the models folder that `left` names, and keeps naming it if that
+/// fails.
+fn remove_models(mut left: Leftovers) -> Leftovers {
+    if let Some(models) = &left.models {
+        match store::try_remove_tree(models) {
+            Ok(()) => left.models = None,
+            Err(error) => eprintln!("typewhisper: removing {}: {error}", models.display()),
         }
     }
-    app.installer.borrow_mut().done.extend(done);
+    left
+}
+
+/// The changes are made, and the search reads the settings next.
+pub(super) fn applied(app: &App, done: Vec<Done>) {
+    record(
+        &mut app.settings.borrow_mut(),
+        &mut app.installer.borrow_mut(),
+        done,
+    );
+}
+
+/// Changes the settings after the changes of the plugin folder: a new
+/// plugin is on, and a removed one leaves what the app kept about it, or all
+/// its settings with its data. Settings that could not be removed, and the
+/// secrets of a removal with data, are left for after the search.
+fn record(settings: &mut Settings, installer: &mut Installer, done: Vec<Done>) {
+    for (change, mut result) in done {
+        match (&change, &mut result) {
+            (
+                Change::Put {
+                    id, update: false, ..
+                },
+                Ok(_),
+            ) => {
+                let on = settings.set_plugin_value(
+                    id,
+                    tw_platform::settings::PLUGIN_ENABLED,
+                    true.into(),
+                );
+                if let Err(error) = on {
+                    eprintln!("typewhisper: plugin settings: {error}");
+                }
+            }
+            (Change::Remove { id, data, .. }, Ok(left)) => {
+                let all = data.is_some();
+                if let Err(error) = settings.remove_plugin_values(id, all) {
+                    eprintln!("typewhisper: plugin settings: {error}");
+                    left.settings = Some(all);
+                }
+                // With the data, whatever the plugin says about where it
+                // runs now: an earlier version may have kept a key.
+                left.keys = all;
+            }
+            (Change::Cleanup { id, .. }, Ok(left)) => {
+                if let Some(all) = left.settings {
+                    match settings.remove_plugin_values(id, all) {
+                        Ok(()) => left.settings = None,
+                        Err(error) => eprintln!("typewhisper: plugin settings: {error}"),
+                    }
+                }
+            }
+            _ => {}
+        }
+        installer.done.push((change, result));
+    }
 }
 
 /// The search failed before it reported what it changed. What waited for
@@ -493,7 +568,7 @@ pub(super) fn after_search(app: &Rc<App>) {
                         .is_some_and(|job| job.generation == generation);
                     if ours {
                         match &result {
-                            Ok(()) => {
+                            Ok(_) => {
                                 installer.jobs.remove(&id);
                             }
                             Err(_) => {
@@ -508,30 +583,105 @@ pub(super) fn after_search(app: &Rc<App>) {
                     installed(app, &id, &name, update);
                 }
             }
-            Change::Remove {
-                id,
-                name,
-                data,
-                keys,
-                ..
-            } => {
-                app.installer.borrow_mut().removing.remove(&id);
-                match result {
-                    Ok(()) => {
-                        app.toast(&tr_with("{plugin} is uninstalled.", &[("plugin", &name)]));
-                        if data.is_some() && keys {
-                            remove_secrets(app, id);
-                        }
-                    }
-                    Err(error) => app.toast(&tr_with(
+            Change::Remove { id, name, .. } => match result {
+                Ok(left) => finish_removal(app, id, name, left, false),
+                Err(error) => {
+                    app.installer.borrow_mut().removing.remove(&id);
+                    app.toast(&tr_with(
                         "{plugin} could not be uninstalled: {error}",
                         &[("plugin", &name), ("error", &error)],
-                    )),
+                    ));
                 }
+            },
+            Change::Cleanup { id, name, .. } => {
+                let left = result.unwrap_or_default();
+                finish_removal(app, id, name, left, true);
             }
         }
     }
     show(app);
+}
+
+/// Ends a removal: the secrets go if they are to, and only then may the
+/// plugin be installed again, as the keyring cleanup would also take a key
+/// saved for a new installation. What could not be removed can be tried
+/// again from the toast.
+fn finish_removal(app: &Rc<App>, id: String, name: String, mut left: Leftovers, cleanup: bool) {
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            if left.keys {
+                let removed = match super::secret_store(&app).await {
+                    Ok(store) => store.delete_all(&id).await,
+                    Err(error) => Err(error),
+                };
+                match removed {
+                    Ok(()) => left.keys = false,
+                    Err(error) => eprintln!("typewhisper: removing the keys of {id}: {error}"),
+                }
+            }
+            app.installer.borrow_mut().removing.remove(&id);
+            show(&app);
+            if left.is_empty() {
+                app.toast(&if cleanup {
+                    tr_with("The data of {plugin} is removed.", &[("plugin", &name)])
+                } else {
+                    tr_with("{plugin} is uninstalled.", &[("plugin", &name)])
+                });
+                return;
+            }
+            let text = if cleanup {
+                tr_with(
+                    "Some of the data of {plugin} could not be removed.",
+                    &[("plugin", &name)],
+                )
+            } else {
+                tr_with(
+                    "{plugin} is uninstalled, but some of its data could not be removed.",
+                    &[("plugin", &name)],
+                )
+            };
+            let weak = Rc::downgrade(&app);
+            app.ui
+                .window
+                .toast_with_button(&text, &tr("Retry"), move || {
+                    if let Some(app) = weak.upgrade() {
+                        retry_cleanup(&app, &id, &name, &left);
+                    }
+                });
+        }
+    ));
+}
+
+/// Tries again to remove what a removal left, unless the plugin is
+/// installed again: then the data is the new installation's.
+fn retry_cleanup(app: &Rc<App>, id: &str, name: &str, left: &Leftovers) {
+    let installed = app
+        .state
+        .borrow()
+        .plugins
+        .iter()
+        .any(|plugin| plugin.manifest.id == id);
+    if installed {
+        app.toast(&tr_with(
+            "{plugin} is installed again, so its data stays.",
+            &[("plugin", name)],
+        ));
+        return;
+    }
+    {
+        let mut installer = app.installer.borrow_mut();
+        if !installer.removing.insert(id.to_owned()) {
+            return;
+        }
+        installer.pending.push(Change::Cleanup {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            left: left.clone(),
+        });
+    }
+    app.request(Request::FindEngines);
 }
 
 /// Says that a plugin is installed, with a button to its page, or to
@@ -565,26 +715,6 @@ fn installed(app: &Rc<App>, id: &str, name: &str, update: bool) {
         &tr("Open"),
         opens,
     );
-}
-
-/// Removes the plugin's secrets, such as its API key, from the keyring.
-fn remove_secrets(app: &Rc<App>, id: String) {
-    glib::spawn_future_local(glib::clone!(
-        #[strong]
-        app,
-        async move {
-            let removed = match super::secret_store(&app).await {
-                Ok(store) => store.delete_all(&id).await,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = removed {
-                app.toast(&tr_with(
-                    "The API key could not be removed from the keyring: {error}",
-                    &[("error", &error.to_string())],
-                ));
-            }
-        }
-    ));
 }
 
 /// Shows the downloads and removals on Discover Plugins and the plugins'
@@ -628,11 +758,10 @@ mod tests {
             name: "Groq".into(),
             dir: dir.to_path_buf(),
             data: models.map(PathBuf::from),
-            keys: true,
         }
     }
 
-    fn outcomes(done: &[(Change, Result<(), String>)]) -> Vec<bool> {
+    fn outcomes(done: &[Done]) -> Vec<bool> {
         done.iter().map(|(_, result)| result.is_ok()).collect()
     }
 
@@ -696,6 +825,122 @@ mod tests {
         // Without a plugin folder nothing happens at all.
         let done = apply(None, vec![put(&store, "0.1.0", None)]);
         assert_eq!(outcomes(&done), [false]);
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// The outcome of the one change in `done`.
+    fn left(done: &[Done]) -> Leftovers {
+        done[0].1.clone().expect("the change succeeded")
+    }
+
+    #[test]
+    fn names_models_it_could_not_remove_and_removes_them_on_retry() {
+        let data = temporary("models");
+        let store = Store::at(&data);
+        let dir = store
+            .put("com.typewhisper.groq", &staged(&store, "0.1.0"), None)
+            .unwrap();
+        // A file where a folder of the path should be fails even for root.
+        let blocker = data.join("plugin-data");
+        std::fs::write(&blocker, "").unwrap();
+        let models = blocker.join("com.typewhisper.groq");
+        let done = apply(Some(&store), vec![remove(&dir, Some(&models))]);
+        // The plugin is gone; its models are left, by name.
+        assert!(!dir.exists());
+        assert_eq!(left(&done).models.as_deref(), Some(models.as_path()));
+        std::fs::remove_file(&blocker).unwrap();
+        std::fs::create_dir_all(&models).unwrap();
+        let retry = Change::Cleanup {
+            id: "com.typewhisper.groq".into(),
+            name: "Groq".into(),
+            left: left(&done),
+        };
+        let again = apply(Some(&store), vec![retry]);
+        assert!(left(&again).is_empty());
+        assert!(!models.exists());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn keeps_settings_it_could_not_remove_for_a_retry() {
+        let data = temporary("settings");
+        let folder = data.join("config");
+        std::fs::create_dir_all(&folder).unwrap();
+        let saved = r#"{"plugin.com.typewhisper.groq.selectedModel": "a"}"#;
+        std::fs::write(folder.join("settings.json"), saved).unwrap();
+        let mut broken = Settings::load_from(folder.join("settings.json"));
+        // A file where the settings' folder was: nothing can be saved, even
+        // as root.
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, "").unwrap();
+        let mut installer = Installer::default();
+        let removed = Change::Remove {
+            id: "com.typewhisper.groq".into(),
+            name: "Groq".into(),
+            dir: data.join("plugins/com.typewhisper.groq"),
+            data: Some(data.join("plugin-data/com.typewhisper.groq")),
+        };
+        record(
+            &mut broken,
+            &mut installer,
+            vec![(removed, Ok(Leftovers::default()))],
+        );
+        let left = left(&installer.done);
+        assert_eq!(left.settings, Some(true));
+        // A retry with settings that can be saved removes them.
+        let path = data.join("settings.json");
+        std::fs::write(&path, saved).unwrap();
+        let mut settings = Settings::load_from(path.clone());
+        let mut installer = Installer::default();
+        let retry = Change::Cleanup {
+            id: "com.typewhisper.groq".into(),
+            name: "Groq".into(),
+            left: left.clone(),
+        };
+        record(&mut settings, &mut installer, vec![(retry, Ok(left))]);
+        assert_eq!(installer.done[0].1.as_ref().unwrap().settings, None);
+        assert!(
+            Settings::load_from(path)
+                .plugin_values("com.typewhisper.groq")
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_removal_with_data_takes_the_keys_before_a_reinstall() {
+        let data = temporary("keys");
+        let path = data.join("settings.json");
+        let mut settings = Settings::load_from(path);
+        let mut installer = Installer::default();
+        installer.removing.insert("com.typewhisper.groq".into());
+        let with_data = Change::Remove {
+            id: "com.typewhisper.groq".into(),
+            name: "Groq".into(),
+            dir: data.join("plugins/com.typewhisper.groq"),
+            data: Some(data.join("plugin-data/com.typewhisper.groq")),
+        };
+        let without = Change::Remove {
+            id: "com.typewhisper.whisper-cpp".into(),
+            name: "Whisper".into(),
+            dir: data.join("plugins/com.typewhisper.whisper-cpp"),
+            data: None,
+        };
+        record(
+            &mut settings,
+            &mut installer,
+            vec![
+                (with_data, Ok(Leftovers::default())),
+                (without, Ok(Leftovers::default())),
+            ],
+        );
+        // The keys go with the data, whatever the plugin's locality is now,
+        // and stay without it.
+        assert!(installer.done[0].1.as_ref().unwrap().keys);
+        assert!(!installer.done[1].1.as_ref().unwrap().keys);
+        // The plugin stays out of reach of a new installation until the
+        // keys are gone, which happens after the search.
+        assert!(installer.removing.contains("com.typewhisper.groq"));
         let _ = std::fs::remove_dir_all(data);
     }
 }

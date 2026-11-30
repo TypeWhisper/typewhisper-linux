@@ -1081,11 +1081,11 @@ impl<P: Clone> EngineSetup<P> {
     /// or is switched off leaves the choice saved, in case it comes back,
     /// and dictation uses the default engine meanwhile.
     ///
-    /// A search again keeps the plugin that runs while its files stay as
-    /// they were. One whose files changed or went stops, and its engine
-    /// starts again from the new files. When the chosen engine went, the
-    /// first engine that is on takes over and is saved, as when its plugin is
-    /// switched off.
+    /// A search again keeps the chosen engine, and the plugin that runs
+    /// while its files stay as they were. One whose files changed or went
+    /// stops, and its engine starts again from the new files. When the
+    /// chosen engine went, the first engine that is on takes over and is
+    /// saved, as when its plugin is switched off.
     fn found(&mut self, found: Result<Found, String>, effects: &mut Vec<Effect<P>>) {
         let again = std::mem::replace(&mut self.searched, true);
         // Every plugin gets its page, also without an engine.
@@ -1145,7 +1145,14 @@ impl<P: Clone> EngineSetup<P> {
             }
             None => {}
         }
-        self.engine = self.preferred();
+        // A search again keeps the chosen engine while it is there and on,
+        // also when it was never saved and a new plugin comes before it.
+        let kept = chosen
+            .as_ref()
+            .filter(|_| again)
+            .and_then(|id| self.engines.iter().position(|e| &e.manifest.id == id))
+            .filter(|&index| self.enabled[index]);
+        self.engine = kept.or_else(|| self.preferred());
         if again {
             let now = self.engine_id().map(str::to_owned);
             let gone = chosen
@@ -3049,6 +3056,40 @@ mod tests {
                 format!("start {GROQ}")
             ]
         );
+    }
+
+    #[test]
+    fn a_new_plugin_does_not_take_over_an_engine_never_saved() {
+        // Groq is the only engine, chosen as the default and never saved.
+        let mut test = Test::new();
+        let found = Found {
+            engines: vec![plugin(GROQ, "cloud")],
+            saved: None,
+            disabled: vec![],
+        };
+        assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
+        assert_eq!(test.start(false), [format!("start {GROQ}")]);
+        test.started(vec![model("turbo", true)], false, "turbo");
+        test.finish(Outcome::Loaded(Ok(())));
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        // Parakeet comes in, first in the list, as the default engine.
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        let log = test.finish(Outcome::Found(Ok(Found {
+            engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
+            saved: None,
+            disabled: vec![],
+        })));
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(test.setup.engine_id(), Some(GROQ));
+        assert!(test.setup.can_dictate());
+        // A fresh start would take the default engine, as before.
+        let mut fresh = Test::new();
+        fresh.finish(Outcome::Found(Ok(Found {
+            engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
+            saved: None,
+            disabled: vec![],
+        })));
+        assert_eq!(fresh.setup.engine_id(), Some(PARAKEET));
     }
 
     #[test]

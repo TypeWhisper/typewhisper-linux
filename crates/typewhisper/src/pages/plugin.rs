@@ -3,7 +3,7 @@
 //! the plugin comes from, its own settings, details, the switch that turns
 //! it on or off, its update and how to uninstall it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -128,6 +128,9 @@ pub struct PluginPage {
     /// Opens GNOME Software or Discover, for an add-on's update.
     update_software: gtk::Button,
     uninstall: Option<Uninstall>,
+    /// The update the row showed last, for a download that still runs when
+    /// the catalog no longer offers it.
+    shown_update: RefCell<Option<Update>>,
 }
 
 /// The row that uninstalls the plugin, or says how, by where it comes from.
@@ -302,6 +305,7 @@ impl PluginPage {
             update_job,
             update_software,
             uninstall,
+            shown_update: RefCell::default(),
         };
         this.show_enabled(true);
         this
@@ -375,7 +379,10 @@ impl PluginPage {
     /// Shows the catalog's newer version and how it comes, and the download
     /// of an update while it runs or after it failed.
     pub fn show_update(&self, update: Option<&Update>, job: Option<JobState>) {
-        let Some(update) = update else {
+        let last = self.shown_update.borrow().clone();
+        let shown = update_to_show(update, last.as_ref(), job);
+        *self.shown_update.borrow_mut() = shown.clone();
+        let Some(update) = &shown else {
             self.update_row.set_visible(false);
             return;
         };
@@ -501,9 +508,52 @@ impl PluginPage {
     }
 }
 
+/// The update the row shows: the catalog's offer, or while its download
+/// runs or waits to be put in place, the one it started from, also when a
+/// newer catalog no longer offers it.
+fn update_to_show(
+    offer: Option<&Update>,
+    last: Option<&Update>,
+    job: Option<JobState>,
+) -> Option<Update> {
+    match (offer, job) {
+        (Some(offer), _) => Some(offer.clone()),
+        (None, Some(JobState::Downloading(_) | JobState::Installing)) => last.cloned(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::job::Problem;
+
+    #[test]
+    fn keeps_an_update_in_view_while_its_download_runs() {
+        let update = Update {
+            version: "0.1.1".into(),
+            offer: UpdateOffer::Download,
+        };
+        let running = Some(JobState::Downloading(0.4));
+        assert_eq!(
+            update_to_show(Some(&update), None, None),
+            Some(update.clone())
+        );
+        // The catalog dropped the offer while the download runs.
+        assert_eq!(
+            update_to_show(None, Some(&update), running),
+            Some(update.clone())
+        );
+        assert_eq!(
+            update_to_show(None, Some(&update), Some(JobState::Installing)),
+            Some(update.clone())
+        );
+        // Without a download, or after one failed, the row goes with the offer.
+        assert_eq!(update_to_show(None, Some(&update), None), None);
+        let failed = Some(JobState::Failed(Problem::Interrupted));
+        assert_eq!(update_to_show(None, Some(&update), failed), None);
+        assert_eq!(update_to_show(None, None, running), None);
+    }
 
     #[test]
     fn names_processors_as_the_catalog_does() {

@@ -1,9 +1,13 @@
 //! The user's plugin folder, `$XDG_DATA_HOME/typewhisper/plugins`, which the
 //! catalog fills. A plugin comes in unpacked in a folder of its own in the
 //! staging folder beside it, on the same file system, and is renamed into
-//! place, so the plugin folder never holds half a plugin. A plugin that goes,
-//! or that an update replaces, is renamed into the staging folder first and
-//! removed there.
+//! place, so the plugin folder never holds half a plugin. A plugin that goes
+//! is renamed into the staging folder first and removed there.
+//!
+//! An update moves the installed version to the backup folder before the new
+//! one takes its place, and removes it only then. If the app quits or crashes
+//! in between, [`Store::recover`] puts the old version back at the next
+//! search, so a plugin is always there in one version or the other.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const PLUGINS: &str = "plugins";
 const STAGING: &str = "plugin-staging";
+const BACKUP: &str = "plugin-backup";
 
 /// Tells apart the staging folders made in one run.
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -21,6 +26,9 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub struct Store {
     plugins: PathBuf,
     staging: PathBuf,
+    /// The installed version of a plugin while an update puts the new one
+    /// in place, by plugin ID.
+    backup: PathBuf,
 }
 
 impl Store {
@@ -34,6 +42,7 @@ impl Store {
         Self {
             plugins: data.join(PLUGINS),
             staging: data.join(STAGING),
+            backup: data.join(BACKUP),
         }
     }
 
@@ -62,9 +71,12 @@ impl Store {
     }
 
     /// Puts the plugin unpacked in `staged`, a folder from [`Self::stage`],
-    /// in place as `plugins/<id>`. A copy there, and `replaces` if it is in
-    /// this store, go. If the new plugin cannot be put in place, the old one
-    /// comes back. Returns the plugin's folder.
+    /// in place as `plugins/<id>`. The version there waits in the backup
+    /// folder until the new one is in place, and comes back if it cannot
+    /// be. A copy of the plugin under another name, `replaces` if it is in
+    /// this store, goes once the new one is in place. A folder `plugins/<id>`
+    /// that holds another plugin stays, and the new one is refused. Returns
+    /// the plugin's folder.
     pub fn put(&self, id: &str, staged: &Path, replaces: Option<&Path>) -> io::Result<PathBuf> {
         if !is_folder_name(id) {
             return Err(io::Error::new(
@@ -80,27 +92,61 @@ impl Store {
         }
         tw_platform::files::create_private_folder(&self.plugins)?;
         let target = self.plugins.join(id);
-        let mut old = Vec::new();
-        let replaced = replaces.filter(|dir| self.holds(dir) && *dir != target);
-        for dir in [Some(target.as_path()), replaced].into_iter().flatten() {
-            if std::fs::symlink_metadata(dir).is_err() {
-                continue;
+        let backup = self.backup.join(id);
+        let installed = std::fs::symlink_metadata(&target).is_ok();
+        if installed {
+            if let Some(other) = manifest_id(&target).filter(|other| other != id) {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} holds the plugin {other}", target.display()),
+                ));
             }
-            let away = self.staging.join(unique_name());
-            if let Err(error) = std::fs::rename(dir, &away) {
-                restore(&old);
-                return Err(error);
-            }
-            old.push((dir.to_path_buf(), away));
+            tw_platform::files::create_private_folder(&self.backup)?;
+            // A backup from before is older than the version in place.
+            try_remove_tree(&backup)?;
+            std::fs::rename(&target, &backup)?;
         }
         if let Err(error) = std::fs::rename(staged, &target) {
-            restore(&old);
+            if installed && let Err(back) = std::fs::rename(&backup, &target) {
+                eprintln!(
+                    "typewhisper: putting {} back as {}: {back}",
+                    backup.display(),
+                    target.display()
+                );
+            }
             return Err(error);
         }
-        for (_, away) in old {
-            remove_tree(&away);
+        if installed {
+            remove_tree(&backup);
+        }
+        let copy = replaces.filter(|dir| self.holds(dir) && *dir != target);
+        if let Some(copy) = copy
+            && std::fs::symlink_metadata(copy).is_ok()
+        {
+            let away = self.staging.join(unique_name());
+            match std::fs::rename(copy, &away) {
+                Ok(()) => remove_tree(&away),
+                Err(error) => eprintln!("typewhisper: removing {}: {error}", copy.display()),
+            }
         }
         Ok(target)
+    }
+
+    /// Finishes updates that the app left half done when it quit or crashed:
+    /// a version in the backup folder comes back when no new one took its
+    /// place, and goes when one did. Runs before every search of the plugins.
+    pub fn recover(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.backup) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let target = self.plugins.join(entry.file_name());
+            if std::fs::symlink_metadata(&target).is_ok() {
+                remove_tree(&entry.path());
+            } else if let Err(error) = std::fs::rename(entry.path(), &target) {
+                eprintln!("typewhisper: putting {} back: {error}", target.display());
+            }
+        }
     }
 
     /// Removes a plugin's folder, which must be in this store.
@@ -140,29 +186,28 @@ pub fn clean_earlier_runs(dir: &Path) {
     }
 }
 
-/// Moves replaced folders back after a failure.
-fn restore(old: &[(PathBuf, PathBuf)]) {
-    for (dir, away) in old.iter().rev() {
-        if let Err(error) = std::fs::rename(away, dir) {
-            eprintln!(
-                "typewhisper: putting {} back as {}: {error}",
-                away.display(),
-                dir.display()
-            );
-        }
+/// The `id` in the plugin folder's `manifest.json`, if it has one.
+fn manifest_id(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
+    let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
+    manifest["id"].as_str().map(str::to_owned)
+}
+
+/// Removes a folder or file, without following links. Nothing there is no
+/// error.
+pub fn try_remove_tree(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
 /// Removes a folder or file; a failure only goes to the log, as the staging
 /// folder is cleaned again at the next start.
 pub fn remove_tree(path: &Path) {
-    let removed = match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
-        Ok(_) => std::fs::remove_file(path),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    };
-    if let Err(error) = removed {
+    if let Err(error) = try_remove_tree(path) {
         eprintln!("typewhisper: removing {}: {error}", path.display());
     }
 }
@@ -237,6 +282,62 @@ mod tests {
         assert_eq!(again, dir);
         assert_eq!(version(&dir), "0.1.1");
         assert!(staging_is_empty(&data));
+        // The old version waited in the backup folder and is gone now.
+        assert_eq!(std::fs::read_dir(data.join(BACKUP)).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn an_interrupted_update_leaves_one_version() {
+        let data = temporary("interrupted");
+        let store = Store::at(&data);
+        let id = "com.typewhisper.groq";
+        let dir = store.put(id, &staged(&store, "0.1.0"), None).unwrap();
+        let backup = data.join(BACKUP).join(id);
+        std::fs::create_dir_all(data.join(BACKUP)).unwrap();
+        // The app quit after the old version moved aside: it comes back.
+        std::fs::rename(&dir, &backup).unwrap();
+        store.recover();
+        assert_eq!(version(&dir), "0.1.0");
+        assert!(!backup.exists());
+        // The app quit after the new version took its place: the old one goes.
+        std::fs::create_dir_all(&backup).unwrap();
+        std::fs::write(backup.join("manifest.json"), "0.0.9").unwrap();
+        store.recover();
+        assert_eq!(version(&dir), "0.1.0");
+        assert!(!backup.exists());
+        // A backup left from before does not stand in the way of an update.
+        std::fs::create_dir_all(&backup).unwrap();
+        store.put(id, &staged(&store, "0.1.1"), Some(&dir)).unwrap();
+        assert_eq!(version(&dir), "0.1.1");
+        assert!(!backup.exists());
+        // Nothing to recover is fine, also without a backup folder.
+        store.recover();
+        Store::at(&data.join("none")).recover();
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn keeps_a_folder_that_holds_another_plugin() {
+        let data = temporary("foreign");
+        let store = Store::at(&data);
+        let target = data.join("plugins/com.typewhisper.groq");
+        std::fs::create_dir_all(&target).unwrap();
+        let other = r#"{"id": "com.example.other", "version": "1.0"}"#;
+        std::fs::write(target.join("manifest.json"), other).unwrap();
+        let new = staged(&store, "0.1.0");
+        let error = store.put("com.typewhisper.groq", &new, None).unwrap_err();
+        assert!(error.to_string().contains("com.example.other"), "{error}");
+        assert_eq!(version(&target), other);
+        // The same plugin is replaced, as is a folder without a manifest.
+        let same = r#"{"id": "com.typewhisper.groq", "version": "0.0.1"}"#;
+        std::fs::write(target.join("manifest.json"), same).unwrap();
+        store.put("com.typewhisper.groq", &new, None).unwrap();
+        assert_eq!(version(&target), "0.1.0");
+        std::fs::remove_file(target.join("manifest.json")).unwrap();
+        let newer = staged(&store, "0.2.0");
+        store.put("com.typewhisper.groq", &newer, None).unwrap();
+        assert_eq!(version(&target), "0.2.0");
         let _ = std::fs::remove_dir_all(data);
     }
 

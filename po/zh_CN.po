@@ -253,6 +253,11 @@ msgstr "桌面不允许 TypeWhisper 在登录时启动。"
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "桌面不允许此更改，因此 TypeWhisper 仍会在登录时启动。请在桌面的自动启动或后台应用设置中将其移除。"
 
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is still being uninstalled."
+msgstr "{plugin} 仍在卸载中。"
+
 #: crates/typewhisper/src/app/installer.rs
 msgid "The plugin folder cannot be found."
 msgstr "找不到插件文件夹。"
@@ -262,15 +267,39 @@ msgstr "找不到插件文件夹。"
 msgid "{plugin} could not be uninstalled."
 msgstr "无法卸载 {plugin}。"
 
+#. Leave {error} and {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled: {error}"
+msgstr "无法卸载 {plugin}：{error}"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "The data of {plugin} is removed."
+msgstr "{plugin} 的数据已移除。"
+
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is uninstalled."
 msgstr "{plugin} 已卸载。"
 
-#. Leave {error} and {plugin} as it is.
+#. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} could not be uninstalled: {error}"
-msgstr "无法卸载 {plugin}：{error}"
+msgid "Some of the data of {plugin} could not be removed."
+msgstr "无法移除 {plugin} 的部分数据。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is uninstalled, but some of its data could not be removed."
+msgstr "{plugin} 已卸载，但无法移除它的部分数据。"
+
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
+msgid "Retry"
+msgstr "重试"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
+msgstr "{plugin} 已重新安装，因此其数据会保留。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -285,11 +314,6 @@ msgstr "{plugin} 已安装。"
 #: crates/typewhisper/src/app/installer.rs
 msgid "Open"
 msgstr "打开"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "The API key could not be removed from the keyring: {error}"
-msgstr "无法从密钥环中移除 API 密钥：{error}"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -1630,10 +1654,6 @@ msgstr "插件"
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Loading Plugins"
 msgstr "正在加载插件"
-
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
-msgid "Retry"
-msgstr "重试"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Could not load plugins."

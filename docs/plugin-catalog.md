@@ -281,16 +281,25 @@ A plugin from the catalog whose entry has a higher version shows "Update" on
 its page. The update downloads and checks the same way and replaces the
 plugin's folder at the next search; the plugin's process starts again from the
 new files, the app keeps running, and the plugin's models, settings and keys
-stay. An add-on's update arrives with the software updates and a package's
-with the system's; their pages say so.
+stay. Meanwhile the old version waits in
+`$XDG_DATA_HOME/typewhisper/plugin-backup/<id>` and goes once the new one is in
+place. If the app quits or crashes in between, the next search puts the old
+version back, so the plugin is always there in one version or the other. A
+folder `plugins/<id>` that holds another plugin's manifest is never replaced.
+An add-on's update arrives with the software updates and a package's with the
+system's; their pages say so.
 
 "Uninstall…" on the page of a plugin from the catalog asks first. Its switch
 "Also remove downloaded models, settings and API key" is off by default; off,
 only the plugin's folder and `plugin.<id>.enabled` go. On, its folder in
-`plugin-data`, every `plugin.<id>.<name>` setting and, for a cloud or
-configurable engine, its secrets in the keyring go too. If the plugin is the
-engine in use, the first other engine that is on takes over and is saved, as
-when its plugin is switched off. The pages of add-ons and packages show how to
+`plugin-data`, every `plugin.<id>.<name>` setting and its secrets in the
+keyring go too, whatever the plugin's `locality`, as an earlier version may
+have kept a key. The plugin can be installed again only once its secrets are
+gone, so the removal cannot take a key saved for the new installation. What
+cannot be removed, such as models on a read-only disk, stays named in the log,
+and the toast offers "Retry". If the plugin is the engine in use, the first
+other engine that is on takes over and is saved, as when its plugin is
+switched off. Installing or updating another plugin keeps the engine in use. The pages of add-ons and packages show how to
 remove them instead: "Open in Software" for an add-on, the package manager's
 command for a package the catalog names.
 

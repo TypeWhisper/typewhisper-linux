@@ -253,6 +253,11 @@ msgstr "El escritorio no permitió que TypeWhisper se abra al iniciar sesión."
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "El escritorio no permitió el cambio, así que TypeWhisper se sigue abriendo al iniciar sesión. Quítalo en los ajustes de inicio automático o de apps en segundo plano del escritorio."
 
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is still being uninstalled."
+msgstr "{plugin} todavía se está desinstalando."
+
 #: crates/typewhisper/src/app/installer.rs
 msgid "The plugin folder cannot be found."
 msgstr "No se encuentra la carpeta de plugins."
@@ -262,15 +267,39 @@ msgstr "No se encuentra la carpeta de plugins."
 msgid "{plugin} could not be uninstalled."
 msgstr "No se pudo desinstalar {plugin}."
 
+#. Leave {error} and {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled: {error}"
+msgstr "No se pudo desinstalar {plugin}: {error}"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "The data of {plugin} is removed."
+msgstr "Se han quitado los datos de {plugin}."
+
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is uninstalled."
 msgstr "{plugin} se ha desinstalado."
 
-#. Leave {error} and {plugin} as it is.
+#. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} could not be uninstalled: {error}"
-msgstr "No se pudo desinstalar {plugin}: {error}"
+msgid "Some of the data of {plugin} could not be removed."
+msgstr "No se pudieron quitar algunos datos de {plugin}."
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is uninstalled, but some of its data could not be removed."
+msgstr "{plugin} se ha desinstalado, pero no se pudieron quitar algunos de sus datos."
+
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
+msgid "Retry"
+msgstr "Reintentar"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
+msgstr "{plugin} vuelve a estar instalado, así que sus datos se conservan."
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -285,11 +314,6 @@ msgstr "{plugin} se ha instalado."
 #: crates/typewhisper/src/app/installer.rs
 msgid "Open"
 msgstr "Abrir"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "The API key could not be removed from the keyring: {error}"
-msgstr "No se pudo quitar la clave de API del depósito de claves: {error}"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -1630,10 +1654,6 @@ msgstr "Plugins"
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Loading Plugins"
 msgstr "Cargando plugins"
-
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
-msgid "Retry"
-msgstr "Reintentar"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Could not load plugins."

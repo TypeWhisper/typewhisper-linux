@@ -253,6 +253,11 @@ msgstr "デスクトップが、ログイン時の TypeWhisper の起動を許�
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "デスクトップが変更を許可しなかったため、TypeWhisper は引き続きログイン時に起動します。デスクトップの自動起動またはバックグラウンドアプリの設定で削除してください。"
 
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is still being uninstalled."
+msgstr "{plugin} はまだアンインストール中です。"
+
 #: crates/typewhisper/src/app/installer.rs
 msgid "The plugin folder cannot be found."
 msgstr "プラグインフォルダが見つかりません。"
@@ -262,15 +267,39 @@ msgstr "プラグインフォルダが見つかりません。"
 msgid "{plugin} could not be uninstalled."
 msgstr "{plugin} をアンインストールできませんでした。"
 
+#. Leave {error} and {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled: {error}"
+msgstr "{plugin} をアンインストールできませんでした: {error}"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "The data of {plugin} is removed."
+msgstr "{plugin} のデータを削除しました。"
+
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is uninstalled."
 msgstr "{plugin} をアンインストールしました。"
 
-#. Leave {error} and {plugin} as it is.
+#. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
-msgid "{plugin} could not be uninstalled: {error}"
-msgstr "{plugin} をアンインストールできませんでした: {error}"
+msgid "Some of the data of {plugin} could not be removed."
+msgstr "{plugin} のデータの一部を削除できませんでした。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is uninstalled, but some of its data could not be removed."
+msgstr "{plugin} をアンインストールしましたが、データの一部を削除できませんでした。"
+
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
+msgid "Retry"
+msgstr "再試行"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed again, so its data stays."
+msgstr "{plugin} が再びインストールされているため、データはそのまま残ります。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -285,11 +314,6 @@ msgstr "{plugin} をインストールしました。"
 #: crates/typewhisper/src/app/installer.rs
 msgid "Open"
 msgstr "開く"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/installer.rs
-msgid "The API key could not be removed from the keyring: {error}"
-msgstr "APIキーをキーリングから削除できませんでした: {error}"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -1630,10 +1654,6 @@ msgstr "プラグイン"
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Loading Plugins"
 msgstr "プラグインを読み込み中"
-
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
-msgid "Retry"
-msgstr "再試行"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Could not load plugins."
