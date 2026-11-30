@@ -311,6 +311,11 @@ msgstr ""
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
+msgid "A recording could not be deleted: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
 msgid "The recording could not be read: {error}"
 msgstr ""
 
@@ -1058,7 +1063,7 @@ msgid "Stop recording after silence"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
-msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes and inserts it as usual. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
+msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes it and handles the text as set under After recording. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs

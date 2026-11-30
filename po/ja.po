@@ -311,6 +311,11 @@ msgstr "すべて破棄"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
+msgid "A recording could not be deleted: {error}"
+msgstr "録音を削除できませんでした: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
 msgid "The recording could not be read: {error}"
 msgstr "録音を読み込めませんでした: {error}"
 
@@ -1058,8 +1063,8 @@ msgid "Stop recording after silence"
 msgstr "無音が続いたら録音を停止"
 
 #: crates/typewhisper/src/pages/dictation.rs
-msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes and inserts it as usual. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
-msgstr "選択した時間だけ無音が続くと、切り替えモードのディクテーションを終了し、通常どおり文字起こしして挿入します。停止前にインジケーターがカウントダウンします。録音を続けるには話し続けてください。話し始める前に停止することはありません。プッシュトゥトークとハイブリッドショートカットの長押しには影響しません。"
+msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes it and handles the text as set under After recording. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
+msgstr "選択した時間だけ無音が続くと、切り替えモードのディクテーションを終了して文字起こしし、テキストを「録音後」の設定どおりに処理します。停止前にインジケーターがカウントダウンします。録音を続けるには話し続けてください。話し始める前に停止することはありません。プッシュトゥトークとハイブリッドショートカットの長押しには影響しません。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Silence duration"

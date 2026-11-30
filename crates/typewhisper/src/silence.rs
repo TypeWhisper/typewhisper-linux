@@ -70,20 +70,31 @@ fn frame_contains_speech(frame: &[f32]) -> bool {
     rms >= SPEECH_RMS_FLOOR
 }
 
-/// The RMS of the loudest 100 ms frame.
+/// The macOS app measures the peak as the RMS of each buffer its
+/// microphone tap delivers: 256 frames, about 5 ms at 48 kHz, which are 85
+/// samples here.
+const PEAK_WINDOW: usize = 85;
+/// Below this peak, a recording of a second or more has no speech.
+const QUIET_PEAK_FLOOR: f32 = 0.003;
+/// Below this peak, a recording of 8 seconds or more has no speech.
+const PEAK_FLOOR: f32 = 0.006;
+const LONG_QUIET_SECONDS: f64 = 8.0;
+
+/// The RMS of the loudest moment.
 fn peak(samples: &[f32]) -> f32 {
     samples
-        .chunks(FRAME_SAMPLES)
-        .map(|frame| (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt())
+        .chunks(PEAK_WINDOW)
+        .map(|window| (window.iter().map(|s| s * s).sum::<f32>() / window.len() as f32).sqrt())
         .fold(0.0, f32::max)
 }
 
-/// Whether the macOS app would drop a recording as one without speech
-/// before transcribing it, with its default of transcribing short quiet
-/// clips: exact zeros, which a muted or dead input delivers, or a clip of a
-/// second or more whose loudest moment stays below 0.003 RMS, or below 0.006
-/// from 8 seconds on. Such a recording leaves no recovery recording there.
-pub fn without_speech(samples: &[f32]) -> bool {
+/// Whether a dictation's recording has no speech, so that it does not go to
+/// the engine, as the macOS app decides with its default of transcribing
+/// short quiet clips: exact zeros, which a muted or dead input delivers, a
+/// recording of a second or more whose loudest moment stays below 0.003 RMS,
+/// or one of 8 seconds or more below 0.006. Anything shorter than a second
+/// with a sound in it is transcribed.
+pub fn no_speech(samples: &[f32]) -> bool {
     if samples.iter().all(|s| *s == 0.0) {
         return true;
     }
@@ -92,7 +103,7 @@ pub fn without_speech(samples: &[f32]) -> bool {
         return false;
     }
     let peak = peak(samples);
-    peak < 0.003 || (peak < 0.006 && seconds >= 8.0)
+    peak < QUIET_PEAK_FLOOR || (peak < PEAK_FLOOR && seconds >= LONG_QUIET_SECONDS)
 }
 
 fn frames(seconds: f64) -> u32 {
@@ -348,21 +359,34 @@ mod tests {
     }
 
     #[test]
-    fn finds_recordings_the_mac_drops_as_silence() {
+    fn finds_recordings_without_speech_like_the_mac() {
         // Exact zeros, however short.
-        assert!(without_speech(&silence(0.5)));
-        assert!(without_speech(&[]));
+        assert!(no_speech(&silence(0.5)));
+        assert!(no_speech(&silence(3.0)));
+        assert!(no_speech(&[]));
         // Short quiet clips are transcribed, as on macOS.
-        assert!(!without_speech(&vec![0.001; 8000]));
+        assert!(!no_speech(&vec![0.001; 8000]));
         // From a second on, a peak below 0.003 is silence.
-        assert!(without_speech(&vec![0.002; 32_000]));
+        assert!(no_speech(&vec![0.002; 32_000]));
         let mut quiet = vec![0.004; 32_000];
-        assert!(!without_speech(&quiet));
+        assert!(!no_speech(&quiet));
         // From 8 seconds on, the floor is 0.006, but one loud moment is enough.
         quiet.resize(16_000 * 9, 0.004);
-        assert!(without_speech(&quiet));
+        assert!(no_speech(&quiet));
         quiet.extend(speech(0.1));
-        assert!(!without_speech(&quiet));
+        assert!(!no_speech(&quiet));
+    }
+
+    #[test]
+    fn a_short_sound_counts_as_the_peak() {
+        // 10 ms at 0.008 in 3 s of 0.001: averaged over 100 ms it would stay
+        // below the floor, but the macOS app's 5 ms buffers catch it.
+        let mut clip = vec![0.001; 48_000];
+        clip[16_000..16_160].fill(0.008);
+        assert!(peak(&clip) >= QUIET_PEAK_FLOOR);
+        assert!(!no_speech(&clip));
+        clip[16_000..16_160].fill(0.001);
+        assert!(no_speech(&clip));
     }
 
     #[test]

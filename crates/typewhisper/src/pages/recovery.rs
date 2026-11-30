@@ -49,7 +49,8 @@ pub struct RecoveryPage {
     pub page: adw::PreferencesPage,
     pub retention: adw::ComboRow,
     pub discard_all: gtk::Button,
-    recordings: adw::PreferencesGroup,
+    /// The recordings, newest first, or the empty row.
+    list: gtk::ListBox,
     /// Says that there is nothing to recover, or that recovery is off.
     empty: adw::ActionRow,
     empty_icon: gtk::Image,
@@ -114,7 +115,13 @@ impl RecoveryPage {
             .css_classes(["dim-label"])
             .build();
         empty.add_prefix(&empty_icon);
-        recordings.add(&empty);
+        // A list of its own, where rows can go in at their place.
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        list.append(&empty);
+        recordings.add(&list);
 
         let page = adw::PreferencesPage::new();
         page.add(&storage);
@@ -123,7 +130,7 @@ impl RecoveryPage {
             page,
             retention,
             discard_all,
-            recordings,
+            list,
             empty,
             empty_icon,
             rows: RefCell::default(),
@@ -153,26 +160,28 @@ impl RecoveryPage {
     }
 
     /// Lists `recordings`, newest first. Rows of recordings that were listed
-    /// before stay, so that the keyboard focus stays on them.
+    /// before stay, so that the keyboard focus stays on them; only rows of
+    /// recordings that went are removed, and new ones go in at their place.
     pub fn show(&self, recordings: &[Recording], view: &View) {
-        let same = {
-            let rows = self.rows.borrow();
-            rows.len() == recordings.len()
-                && rows
-                    .iter()
-                    .zip(recordings)
-                    .all(|(row, r)| row.path == r.path)
-        };
-        if !same {
-            for row in self.rows.borrow_mut().drain(..) {
-                self.recordings.remove(&row.row);
+        let mut old: Vec<Row> = self.rows.borrow_mut().drain(..).collect();
+        let mut rows = Vec::with_capacity(recordings.len());
+        for recording in recordings {
+            match old.iter().position(|row| row.path == recording.path) {
+                Some(index) => rows.push(old.remove(index)),
+                None => rows.push(self.row(recording)),
             }
-            let rows: Vec<Row> = recordings.iter().map(|r| self.row(r)).collect();
-            for row in &rows {
-                self.recordings.add(&row.row);
-            }
-            *self.rows.borrow_mut() = rows;
         }
+        for row in old {
+            self.list.remove(&row.row);
+        }
+        // The recordings keep their order, so the rows that stay are in
+        // order already, and each new one goes in at its index.
+        for (index, row) in rows.iter().enumerate() {
+            if row.row.parent().is_none() {
+                self.list.insert(&row.row, index as i32);
+            }
+        }
+        *self.rows.borrow_mut() = rows;
 
         let busy = view.transcribing.is_some();
         for row in self.rows.borrow().iter() {

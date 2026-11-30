@@ -311,6 +311,11 @@ msgstr "Alle verwerfen"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
+msgid "A recording could not be deleted: {error}"
+msgstr "Eine Aufnahme konnte nicht gelöscht werden: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
 msgid "The recording could not be read: {error}"
 msgstr "Die Aufnahme konnte nicht gelesen werden: {error}"
 
@@ -1058,8 +1063,8 @@ msgid "Stop recording after silence"
 msgstr "Aufnahme nach Stille beenden"
 
 #: crates/typewhisper/src/pages/dictation.rs
-msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes and inserts it as usual. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
-msgstr "Beendet ein Diktat im Umschaltmodus, sobald du für die gewählte Dauer still bist, und transkribiert und fügt es wie gewohnt ein. Vor dem Stoppen zählt der Indikator herunter; sprich weiter, um die Aufnahme fortzusetzen. Bevor du zu sprechen beginnst, stoppt die Aufnahme nie. Push-to-Talk und das Gedrückthalten des Hybrid-Tastenkürzels sind nicht betroffen."
+msgid "Ends a toggle dictation once you stay silent for the chosen duration, then transcribes it and handles the text as set under After recording. The indicator counts down before it stops; keep talking to continue recording. It never stops before you start speaking. Push-to-talk and holding the Hybrid shortcut are not affected."
+msgstr "Beendet ein Diktat im Umschaltmodus, sobald du für die gewählte Dauer still bist, transkribiert es und verwendet den Text wie unter „Nach der Aufnahme“ eingestellt. Vor dem Stoppen zählt der Indikator herunter; sprich weiter, um die Aufnahme fortzusetzen. Bevor du zu sprechen beginnst, stoppt die Aufnahme nie. Push-to-Talk und das Gedrückthalten des Hybrid-Tastenkürzels sind nicht betroffen."
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Silence duration"

@@ -103,9 +103,10 @@ impl DictationPage {
             &tr("Stop recording after silence"),
             &tr(
                 "Ends a toggle dictation once you stay silent for the chosen duration, then \
-                 transcribes and inserts it as usual. The indicator counts down before it stops; \
-                 keep talking to continue recording. It never stops before you start speaking. \
-                 Push-to-talk and holding the Hybrid shortcut are not affected.",
+                 transcribes it and handles the text as set under After recording. The indicator \
+                 counts down before it stops; keep talking to continue recording. It never stops \
+                 before you start speaking. Push-to-talk and holding the Hybrid shortcut are not \
+                 affected.",
             ),
             "media-playback-stop-symbolic",
         );

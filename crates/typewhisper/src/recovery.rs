@@ -8,11 +8,15 @@
 //! keeps its reason in the file's INFO comment, so that one file holds all
 //! of it. Unlike on macOS, the file that was being recorded when the app
 //! ended unexpectedly is recovered at the next start: its header gets its
-//! length from the size of the file.
+//! length from the size of the file. Only the user can read the folder and
+//! its files.
 
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tw_platform::audio::SAMPLE_RATE;
@@ -29,6 +33,10 @@ const RECENT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const HEADER_BYTES: u64 = 44;
 const BYTES_PER_SAMPLE: u64 = 2;
+/// The recordings hold what the user said, so the folder and the files are
+/// the user's alone, whatever the umask and the data folder allow.
+const FOLDER_MODE: u32 = 0o700;
+const FILE_MODE: u32 = 0o600;
 
 /// How long recovery recordings stay, with the macOS app's stored values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,8 +113,7 @@ pub enum End<'a> {
     Cancelled,
     /// Too short to be a dictation.
     TooShort,
-    /// The engine heard no speech in a recording that the macOS app drops
-    /// as silence without transcribing it.
+    /// No speech in it, so it did not go to the engine, as on macOS.
     Silent,
     /// The engine heard no speech; the reason is what the indicator said.
     Empty(&'a str),
@@ -142,17 +149,40 @@ pub struct Recording {
 /// buffers about a quarter of a second, which is what an unexpected end of
 /// the app can lose; dropping it writes the rest.
 pub struct ActiveWriter {
-    file: BufWriter<File>,
+    file: Option<BufWriter<File>>,
+    /// Set when a write failed, the last one at the drop included.
+    broken: Arc<AtomicBool>,
 }
 
 impl ActiveWriter {
+    /// Writes `samples`. After a failure the writer stops, and the store
+    /// does not keep the recording, as the macOS app drops one it could
+    /// not write.
     pub fn write(&mut self, samples: &[f32]) -> io::Result<()> {
-        for sample in samples {
+        let Some(file) = self.file.as_mut() else {
+            return Ok(());
+        };
+        let written = samples.iter().try_for_each(|sample| {
             // As on macOS: clamped, scaled and truncated.
             let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
-            self.file.write_all(&value.to_le_bytes())?;
+            file.write_all(&value.to_le_bytes())
+        });
+        if written.is_err() {
+            self.broken.store(true, Ordering::Release);
+            self.file = None;
         }
-        Ok(())
+        written
+    }
+}
+
+impl Drop for ActiveWriter {
+    fn drop(&mut self) {
+        if let Some(mut file) = self.file.take()
+            && let Err(error) = file.flush()
+        {
+            eprintln!("typewhisper: writing the recovery recording: {error}");
+            self.broken.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -162,65 +192,82 @@ pub struct Store {
     dir: PathBuf,
     /// Numbers the files of this run of the app, as on macOS.
     serial: u64,
+    /// Whether writing the active file failed, while it is the recording's.
+    broken: Option<Arc<AtomicBool>>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, serial: 0 }
+        Self {
+            dir,
+            serial: 0,
+            broken: None,
+        }
     }
 
     fn active(&self) -> PathBuf {
         self.dir.join(ACTIVE)
     }
 
+    /// Creates the folder, and makes it the user's alone if it was not.
+    fn secure_folder(&self) -> io::Result<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(FOLDER_MODE)
+            .create(&self.dir)?;
+        fs::set_permissions(&self.dir, Permissions::from_mode(FOLDER_MODE))
+    }
+
     /// Starts the active file for a new recording, unless `retention`
-    /// writes none. A file left from an earlier recording is replaced; it is
-    /// unlinked first, so that a recorder still finishing that recording
-    /// writes into the old file and not into the new one.
+    /// writes none. An active file that is still there could not be kept
+    /// when its dictation ended, so it is kept now, before anything
+    /// replaces it. A cancelled recording's file is already gone, and its
+    /// recorder finishes into the removed file.
     pub fn begin(&mut self, retention: Retention, now: SystemTime) -> Option<ActiveWriter> {
         self.apply_retention(retention, now);
-        remove(&self.active());
+        self.broken = None;
         if !retention.keeps_files() {
             return None;
         }
+        if regular_file(&self.active()).is_some() {
+            self.keep_active(Kind::Failed, None, now, None);
+        }
+        let broken = Arc::new(AtomicBool::new(false));
         let started = (|| {
-            fs::create_dir_all(&self.dir)?;
+            self.secure_folder()?;
             let mut file = File::options()
                 .write(true)
                 .create_new(true)
+                .mode(FILE_MODE)
                 .open(self.active())?;
             file.write_all(&header(0))?;
             Ok::<_, io::Error>(ActiveWriter {
-                file: BufWriter::new(file),
+                file: Some(BufWriter::new(file)),
+                broken: Arc::clone(&broken),
             })
         })();
+        self.broken = Some(broken);
         started
             .inspect_err(|e| eprintln!("typewhisper: starting the recovery recording: {e}"))
             .ok()
     }
 
     /// Removes the active file, for a dictation that leaves nothing to keep.
-    pub fn discard_active(&self) {
-        remove(&self.active());
+    pub fn discard_active(&mut self) {
+        self.broken = None;
+        remove_logged(&self.active());
     }
 
     /// Keeps the finished active file as `kind`, or removes it when `keep`
-    /// is `None`. The recorder must have stopped writing to it. Returns the
-    /// new recording when one was kept.
+    /// is `None` or writing it failed. The recorder must have stopped
+    /// writing to it. Returns the new recording when one was kept.
     pub fn finish_active(
         &mut self,
         keep: Option<(Kind, Option<&str>)>,
         retention: Retention,
         now: SystemTime,
     ) -> Option<PathBuf> {
-        let Some((kind, reason)) = keep.filter(|_| retention.keeps_files()) else {
-            self.discard_active();
-            self.apply_retention(retention, now);
-            return None;
-        };
-        let kept = self.keep_active(kind, reason, now);
-        self.apply_retention(retention, now);
-        kept.filter(|path| path.exists())
+        self.finish(keep, retention, now, None)
     }
 
     /// Turns an active file that an unexpected end of the app left behind
@@ -232,44 +279,79 @@ impl Store {
         now: SystemTime,
     ) -> Option<PathBuf> {
         let modified = regular_file(&self.active())?.modified().ok()?;
-        self.finish_active(Some((Kind::Failed, Some(reason))), retention, now)
-            .inspect(|path| {
-                let _ = File::options()
-                    .write(true)
-                    .open(path)
-                    .and_then(|file| file.set_modified(modified));
-            })
+        if let Err(error) = self.secure_folder() {
+            eprintln!("typewhisper: protecting the recovery folder: {error}");
+        }
+        self.finish(
+            Some((Kind::Failed, Some(reason))),
+            retention,
+            now,
+            Some(modified),
+        )
     }
 
+    /// `dated`: the time the recording keeps, instead of the time it was
+    /// finished.
+    fn finish(
+        &mut self,
+        keep: Option<(Kind, Option<&str>)>,
+        retention: Retention,
+        now: SystemTime,
+        dated: Option<SystemTime>,
+    ) -> Option<PathBuf> {
+        let broken = self
+            .broken
+            .take()
+            .is_some_and(|broken| broken.load(Ordering::Acquire));
+        if broken {
+            eprintln!("typewhisper: the recovery recording is incomplete and is not kept");
+        }
+        let keep = keep.filter(|_| retention.keeps_files() && !broken);
+        let Some((kind, reason)) = keep else {
+            self.discard_active();
+            self.apply_retention(retention, now);
+            return None;
+        };
+        let kept = self.keep_active(kind, reason, now, dated);
+        // The retention sees the recording with the time it keeps.
+        self.apply_retention(retention, now);
+        kept.filter(|path| path.exists())
+    }
+
+    /// Finishes the active file and moves it to a recording's name. When
+    /// finishing fails, the samples are still readable and the file is kept
+    /// as it is; when even the move fails, the file stays for `begin` or the
+    /// next start to keep. Only a file without samples goes.
     fn keep_active(
         &mut self,
         kind: Kind,
         reason: Option<&str>,
         now: SystemTime,
+        dated: Option<SystemTime>,
     ) -> Option<PathBuf> {
         let active = self.active();
-        let modified = regular_file(&active)?.modified().unwrap_or(now);
+        let modified = dated.or_else(|| regular_file(&active)?.modified().ok())?;
         match seal(&active, reason) {
             Ok(true) => {}
             Ok(false) => {
-                remove(&active);
+                remove_logged(&active);
                 return None;
             }
-            Err(error) => {
-                eprintln!("typewhisper: keeping the recovery recording: {error}");
-                remove(&active);
-                return None;
-            }
+            Err(error) => eprintln!("typewhisper: finishing the recovery recording: {error}"),
         }
+        let _ = fs::set_permissions(&active, Permissions::from_mode(FILE_MODE));
         let path = self.unique_path(kind, modified.min(now));
-        match fs::rename(&active, &path) {
-            Ok(()) => Some(path),
-            Err(error) => {
-                eprintln!("typewhisper: keeping the recovery recording: {error}");
-                remove(&active);
-                None
-            }
+        if let Err(error) = fs::rename(&active, &path) {
+            eprintln!("typewhisper: keeping the recovery recording: {error}");
+            return None;
         }
+        if let Some(time) = dated {
+            let _ = File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(time));
+        }
+        Some(path)
     }
 
     fn unique_path(&mut self, kind: Kind, time: SystemTime) -> PathBuf {
@@ -331,8 +413,8 @@ impl Store {
     pub fn apply_retention(&self, retention: Retention, now: SystemTime) -> bool {
         let mut stored = self.stored();
         if !retention.keeps_files() {
-            remove(&self.active());
-            stored.iter().for_each(|(path, ..)| remove(path));
+            remove_logged(&self.active());
+            stored.iter().for_each(|(path, ..)| remove_logged(path));
             return !stored.is_empty();
         }
         stored.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.0.cmp(&a.0)));
@@ -351,29 +433,29 @@ impl Store {
                 recent > MAX_RECENT || older_than(*time, RECENT_LIFETIME)
             };
             if expired || surplus {
-                remove(path);
+                remove_logged(path);
                 removed = true;
             }
         }
         removed
     }
 
-    /// Removes one kept recording; other paths are left alone.
-    pub fn discard(&self, path: &Path) {
-        let ours = path.parent() == Some(self.dir.as_path())
-            && path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| stored_kind(n).is_some());
-        if ours {
-            remove(path);
+    /// Removes these kept recordings; other paths are left alone. Tries
+    /// each one and returns the first error, so that the user hears of a
+    /// recording that stays.
+    pub fn discard(&self, paths: &[PathBuf]) -> io::Result<()> {
+        let mut result = Ok(());
+        for path in paths {
+            let ours = path.parent() == Some(self.dir.as_path())
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| stored_kind(n).is_some());
+            if ours && let Err(error) = remove(path) {
+                result = result.and(Err(error));
+            }
         }
-    }
-
-    pub fn discard_all(&self) {
-        for (path, ..) in self.stored() {
-            remove(&path);
-        }
+        result
     }
 }
 
@@ -385,9 +467,17 @@ fn regular_file(path: &Path) -> Option<fs::Metadata> {
 }
 
 /// Removes a file the store made; a link or a folder in its place stays.
-fn remove(path: &Path) {
-    if regular_file(path).is_some() {
-        let _ = fs::remove_file(path);
+fn remove(path: &Path) -> io::Result<()> {
+    match regular_file(path) {
+        Some(_) => fs::remove_file(path),
+        None => Ok(()),
+    }
+}
+
+/// Removes a file where no one waits for the answer; a failure is logged.
+fn remove_logged(path: &Path) {
+    if let Err(error) = remove(path) {
+        eprintln!("typewhisper: removing {}: {error}", path.display());
     }
 }
 
@@ -471,40 +561,94 @@ fn header(data_bytes: u32) -> [u8; 44] {
     header
 }
 
+/// What sealing needs of a file; the tests use a disk that runs full.
+trait Sealable: Read + Write + Seek {
+    fn length(&mut self) -> io::Result<u64>;
+    fn truncate(&mut self, length: u64) -> io::Result<()>;
+}
+
+impl Sealable for File {
+    fn length(&mut self) -> io::Result<u64> {
+        Ok(self.metadata()?.len())
+    }
+
+    fn truncate(&mut self, length: u64) -> io::Result<()> {
+        self.set_len(length)
+    }
+}
+
+fn seal(path: &Path, reason: Option<&str>) -> io::Result<bool> {
+    let mut file = File::options().read(true).write(true).open(path)?;
+    seal_file(&mut file, reason)
+}
+
 /// Finishes a WAV file that was written with an empty header: the header
 /// gets the length of the samples, an odd last byte goes, and `reason`
 /// follows as the INFO comment. False when it holds no samples.
-fn seal(path: &Path, reason: Option<&str>) -> io::Result<bool> {
-    let mut file = File::options().read(true).write(true).open(path)?;
-    let length = file.metadata()?.len();
-    let data = (length.saturating_sub(HEADER_BYTES) & !1).min(u64::from(u32::MAX) - 1024);
-    if data == 0 {
-        return Ok(false);
+///
+/// The header comes first, so that a second run after an interruption
+/// takes the length from it and never counts a comment as samples. Without
+/// room for the comment, the recording stays without it.
+fn seal_file(file: &mut impl Sealable, reason: Option<&str>) -> io::Result<bool> {
+    let length = file.length()?;
+    let mut sealed = 0;
+    if length >= HEADER_BYTES {
+        let mut head = [0u8; HEADER_BYTES as usize];
+        file.seek(SeekFrom::Start(0))?;
+        file.read_exact(&mut head)?;
+        sealed = u64::from(u32::from_le_bytes(head[40..44].try_into().unwrap()));
     }
-    file.set_len(HEADER_BYTES + data)?;
-    let mut list = Vec::new();
-    if let Some(reason) = reason.filter(|r| !r.is_empty()) {
-        let mut text = reason.as_bytes().to_vec();
-        text.push(0);
-        let comment_size = text.len() as u32;
-        if text.len() % 2 == 1 {
-            text.push(0);
+    let data = if sealed != 0 {
+        // Sealed before: a comment that follows stays as it is.
+        if length != HEADER_BYTES + sealed {
+            return Ok(true);
         }
-        list.extend_from_slice(b"LIST");
-        list.extend_from_slice(&(4 + 8 + text.len() as u32).to_le_bytes());
-        list.extend_from_slice(b"INFO");
-        list.extend_from_slice(b"ICMT");
-        list.extend_from_slice(&comment_size.to_le_bytes());
-        list.extend_from_slice(&text);
-    }
-    let mut head = header(data as u32);
+        sealed
+    } else {
+        let data = (length.saturating_sub(HEADER_BYTES) & !1).min(u64::from(u32::MAX) - 1024);
+        if data == 0 {
+            return Ok(false);
+        }
+        file.truncate(HEADER_BYTES + data)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&header(data as u32))?;
+        data
+    };
+    let Some(reason) = reason.filter(|r| !r.is_empty()) else {
+        return Ok(true);
+    };
+    let list = comment_chunk(reason);
     let riff = (36 + data + list.len() as u64) as u32;
-    head[4..8].copy_from_slice(&riff.to_le_bytes());
-    file.seek(SeekFrom::End(0))?;
-    file.write_all(&list)?;
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(&head)?;
+    let commented = (|| {
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(&list)?;
+        file.seek(SeekFrom::Start(4))?;
+        file.write_all(&riff.to_le_bytes())
+    })();
+    if let Err(error) = commented {
+        eprintln!("typewhisper: the recovery recording keeps no reason: {error}");
+        // The header still says the length without the comment.
+        file.truncate(HEADER_BYTES + data)?;
+    }
     Ok(true)
+}
+
+/// A LIST chunk with `reason` as its INFO comment.
+fn comment_chunk(reason: &str) -> Vec<u8> {
+    let mut text = reason.as_bytes().to_vec();
+    text.push(0);
+    let comment_size = text.len() as u32;
+    if text.len() % 2 == 1 {
+        text.push(0);
+    }
+    let mut list = Vec::with_capacity(20 + text.len());
+    list.extend_from_slice(b"LIST");
+    list.extend_from_slice(&(4 + 8 + text.len() as u32).to_le_bytes());
+    list.extend_from_slice(b"INFO");
+    list.extend_from_slice(b"ICMT");
+    list.extend_from_slice(&comment_size.to_le_bytes());
+    list.extend_from_slice(&text);
+    list
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -554,7 +698,8 @@ fn info(path: &Path) -> io::Result<Info> {
                     break;
                 }
             }
-            b"LIST" if (4..=64 * 1024).contains(&size) => {
+            // A comment cut short by an interruption is left out.
+            b"LIST" if (4..=64 * 1024).contains(&size) && body + size <= length => {
                 let mut list = vec![0u8; size as usize];
                 file.read_exact(&mut list)?;
                 info.reason = comment(&list).or(info.reason);
@@ -866,21 +1011,226 @@ mod tests {
     }
 
     #[test]
-    fn a_new_recording_replaces_a_leftover_active_file() {
-        let folder = Folder::new("replace");
+    fn a_capture_left_over_is_kept_before_the_next_recording() {
+        let folder = Folder::new("leftover");
         let mut store = Store::new(folder.0.clone());
-        let mut first = store.begin(Retention::DEFAULT, at(0)).unwrap();
-        first.write(&[0.5; 800]).unwrap();
-        let mut second = store.begin(Retention::DEFAULT, at(1)).unwrap();
-        // The first recorder finishes into its own, unlinked file.
-        first.write(&[0.5; 8000]).unwrap();
-        drop(first);
-        second.write(&[0.5; 1600]).unwrap();
-        drop(second);
+        record(&mut store, &[0.5; 800], at(0));
+        // Its dictation never finished it; the next recording keeps it first.
+        let mut next = store.begin(Retention::DEFAULT, at(1)).unwrap();
+        next.write(&[0.5; 1600]).unwrap();
+        drop(next);
         let kept = store
             .finish_active(keep_as(End::Transcribed), Retention::DEFAULT, at(2))
             .unwrap();
         assert_eq!(read_samples(&kept).unwrap().len(), 1600);
+        let mut lengths: Vec<(Kind, usize)> = store
+            .recordings()
+            .iter()
+            .map(|r| (r.kind, read_samples(&r.path).unwrap().len()))
+            .collect();
+        lengths.sort_by_key(|(_, n)| *n);
+        assert_eq!(lengths, [(Kind::Failed, 800), (Kind::Recent, 1600)]);
+    }
+
+    #[test]
+    fn only_the_user_can_read_the_recordings() {
+        let folder = Folder::new("modes");
+        fs::create_dir_all(&folder.0).unwrap();
+        fs::set_permissions(&folder.0, Permissions::from_mode(0o755)).unwrap();
+        let mut store = Store::new(folder.0.clone());
+        let writer = store.begin(Retention::DEFAULT, at(0)).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&folder.0), 0o700);
+        assert_eq!(mode(&folder.0.join(ACTIVE)), 0o600);
+        drop(writer);
+        record(&mut store, &[0.5; 800], at(1));
+        let kept = store
+            .finish_active(keep_as(End::Failed("x")), Retention::DEFAULT, at(2))
+            .unwrap();
+        assert_eq!(mode(&kept), 0o600);
+    }
+
+    #[test]
+    fn a_recording_that_could_not_be_written_is_not_kept() {
+        let folder = Folder::new("broken");
+        let mut store = Store::new(folder.0.clone());
+        let mut writer = store.begin(Retention::DEFAULT, at(0)).unwrap();
+        writer.write(&[0.5; 800]).unwrap();
+        // As if the disk had run full while writing.
+        writer.broken.store(true, Ordering::Release);
+        drop(writer);
+        assert_eq!(
+            store.finish_active(keep_as(End::Failed("x")), Retention::DEFAULT, at(1)),
+            None
+        );
+        assert!(store.recordings().is_empty());
+        assert!(!folder.0.join(ACTIVE).exists());
+    }
+
+    /// A file on a disk without room beyond `capacity` bytes.
+    struct FullDisk {
+        bytes: Vec<u8>,
+        at: usize,
+        capacity: usize,
+    }
+
+    impl Read for FullDisk {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = buf.len().min(self.bytes.len().saturating_sub(self.at));
+            buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+    }
+
+    impl Write for FullDisk {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let end = self.at + buf.len();
+            if end > self.capacity {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            if self.bytes.len() < end {
+                self.bytes.resize(end, 0);
+            }
+            self.bytes[self.at..end].copy_from_slice(buf);
+            self.at = end;
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for FullDisk {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            let at = match position {
+                SeekFrom::Start(n) => n as i64,
+                SeekFrom::End(n) => self.bytes.len() as i64 + n,
+                SeekFrom::Current(n) => self.at as i64 + n,
+            };
+            self.at = at as usize;
+            Ok(at as u64)
+        }
+    }
+
+    impl Sealable for FullDisk {
+        fn length(&mut self) -> io::Result<u64> {
+            Ok(self.bytes.len() as u64)
+        }
+
+        fn truncate(&mut self, length: u64) -> io::Result<()> {
+            self.bytes.truncate(length as usize);
+            Ok(())
+        }
+    }
+
+    /// An unfinished capture of `samples` samples of 0.25.
+    fn capture(samples: usize) -> Vec<u8> {
+        let mut bytes = header(0).to_vec();
+        for _ in 0..samples {
+            bytes.extend_from_slice(&8191i16.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_full_disk_keeps_the_audio_without_the_reason() {
+        let bytes = capture(1000);
+        let mut disk = FullDisk {
+            capacity: bytes.len(),
+            bytes,
+            at: 0,
+        };
+        assert!(seal_file(&mut disk, Some("Server down")).unwrap());
+        assert_eq!(disk.bytes.len(), 44 + 2000);
+        assert_eq!(&disk.bytes[..44], &header(2000));
+
+        let folder = Folder::new("full");
+        fs::create_dir_all(&folder.0).unwrap();
+        let path = folder.0.join("sealed.wav");
+        fs::write(&path, &disk.bytes).unwrap();
+        assert_eq!(
+            info(&path).unwrap(),
+            Info {
+                data_offset: 44,
+                data_bytes: 2000,
+                reason: None
+            }
+        );
+        assert_eq!(read_samples(&path).unwrap().len(), 1000);
+    }
+
+    #[test]
+    fn sealing_again_never_counts_the_reason_as_audio() {
+        let folder = Folder::new("reseal");
+        fs::create_dir_all(&folder.0).unwrap();
+        let path = folder.0.join("capture.wav");
+
+        // Interrupted after the header: the reason follows on the next run.
+        let mut bytes = header(2000).to_vec();
+        bytes.extend_from_slice(&capture(1000)[44..]);
+        fs::write(&path, &bytes).unwrap();
+        assert!(seal(&path, Some("Server down")).unwrap());
+        let sealed = info(&path).unwrap();
+        assert_eq!(sealed.data_bytes, 2000);
+        assert_eq!(sealed.reason.as_deref(), Some("Server down"));
+
+        // Interrupted after the reason, before the move: nothing changes.
+        let before = fs::read(&path).unwrap();
+        assert!(seal(&path, Some("Server down")).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(read_samples(&path).unwrap().len(), 1000);
+
+        // A reason cut short is left out, the audio stays.
+        let mut cut = before.clone();
+        cut.truncate(before.len() - 4);
+        fs::write(&path, &cut).unwrap();
+        assert!(seal(&path, Some("Server down")).unwrap());
+        let info = info(&path).unwrap();
+        assert_eq!((info.data_bytes, info.reason), (2000, None));
+    }
+
+    #[test]
+    fn a_capture_that_cannot_be_moved_stays_for_later() {
+        let folder = Folder::new("stuck");
+        let mut store = Store::new(folder.0.clone());
+        record(&mut store, &[0.5; 800], at(0));
+        fs::set_permissions(&folder.0, Permissions::from_mode(0o500)).unwrap();
+        // Root may write anyway, and the case cannot happen.
+        let writable = File::create(folder.0.join("probe")).is_ok();
+        let kept = store.finish_active(keep_as(End::Failed("x")), Retention::DEFAULT, at(1));
+        fs::set_permissions(&folder.0, Permissions::from_mode(0o700)).unwrap();
+        if writable {
+            return;
+        }
+        assert_eq!(kept, None);
+        assert!(folder.0.join(ACTIVE).exists());
+        let next = store.begin(Retention::DEFAULT, at(2));
+        assert!(next.is_some());
+        assert_eq!(store.recordings().len(), 1);
+    }
+
+    #[test]
+    fn a_crash_recording_past_its_time_is_not_recovered() {
+        let folder = Folder::new("old-crash");
+        let mut store = Store::new(folder.0.clone());
+        record(&mut store, &[0.25; 4000], at(0));
+        set_time(&folder.0.join(ACTIVE), at(0));
+        let week = 7 * 24 * 3600;
+        let mut next = Store::new(folder.0.clone());
+        assert_eq!(
+            next.recover_crashed("quit", Retention::Days(7), at(week + 3600)),
+            None
+        );
+        assert!(next.recordings().is_empty());
+
+        record(&mut next, &[0.25; 4000], at(0));
+        set_time(&folder.0.join(ACTIVE), at(0));
+        let kept = Store::new(folder.0.clone())
+            .recover_crashed("quit", Retention::Days(7), at(week - 3600))
+            .unwrap();
+        assert!(kept.exists());
     }
 
     #[test]
@@ -895,14 +1245,17 @@ mod tests {
         let outside =
             std::env::temp_dir().join(format!("tw-recovery-outside-{}", std::process::id()));
         fs::write(&outside, b"mine").unwrap();
-        store.discard(&outside);
+        store
+            .discard(&[outside.clone(), folder.0.join("notes.wav")])
+            .unwrap();
         assert!(outside.exists());
         let _ = fs::remove_file(&outside);
 
         let first = store.recordings()[0].path.clone();
-        store.discard(&first);
+        store.discard(std::slice::from_ref(&first)).unwrap();
         assert_eq!(store.recordings().len(), 1);
-        store.discard_all();
+        let rest: Vec<PathBuf> = store.recordings().into_iter().map(|r| r.path).collect();
+        store.discard(&rest).unwrap();
         assert!(store.recordings().is_empty());
         assert_eq!(folder.names(), ["notes.wav"]);
     }
