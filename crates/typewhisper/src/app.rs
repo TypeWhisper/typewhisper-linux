@@ -1,6 +1,7 @@
 //! The app: the settings window, the hotkeys, and the flow from recording to
 //! transcription to insertion.
 
+mod feedback;
 mod general;
 mod microphone;
 mod preroll;
@@ -25,6 +26,7 @@ use tw_platform::settings::{self, Settings};
 use tw_platform::shortcuts::{
     BindError, Command, PressInterpreter, ShortcutEvent, ShortcutSession, Signal,
 };
+use tw_platform::sound::{self, Clip};
 use tw_platform::zbus;
 use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess, discover, plugin_dirs};
 use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, error_kind};
@@ -60,6 +62,7 @@ use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
 use crate::shell_bridge::{FocusedApp, ShellBridge};
 use crate::silence::{self, Detector};
+use crate::sounds::Event as SoundEvent;
 use crate::status_menu::{Action, Activity, Choice, LanguageChoice, Menu, MenuState, Status};
 use crate::terminals::{self, TerminalApps};
 use crate::tray::{self, Tray};
@@ -247,6 +250,8 @@ struct App {
     setup_waiters: RefCell<Vec<async_channel::Sender<()>>>,
     /// The microphone kept open between dictations.
     preroll: RefCell<preroll::Preroll>,
+    /// The sounds, audio ducking and media pause.
+    feedback: RefCell<feedback::Feedback>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -380,6 +385,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         unload_timer: RefCell::default(),
         setup_waiters: RefCell::default(),
         preroll: RefCell::default(),
+        feedback: RefCell::new(feedback::Feedback::new()),
     });
     start_recovery(&app);
     app.refresh_model();
@@ -581,10 +587,12 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     app.state.borrow_mut().terminal_apps = Some(terminal_apps);
     microphone::start(&app);
     preroll::start(&app);
+    feedback::start(&app);
     application.connect_shutdown(glib::clone!(
         #[weak]
         app,
         move |application| {
+            feedback::quit(&app);
             if app.state.borrow().kwin_script
                 && let Some(connection) = application.dbus_connection()
             {
@@ -861,6 +869,7 @@ impl App {
     fn dictation_failed(self: &Rc<Self>, text: &str) {
         self.toast(text);
         self.indicator_feedback("error", text, ERROR_FEEDBACK);
+        feedback::play(self, SoundEvent::Error);
     }
 
     /// The window the desktop reports as focused, if it reports one.
@@ -1913,10 +1922,11 @@ fn discard_dictation(app: &Rc<App>) -> bool {
     // As on macOS, a cancelled dictation leaves no recovery recording. The
     // recorder may still finish into the removed file.
     app.finish_recovery(End::Cancelled);
-    if let Some(Recording { recorder, .. }) = recorder {
+    if let Some(Recording { recorder, run, .. }) = recorder {
         // Stopping waits for the recording thread, so it happens off the
         // main thread.
         drop(gio::spawn_blocking(move || drop(recorder)));
+        feedback::recording_ended(app, run);
     }
     app.set_phase(Phase::Idle);
     app.request(Request::DictationEnded(Ending::Done));
@@ -3148,7 +3158,8 @@ fn start_recording(app: &Rc<App>) {
     microphone::stop_test(app);
     let source = microphone::source(app);
     let gain = microphone::gain(app);
-    let (tap, phases, watched) = recording_tap(app);
+    let cue = feedback::start_cue(app);
+    let (tap, phases, watched) = recording_tap(app, cue);
     // The microphone kept open between dictations, with the last half
     // second before the hotkey, or a stream of its own.
     let started = match preroll::record(app, &source, gain.clone(), tap) {
@@ -3184,6 +3195,7 @@ fn start_recording(app: &Rc<App>) {
             let effects = app.setup.borrow_mut().begin_dictation();
             app.set_phase(Phase::Recording);
             app.indicator("recording", &tr("Recording"));
+            feedback::recording_began(app, run);
             apply_setup(app, effects);
             report_levels(app, meter);
             watch_silence(app, run, phases);
@@ -3199,9 +3211,12 @@ fn start_recording(app: &Rc<App>) {
 /// What the recorder hands each chunk to: the recovery file, and the
 /// silence detector while the silence stop is on. Both get the samples with
 /// the microphone gain, as on macOS. The detector's phase changes come out
-/// of the channel; the flag says whether it runs.
+/// of the channel; the flag says whether it runs. The first chunk, which
+/// comes once the microphone delivers, plays the `cue` with its stream name,
+/// as on macOS.
 fn recording_tap(
     app: &App,
+    mut cue: Option<(Arc<Clip>, String)>,
 ) -> (
     impl FnMut(&[f32]) + Send + 'static,
     async_channel::Receiver<silence::Phase>,
@@ -3225,6 +3240,10 @@ fn recording_tap(
         .begin(retention, SystemTime::now());
     let (sender, phases) = async_channel::unbounded();
     let tap = move |samples: &[f32]| {
+        if let Some((clip, name)) = cue.take() {
+            // It ends on its own.
+            let _ = sound::play(clip, &name);
+        }
         if let Some(file) = writer.as_mut()
             && let Err(error) = file.write(samples)
         {
@@ -3338,6 +3357,8 @@ fn stop_recording(app: Rc<App>) {
         if heard.is_ok() {
             preroll::recorded(&app);
         }
+        // As on macOS, right after the recorder stopped.
+        feedback::recording_ended(&app, run);
         let (transcribed, plugin_id) = match heard {
             Ok(Ok(samples)) => {
                 let shown = Some((run, began));
@@ -3400,6 +3421,17 @@ fn stop_recording(app: Rc<App>) {
         // Whichever way the dictation ended, what was asked of the setup
         // meanwhile follows now.
         app.request(Request::DictationEnded(ending));
+        if matches!(
+            outcome,
+            Ok((
+                Delivered::Inserted
+                    | Delivered::Copied
+                    | Delivered::Review(ReviewReason::AutomaticPasteOff),
+                _
+            ))
+        ) {
+            feedback::play(&app, SoundEvent::TranscriptionSuccess);
+        }
         match outcome {
             Ok((Delivered::Inserted, _)) => {
                 app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK);
@@ -3424,6 +3456,7 @@ fn stop_recording(app: Rc<App>) {
             Err(error) if kept.is_some() => {
                 let saved = tr("The recording was saved to Dictation Recovery.");
                 app.indicator_feedback("error", &format!("{error}\n{saved}"), RECOVERY_FEEDBACK);
+                feedback::play(&app, SoundEvent::Error);
                 app.ui
                     .window
                     .toast_with_action(&saved, &tr("Open Recovery"), "app.open-recovery");

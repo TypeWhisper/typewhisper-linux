@@ -1,0 +1,306 @@
+//! "Sound", "Audio Ducking" and "Media Pause" on Dictation, after the macOS
+//! app's sections.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use tw_platform::i18n::{tr, tr_with};
+
+use super::{show_full_choices, switch_row};
+use crate::sounds::{Available, Choice, Event, menu};
+
+type OnChoose = Box<dyn Fn(Event, Choice)>;
+type OnEvent = Box<dyn Fn(Event)>;
+
+/// The highest volume the slider offers during a recording, as on macOS.
+pub const MAX_DUCKING_LEVEL: f64 = 0.5;
+
+/// The menu of one event's sound, with its preview and add buttons.
+struct EventRow {
+    event: Event,
+    combo: adw::ComboRow,
+    names: gtk::StringList,
+    /// The choices of the menu, in its order.
+    choices: RefCell<Vec<Choice>>,
+}
+
+pub struct SoundGroup {
+    pub group: adw::PreferencesGroup,
+    pub enabled: adw::SwitchRow,
+    rows: Vec<EventRow>,
+    /// Set while the group shows a state, so that only the user's choices count.
+    showing: Cell<bool>,
+    on_choose: RefCell<Option<OnChoose>>,
+    on_preview: RefCell<Option<OnEvent>>,
+    on_add: RefCell<Option<OnEvent>>,
+}
+
+impl SoundGroup {
+    pub fn new() -> Rc<Self> {
+        let enabled = switch_row(
+            &tr("Play sound feedback"),
+            &tr("Plays a sound when recording starts and when transcription completes."),
+            "audio-volume-high-symbolic",
+        );
+        let group = adw::PreferencesGroup::builder().title(tr("Sound")).build();
+        group.add(&enabled);
+        let rows: Vec<EventRow> = Event::ALL
+            .iter()
+            .map(|&event| {
+                let names = gtk::StringList::new(&[]);
+                let combo = adw::ComboRow::builder()
+                    .title(event.title())
+                    .model(&names)
+                    .build();
+                combo.add_prefix(&gtk::Image::from_icon_name(icon(event)));
+                show_full_choices(&combo);
+                group.add(&combo);
+                EventRow {
+                    event,
+                    combo,
+                    names,
+                    choices: RefCell::default(),
+                }
+            })
+            .collect();
+        let this = Rc::new(Self {
+            group,
+            enabled,
+            rows,
+            showing: Cell::new(false),
+            on_choose: RefCell::default(),
+            on_preview: RefCell::default(),
+            on_add: RefCell::default(),
+        });
+        for row in &this.rows {
+            let title = row.event.title();
+            let event = [("event", title.as_str())];
+            let preview = icon_button(
+                "media-playback-start-symbolic",
+                &tr("Preview sound"),
+                &tr_with("Preview sound for {event}", &event),
+            );
+            let add = icon_button(
+                "list-add-symbolic",
+                &tr("Add custom sound"),
+                &tr_with("Add custom sound for {event}", &event),
+            );
+            row.combo.add_suffix(&preview);
+            row.combo.add_suffix(&add);
+            let (weak, id) = (Rc::downgrade(&this), row.event);
+            preview.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade()
+                    && let Some(preview) = this.on_preview.borrow().as_ref()
+                {
+                    preview(id);
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            add.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade()
+                    && let Some(add) = this.on_add.borrow().as_ref()
+                {
+                    add(id);
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            row.combo.connect_selected_notify(move |combo| {
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                if this.showing.get() {
+                    return;
+                }
+                let choice = this
+                    .row(id)
+                    .and_then(|r| r.choices.borrow().get(combo.selected() as usize).cloned());
+                if let Some(choice) = choice
+                    && let Some(choose) = this.on_choose.borrow().as_ref()
+                {
+                    choose(id, choice);
+                }
+            });
+        }
+        let weak = Rc::downgrade(&this);
+        this.enabled.connect_active_notify(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.show_menus();
+            }
+        });
+        this
+    }
+
+    fn row(&self, event: Event) -> Option<&EventRow> {
+        self.rows.iter().find(|r| r.event == event)
+    }
+
+    /// `choose` gets the sound the user picks for an event.
+    pub fn connect_choose(&self, choose: impl Fn(Event, Choice) + 'static) {
+        *self.on_choose.borrow_mut() = Some(Box::new(choose));
+    }
+
+    pub fn connect_preview(&self, preview: impl Fn(Event) + 'static) {
+        *self.on_preview.borrow_mut() = Some(Box::new(preview));
+    }
+
+    pub fn connect_add(&self, add: impl Fn(Event) + 'static) {
+        *self.on_add.borrow_mut() = Some(Box::new(add));
+    }
+
+    /// Fills the menus and selects each event's sound.
+    pub fn show(&self, available: &Available, chosen: &[(Event, Choice)]) {
+        self.showing.set(true);
+        for row in &self.rows {
+            let Some((_, choice)) = chosen.iter().find(|(e, _)| *e == row.event) else {
+                continue;
+            };
+            let items = menu(row.event, available, choice);
+            let titles: Vec<&str> = items.iter().map(|(_, t)| t.as_str()).collect();
+            row.names.splice(0, row.names.n_items(), &titles);
+            // The first match, so the app's own sound for the event shows as
+            // the default, as on macOS.
+            let selected = items.iter().position(|(c, _)| c == choice).unwrap_or(0);
+            *row.choices.borrow_mut() = items.into_iter().map(|(c, _)| c).collect();
+            row.combo.set_selected(selected as u32);
+        }
+        self.showing.set(false);
+        self.show_menus();
+    }
+
+    /// The menus show only while sounds play, as on macOS.
+    fn show_menus(&self) {
+        let enabled = self.enabled.is_active();
+        for row in &self.rows {
+            row.combo.set_visible(enabled);
+        }
+    }
+}
+
+fn icon(event: Event) -> &'static str {
+    match event {
+        Event::RecordingStarted => "media-record-symbolic",
+        Event::TranscriptionSuccess => "object-select-symbolic",
+        Event::Error => "dialog-error-symbolic",
+    }
+}
+
+fn icon_button(icon: &str, tooltip: &str, label: &str) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
+}
+
+/// "Audio Ducking": the switch, and the volume the other apps keep while a
+/// dictation records, which shows only while it is on.
+pub struct DuckingGroup {
+    pub group: adw::PreferencesGroup,
+    pub enabled: adw::SwitchRow,
+    pub level: gtk::Scale,
+    level_row: adw::ActionRow,
+}
+
+impl DuckingGroup {
+    pub fn new() -> Self {
+        let enabled = switch_row(
+            &tr("Reduce system volume during recording"),
+            "",
+            "audio-volume-low-symbolic",
+        );
+        let level = gtk::Scale::with_range(
+            gtk::Orientation::Horizontal,
+            0.0,
+            MAX_DUCKING_LEVEL * 100.0,
+            5.0,
+        );
+        level.set_digits(0);
+        level.set_draw_value(true);
+        level.set_value_pos(gtk::PositionType::Right);
+        level.set_format_value_func(|_, value| format!("{value:.0}%"));
+        level.set_width_request(180);
+        level.set_valign(gtk::Align::Center);
+        level.update_property(&[gtk::accessible::Property::Label(&tr(
+            "Volume during recording",
+        ))]);
+        level.connect_value_changed(|scale| {
+            // In steps of 5%, as on macOS.
+            let snapped = (scale.value() / 5.0).round() * 5.0;
+            if snapped != scale.value() {
+                scale.set_value(snapped);
+                return;
+            }
+            scale.update_property(&[gtk::accessible::Property::ValueText(&format!(
+                "{snapped:.0}%"
+            ))]);
+        });
+        // The speakers at both ends, as on macOS.
+        let slider = gtk::Box::builder()
+            .spacing(6)
+            .valign(gtk::Align::Center)
+            .build();
+        let quiet = gtk::Image::from_icon_name("audio-volume-muted-symbolic");
+        quiet.add_css_class("dim-label");
+        let loud = gtk::Image::from_icon_name("audio-volume-high-symbolic");
+        loud.add_css_class("dim-label");
+        slider.append(&quiet);
+        slider.append(&level);
+        slider.append(&loud);
+        let level_row = adw::ActionRow::builder()
+            .title(tr("Volume during recording"))
+            .subtitle(tr(
+                "Percentage of your current volume to use during recording. 0% mutes completely.",
+            ))
+            .build();
+        level_row.add_prefix(&gtk::Image::from_icon_name("audio-volume-medium-symbolic"));
+        level_row.add_suffix(&slider);
+        let group = adw::PreferencesGroup::builder()
+            .title(tr("Audio Ducking"))
+            .build();
+        group.add(&enabled);
+        group.add(&level_row);
+        let row = level_row.clone();
+        enabled.connect_active_notify(move |switch| row.set_visible(switch.is_active()));
+        level_row.set_visible(false);
+        Self {
+            group,
+            enabled,
+            level,
+            level_row,
+        }
+    }
+
+    /// Shows the setting; `level` is the fraction that is left, from 0 to 0.5.
+    pub fn show(&self, enabled: bool, level: f64) {
+        self.enabled.set_active(enabled);
+        self.level_row.set_visible(enabled);
+        self.level
+            .set_value((level.clamp(0.0, MAX_DUCKING_LEVEL) * 100.0).round());
+    }
+
+    /// The fraction of the volume the slider leaves.
+    pub fn level(&self) -> f64 {
+        self.level.value() / 100.0
+    }
+}
+
+/// "Media Pause".
+pub fn media_pause_group() -> (adw::PreferencesGroup, adw::SwitchRow) {
+    let enabled = switch_row(
+        &tr("Pause media playback during recording"),
+        &tr(
+            "Automatically pauses music and videos while recording and resumes when done. Uses \
+             the desktop's media controls (MPRIS), which most players support.",
+        ),
+        "media-playback-pause-symbolic",
+    );
+    let group = adw::PreferencesGroup::builder()
+        .title(tr("Media Pause"))
+        .build();
+    group.add(&enabled);
+    (group, enabled)
+}

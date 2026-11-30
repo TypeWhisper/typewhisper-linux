@@ -81,6 +81,26 @@ pub const MICROPHONE_BOOST_ENABLED: &str = "microphoneBoostEnabled";
 /// The manual gain in decibels, from 0 to 20; 6 by default. The macOS key.
 pub const MICROPHONE_MANUAL_GAIN_DB: &str = "microphoneManualGainDB";
 
+/// Play a sound when a recording starts, when its text is in and at an
+/// error. On by default, as on macOS.
+pub const SOUND_FEEDBACK_ENABLED: &str = "soundFeedbackEnabled";
+/// The sound of each, in the macOS format: `bundled:<name>` for one of the
+/// app's own, `system:<name>` for one of the desktop's, `custom:<file name>`
+/// for one the user added, or `none`. Missing means the app's own sound for
+/// it. The macOS keys.
+pub const SOUND_RECORDING_STARTED: &str = "soundRecordingStarted";
+pub const SOUND_TRANSCRIPTION_SUCCESS: &str = "soundTranscriptionSuccess";
+pub const SOUND_ERROR: &str = "soundError";
+/// Lower the other apps' volume while a dictation records. Off by default,
+/// as on macOS.
+pub const AUDIO_DUCKING_ENABLED: &str = "audioDuckingEnabled";
+/// What is left of their volume meanwhile, from 0 to 0.5 as the macOS
+/// slider sets it; 0.2 by default. The macOS key.
+pub const AUDIO_DUCKING_LEVEL: &str = "audioDuckingLevel";
+/// Pause the media players that play while a dictation records. Off by
+/// default, as on macOS.
+pub const MEDIA_PAUSE_ENABLED: &str = "mediaPauseEnabled";
+
 /// The microphones in the order the user prefers them. Dictations record from
 /// the first that is connected, and from the system's default input when none
 /// is. The macOS key and format, a list of objects with the device's `uid`,

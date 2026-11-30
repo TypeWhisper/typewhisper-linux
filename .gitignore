@@ -3,5 +3,7 @@
 build-dir/
 /repo
 *.wav
+# The app's own sounds.
+!/crates/typewhisper/sounds/*.wav
 __pycache__/
 node_modules/

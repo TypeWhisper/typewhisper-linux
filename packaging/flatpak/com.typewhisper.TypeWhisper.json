@@ -18,6 +18,7 @@
     "--talk-name=org.kde.kglobalaccel",
     "--talk-name=org.kde.keyboard",
     "--system-talk-name=org.freedesktop.login1",
+    "--talk-name=org.mpris.MediaPlayer2.*",
     "--filesystem=xdg-run/at-spi"
   ],
   "add-extensions": {

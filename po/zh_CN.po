@@ -67,14 +67,35 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "无法保存设置：{error}"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "Sound files"
+msgstr "声音文件"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "Choose a sound file"
+msgstr "选择声音文件"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The sound could not be read."
+msgstr "无法读取声音。"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The folder of custom sounds is not available."
+msgstr "自定义声音文件夹不可用。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The sound could not be added: {error}"
+msgstr "无法添加声音：{error}"
+
 #: crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
 msgstr "TypeWhisper 会在登录时启动，让听写快捷键立即可用。"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "无法保存设置：{error}"
 
 #: crates/typewhisper/src/app/general.rs
 msgid "Restart Required"
@@ -1524,6 +1545,64 @@ msgstr "放弃"
 msgid "Discard the recording from {date}"
 msgstr "丢弃 {date} 的录音"
 
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Play sound feedback"
+msgstr "播放声音反馈"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Plays a sound when recording starts and when transcription completes."
+msgstr "录音开始时和转录完成时播放提示音。"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Sound"
+msgstr "声音"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Preview sound"
+msgstr "预览声音"
+
+#. Leave {event} as it is.
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Preview sound for {event}"
+msgstr "预览“{event}”的声音"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Add custom sound"
+msgstr "添加自定义声音"
+
+#. Leave {event} as it is.
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Add custom sound for {event}"
+msgstr "为“{event}”添加自定义声音"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Reduce system volume during recording"
+msgstr "录音时降低系统音量"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Volume during recording"
+msgstr "录音期间的音量"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Percentage of your current volume to use during recording. 0% mutes completely."
+msgstr "录音时使用当前音量的百分比。设为 0% 时完全静音。"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Audio Ducking"
+msgstr "音频压低"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Pause media playback during recording"
+msgstr "录音时暂停媒体播放"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Automatically pauses music and videos while recording and resumes when done. Uses the desktop's media controls (MPRIS), which most players support."
+msgstr "录音时自动暂停音乐和视频，结束后继续播放。此功能使用桌面的媒体控制（MPRIS），大多数播放器都支持。"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Media Pause"
+msgstr "媒体暂停"
+
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Auto-detect all languages"
 msgstr "自动检测所有语言"
@@ -1956,6 +2035,38 @@ msgstr "1 秒后停止。继续说话即可继续录音。"
 #: crates/typewhisper/src/silence.rs
 msgid "Stopping in {seconds} seconds. Keep talking to continue."
 msgstr "{seconds} 秒后停止。继续说话即可继续录音。"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Recording started"
+msgstr "录音已开始"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Transcription success"
+msgstr "转录成功"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Error"
+msgstr "错误"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "无"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Recording Start"
+msgstr "录音开始"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Transcription Success"
+msgstr "转录成功"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "This file type is not supported."
+msgstr "不支持此文件类型。"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Default"
+msgstr "默认"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Recording…"

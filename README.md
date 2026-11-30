@@ -32,6 +32,17 @@ GNOME while the extension is off, the app shows it from a tray icon
 (StatusNotifierItem), as KDE Plasma, XFCE, Cinnamon and GNOME's AppIndicator
 extension display it.
 
+As on macOS, a dictation can play a sound when the recording starts, when its
+text is in and at an error: one of the app's own sounds, a sound of the desktop's
+sound theme, or a file the user added. The start sound plays once the microphone
+delivers.
+While a dictation records, other apps can play more quietly and media players can
+pause. Ducking lowers each other app's stream through PulseAudio, as on Windows,
+and restores the exact volume afterwards, after a crash on the next start. Media
+pause uses MPRIS, which the Flatpak reaches with `--talk-name=org.mpris.MediaPlayer2.*`.
+The Flatpak sandbox does not see the desktop's sound themes, so it offers only the
+app's own sounds and the user's files.
+
 Each hotkey of the macOS app is its own global shortcut: hybrid, push-to-talk and
 toggle, cancel, and copying or pasting the last transcription. The desktop assigns
 the keys. Only hybrid suggests one, Ctrl+Alt+D; the Hotkeys page shows the keys and
@@ -45,7 +56,7 @@ from the status menu frees their keys until they are resumed.
 | Path | Contents |
 | --- | --- |
 | `crates/typewhisper` | The GTK 4 and libadwaita app, the indicator overlay on KDE Plasma and other compositors with wlr-layer-shell, the tray icon, and the KWin script that reports the focused app |
-| `crates/tw-platform` | Desktop services: microphone capture, global shortcuts, pasting through the portals, plugin secrets in the desktop's keyring |
+| `crates/tw-platform` | Desktop services: microphone capture, sounds, audio ducking and media pause, global shortcuts, pasting through the portals, plugin secrets in the desktop's keyring |
 | `crates/tw-formats` | Formats shared with the macOS, Windows and iOS apps, with conformance tests against fixtures written by the Mac app |
 | `crates/tw-plugin-protocol` | Wire protocol between the app and plugin processes |
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |

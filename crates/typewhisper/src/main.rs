@@ -19,6 +19,7 @@ mod review;
 mod server_profiles;
 mod shell_bridge;
 mod silence;
+mod sounds;
 mod status_menu;
 mod terminals;
 mod tray;

@@ -9,6 +9,7 @@ pub mod hotkeys;
 pub mod microphone;
 pub mod plugin;
 pub mod recovery;
+pub mod sound;
 pub mod spoken_language;
 
 use adw::prelude::*;

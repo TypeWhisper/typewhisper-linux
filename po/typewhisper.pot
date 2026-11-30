@@ -67,13 +67,34 @@ msgstr ""
 msgid "Shift"
 msgstr ""
 
-#: crates/typewhisper/src/app/general.rs
-msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "Sound files"
+msgstr ""
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "Choose a sound file"
+msgstr ""
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The sound could not be read."
+msgstr ""
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The folder of custom sounds is not available."
 msgstr ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The sound could not be added: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
 msgstr ""
 
 #: crates/typewhisper/src/app/general.rs
@@ -1524,6 +1545,64 @@ msgstr ""
 msgid "Discard the recording from {date}"
 msgstr ""
 
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Play sound feedback"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Plays a sound when recording starts and when transcription completes."
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Sound"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Preview sound"
+msgstr ""
+
+#. Leave {event} as it is.
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Preview sound for {event}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Add custom sound"
+msgstr ""
+
+#. Leave {event} as it is.
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Add custom sound for {event}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Reduce system volume during recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Volume during recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Percentage of your current volume to use during recording. 0% mutes completely."
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Audio Ducking"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Pause media playback during recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Automatically pauses music and videos while recording and resumes when done. Uses the desktop's media controls (MPRIS), which most players support."
+msgstr ""
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Media Pause"
+msgstr ""
+
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Auto-detect all languages"
 msgstr ""
@@ -1955,6 +2034,38 @@ msgstr ""
 #. Leave {seconds} as it is.
 #: crates/typewhisper/src/silence.rs
 msgid "Stopping in {seconds} seconds. Keep talking to continue."
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Recording started"
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Transcription success"
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Error"
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Recording Start"
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Transcription Success"
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "This file type is not supported."
+msgstr ""
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Default"
 msgstr ""
 
 #: crates/typewhisper/src/status_menu.rs

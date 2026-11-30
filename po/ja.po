@@ -67,14 +67,35 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "設定を保存できませんでした: {error}"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "Sound files"
+msgstr "サウンドファイル"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "Choose a sound file"
+msgstr "サウンドファイルを選択"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The sound could not be read."
+msgstr "音を読み込めませんでした。"
+
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The folder of custom sounds is not available."
+msgstr "カスタム音のフォルダを利用できません。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/feedback.rs
+msgid "The sound could not be added: {error}"
+msgstr "音を追加できませんでした: {error}"
+
 #: crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
 msgstr "ログイン時に TypeWhisper を起動し、音声入力のショートカットキーをすぐに使えるようにします。"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "設定を保存できませんでした: {error}"
 
 #: crates/typewhisper/src/app/general.rs
 msgid "Restart Required"
@@ -1524,6 +1545,64 @@ msgstr "破棄"
 msgid "Discard the recording from {date}"
 msgstr "{date}の録音を破棄"
 
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Play sound feedback"
+msgstr "サウンドフィードバックを再生"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Plays a sound when recording starts and when transcription completes."
+msgstr "録音開始および文字起こし完了時にサウンドを再生します。"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Sound"
+msgstr "サウンド"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Preview sound"
+msgstr "音声を再生"
+
+#. Leave {event} as it is.
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Preview sound for {event}"
+msgstr "「{event}」の音を再生"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Add custom sound"
+msgstr "カスタム音を追加"
+
+#. Leave {event} as it is.
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Add custom sound for {event}"
+msgstr "「{event}」にカスタム音を追加"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Reduce system volume during recording"
+msgstr "録音中のシステム音量を低くする"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Volume during recording"
+msgstr "録音中の音量"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Percentage of your current volume to use during recording. 0% mutes completely."
+msgstr "録音中の現在の音量の％。0％はミュートします。"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Audio Ducking"
+msgstr "音量ダッキング"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Pause media playback during recording"
+msgstr "録音中のメディア再生を一時停止"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Automatically pauses music and videos while recording and resumes when done. Uses the desktop's media controls (MPRIS), which most players support."
+msgstr "録音中に自動的に音楽や動画を一時停止し、録音が完了すると再生を再開します。デスクトップのメディアコントロール（MPRIS）を使用し、ほとんどのプレーヤーが対応しています。"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Media Pause"
+msgstr "メディア再生"
+
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Auto-detect all languages"
 msgstr "すべての言語を自動検出"
@@ -1956,6 +2035,38 @@ msgstr "1秒後に停止します。続けるには話し続けてください�
 #: crates/typewhisper/src/silence.rs
 msgid "Stopping in {seconds} seconds. Keep talking to continue."
 msgstr "{seconds}秒後に停止します。続けるには話し続けてください。"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Recording started"
+msgstr "録音を開始しました"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Transcription success"
+msgstr "文字起こし成功"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Error"
+msgstr "エラー"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "なし"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Recording Start"
+msgstr "録音開始"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Transcription Success"
+msgstr "文字起こし成功"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "This file type is not supported."
+msgstr "このファイル形式はサポートされていません。"
+
+#: crates/typewhisper/src/sounds.rs
+msgid "Default"
+msgstr "デフォルト"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Recording…"

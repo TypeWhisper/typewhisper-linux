@@ -1,8 +1,8 @@
 //! Dictation, in the order of the macOS app's page: the spoken language, the
 //! engine and its model, the microphone, the silence stop of toggle mode, the
-//! clipboard, terminal apps, output formatting and the permissions. The output
-//! after recording follows the clipboard, as on Windows; the macOS app has no
-//! such choice.
+//! sounds, the clipboard, terminal apps, output formatting, audio ducking,
+//! media pause and the permissions. The output after recording follows the
+//! clipboard, as on Windows; the macOS app has no such choice.
 
 use std::rc::Rc;
 
@@ -10,6 +10,7 @@ use adw::prelude::*;
 use tw_platform::i18n::tr;
 
 use super::microphone::MicrophoneGroup;
+use super::sound::{DuckingGroup, SoundGroup, media_pause_group};
 use super::spoken_language::SpokenLanguageGroup;
 use super::{AccessRow, button, granted, row, switch_row};
 use crate::engine_setup::{ModelAction, ModelState};
@@ -38,6 +39,7 @@ pub struct DictationPage {
     pub silence_stop: adw::SwitchRow,
     /// The seconds of silence, shown only while the stop is on.
     pub silence_duration: adw::SpinRow,
+    pub sound: Rc<SoundGroup>,
     pub preserve_clipboard: adw::SwitchRow,
     /// "After recording", with the modes in the order of `Mode::ALL`.
     pub output_mode: adw::ComboRow,
@@ -46,6 +48,8 @@ pub struct DictationPage {
     pub terminal_apps: adw::PreferencesGroup,
     pub app_formatting: adw::SwitchRow,
     pub standalone_value_period: adw::SwitchRow,
+    pub ducking: DuckingGroup,
+    pub media_pause: adw::SwitchRow,
     pub access: AccessRow,
 }
 
@@ -202,6 +206,10 @@ impl DictationPage {
         formatting.add(&app_formatting);
         formatting.add(&standalone_value_period);
 
+        let sound = SoundGroup::new();
+        let ducking = DuckingGroup::new();
+        let (media, media_pause) = media_pause_group();
+
         let access = AccessRow::new();
         let permissions = adw::PreferencesGroup::builder()
             .title(tr("Permissions"))
@@ -216,10 +224,13 @@ impl DictationPage {
         page.add(&engine);
         page.add(&microphone.group);
         page.add(&toggle_mode);
+        page.add(&sound.group);
         page.add(&clipboard);
         page.add(&output);
         page.add(&terminal_apps);
         page.add(&formatting);
+        page.add(&ducking.group);
+        page.add(&media);
         page.add(&permissions);
         Self {
             page,
@@ -239,12 +250,15 @@ impl DictationPage {
             microphone,
             silence_stop,
             silence_duration,
+            sound,
             preserve_clipboard,
             output_mode,
             lock_paste,
             terminal_apps,
             app_formatting,
             standalone_value_period,
+            ducking,
+            media_pause,
             access,
         }
     }

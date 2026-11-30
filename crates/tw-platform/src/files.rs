@@ -66,6 +66,20 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
 /// crash leaves the old or the new file, and no other user ever sees the
 /// contents.
 pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_private_with(path, |file| file.write_all(contents))
+}
+
+/// Copies the file `source` to `path` as [`write_private`] writes, a piece
+/// at a time, so that a large file is not read into memory at once.
+pub fn copy_private(source: &Path, path: &Path) -> io::Result<()> {
+    let mut from = File::open(source)?;
+    write_private_with(path, |file| io::copy(&mut from, file).map(drop))
+}
+
+fn write_private_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let temporary = temporary_path(path)?;
     let written = (|| {
         // One that a crash left behind may be readable by others.
@@ -74,7 +88,7 @@ pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
             _ => {}
         }
         let mut file = create_private_file(&temporary)?;
-        file.write_all(contents)?;
+        write(&mut file)?;
         file.sync_all()?;
         fs::rename(&temporary, path)
     })();
@@ -174,6 +188,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(mode(&path), 0o600);
         assert!(!folder.0.join("settings.json.tmp").exists());
+    }
+
+    #[test]
+    fn copies_files_for_the_user_alone() {
+        let folder = Folder::new("copy");
+        let source = folder.0.join("chime.ogg");
+        fs::write(&source, vec![7u8; 200_000]).unwrap();
+        fs::set_permissions(&source, Permissions::from_mode(0o644)).unwrap();
+        let path = folder.0.join("copy.ogg");
+
+        copy_private(&source, &path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), vec![7u8; 200_000]);
+        assert_eq!(mode(&path), 0o600);
+        assert!(!folder.0.join("copy.ogg.tmp").exists());
+        assert!(copy_private(&folder.0.join("missing"), &path).is_err());
     }
 
     #[test]

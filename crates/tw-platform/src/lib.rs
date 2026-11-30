@@ -7,15 +7,18 @@ pub mod accessibility;
 pub mod audio;
 pub mod autostart;
 pub mod data_control;
+pub mod ducking;
 pub mod files;
 pub mod gain;
 pub mod i18n;
 pub mod insert;
+pub mod media;
 pub mod microphones;
 pub mod portal;
 pub mod secrets;
 pub mod settings;
 pub mod shortcuts;
+pub mod sound;
 
 /// The D-Bus library the portal types use, for callers that hold a connection.
 pub use ashpd::zbus;
