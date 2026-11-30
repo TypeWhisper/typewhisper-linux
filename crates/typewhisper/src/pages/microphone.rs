@@ -46,6 +46,9 @@ pub struct MicrophoneGroup {
     /// while dictations record from a Bluetooth headset, as on macOS.
     pub preroll: adw::SwitchRow,
     pub bluetooth_start: adw::SwitchRow,
+    /// Below both switches, as only one of them shows at a time: they do
+    /// nothing while the screen lock is not known.
+    preroll_unavailable: adw::ActionRow,
     gain_mode: adw::ComboRow,
     /// The manual gain, shown only for "Manual".
     boost_row: adw::ActionRow,
@@ -119,6 +122,17 @@ impl MicrophoneGroup {
             .visible(false)
             .build();
         bluetooth_start.add_prefix(&gtk::Image::from_icon_name("bluetooth-active-symbolic"));
+        let preroll_unavailable = adw::ActionRow::builder()
+            .title(tr(
+                "The microphone stays closed between dictations: TypeWhisper cannot ask logind \
+                 whether the screen is locked.",
+            ))
+            .title_lines(0)
+            .use_markup(false)
+            .css_classes(["warning"])
+            .visible(false)
+            .build();
+        preroll_unavailable.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
 
         let modes: Vec<String> = GainMode::ALL.iter().map(|m| gain_mode_title(*m)).collect();
         let modes: Vec<&str> = modes.iter().map(String::as_str).collect();
@@ -200,6 +214,7 @@ impl MicrophoneGroup {
         group.add(&add);
         group.add(&preroll);
         group.add(&bluetooth_start);
+        group.add(&preroll_unavailable);
         group.add(&gain_mode);
         group.add(&boost_row);
         group.add(&level_row);
@@ -216,6 +231,7 @@ impl MicrophoneGroup {
             add_menu,
             preroll,
             bluetooth_start,
+            preroll_unavailable,
             gain_mode,
             boost_row,
             boost,
@@ -342,6 +358,13 @@ impl MicrophoneGroup {
     pub fn show_bluetooth(&self, bluetooth: bool) {
         self.preroll.set_visible(!bluetooth);
         self.bluetooth_start.set_visible(bluetooth);
+    }
+
+    /// Says below the switches that they do nothing, while the screen lock
+    /// is not known, also while they are off, so that this is clear before
+    /// turning one on.
+    pub fn show_preroll_unavailable(&self, unavailable: bool) {
+        self.preroll_unavailable.set_visible(unavailable);
     }
 
     /// `hidden` runs when the group leaves the screen, with its page or the

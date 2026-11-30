@@ -1360,6 +1360,10 @@ msgid "Keeps the Bluetooth microphone active between dictations. Audio between d
 msgstr "Hält das Bluetooth-Mikrofon zwischen Diktaten aktiv. Audio zwischen Diktaten wird verworfen. Der Desktop zeigt das Mikrofon als verwendet an, das Headset verbraucht mehr Akku und seine Audioqualität bleibt im Telefonie-Modus."
 
 #: crates/typewhisper/src/pages/microphone.rs
+msgid "The microphone stays closed between dictations: TypeWhisper cannot ask logind whether the screen is locked."
+msgstr "Das Mikrofon bleibt zwischen Diktaten geschlossen: TypeWhisper kann logind nicht fragen, ob der Bildschirm gesperrt ist."
+
+#: crates/typewhisper/src/pages/microphone.rs
 msgid "Microphone gain"
 msgstr "Mikrofonverstärkung"
 

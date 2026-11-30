@@ -1360,6 +1360,10 @@ msgid "Keeps the Bluetooth microphone active between dictations. Audio between d
 msgstr "音声入力の合間もBluetoothマイクを有効に保ちます。入力の合間の音声は破棄されます。デスクトップにマイクが使用中と表示され、ヘッドセットのバッテリー消費が増え、音質は通話品質のままになります。"
 
 #: crates/typewhisper/src/pages/microphone.rs
+msgid "The microphone stays closed between dictations: TypeWhisper cannot ask logind whether the screen is locked."
+msgstr "TypeWhisper は logind に画面がロックされているかを問い合わせできないため、音声入力の合間はマイクを動作させません。"
+
+#: crates/typewhisper/src/pages/microphone.rs
 msgid "Microphone gain"
 msgstr "マイクゲイン"
 

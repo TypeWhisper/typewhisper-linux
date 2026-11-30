@@ -1360,6 +1360,10 @@ msgid "Keeps the Bluetooth microphone active between dictations. Audio between d
 msgstr "在两次听写之间保持蓝牙麦克风处于启用状态。两次听写之间的音频会被丢弃。桌面会显示麦克风正在使用，耳机耗电量会增加，其音频会保持通话音质模式。"
 
 #: crates/typewhisper/src/pages/microphone.rs
+msgid "The microphone stays closed between dictations: TypeWhisper cannot ask logind whether the screen is locked."
+msgstr "TypeWhisper 无法向 logind 查询屏幕是否已锁定，因此两次听写之间麦克风保持关闭。"
+
+#: crates/typewhisper/src/pages/microphone.rs
 msgid "Microphone gain"
 msgstr "麦克风增益"
 

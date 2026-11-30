@@ -7,7 +7,8 @@
 //!
 //! Both release the microphone while the screen is locked and while the
 //! system sleeps, and open it again afterwards. While the lock is not known,
-//! such as without logind, the microphone stays closed. A stream that fails
+//! such as without logind, the microphone stays closed, and once logind has
+//! answered without it, a note below the switch says so. A stream that fails
 //! opens again after a pause; after the fourth failure within a minute it
 //! stays closed until a setting, the microphone, sleep or the lock changes,
 //! or a dictation has recorded.
@@ -37,6 +38,8 @@ pub(super) struct Preroll {
     /// microphone stays closed while it is not known, so that a start on a
     /// locked screen, or without logind, does not open it.
     locked: Option<bool>,
+    /// logind has answered at startup, or could not be asked.
+    answered: bool,
     rearm: Rearm,
     /// Counts the timers that open a failed stream again, so that only the
     /// last one does.
@@ -152,17 +155,22 @@ pub(super) fn start(app: &Rc<App>) {
         let Some(app) = weak.upgrade() else {
             return;
         };
-        match watched {
+        let mut preroll = app.preroll.borrow_mut();
+        let locked = match watched {
             Ok((watch, locked)) => {
-                let mut preroll = app.preroll.borrow_mut();
                 preroll._watch = Some(watch);
-                preroll.started_locked(locked);
+                locked
             }
-            Err(error) => eprintln!(
-                "typewhisper: sleep and the screen lock cannot be followed, so the microphone \
-                 does not stay open between dictations: {error}"
-            ),
-        }
+            Err(error) => {
+                eprintln!(
+                    "typewhisper: sleep and the screen lock cannot be followed, so the \
+                     microphone does not stay open between dictations: {error}"
+                );
+                None
+            }
+        };
+        preroll.started_locked(locked);
+        drop(preroll);
         refresh(&app);
     });
 }
@@ -193,12 +201,22 @@ impl Preroll {
         }
     }
 
-    /// Takes the lock state logind reported at startup, unless a change of
-    /// the lock came in while it answered, which is newer.
+    /// Takes the lock state logind reported at startup, `None` when it did
+    /// not say or could not be asked, unless a change of the lock came in
+    /// while it answered, which is newer.
     fn started_locked(&mut self, locked: Option<bool>) {
+        self.answered = true;
         if self.locked.is_none() {
             self.locked = locked;
         }
+    }
+
+    /// logind has answered and the lock is still not known, so the switches
+    /// do nothing until a change of the lock comes in, which without logind
+    /// it never does. Before the answer nothing is certain yet, so that the
+    /// note does not flash up at every start.
+    fn lock_unknown(&self) -> bool {
+        self.answered && self.locked.is_none()
     }
 
     /// The system is awake and the screen known to be unlocked.
@@ -212,7 +230,10 @@ impl Preroll {
 /// a recording that took the stream over gives it back when it stops.
 pub(super) fn refresh(app: &Rc<App>) {
     let input = microphone::input(app);
-    app.ui.dictation.microphone.show_bluetooth(input.bluetooth);
+    let group = &app.ui.dictation.microphone;
+    group.show_bluetooth(input.bluetooth);
+    let lock_unknown = app.preroll.borrow().lock_unknown();
+    group.show_preroll_unavailable(lock_unknown);
     let key = if input.bluetooth {
         settings::BLUETOOTH_INSTANT_START_ENABLED
     } else {
@@ -402,6 +423,35 @@ mod tests {
         preroll.apply(Event::Locked(true));
         preroll.started_locked(Some(false));
         assert!(!preroll.session_allows());
+    }
+
+    #[test]
+    fn says_it_does_nothing_only_once_logind_has_answered_without_the_lock() {
+        // logind has not answered yet.
+        let mut preroll = Preroll::default();
+        assert!(!preroll.lock_unknown());
+        preroll.apply(Event::Sleeping(true));
+        assert!(!preroll.lock_unknown());
+        // It answered without the lock, or could not be asked.
+        preroll.started_locked(None);
+        assert!(preroll.lock_unknown());
+        preroll.apply(Event::Sleeping(false));
+        assert!(preroll.lock_unknown());
+        // A later change of the lock tells it after all.
+        preroll.apply(Event::Locked(true));
+        assert!(!preroll.lock_unknown());
+
+        for locked in [false, true] {
+            let mut preroll = Preroll::default();
+            preroll.started_locked(Some(locked));
+            assert!(!preroll.lock_unknown());
+        }
+
+        // A change of the lock while logind answered without it.
+        let mut preroll = Preroll::default();
+        preroll.apply(Event::Locked(false));
+        preroll.started_locked(None);
+        assert!(!preroll.lock_unknown());
     }
 
     #[test]
