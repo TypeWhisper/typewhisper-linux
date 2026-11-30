@@ -533,6 +533,14 @@ msgid "Not set: {error}"
 msgstr "未設定: {error}"
 
 #: crates/typewhisper/src/hotkeys.rs
+msgid "Hotkeys not set up yet"
+msgstr "ホットキーはまだ設定されていません"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Confirm them in the desktop's dialog."
+msgstr "デスクトップのダイアログで確定してください。"
+
+#: crates/typewhisper/src/hotkeys.rs
 msgid "Some hotkeys are not set up"
 msgstr "一部のホットキーが設定されていません"
 

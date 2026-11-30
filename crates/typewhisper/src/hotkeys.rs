@@ -222,8 +222,10 @@ pub const PASTE_AFTER_RELEASE: Duration = Duration::from_millis(150);
 /// What the hotkey rows on Home and on the Hotkeys page say needs doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// All set, or a bind is under way.
+    /// All set, or a bind is under way that needs no answer from the user.
     None,
+    /// The desktop shows its dialog for the hotkeys and waits for the user.
+    Waiting,
     /// Nothing was ever bound.
     NotSetUp,
     /// The portal failed, with its error.
@@ -251,6 +253,11 @@ impl Notice {
                 tr("No hotkey"),
                 tr_with("Not set: {error}", &[("error", error)]),
                 Some(tr("Set Up")),
+            ),
+            Notice::Waiting => (
+                tr("Hotkeys not set up yet"),
+                tr("Confirm them in the desktop's dialog."),
+                None,
             ),
             Notice::Missing => (
                 tr("Some hotkeys are not set up"),
@@ -289,6 +296,10 @@ pub struct Hotkeys {
     open: bool,
     /// A bind is under way; the desktop may show its dialog.
     binding: bool,
+    /// The bind under way waits for the user in the desktop's dialog.
+    waiting: bool,
+    /// Counts the binds, so that a late check concerns only its own.
+    binds: u64,
     paused: bool,
     error: Option<String>,
     /// The user closed the desktop's dialog, and no other list could bind
@@ -374,12 +385,27 @@ impl Hotkeys {
         self.stored.bound.clone()
     }
 
-    /// A bind starts; the old session, if any, is closed first.
-    pub fn begin_bind(&mut self) {
+    /// A bind of `list` starts; the old session, if any, is closed first.
+    /// The desktop asks the user about the actions the last list that bound
+    /// lacked. Returns the bind's number for [`Hotkeys::still_binding`].
+    pub fn begin_bind(&mut self, list: &[Action]) -> u64 {
         self.binding = true;
+        self.waiting = list.iter().any(|a| !self.stored.bound.contains(a));
+        self.binds += 1;
         self.open = false;
         self.error = None;
         self.declined = false;
+        self.binds
+    }
+
+    /// The bind with this number still runs a while after it began, so the
+    /// desktop waits for the user, even for actions the app bound before,
+    /// as after the user removed them in the desktop's settings. True when
+    /// that is news.
+    pub fn still_binding(&mut self, bind: u64) -> bool {
+        let news = self.binding && self.binds == bind && !self.waiting;
+        self.waiting |= news;
+        news
     }
 
     /// `list` bound in a new session, and the desktop answered with
@@ -390,6 +416,7 @@ impl Hotkeys {
         self.take_keys(bindings);
         self.open = true;
         self.binding = false;
+        self.waiting = false;
         self.paused = false;
         self.configurable = configurable;
     }
@@ -400,16 +427,20 @@ impl Hotkeys {
     pub fn declined(&mut self, list: &[Action]) -> Option<Vec<Action>> {
         self.offer(list);
         let fallback = self.stored.bound.clone();
+        self.waiting = false;
         if fallback.is_empty() || fallback == list {
             self.binding = false;
             self.declined = true;
             return None;
         }
+        // The fallback binds without a dialog.
+        self.binds += 1;
         Some(fallback)
     }
 
     pub fn failed(&mut self, error: String) {
         self.binding = false;
+        self.waiting = false;
         self.open = false;
         self.error = Some(error);
     }
@@ -485,7 +516,11 @@ impl Hotkeys {
             // A failed resume says why until the next attempt.
             Notice::Paused(self.error.clone())
         } else if self.binding {
-            Notice::None
+            if self.waiting {
+                Notice::Waiting
+            } else {
+                Notice::None
+            }
         } else if let Some(error) = &self.error {
             Notice::Failed(error.clone())
         } else if !self.open {
@@ -509,6 +544,8 @@ impl Hotkeys {
     pub fn blocks_dictation(&self) -> bool {
         match self.notice() {
             Notice::NotSetUp | Notice::Failed(_) | Notice::NoKey => true,
+            // The old session closed before the bind that waits.
+            Notice::Waiting => true,
             // The list that bound again may have no key either.
             Notice::Missing => self.dictation_key().is_empty(),
             Notice::None | Notice::Paused(_) => false,
@@ -891,8 +928,15 @@ mod tests {
         assert!(hotkeys.blocks_dictation());
         assert!(!hotkeys.can_pause(false));
 
-        hotkeys.begin_bind();
-        assert_eq!(hotkeys.notice(), Notice::None);
+        // The desktop asks about every action.
+        hotkeys.begin_bind(&hotkeys.setup_list());
+        assert_eq!(hotkeys.notice(), Notice::Waiting);
+        assert!(hotkeys.notice().is_step());
+        assert!(hotkeys.blocks_dictation());
+        let (title, text, button) = hotkeys.notice().texts();
+        assert_eq!(title, "Hotkeys not set up yet");
+        assert_eq!(text, "Confirm them in the desktop's dialog.");
+        assert_eq!(button, None);
         hotkeys.bound(&hotkeys.setup_list(), &all_bound(), true);
         assert_eq!(hotkeys.notice(), Notice::None);
         assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
@@ -915,7 +959,7 @@ mod tests {
     #[test]
     fn closing_the_first_dialog_leaves_the_hotkeys_not_set_up() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         assert_eq!(hotkeys.declined(&Action::ALL), None);
         assert_eq!(hotkeys.notice(), Notice::NotSetUp);
         assert!(!hotkeys.is_binding());
@@ -932,7 +976,7 @@ mod tests {
 
         // KDE: closing the dialog binds the new ones without keys.
         let mut kde = Hotkeys::new(Stored::from_first_version(), false);
-        kde.begin_bind();
+        kde.begin_bind(&Action::ALL);
         let mut bindings = all_bound();
         bindings[2].trigger_description.clear();
         kde.bound(&Action::ALL, &bindings, true);
@@ -941,10 +985,15 @@ mod tests {
 
         // GNOME: closing it leaves the session without shortcuts, so the
         // old list binds again at once, without a dialog.
-        hotkeys.begin_bind();
+        let bind = hotkeys.begin_bind(&Action::ALL);
+        assert_eq!(hotkeys.notice(), Notice::Waiting);
         let fallback = hotkeys.declined(&Action::ALL);
         assert_eq!(fallback, Some(vec![Action::Hybrid]));
         assert!(hotkeys.is_binding());
+        assert_eq!(hotkeys.notice(), Notice::None);
+        // A late check of the first bind does not concern the fallback.
+        assert!(!hotkeys.still_binding(bind));
+        assert_eq!(hotkeys.notice(), Notice::None);
         hotkeys.bound(
             &[Action::Hybrid],
             &[binding("dictate", "Press <Control><Alt>d")],
@@ -963,7 +1012,7 @@ mod tests {
     #[test]
     fn pausing_keeps_the_keys_and_resumes_the_same_list() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.bound(&Action::ALL, &all_bound(), true);
         hotkeys.pause();
         assert!(hotkeys.is_paused());
@@ -981,7 +1030,7 @@ mod tests {
         assert_eq!(restarted.notice(), Notice::Paused(None));
         assert_eq!(restarted.dictation_key(), "Ctrl+Alt+D");
 
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&hotkeys.resume_list());
         hotkeys.bound(&hotkeys.resume_list(), &all_bound(), true);
         assert!(!hotkeys.is_paused());
         assert_eq!(hotkeys.notice(), Notice::None);
@@ -991,7 +1040,7 @@ mod tests {
     fn gnome_names_only_shortcuts_with_a_key() {
         // GNOME's answer after "Add" with five shortcuts still disabled.
         let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.bound(
             &Action::ALL,
             &[binding("dictate", "Press <Control><Alt>y")],
@@ -1004,20 +1053,45 @@ mod tests {
     }
 
     #[test]
+    fn a_bind_that_takes_a_while_waits_for_the_dialog() {
+        // The app bound every action before, but the desktop no longer has
+        // them, so it asks again at the start.
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        hotkeys.begin_bind(&Action::ALL);
+        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        let list = hotkeys.startup_list().unwrap_or_default();
+        let bind = hotkeys.begin_bind(&list);
+        assert_eq!(hotkeys.notice(), Notice::None, "most binds need no dialog");
+        assert!(hotkeys.still_binding(bind));
+        assert_eq!(hotkeys.notice(), Notice::Waiting);
+        assert!(!hotkeys.still_binding(bind), "no news the second time");
+        hotkeys.bound(&list, &all_bound(), true);
+        assert_eq!(hotkeys.notice(), Notice::None);
+        // A check that comes after the bind, or for an older one, changes nothing.
+        assert!(!hotkeys.still_binding(bind));
+        let older = hotkeys.begin_bind(&list);
+        let newer = hotkeys.begin_bind(&list);
+        assert!(!hotkeys.still_binding(older));
+        assert!(hotkeys.still_binding(newer));
+        hotkeys.failed("no portal".into());
+        assert_eq!(hotkeys.notice(), Notice::Failed("no portal".into()));
+    }
+
+    #[test]
     fn a_declined_startup_bind_offers_set_up_again() {
         // The stored list itself brought the dialog back, and the user
         // closed it: there is nothing else to bind.
         let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.bound(&Action::ALL, &all_bound(), true);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         assert_eq!(hotkeys.declined(&Action::ALL), None);
         assert_eq!(hotkeys.notice(), Notice::NotSetUp);
         assert!(hotkeys.blocks_dictation());
         let (_, _, button) = hotkeys.notice().texts();
         assert_eq!(button.as_deref(), Some("Set Up"));
         // "Set Up" starts over.
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&hotkeys.setup_list());
         assert_eq!(hotkeys.notice(), Notice::None);
         hotkeys.bound(&Action::ALL, &all_bound(), true);
         assert_eq!(hotkeys.notice(), Notice::None);
@@ -1026,10 +1100,10 @@ mod tests {
     #[test]
     fn a_failed_resume_says_why() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.bound(&Action::ALL, &all_bound(), true);
         hotkeys.pause();
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&hotkeys.resume_list());
         hotkeys.failed("no portal".into());
         assert!(hotkeys.is_paused());
         assert_eq!(hotkeys.notice(), Notice::Paused(Some("no portal".into())));
@@ -1038,14 +1112,14 @@ mod tests {
         assert_eq!(text, "Resuming failed: no portal");
         assert_eq!(button.as_deref(), Some("Resume"));
         // The next attempt clears it.
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&hotkeys.resume_list());
         assert_eq!(hotkeys.notice(), Notice::Paused(None));
     }
 
     #[test]
     fn a_fallback_without_a_dictation_key_blocks_dictation() {
         let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.declined(&Action::ALL);
         hotkeys.bound(&[Action::Hybrid], &[binding("dictate", "")], true);
         assert_eq!(hotkeys.notice(), Notice::Missing);
@@ -1056,7 +1130,7 @@ mod tests {
     #[test]
     fn follows_changes_from_the_desktop() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.bound(&Action::ALL, &all_bound(), false);
         assert!(!hotkeys.can_configure(), "portal version 1");
         // Each change names the session's shortcuts again: KDE all of them,
@@ -1084,13 +1158,13 @@ mod tests {
     #[test]
     fn a_portal_error_shows_until_a_bind_works() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.failed("no portal".into());
         assert_eq!(hotkeys.notice(), Notice::Failed("no portal".into()));
         let (_, text, button) = hotkeys.notice().texts();
         assert_eq!(text, "Not set: no portal");
         assert_eq!(button.as_deref(), Some("Set Up"));
-        hotkeys.begin_bind();
+        hotkeys.begin_bind(&Action::ALL);
         hotkeys.bound(&Action::ALL, &all_bound(), true);
         assert_eq!(hotkeys.notice(), Notice::None);
     }

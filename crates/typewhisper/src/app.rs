@@ -93,6 +93,9 @@ const RECOVERY_CLEANUP: Duration = Duration::from_secs(60 * 60);
 /// How long a model that loads again for a dictation may take before the
 /// indicator says so, as on macOS: a warm model loads in well under a second.
 const MODEL_LOADING_REVEAL: Duration = Duration::from_millis(750);
+/// How long the desktop may take to bind hotkeys it knows before Home says
+/// that its dialog waits for the user; such a bind takes a fraction of it.
+const HOTKEY_DIALOG_REVEAL: Duration = Duration::from_secs(1);
 
 /// The window and the pages whose content the app keeps up to date.
 struct Ui {
@@ -161,7 +164,9 @@ struct State {
     plugins: Vec<InstalledPlugin>,
     phase: Phase,
     busy: bool,
-    /// True until the portals have answered at startup.
+    /// True until the portals have answered at startup and the hotkeys
+    /// bound. A dialog of the desktop for the hotkeys is a setup step, which
+    /// Home shows meanwhile.
     starting: bool,
     /// Why the desktop portals cannot be reached.
     portal_error: Option<String>,
@@ -1334,6 +1339,8 @@ impl App {
         let key = hotkeys.dictation_key();
         let notice = hotkeys.notice();
         let no_hotkey = hotkeys.blocks_dictation();
+        // The model and the status menu work while the desktop's dialog waits.
+        let starting = state.starting && notice != Notice::Waiting;
         let hero = if let Some(error) = state.portal_error.as_deref() {
             Hero::new(
                 Some("dialog-error-symbolic"),
@@ -1350,7 +1357,7 @@ impl App {
             )
         } else if state.phase == Phase::Transcribing {
             Hero::new(None, "", tr("Transcribing…"), String::new())
-        } else if state.starting {
+        } else if starting {
             Hero::new(None, "", tr("Starting…"), String::new())
         } else if hotkeys.is_paused() {
             Hero::new(
@@ -1366,6 +1373,9 @@ impl App {
                 tr("Needs Access"),
                 tr("Access is still needed before text can be pasted into other apps."),
             )
+        } else if notice == Notice::Waiting {
+            let (title, text, _) = notice.texts();
+            Hero::new(Some("input-keyboard-symbolic"), "dim-label", title, text)
         } else if no_hotkey {
             Hero::new(
                 Some("input-keyboard-symbolic"),
@@ -1440,7 +1450,7 @@ impl App {
         self.ui.home.show_hero(&hero);
         // Once the portals have answered, so that the steps do not flash up
         // at every start.
-        let open = !state.starting;
+        let open = !starting;
         self.ui
             .home
             .show_steps(open && !approved, open && notice.is_step());
@@ -2335,8 +2345,17 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
     if app.hotkeys.borrow().is_binding() || app.rebind_would_cut_recording() {
         return;
     }
-    app.hotkeys.borrow_mut().begin_bind();
+    let bind = app.hotkeys.borrow_mut().begin_bind(&list);
     app.refresh_hotkeys();
+    let waiting = Rc::downgrade(&app);
+    glib::spawn_future_local(async move {
+        glib::timeout_future(HOTKEY_DIALOG_REVEAL).await;
+        if let Some(app) = waiting.upgrade()
+            && app.hotkeys.borrow_mut().still_binding(bind)
+        {
+            app.refresh_hotkeys();
+        }
+    });
     if let Some(session) = close_session(&app) {
         let _ = session.close().await;
     }

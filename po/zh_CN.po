@@ -533,6 +533,14 @@ msgid "Not set: {error}"
 msgstr "未设置：{error}"
 
 #: crates/typewhisper/src/hotkeys.rs
+msgid "Hotkeys not set up yet"
+msgstr "快捷键尚未设置"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Confirm them in the desktop's dialog."
+msgstr "请在桌面的对话框中确认。"
+
+#: crates/typewhisper/src/hotkeys.rs
 msgid "Some hotkeys are not set up"
 msgstr "部分快捷键尚未设置"
 
