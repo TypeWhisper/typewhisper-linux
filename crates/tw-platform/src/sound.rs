@@ -50,6 +50,16 @@ impl Clip {
         Duration::from_secs_f64(frames as f64 / f64::from(self.rate.max(1)))
     }
 
+    /// Whether the audio server plays this many channels at this rate.
+    fn playable(rate: u32, channels: u8) -> bool {
+        Spec {
+            format: Format::F32le,
+            channels,
+            rate,
+        }
+        .is_valid()
+    }
+
     /// Reads a WAV file with 16-bit or 32-bit float samples, the formats of
     /// the sounds built into the app.
     pub fn from_wav(bytes: &[u8]) -> Result<Self, String> {
@@ -75,6 +85,9 @@ impl Clip {
                         .ok()
                         .filter(|c| (1..=8).contains(c))
                         .ok_or("unsupported number of channels")?;
+                    if !Self::playable(rate, channels) {
+                        return Err("unsupported sample rate".into());
+                    }
                     let samples = match (encoding, bits) {
                         (1, 16) => body
                             .as_chunks::<2>()
@@ -126,7 +139,7 @@ impl Clip {
                 .ok_or("unsupported number of channels")?;
             let rate = u32::try_from(info.samplerate)
                 .ok()
-                .filter(|r| *r > 0)
+                .filter(|r| Self::playable(*r, channels))
                 .ok_or("unsupported sample rate")?;
             let most = MAX_DURATION.as_secs() as i64 * i64::from(rate);
             let frames = info.frames.clamp(0, most);
@@ -312,49 +325,122 @@ pub fn theme_folders() -> Vec<PathBuf> {
         .collect()
 }
 
-/// The file of the sound `name`, such as `complete`, in the sound theme
-/// `theme` or the themes it inherits from, as the XDG sound theme spec
-/// looks for it. Every theme falls back to `freedesktop`. A `.disabled`
-/// file switches the sound off.
+/// The theme every theme falls back to.
+const FALLBACK_THEME: &str = "freedesktop";
+
+/// The file of the sound `name`, such as `message-new-instant`, as
+/// libcanberra looks for it after the XDG sound theme spec: in the stereo
+/// and unprofiled directories of `theme` and the themes it inherits from,
+/// then in the theme's own folder, then the same for `freedesktop`, and
+/// last among the sounds right in a `sounds` folder. Each place tries the
+/// name, then the name shortened at its last `-`, so that
+/// `message-new-instant` falls back to `message-new` and `message`. A
+/// `.disabled` file switches the sound off and ends the search.
 pub fn theme_sound(folders: &[PathBuf], theme: &str, name: &str) -> Option<PathBuf> {
-    let mut themes = vec![theme.to_owned()];
-    let mut index = 0;
-    while let Some(current) = themes.get(index).cloned() {
-        let index_file = index_theme(folders, &current);
-        let directories = index_file
-            .as_deref()
-            .and_then(|text| key(text, "Directories"))
-            .unwrap_or_else(|| vec!["stereo".to_owned()]);
-        for folder in folders {
-            let dir = folder.join(&current);
-            for subdirectory in &directories {
-                let base = match subdirectory.as_str() {
-                    "." => dir.clone(),
-                    other => dir.join(other),
-                };
-                for extension in ["disabled", "oga", "ogg", "wav"] {
-                    let file = base.join(format!("{name}.{extension}"));
-                    if file.is_file() {
-                        return (extension != "disabled").then_some(file);
-                    }
+    find(folders, theme, &shortened(name))
+}
+
+/// Whether the theme has a file for exactly `name`, not only for a shorter
+/// name; the menu offers those.
+pub fn theme_has(folders: &[PathBuf], theme: &str, name: &str) -> bool {
+    find(folders, theme, &[name.to_owned()]).is_some()
+}
+
+/// What a look in one place found.
+enum Found {
+    File(PathBuf),
+    Disabled,
+    Nothing,
+}
+
+fn find(folders: &[PathBuf], theme: &str, names: &[String]) -> Option<PathBuf> {
+    let mut themes = vec![theme];
+    if theme != FALLBACK_THEME {
+        themes.push(FALLBACK_THEME);
+    }
+    let unthemed = PathBuf::new();
+    for theme in themes {
+        let places = directories(folders, theme)
+            .into_iter()
+            .chain([PathBuf::from(theme)]);
+        for place in places {
+            match look(folders, &place, names) {
+                Found::File(file) => return Some(file),
+                Found::Disabled => return None,
+                Found::Nothing => {}
+            }
+        }
+    }
+    match look(folders, &unthemed, names) {
+        Found::File(file) => Some(file),
+        Found::Disabled | Found::Nothing => None,
+    }
+}
+
+/// Looks for the names in `place` below each folder, the folders in order.
+fn look(folders: &[PathBuf], place: &Path, names: &[String]) -> Found {
+    for folder in folders {
+        let dir = folder.join(place);
+        for name in names {
+            for extension in ["disabled", "oga", "ogg", "wav"] {
+                let file = dir.join(format!("{name}.{extension}"));
+                if file.is_file() {
+                    return match extension {
+                        "disabled" => Found::Disabled,
+                        _ => Found::File(file),
+                    };
                 }
             }
         }
-        let parents = index_file
-            .as_deref()
-            .and_then(|text| key(text, "Inherits"))
-            .unwrap_or_default();
-        for parent in parents {
+    }
+    Found::Nothing
+}
+
+/// `name`, then the name shortened at each `-` from the end.
+fn shortened(name: &str) -> Vec<String> {
+    let mut names = vec![name.to_owned()];
+    let mut rest = name;
+    while let Some((head, _)) = rest.rsplit_once('-')
+        && !head.is_empty()
+    {
+        names.push(head.to_owned());
+        rest = head;
+    }
+    names
+}
+
+/// The directories of `theme` and of the themes it inherits from, its own
+/// first, that are for stereo or for no output profile in particular, as
+/// libcanberra searches them. `.` is the theme's own folder.
+fn directories(folders: &[PathBuf], theme: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut themes = vec![theme.to_owned()];
+    let mut index = 0;
+    while let Some(current) = themes.get(index).cloned() {
+        index += 1;
+        let text = index_theme(folders, &current).unwrap_or_default();
+        let listed = list(&text, "Sound Theme", "Directories");
+        let names = if listed.is_empty() {
+            vec!["stereo".to_owned()]
+        } else {
+            listed
+        };
+        for name in names {
+            let profile = value(&text, &name, "OutputProfile");
+            if profile.is_none_or(|p| p == "stereo") {
+                found.push(match name.as_str() {
+                    "." => PathBuf::from(&current),
+                    _ => Path::new(&current).join(&name),
+                });
+            }
+        }
+        for parent in list(&text, "Sound Theme", "Inherits") {
             if !themes.contains(&parent) {
                 themes.push(parent);
             }
         }
-        index += 1;
-        if index == themes.len() && !themes.iter().any(|t| t == "freedesktop") {
-            themes.push("freedesktop".into());
-        }
     }
-    None
+    found
 }
 
 /// The first `index.theme` of `theme`.
@@ -364,12 +450,25 @@ fn index_theme(folders: &[PathBuf], theme: &str) -> Option<String> {
         .find_map(|f| std::fs::read_to_string(f.join(theme).join("index.theme")).ok())
 }
 
-/// The comma-separated list under `key` in an `index.theme`, such as the
-/// theme's `Directories`, where `.` is the theme's own folder.
-fn key(text: &str, key: &str) -> Option<Vec<String>> {
+/// The value of `key` in the `[group]` of an `index.theme`.
+fn value(text: &str, group: &str, key: &str) -> Option<String> {
+    let header = format!("[{group}]");
     let prefix = format!("{key}=");
-    text.lines()
-        .find_map(|line| line.trim().strip_prefix(&prefix))
+    let mut in_group = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_group = line == header;
+        } else if in_group && let Some(value) = line.strip_prefix(&prefix) {
+            return Some(value.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// The comma-separated list under `key` in the `[group]` of an
+/// `index.theme`.
+fn list(text: &str, group: &str, key: &str) -> Vec<String> {
+    value(text, group, key)
         .map(|list| {
             list.split(',')
                 .map(str::trim)
@@ -377,6 +476,7 @@ fn key(text: &str, key: &str) -> Option<Vec<String>> {
                 .map(str::to_owned)
                 .collect()
         })
+        .unwrap_or_default()
 }
 
 /// `SF_INFO` of sndfile.h.
@@ -494,6 +594,10 @@ mod tests {
     #[test]
     fn rejects_what_it_cannot_play() {
         assert!(Clip::from_wav(b"not a wav").is_err());
+        // PulseAudio plays at most 768 kHz.
+        let mut fast = wav(1, 16, 1, &[0; 4]);
+        fast[24..28].copy_from_slice(&1_000_000u32.to_le_bytes());
+        assert!(Clip::from_wav(&fast).is_err());
         assert!(Clip::from_wav(&wav(1, 24, 1, &[0; 6])).is_err());
         assert!(Clip::from_wav(&wav(1, 16, 0, &[0; 4])).is_err());
         let mut cut = wav(1, 16, 1, &[0; 8]);
@@ -558,6 +662,53 @@ mod tests {
             Some(system.join("freedesktop/stereo/dialog-warning.oga"))
         );
         assert_eq!(theme_sound(&folders, "__custom", "message"), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn looks_for_sounds_as_libcanberra_does() {
+        let root = std::env::temp_dir().join(format!("tw-sound-canberra-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let system = root.join("system");
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        // A theme that lists its 5.1 directory first.
+        write(
+            system.join("surround/index.theme"),
+            "[Sound Theme]\nDirectories=5.1,stereo\n[5.1]\nOutputProfile=5.1\n\
+             [stereo]\nOutputProfile=stereo\n",
+        );
+        write(system.join("surround/5.1/bell.oga"), "");
+        write(system.join("surround/stereo/bell.oga"), "");
+        write(system.join("surround/root-only.oga"), "");
+        write(system.join("freedesktop/stereo/message.oga"), "");
+        // Unthemed, right in the sounds folder.
+        write(system.join("whoosh.wav"), "");
+        let folders = [system.clone()];
+        let found = |name| theme_sound(&folders, "surround", name);
+
+        assert_eq!(found("bell"), Some(system.join("surround/stereo/bell.oga")));
+        assert_eq!(
+            found("root-only"),
+            Some(system.join("surround/root-only.oga"))
+        );
+        // The generic sound for an event the theme has no file for.
+        assert_eq!(
+            found("message-new-instant"),
+            Some(system.join("freedesktop/stereo/message.oga"))
+        );
+        assert!(!theme_has(&folders, "surround", "message-new-instant"));
+        assert!(theme_has(&folders, "surround", "message"));
+        assert_eq!(found("whoosh"), Some(system.join("whoosh.wav")));
+        // A disabled sound stays off, though an unthemed one exists.
+        write(system.join("surround/stereo/whoosh.disabled"), "");
+        assert_eq!(found("whoosh"), None);
+        assert_eq!(
+            shortened("message-new-instant"),
+            ["message-new-instant", "message-new", "message"]
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

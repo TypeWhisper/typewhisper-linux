@@ -17,10 +17,9 @@ use tw_platform::sound::{self, Clip, Playback};
 use tw_platform::zbus;
 
 use super::{App, bind_setting, save_choice};
+use crate::pages::sound::ducking_level;
 use crate::sounds::{self, Choice, Event, Library};
 
-/// The volume the other apps keep while ducked, by default, as on macOS.
-const DEFAULT_DUCKING_LEVEL: f64 = 0.2;
 /// How long quitting waits for the other apps' volumes to be restored, and
 /// again for the media players to resume.
 const RESTORE_ON_QUIT: Duration = Duration::from_secs(1);
@@ -116,9 +115,7 @@ pub(super) fn start(app: &Rc<App>) {
         let settings = app.settings.borrow();
         ducking.show(
             settings.bool(settings::AUDIO_DUCKING_ENABLED, false),
-            settings
-                .number(settings::AUDIO_DUCKING_LEVEL)
-                .unwrap_or(DEFAULT_DUCKING_LEVEL),
+            ducking_level(settings.number(settings::AUDIO_DUCKING_LEVEL)),
         );
     }
     bind_setting(
@@ -175,14 +172,26 @@ fn choose(app: &App, event: Event, choice: Choice) {
 }
 
 fn preview(app: &App, choice: &Choice) {
+    let chosen = chosen(app);
     let mut feedback = app.feedback.borrow_mut();
     if let Some(last) = feedback.preview.take() {
         last.stop();
     }
-    let Some(clip) = feedback.library.clip(choice) else {
-        return;
-    };
-    feedback.preview = Some(sound::play(clip, &choice.title()));
+    let clip = feedback.library.clip(choice);
+    // Only the sounds the events play stay decoded.
+    feedback.library.keep(&chosen);
+    if let Some(clip) = clip {
+        feedback.preview = Some(sound::play(clip, &choice.title()));
+    }
+}
+
+/// The sounds the events play.
+fn chosen(app: &App) -> Vec<Choice> {
+    let settings = app.settings.borrow();
+    Event::ALL
+        .iter()
+        .map(|&event| Choice::load(&settings, event))
+        .collect()
 }
 
 /// The decoded sound for `event`, if one is chosen and can be read.
@@ -233,9 +242,7 @@ pub(super) fn recording_began(app: &App, run: u64) {
         let settings = app.settings.borrow();
         (
             settings.bool(settings::AUDIO_DUCKING_ENABLED, false),
-            settings
-                .number(settings::AUDIO_DUCKING_LEVEL)
-                .unwrap_or(DEFAULT_DUCKING_LEVEL),
+            ducking_level(settings.number(settings::AUDIO_DUCKING_LEVEL)),
             settings.bool(settings::MEDIA_PAUSE_ENABLED, false),
         )
     };

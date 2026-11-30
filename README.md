@@ -38,7 +38,8 @@ sound theme, or a file the user added. The start sound plays once the microphone
 delivers.
 While a dictation records, other apps can play more quietly and media players can
 pause. Ducking lowers each other app's stream through PulseAudio, as on Windows,
-and restores the exact volume afterwards, after a crash on the next start. Media
+and restores the exact volume afterwards, after a crash on the next start; a
+volume the user changed during the recording is kept. Media
 pause uses MPRIS, which the Flatpak reaches with `--talk-name=org.mpris.MediaPlayer2.*`.
 The Flatpak sandbox does not see the desktop's sound themes, so it offers only the
 app's own sounds and the user's files.

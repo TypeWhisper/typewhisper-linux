@@ -23,9 +23,10 @@ const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long after the recording playback resumes, as on macOS.
 pub const RESUME_DELAY: Duration = Duration::from_millis(600);
-/// How often the players are looked for to resume them, each `RESUME_DELAY`
-/// apart, when the bus does not list them. Those still paused then are
-/// resumed with the next recording, or when the app quits.
+/// How often the players are looked at to resume them, each `RESUME_DELAY`
+/// apart, when the bus does not list them or one still plays after a pause
+/// it did not answer. Those still paused then are resumed with the next
+/// recording, or when the app quits.
 const RESUME_ATTEMPTS: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,16 +57,6 @@ pub struct Listing {
     pub unreadable: Vec<String>,
 }
 
-/// The players of `paused` that `listing` could not read. They are still
-/// there, so they are tried again; a player that is gone is not.
-pub fn unreadable(paused: &[Player], listing: &Listing) -> Vec<Player> {
-    paused
-        .iter()
-        .filter(|p| listing.unreadable.contains(&p.name))
-        .cloned()
-        .collect()
-}
-
 /// The players to pause: those that play and can pause, each connection
 /// once, as one player can own several names.
 pub fn to_pause(players: &[Player]) -> Vec<&Player> {
@@ -81,20 +72,71 @@ pub fn to_pause(players: &[Player]) -> Vec<&Player> {
     chosen
 }
 
-/// The players to resume among `players`: those that were paused for the
-/// recording and are still paused. A player the user started, stopped or
-/// quit meanwhile is left alone.
-pub fn to_resume<'a>(paused: &[Player], players: &'a [Player]) -> Vec<&'a Player> {
-    players
-        .iter()
-        .filter(|player| {
-            player.status == Status::Paused
-                && player.can_play
-                && paused
-                    .iter()
-                    .any(|p| p.name == player.name && p.owner == player.owner)
-        })
-        .collect()
+/// A player paused for a recording, known by its connection, so that it
+/// is found under whichever of its names the bus lists, and a player that
+/// quit and started again under the same name is not taken for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub player: Player,
+    /// It answered the `Pause`. One that did not may still pause later.
+    pub answered: bool,
+    /// How often it was found still playing after a `Pause` it did not
+    /// answer.
+    pub waits: u32,
+}
+
+impl Held {
+    fn new(player: Player) -> Self {
+        Self {
+            player,
+            answered: false,
+            waits: 0,
+        }
+    }
+}
+
+/// What resuming does after a look at the bus.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// The players to resume, each connection once.
+    pub play: Vec<Player>,
+    /// The players to look at again later.
+    pub later: Vec<Held>,
+}
+
+/// What resuming the `held` players does after `listing`. A player is
+/// resumed only if it reports itself paused and can play. One that still
+/// plays after a `Pause` it did not answer is looked at again, up to
+/// `RESUME_ATTEMPTS` times, as that pause may still come; one the bus lists
+/// only by name, as it did not answer, is looked at again as well. Any
+/// other is left alone: one the user started or stopped meanwhile, and one
+/// that quit.
+pub fn plan(held: &[Held], listing: &Listing) -> Plan {
+    let mut plan = Plan::default();
+    for held in held {
+        let current: Vec<&Player> = listing
+            .players
+            .iter()
+            .filter(|p| p.owner == held.player.owner)
+            .collect();
+        let playing = current.iter().any(|p| p.status == Status::Playing);
+        if let Some(paused) = current
+            .iter()
+            .find(|p| p.status == Status::Paused && p.can_play)
+        {
+            if !plan.play.iter().any(|p| p.owner == paused.owner) {
+                plan.play.push((*paused).clone());
+            }
+        } else if playing && !held.answered && held.waits + 1 < RESUME_ATTEMPTS {
+            plan.later.push(Held {
+                waits: held.waits + 1,
+                ..held.clone()
+            });
+        } else if current.is_empty() && listing.unreadable.contains(&held.player.name) {
+            plan.later.push(held.clone());
+        }
+    }
+    plan
 }
 
 /// What the app asks of media pause.
@@ -156,34 +198,45 @@ impl Bus for SessionBus {
 /// The players paused for the recordings and not resumed yet, shared with
 /// [`resume_now`].
 #[derive(Clone, Debug, Default)]
-pub struct Paused(Rc<RefCell<Vec<Player>>>);
+pub struct Paused(Rc<RefCell<Vec<Held>>>);
 
 impl Paused {
     pub fn is_empty(&self) -> bool {
         self.0.borrow().is_empty()
     }
 
-    /// Adds players, each once.
+    /// Adds players, each connection once.
     fn add(&self, players: &[Player]) {
+        self.keep(players.iter().cloned().map(Held::new).collect());
+    }
+
+    /// Takes back players to look at again, each connection once.
+    fn keep(&self, held: Vec<Held>) {
         let mut paused = self.0.borrow_mut();
-        for player in players {
-            if !paused.iter().any(|p| same_player(p, player)) {
-                paused.push(player.clone());
+        for held in held {
+            if !paused.iter().any(|h| h.player.owner == held.player.owner) {
+                paused.push(held);
+            }
+        }
+    }
+
+    fn answered(&self, player: &Player) {
+        for held in self.0.borrow_mut().iter_mut() {
+            if held.player.owner == player.owner {
+                held.answered = true;
             }
         }
     }
 
     fn remove(&self, player: &Player) {
-        self.0.borrow_mut().retain(|p| !same_player(p, player));
+        self.0
+            .borrow_mut()
+            .retain(|h| h.player.owner != player.owner);
     }
 
-    fn take(&self) -> Vec<Player> {
+    fn take(&self) -> Vec<Held> {
         std::mem::take(&mut self.0.borrow_mut())
     }
-}
-
-fn same_player(a: &Player, b: &Player) -> bool {
-    a.name == b.name && a.owner == b.owner
 }
 
 /// Pauses and resumes players in the order the commands come, until the
@@ -217,9 +270,10 @@ pub async fn serve(
                         break command;
                     }
                     let left = resume(&bus, &paused.take()).await;
-                    paused.add(&left);
+                    let done = left.is_empty();
+                    paused.keep(left);
                     attempts += 1;
-                    if left.is_empty() || attempts == RESUME_ATTEMPTS {
+                    if done || attempts == RESUME_ATTEMPTS {
                         break commands.recv().await;
                     }
                 }
@@ -231,12 +285,12 @@ pub async fn serve(
 /// Resumes the paused players at once and waits at most `timeout`, for
 /// when the app quits.
 pub fn resume_now(bus: &impl Bus, paused: &Paused, timeout: Duration) {
-    let players = paused.take();
-    if players.is_empty() {
+    let held = paused.take();
+    if held.is_empty() {
         return;
     }
     async_io::block_on(async {
-        let resumed = resume(bus, &players);
+        let resumed = resume(bus, &held);
         pin_mut!(resumed);
         if let Either::Right(_) = future::select(resumed, Timer::after(timeout)).await {
             eprintln!("typewhisper: the media players did not resume in time");
@@ -247,8 +301,8 @@ pub fn resume_now(bus: &impl Bus, paused: &Paused, timeout: Duration) {
 /// Pauses the players that play. They count as paused from the call on,
 /// so that quitting meanwhile resumes them; a player that refused is
 /// taken off again. One that did not answer in time may still pause, so it
-/// stays: like every other, it is resumed only if it reports itself paused
-/// then.
+/// stays, and is looked at again while it plays: like every other, it is
+/// resumed only if it reports itself paused then.
 async fn pause_playing(bus: &impl Bus, paused: &Paused) {
     let players = match bus.players().await {
         Ok(listing) => listing.players,
@@ -263,7 +317,7 @@ async fn pause_playing(bus: &impl Bus, paused: &Paused) {
     let results = future::join_all(calls).await;
     for (player, result) in chosen.iter().zip(results) {
         match result {
-            Ok(()) => {}
+            Ok(()) => paused.answered(player),
             Err(CallError::Refused(error)) => {
                 eprintln!("typewhisper: pausing {}: {error}", player.name);
                 paused.remove(player);
@@ -275,28 +329,32 @@ async fn pause_playing(bus: &impl Bus, paused: &Paused) {
     }
 }
 
-/// Resumes the players of `paused` that are still paused, and returns
-/// those it could not reach: all of them when the bus did not list the
-/// players, those that did not answer, and those whose `Play` failed.
-async fn resume(bus: &impl Bus, paused: &[Player]) -> Vec<Player> {
+/// Resumes the `held` players as [`plan`] says, and returns those to look
+/// at again: all of them when the bus did not list the players, those the
+/// plan keeps, and those whose `Play` failed.
+async fn resume(bus: &impl Bus, held: &[Held]) -> Vec<Held> {
     let listing = match bus.players().await {
         Ok(listing) => listing,
         Err(error) => {
             eprintln!("typewhisper: listing the media players: {error}");
-            return paused.to_vec();
+            return held.to_vec();
         }
     };
-    let calls = to_resume(paused, &listing.players)
-        .into_iter()
+    let Plan { play, mut later } = plan(held, &listing);
+    let calls = play
+        .iter()
         .map(|p| async move { (p, bus.call(&p.owner, "Play").await) });
-    let mut left = unreadable(paused, &listing);
     for (player, resumed) in future::join_all(calls).await {
         if let Err(error) = resumed {
             eprintln!("typewhisper: resuming {}: {error}", player.name);
-            left.extend(paused.iter().find(|p| same_player(p, player)).cloned());
+            later.extend(
+                held.iter()
+                    .find(|h| h.player.owner == player.owner)
+                    .cloned(),
+            );
         }
     }
-    left
+    later
 }
 
 /// Every MPRIS player on the bus with its state. A player that does not
@@ -420,6 +478,8 @@ mod tests {
         refusing: Option<&'static str>,
         /// Owners of players that act on a call too late for its answer.
         late: RefCell<Vec<String>>,
+        /// Owners of players that neither answer nor act on a call.
+        deaf: RefCell<Vec<String>>,
         /// How many of the next listings fail.
         failing_lists: std::cell::Cell<u32>,
         /// Owners of players that do not answer.
@@ -476,6 +536,9 @@ mod tests {
             self.calls.borrow_mut().push(format!("{method} {owner}"));
             if self.refusing == Some(owner) {
                 return Err(CallError::Refused("refused".into()));
+            }
+            if self.deaf.borrow().iter().any(|o| o == owner) {
+                return Err(CallError::Unanswered);
             }
             self.set(
                 owner,
@@ -593,7 +656,12 @@ mod tests {
             send.send(Command::Resume).await.unwrap();
             Timer::after(delay + delay / 2).await;
             assert_eq!(fake.status(":1.1"), Status::Paused);
-            let waiting: Vec<String> = paused.0.borrow().iter().map(|p| p.owner.clone()).collect();
+            let waiting: Vec<String> = paused
+                .0
+                .borrow()
+                .iter()
+                .map(|h| h.player.owner.clone())
+                .collect();
             assert_eq!(waiting, [":1.1"]);
             fake.silent.borrow_mut().clear();
             Timer::after(delay).await;
@@ -603,21 +671,65 @@ mod tests {
         async_io::block_on(future::join(served, script));
     }
 
+    fn held(name: &str, owner: &str, answered: bool) -> Held {
+        Held {
+            player: player(name, owner, Status::Playing),
+            answered,
+            waits: 0,
+        }
+    }
+
+    fn owners(players: &[Player]) -> Vec<&str> {
+        players.iter().map(|p| p.owner.as_str()).collect()
+    }
+
     #[test]
     fn keeps_only_unreadable_players_that_were_paused() {
-        let paused = [
-            player("vlc", ":1.1", Status::Playing),
-            player("mpv", ":1.2", Status::Playing),
-        ];
+        let held = [held("vlc", ":1.1", true), held("mpv", ":1.2", true)];
         let listing = Listing {
             players: Vec::new(),
             unreadable: vec![format!("{PREFIX}vlc"), format!("{PREFIX}spotify")],
         };
-        let kept: Vec<String> = unreadable(&paused, &listing)
-            .into_iter()
-            .map(|p| p.owner)
-            .collect();
-        assert_eq!(kept, [":1.1"]);
+        let plan = plan(&held, &listing);
+        assert!(plan.play.is_empty());
+        let later: Vec<&str> = plan.later.iter().map(|h| h.player.owner.as_str()).collect();
+        assert_eq!(later, [":1.1"]);
+    }
+
+    #[test]
+    fn finds_a_paused_player_under_its_other_name() {
+        let held = [held("firefox", ":1.3", true)];
+        let listing = Listing {
+            players: vec![
+                // Its first name is gone; the connection still has another.
+                player("firefox.instance_1_7", ":1.3", Status::Paused),
+                player("plasma-browser-integration", ":1.3", Status::Paused),
+            ],
+            unreadable: Vec::new(),
+        };
+        assert_eq!(owners(&plan(&held, &listing).play), [":1.3"]);
+    }
+
+    #[test]
+    fn a_player_whose_pause_got_no_answer_is_looked_at_while_it_plays() {
+        let mut waiting = vec![held("vlc", ":1.1", false)];
+        let playing = Listing {
+            players: vec![player("vlc", ":1.1", Status::Playing)],
+            unreadable: Vec::new(),
+        };
+        for _ in 1..RESUME_ATTEMPTS {
+            let plan = plan(&waiting, &playing);
+            assert!(plan.play.is_empty());
+            assert_eq!(plan.later.len(), 1);
+            waiting = plan.later;
+        }
+        // It never paused: no Play, and it is let go.
+        assert_eq!(plan(&waiting, &playing), Plan::default());
+        // One that answered and plays was started by the user.
+        assert_eq!(
+            plan(&[held("vlc", ":1.1", true)], &playing),
+            Plan::default()
+        );
     }
 
     #[test]
@@ -641,14 +753,29 @@ mod tests {
     }
 
     #[test]
-    fn a_late_player_that_did_not_pause_is_not_resumed() {
+    fn a_pause_that_lands_after_the_first_look_is_resumed() {
         let bus = FakeBus::with(&[player("vlc", ":1.1", Status::Playing)]);
-        // It answers neither in time nor at all, and keeps playing.
-        let paused = Paused::default();
-        paused.add(&[player("vlc", ":1.1", Status::Playing)]);
-        let left = async_io::block_on(resume(&bus, &paused.take()));
-        assert!(left.is_empty());
-        assert!(bus.calls.borrow().is_empty());
+        // It neither answers nor pauses at once.
+        bus.deaf.borrow_mut().push(":1.1".into());
+        let (send, commands) = async_channel::unbounded();
+        let delay = Duration::from_millis(100);
+        let served = serve(Rc::clone(&bus), commands, Paused::default(), delay);
+        let fake = Rc::clone(&bus);
+        let script = async move {
+            send.send(Command::Pause).await.unwrap();
+            settle().await;
+            send.send(Command::Resume).await.unwrap();
+            // The first look finds it still playing.
+            Timer::after(delay + delay / 2).await;
+            assert_eq!(fake.status(":1.1"), Status::Playing);
+            // Then its pause lands, and it answers again.
+            fake.set(":1.1", Status::Paused);
+            fake.deaf.borrow_mut().clear();
+            Timer::after(delay).await;
+            assert_eq!(fake.status(":1.1"), Status::Playing);
+        };
+        async_io::block_on(future::join(served, script));
+        assert_eq!(*bus.calls.borrow(), ["Pause :1.1", "Play :1.1"]);
     }
 
     #[test]
@@ -710,28 +837,29 @@ mod tests {
 
     #[test]
     fn resumes_only_the_players_it_paused_that_are_still_paused() {
-        let paused = [
-            player("vlc", ":1.1", Status::Playing),
-            player("mpv", ":1.2", Status::Playing),
-            player("firefox", ":1.3", Status::Playing),
-            player("totem", ":1.4", Status::Playing),
+        let held = [
+            held("vlc", ":1.1", true),
+            held("mpv", ":1.2", true),
+            held("firefox", ":1.3", true),
+            held("totem", ":1.4", true),
         ];
-        let now = [
-            player("vlc", ":1.1", Status::Paused),
-            // The user started it again.
-            player("mpv", ":1.2", Status::Playing),
-            // It quit and started again under the same name.
-            player("firefox", ":1.9", Status::Paused),
-            // The user stopped it.
-            player("totem", ":1.4", Status::Stopped),
-            // Paused before the recording, so not by TypeWhisper.
-            player("spotify", ":1.5", Status::Paused),
-        ];
-        let names: Vec<&str> = to_resume(&paused, &now)
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect();
-        assert_eq!(names, ["org.mpris.MediaPlayer2.vlc"]);
+        let now = Listing {
+            players: vec![
+                player("vlc", ":1.1", Status::Paused),
+                // The user started it again.
+                player("mpv", ":1.2", Status::Playing),
+                // It quit and started again under the same name.
+                player("firefox", ":1.9", Status::Paused),
+                // The user stopped it.
+                player("totem", ":1.4", Status::Stopped),
+                // Paused before the recording, so not by TypeWhisper.
+                player("spotify", ":1.5", Status::Paused),
+            ],
+            unreadable: Vec::new(),
+        };
+        let plan = plan(&held, &now);
+        assert_eq!(owners(&plan.play), [":1.1"]);
+        assert!(plan.later.is_empty());
     }
 
     #[test]

@@ -207,14 +207,18 @@ pub fn custom_sounds(folder: &Path) -> Vec<String> {
         .map(|entry| entry.path())
         .filter(|path| path.is_file() && is_sound(path))
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+        // Hidden files, such as an import in progress, are not offered.
+        .filter(|name| !name.starts_with('.'))
         .collect();
     names.sort();
     names
 }
 
 /// Copies a sound into `folder` under its own name, replacing one of the
-/// same name, as on macOS. A file the app cannot play is refused. It reads
-/// and writes files, so it runs off the main thread.
+/// same name, as on macOS. A file the app cannot play is refused. The copy
+/// is checked, not the original, and replaces the sound only then, so that
+/// what is checked is what is kept. It reads and writes files, so it runs
+/// off the main thread.
 pub fn import(source: &Path, folder: &Path) -> Result<String, String> {
     let name = source
         .file_name()
@@ -222,10 +226,17 @@ pub fn import(source: &Path, folder: &Path) -> Result<String, String> {
         .filter(|_| is_sound(source))
         .ok_or_else(|| tr("This file type is not supported."))?
         .to_owned();
-    Clip::from_file(source)?;
     tw_platform::files::create_private_folder(folder).map_err(|e| e.to_string())?;
-    tw_platform::files::copy_private(source, &folder.join(&name)).map_err(|e| e.to_string())?;
-    Ok(name)
+    let staging = folder.join(format!(".import-{name}"));
+    let imported = (|| {
+        tw_platform::files::copy_private(source, &staging).map_err(|e| e.to_string())?;
+        Clip::from_file(&staging)?;
+        std::fs::rename(&staging, folder.join(&name)).map_err(|e| e.to_string())
+    })();
+    if imported.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    imported.map(|()| name)
 }
 
 /// The desktop's sound theme: Plasma's from its settings, otherwise
@@ -331,7 +342,7 @@ impl Library {
                 .unwrap_or_default(),
             system: SYSTEM_SOUNDS
                 .iter()
-                .filter(|name| sound::theme_sound(&self.folders, &self.theme, name).is_some())
+                .filter(|name| sound::theme_has(&self.folders, &self.theme, name))
                 .map(|name| (*name).to_owned())
                 .collect(),
         }
@@ -373,6 +384,12 @@ impl Library {
     /// Forgets a custom sound that was replaced.
     pub fn forget(&mut self, choice: &Choice) {
         self.clips.remove(choice);
+    }
+
+    /// Keeps only the decoded sounds of `chosen`, the sounds the events
+    /// play, so that previews of other files do not pile up in memory.
+    pub fn keep(&mut self, chosen: &[Choice]) {
+        self.clips.retain(|choice, _| chosen.contains(choice));
     }
 }
 
@@ -477,6 +494,42 @@ mod tests {
     }
 
     #[test]
+    fn keeps_only_the_decoded_sounds_the_events_play() {
+        let mut library = Library {
+            custom: None,
+            theme: "freedesktop".into(),
+            folders: Vec::new(),
+            clips: HashMap::new(),
+        };
+        let start = Event::RecordingStarted.default_choice();
+        let error = Event::Error.default_choice();
+        assert!(library.clip(&start).is_some());
+        assert!(library.clip(&error).is_some());
+        library.keep(std::slice::from_ref(&start));
+        assert_eq!(library.clips.len(), 1);
+        assert!(library.clips.contains_key(&start));
+    }
+
+    #[test]
+    fn a_failed_import_keeps_the_sound_of_the_same_name() {
+        let dir = std::env::temp_dir().join(format!("tw-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join("sounds");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("chime.wav"), "the sound in use").unwrap();
+        let source = dir.join("chime.wav");
+        std::fs::write(&source, "not a sound").unwrap();
+        assert!(import(&source, &folder).is_err());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("chime.wav")).unwrap(),
+            "the sound in use"
+        );
+        assert!(!folder.join(".import-chime.wav").exists());
+        assert_eq!(custom_sounds(&folder), ["chime.wav"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn lists_and_imports_custom_sounds() {
         let dir = std::env::temp_dir().join(format!("tw-custom-sounds-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -484,6 +537,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("b.WAV"), "").unwrap();
         std::fs::write(folder.join("a.ogg"), "").unwrap();
+        std::fs::write(folder.join(".import-c.ogg"), "").unwrap();
         std::fs::write(folder.join("notes.txt"), "").unwrap();
         assert_eq!(custom_sounds(&folder), ["a.ogg", "b.WAV"]);
         assert!(custom_sounds(&dir.join("missing")).is_empty());

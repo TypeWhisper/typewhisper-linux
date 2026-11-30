@@ -15,6 +15,18 @@ type OnEvent = Box<dyn Fn(Event)>;
 
 /// The highest volume the slider offers during a recording, as on macOS.
 pub const MAX_DUCKING_LEVEL: f64 = 0.5;
+/// The volume during a recording until one is chosen, as on macOS.
+pub const DEFAULT_DUCKING_LEVEL: f64 = 0.2;
+
+/// The share of their volume the other apps keep during a recording, from
+/// the saved value, as the slider shows it: in its range, in its steps of
+/// 5%, and 20% while none is saved. A recording uses the same.
+pub fn ducking_level(saved: Option<f64>) -> f64 {
+    let level = saved
+        .filter(|l| l.is_finite())
+        .unwrap_or(DEFAULT_DUCKING_LEVEL);
+    (level.clamp(0.0, MAX_DUCKING_LEVEL) * 20.0).round() / 20.0
+}
 
 /// The menu of one event's sound, with its preview and add buttons.
 struct EventRow {
@@ -274,12 +286,11 @@ impl DuckingGroup {
         }
     }
 
-    /// Shows the setting; `level` is the fraction that is left, from 0 to 0.5.
+    /// Shows the setting; `level` is what [`ducking_level`] gives.
     pub fn show(&self, enabled: bool, level: f64) {
         self.enabled.set_active(enabled);
         self.level_row.set_visible(enabled);
-        self.level
-            .set_value((level.clamp(0.0, MAX_DUCKING_LEVEL) * 100.0).round());
+        self.level.set_value((level * 100.0).round());
     }
 
     /// The fraction of the volume the slider leaves.
@@ -303,4 +314,18 @@ pub fn media_pause_group() -> (adw::PreferencesGroup, adw::SwitchRow) {
         .build();
     group.add(&enabled);
     (group, enabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ducking_level;
+
+    #[test]
+    fn a_recording_uses_the_level_the_slider_shows() {
+        assert_eq!(ducking_level(None), 0.2);
+        assert_eq!(ducking_level(Some(0.23)), 0.25);
+        assert_eq!(ducking_level(Some(0.75)), 0.5);
+        assert_eq!(ducking_level(Some(-1.0)), 0.0);
+        assert_eq!(ducking_level(Some(0.05)), 0.05);
+    }
 }

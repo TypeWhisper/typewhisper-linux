@@ -134,6 +134,13 @@ impl Ducking {
     /// plays nothing now stay until it does. Like every change, the restores
     /// count once [`Ducking::confirm`] says the server made them.
     pub fn recover(&mut self, streams: &[Stream]) -> Vec<Change> {
+        self.recover_except(streams, &[])
+    }
+
+    /// Like [`Ducking::recover`], and keeps the entries of the apps in
+    /// `settling`, which have another stream that still settles: it may have
+    /// the lowered volume too, and is restored once it has settled.
+    pub fn recover_except(&mut self, streams: &[Stream], settling: &[String]) -> Vec<Change> {
         let mut changes = Vec::new();
         let mut restoring = Vec::new();
         let before = self.pending.len();
@@ -155,7 +162,7 @@ impl Ducking {
                     restoring.push((stream.index, entry.clone()));
                 }
             }
-            matching.is_empty()
+            matching.is_empty() || settling.contains(&entry.key)
         });
         self.restoring.extend(restoring);
         if self.pending.len() != before {
@@ -170,15 +177,23 @@ impl Ducking {
             return Vec::new();
         }
         self.factor = Some(factor.clamp(0.0, 1.0));
-        self.recover_and_lower(streams)
+        self.recover_and_lower(streams, &[])
     }
 
     /// A stream that starts while ducked is lowered as well.
     pub fn add(&mut self, stream: &Stream) -> Vec<Change> {
+        self.add_all(std::slice::from_ref(stream), &[])
+    }
+
+    /// Streams that start while ducked are lowered as well, together, so
+    /// that two streams of an app that an earlier run left lowered are both
+    /// lowered from the saved volume. `settling` is as for
+    /// [`Ducking::recover_except`].
+    pub fn add_all(&mut self, streams: &[Stream], settling: &[String]) -> Vec<Change> {
         if !self.is_ducked() {
             return Vec::new();
         }
-        self.recover_and_lower(std::slice::from_ref(stream))
+        self.recover_and_lower(streams, settling)
     }
 
     /// A stream that ended while ducked. Its app starts its next stream with
@@ -236,9 +251,13 @@ impl Ducking {
 
     /// The audio server made the last changes, apart from those of the
     /// streams in `failed`, such as one that ended meanwhile. A restore that
-    /// failed waits for the app's next stream, as after a crash.
+    /// failed waits for the app's next stream, as after a crash. A stream
+    /// whose lowering failed kept its volume, so it no longer counts as
+    /// lowered; the session tries it again.
     pub fn confirm(&mut self, failed: &[u32]) {
-        if self.restoring.is_empty() {
+        let lowered = self.ducked.len();
+        self.ducked.retain(|(index, _)| !failed.contains(index));
+        if self.restoring.is_empty() && self.ducked.len() == lowered {
             return;
         }
         for (index, entry) in std::mem::take(&mut self.restoring) {
@@ -271,8 +290,8 @@ impl Ducking {
 
     /// Lowers `streams`. One that still has an earlier run's lowered volume
     /// is lowered from its saved volume, not twice.
-    fn recover_and_lower(&mut self, streams: &[Stream]) -> Vec<Change> {
-        let restored = self.recover(streams);
+    fn recover_and_lower(&mut self, streams: &[Stream], settling: &[String]) -> Vec<Change> {
+        let restored = self.recover_except(streams, settling);
         let from: Vec<Stream> = streams
             .iter()
             .map(
@@ -535,29 +554,121 @@ fn serve(journal: &Path, commands: &mpsc::Receiver<Command>) {
         load_journal(journal),
         Box::new(move |entries| save_journal(&path, entries)),
     );
-    if ducking.has_pending() {
-        connected(|server| session(server, &mut ducking, None, commands, &TIMING));
+    serve_with(&mut ducking, commands, &mut Server::connect, &TIMING);
+}
+
+/// Follows the commands until the sender is gone, with a session on a new
+/// connection from `connect` whenever there is something to do: at the
+/// start and at a restore while volumes wait to be restored, as after a
+/// lost connection, and at each recording.
+fn serve_with<A: Audio>(
+    ducking: &mut Ducking,
+    commands: &mpsc::Receiver<Command>,
+    connect: &mut impl FnMut() -> Result<A, String>,
+    timing: &Timing,
+) {
+    if ducking.has_pending()
+        && let Some(mut audio) = open(connect)
+    {
+        session(&mut audio, ducking, None, commands, timing, None);
     }
     while let Ok(command) = commands.recv() {
         match command {
-            Command::Duck(factor) => connected(|server| {
-                session(server, &mut ducking, Some(factor), commands, &TIMING);
-            }),
-            Command::Restore(done) => acknowledge(done),
+            Command::Duck(factor) => {
+                if let Some(mut audio) = open(connect) {
+                    session(&mut audio, ducking, Some(factor), commands, timing, None);
+                }
+            }
+            Command::Restore(mut done) => {
+                if ducking.has_pending()
+                    && let Some(mut audio) = open(connect)
+                {
+                    session(&mut audio, ducking, None, commands, timing, done.take());
+                }
+                acknowledge(done);
+            }
         }
     }
 }
 
-fn connected(work: impl FnOnce(&mut Server)) {
-    match Server::connect() {
-        Ok(mut server) => work(&mut server),
-        Err(error) => report(Err::<(), _>(error)),
-    }
+fn open<A>(connect: &mut impl FnMut() -> Result<A, String>) -> Option<A> {
+    connect()
+        .inspect_err(|error| eprintln!("typewhisper: audio ducking: {error}"))
+        .ok()
 }
 
 fn acknowledge(done: Option<mpsc::Sender<()>>) {
     if let Some(done) = done {
         let _ = done.send(());
+    }
+}
+
+/// How often a stream may refuse its new volume before the session stops
+/// trying.
+const MAX_REFUSALS: u32 = 3;
+
+/// What a session knows of the streams.
+#[derive(Default)]
+struct Follow {
+    /// The streams whose state is known; any other that changes is new.
+    seen: HashSet<u32>,
+    /// New streams, until their volume has stayed the same for a moment.
+    settling: HashMap<u32, Instant>,
+    /// How often each stream refused its new volume.
+    refusals: HashMap<u32, u32>,
+}
+
+impl Follow {
+    /// Takes in a listing and returns its audible streams, which become
+    /// known. A stream at volume 0 may still be opening, as PipeWire reports
+    /// a new stream at 0 first, so it waits like a new one before it counts.
+    fn listed(&mut self, streams: Vec<Stream>, timing: &Timing) -> Vec<Stream> {
+        let (loud, silent): (Vec<Stream>, Vec<Stream>) = streams.into_iter().partition(audible);
+        self.seen.clear();
+        self.seen.extend(loud.iter().map(|s| s.index));
+        for stream in silent {
+            self.wait(stream.index, timing);
+        }
+        loud
+    }
+
+    fn wait(&mut self, index: u32, timing: &Timing) {
+        self.settling.insert(index, Instant::now() + timing.settle);
+    }
+
+    /// The streams that have settled, which no longer wait.
+    fn settled(&mut self) -> Vec<u32> {
+        let now = Instant::now();
+        let settled: Vec<u32> = self
+            .settling
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(index, _)| *index)
+            .collect();
+        for index in &settled {
+            self.settling.remove(index);
+        }
+        settled
+    }
+
+    /// Streams that refused their new volume are looked at again once they
+    /// have settled, a few times, so that one that stays is lowered or
+    /// restored after all.
+    fn refused(&mut self, failed: &[u32], timing: &Timing) {
+        for &index in failed {
+            let refusals = self.refusals.entry(index).or_default();
+            *refusals += 1;
+            if *refusals <= MAX_REFUSALS {
+                self.seen.remove(&index);
+                self.wait(index, timing);
+            }
+        }
+    }
+
+    fn removed(&mut self, index: u32) {
+        self.seen.remove(&index);
+        self.settling.remove(&index);
+        self.refusals.remove(&index);
     }
 }
 
@@ -567,39 +678,36 @@ fn acknowledge(done: Option<mpsc::Sender<()>>) {
 /// it watches for `timing.watch` while the journal holds volumes that an
 /// app's next stream brings back, and restores those streams. A recording
 /// that starts meanwhile lowers the streams again in the same session.
+/// `done` hears when the first restore or lowering is through.
 fn session(
     audio: &mut impl Audio,
     ducking: &mut Ducking,
     factor: Option<f64>,
     commands: &mpsc::Receiver<Command>,
     timing: &Timing,
+    done: Option<mpsc::Sender<()>>,
 ) {
-    // The streams whose state is known; any other that changes is new.
-    let mut seen: HashSet<u32> = HashSet::new();
-    // New streams, until their volume has stayed the same for a moment.
-    let mut settling: HashMap<u32, Instant> = HashMap::new();
+    let mut follow = Follow::default();
     let mut watch_until = None;
-    match factor {
-        Some(factor) => {
-            if !lower(audio, ducking, factor, &mut seen, &mut settling, timing) {
-                return;
-            }
-        }
+    let started = match factor {
+        Some(factor) => lower(audio, ducking, factor, &mut follow, timing),
         None => {
-            let listed = audible_streams(audio, &mut seen, &mut settling, timing);
+            let listed = audio.streams().map(|s| follow.listed(s, timing));
             let changes = listed.map(|s| ducking.recover(&s));
-            if !settle(ducking, changes.and_then(|c| audio.apply(&c))) {
-                return;
-            }
             watch_until = Some(Instant::now() + timing.watch);
+            apply(audio, ducking, changes, &mut follow, timing)
         }
+    };
+    acknowledge(done);
+    if !started {
+        return;
     }
     loop {
         match commands.try_recv() {
             Ok(Command::Restore(done)) => {
                 if ducking.is_ducked() {
                     let restored = audio.streams().map(|s| ducking.restore(&s));
-                    let made = settle(ducking, restored.and_then(|c| audio.apply(&c)));
+                    let made = apply(audio, ducking, restored, &mut follow, timing);
                     acknowledge(done);
                     if !made {
                         return;
@@ -611,7 +719,7 @@ fn session(
             }
             Ok(Command::Duck(factor)) => {
                 if !ducking.is_ducked() {
-                    if !lower(audio, ducking, factor, &mut seen, &mut settling, timing) {
+                    if !lower(audio, ducking, factor, &mut follow, timing) {
                         return;
                     }
                     watch_until = None;
@@ -629,21 +737,14 @@ fn session(
         let followed = audio.events(timing.step).and_then(|happened| {
             for (operation, index) in happened {
                 if operation == Operation::Removed {
-                    seen.remove(&index);
-                    settling.remove(&index);
+                    follow.removed(index);
                     ducking.removed(index);
-                } else if !seen.contains(&index) {
-                    settling.insert(index, Instant::now() + timing.settle);
+                } else if !follow.seen.contains(&index) {
+                    follow.wait(index, timing);
                 }
             }
-            let now = Instant::now();
-            let settled: Vec<u32> = settling
-                .iter()
-                .filter(|(_, at)| **at <= now)
-                .map(|(index, _)| *index)
-                .collect();
-            for index in settled {
-                settling.remove(&index);
+            let mut found = Vec::new();
+            for index in follow.settled() {
                 match audio.stream(index)? {
                     // A stream at volume 0 needs no ducking; it counts once
                     // a change makes it audible. One that an app opened at
@@ -651,20 +752,34 @@ fn session(
                     Lookup::Missing => {}
                     Lookup::Found(stream) if !audible(&stream) && !ducking.expects(&stream) => {}
                     Lookup::Skipped => {
-                        seen.insert(index);
+                        follow.seen.insert(index);
                     }
                     Lookup::Found(stream) => {
-                        seen.insert(index);
-                        let changes = if ducking.is_ducked() {
-                            ducking.add(&stream)
-                        } else {
-                            ducking.recover(std::slice::from_ref(&stream))
-                        };
-                        let failed = audio.apply(&changes)?;
-                        ducking.confirm(&failed);
+                        follow.seen.insert(index);
+                        found.push(stream);
                     }
                 }
             }
+            if found.is_empty() {
+                return Ok(());
+            }
+            // The apps with another stream that still settles keep their
+            // entries for it.
+            let mut waiting = Vec::new();
+            let still: Vec<u32> = follow.settling.keys().copied().collect();
+            for index in still {
+                if let Lookup::Found(stream) = audio.stream(index)? {
+                    waiting.push(stream.key);
+                }
+            }
+            let changes = if ducking.is_ducked() {
+                ducking.add_all(&found, &waiting)
+            } else {
+                ducking.recover_except(&found, &waiting)
+            };
+            let failed = audio.apply(&changes)?;
+            ducking.confirm(&failed);
+            follow.refused(&failed, timing);
             Ok(())
         });
         if let Err(error) = followed {
@@ -680,39 +795,29 @@ fn lower(
     audio: &mut impl Audio,
     ducking: &mut Ducking,
     factor: f64,
-    seen: &mut HashSet<u32>,
-    settling: &mut HashMap<u32, Instant>,
+    follow: &mut Follow,
     timing: &Timing,
 ) -> bool {
-    let listed = audible_streams(audio, seen, settling, timing);
+    let listed = audio.streams().map(|s| follow.listed(s, timing));
     let lowered = listed.map(|s| ducking.duck(factor, &s));
-    settle(ducking, lowered.and_then(|c| audio.apply(&c)))
+    apply(audio, ducking, lowered, follow, timing)
 }
 
-/// The audible streams, which become known. A stream at volume 0 may still
-/// be opening, as PipeWire reports a new stream at 0 first, so it waits
-/// like a new one before it counts.
-fn audible_streams(
+/// Asks the server for the `changes` and takes in what became of them:
+/// the streams that refused them are tried again, and an error, which ends
+/// the connection, leaves what was lowered to the journal. False after an
+/// error.
+fn apply(
     audio: &mut impl Audio,
-    seen: &mut HashSet<u32>,
-    settling: &mut HashMap<u32, Instant>,
+    ducking: &mut Ducking,
+    changes: Result<Vec<Change>, String>,
+    follow: &mut Follow,
     timing: &Timing,
-) -> Result<Vec<Stream>, String> {
-    let (loud, silent): (Vec<Stream>, Vec<Stream>) =
-        audio.streams()?.into_iter().partition(audible);
-    seen.clear();
-    seen.extend(loud.iter().map(|s| s.index));
-    let at = Instant::now() + timing.settle;
-    settling.extend(silent.iter().map(|s| (s.index, at)));
-    Ok(loud)
-}
-
-/// Takes in what became of the changes: the streams that refused them, or
-/// the error that ended the connection. False after an error.
-fn settle(ducking: &mut Ducking, applied: Result<Vec<u32>, String>) -> bool {
-    match applied {
+) -> bool {
+    match changes.and_then(|c| audio.apply(&c)) {
         Ok(failed) => {
             ducking.confirm(&failed);
+            follow.refused(&failed, timing);
             true
         }
         Err(error) => {
@@ -1202,6 +1307,10 @@ mod tests {
     struct FakeServer {
         streams: Vec<Stream>,
         events: Vec<(Operation, u32)>,
+        /// How many of the next volume changes each stream refuses.
+        refusals: HashMap<u32, u32>,
+        /// The connection ends at the next look for news.
+        lost: bool,
     }
 
     impl FakeAudio {
@@ -1253,6 +1362,13 @@ mod tests {
             let mut state = self.0.lock().unwrap();
             let mut failed = Vec::new();
             for change in changes {
+                if let Some(left) = state.refusals.get_mut(&change.index)
+                    && *left > 0
+                {
+                    *left -= 1;
+                    failed.push(change.index);
+                    continue;
+                }
                 match state.streams.iter_mut().find(|s| s.index == change.index) {
                     Some(stream) => stream.volume = change.volume.clone(),
                     None => failed.push(change.index),
@@ -1266,7 +1382,11 @@ mod tests {
 
         fn events(&mut self, timeout: Duration) -> Result<Vec<(Operation, u32)>, String> {
             std::thread::sleep(timeout);
-            Ok(std::mem::take(&mut self.0.lock().unwrap().events))
+            let mut state = self.0.lock().unwrap();
+            if std::mem::take(&mut state.lost) {
+                return Err("the connection ended".into());
+            }
+            Ok(std::mem::take(&mut state.events))
         }
     }
 
@@ -1286,7 +1406,7 @@ mod tests {
         let (ended, end) = mpsc::channel();
         let mut audio = audio.clone();
         std::thread::spawn(move || {
-            session(&mut audio, &mut ducking, factor, &commands, &FAST);
+            session(&mut audio, &mut ducking, factor, &commands, &FAST, None);
             let _ = ended.send(ducking);
         });
         (send, end)
@@ -1423,6 +1543,65 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_that_refuses_its_lowering_is_tried_again() {
+        let audio = FakeAudio::default();
+        audio.play(stream(1, "player", &[FULL]));
+        audio.0.lock().unwrap().refusals.insert(1, 2);
+        let (ducking, journal, _) = ducking(Vec::new());
+        let (send, _end) = run_session(&audio, ducking, Some(0.5));
+        eventually(|| audio.volume(1) == Some(vec![HALF]));
+        assert_eq!(journal.lock().unwrap().len(), 1);
+        restore_now(&send);
+        assert_eq!(audio.volume(1), Some(vec![FULL]));
+    }
+
+    #[test]
+    fn late_streams_of_one_app_all_get_their_volume() {
+        let audio = FakeAudio::default();
+        audio.play(stream(1, "player", &[FULL]));
+        let (ducking, journal, _) = ducking(Vec::new());
+        let (send, end) = run_session(&audio, ducking, Some(0.5));
+        eventually(|| audio.volume(1) == Some(vec![HALF]));
+        // Two more streams of the player, one a little after the other, at
+        // the volume the server remembers, just before the recording ends.
+        audio.play(stream(2, "player", &[HALF]));
+        std::thread::sleep(Duration::from_millis(12));
+        audio.play(stream(3, "player", &[HALF]));
+        restore_now(&send);
+        eventually(|| audio.volume(2) == Some(vec![FULL]) && audio.volume(3) == Some(vec![FULL]));
+        end.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(journal.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_restore_after_a_lost_connection_reconnects() {
+        let audio = FakeAudio::default();
+        audio.play(stream(1, "player", &[FULL]));
+        let (mut ducking, journal, _) = ducking(Vec::new());
+        let (send, commands) = mpsc::channel();
+        let connection = audio.clone();
+        let worker = std::thread::spawn(move || {
+            let mut connect = || Ok::<_, String>(connection.clone());
+            serve_with(&mut ducking, &commands, &mut connect, &FAST);
+            ducking
+        });
+        send.send(Command::Duck(0.5)).unwrap();
+        eventually(|| audio.volume(1) == Some(vec![HALF]));
+        // The connection ends while ducked.
+        audio.0.lock().unwrap().lost = true;
+        eventually(|| !audio.0.lock().unwrap().lost);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(audio.volume(1), Some(vec![HALF]));
+        // The end of the recording connects again and restores.
+        restore_now(&send);
+        assert_eq!(audio.volume(1), Some(vec![FULL]));
+        drop(send);
+        let ducking = worker.join().unwrap();
+        assert!(!ducking.has_pending());
+        assert!(journal.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn the_watch_ends_after_its_time_and_keeps_the_journal() {
         let audio = FakeAudio::default();
         audio.play(stream(1, "player", &[FULL]));
@@ -1528,6 +1707,45 @@ mod tests {
             ducking.recover(&[stream(2, "player", &[HALF]), stream(6, "radio", &[HALF])]),
             [change(2, &[FULL]), change(6, &[FULL])]
         );
+    }
+
+    #[test]
+    fn a_refused_lowering_does_not_count_as_lowered() {
+        let (mut ducking, journal, _) = ducking(Vec::new());
+        assert_eq!(
+            ducking.duck(0.5, &[stream(1, "music", &[FULL])]),
+            [change(1, &[HALF])]
+        );
+        ducking.confirm(&[1]);
+        assert!(journal.lock().unwrap().is_empty());
+        // Tried again, it is lowered from its unchanged volume.
+        assert_eq!(
+            ducking.add(&stream(1, "music", &[FULL])),
+            [change(1, &[HALF])]
+        );
+    }
+
+    #[test]
+    fn an_entry_stays_while_another_stream_of_its_app_settles() {
+        let left = vec![Entry {
+            key: "player".into(),
+            saved: vec![FULL],
+            ducked: vec![HALF],
+        }];
+        let (mut ducking, _, _) = ducking(left);
+        let settling = ["player".to_owned()];
+        assert_eq!(
+            ducking.recover_except(&[stream(2, "player", &[HALF])], &settling),
+            [change(2, &[FULL])]
+        );
+        ducking.confirm(&[]);
+        assert!(ducking.has_pending());
+        assert_eq!(
+            ducking.recover(&[stream(3, "player", &[HALF])]),
+            [change(3, &[FULL])]
+        );
+        ducking.confirm(&[]);
+        assert!(!ducking.has_pending());
     }
 
     #[test]
