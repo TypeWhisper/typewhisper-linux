@@ -35,6 +35,9 @@ pub(super) struct Microphone {
     /// Counts notices, so that a timer only hides its own.
     notice_generation: u64,
     absences: Absences,
+    /// Saving the list failed. The settings in memory already have it, so
+    /// the next change saves again instead of finding it saved.
+    unsaved: bool,
 }
 
 /// Microphones that went missing, each with the timer that confirms its
@@ -75,6 +78,9 @@ struct Test {
     monitor: LevelMonitor,
     /// The source it hears; `None` for the default input.
     source: Option<String>,
+    /// The microphone behind `source`, the default input's too, so that the
+    /// test moves along when the default changes.
+    device: Option<String>,
     /// What the test row calls it.
     name: String,
 }
@@ -134,8 +140,12 @@ pub(super) fn source(app: &App) -> Option<String> {
 /// or the server's default input, so that losing either ends the recording
 /// as on macOS. A default that is a monitor or unknown counts as none.
 pub(super) fn recording_device(app: &App) -> Option<String> {
-    let microphone = app.microphone.borrow();
-    let priority = &microphone.priority;
+    device(&app.microphone.borrow().priority)
+}
+
+/// The microphone `priority` records from: the chosen one, or the server's
+/// default input when that is a listed input.
+fn device(priority: &Priority) -> Option<String> {
     priority.source().or_else(|| {
         let connected = priority.connected();
         connected
@@ -256,17 +266,22 @@ fn connected_changed(app: &Rc<App>, connected: Microphones) {
 /// Saves and shows the list after a change, and moves the test to the
 /// microphone a dictation would use now.
 fn changed(app: &Rc<App>) {
-    {
-        let microphone = app.microphone.borrow();
+    let failed = {
+        let mut microphone = app.microphone.borrow_mut();
         let mut settings = app.settings.borrow_mut();
-        if !microphone.priority.is_saved_in(&settings)
-            && let Err(error) = settings.set_values(microphone.priority.stored())
-        {
-            app.toast(&tr_with(
-                "The setting could not be saved: {error}",
-                &[("error", &error.to_string())],
-            ));
+        if microphone.unsaved || !microphone.priority.is_saved_in(&settings) {
+            let saved = settings.set_values(microphone.priority.stored());
+            microphone.unsaved = saved.is_err();
+            saved.err()
+        } else {
+            None
         }
+    };
+    if let Some(error) = failed {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
     }
     app.ui
         .dictation
@@ -355,10 +370,11 @@ fn start_test(app: &Rc<App>) {
     }
     stop_test(app);
     show_notice(app, None);
-    let (source, name) = {
+    let (source, device, name) = {
         let microphone = app.microphone.borrow();
         (
             microphone.priority.source(),
+            device(&microphone.priority),
             test_name(&microphone.priority),
         )
     };
@@ -375,6 +391,7 @@ fn start_test(app: &Rc<App>) {
         microphone.test = Some(Test {
             monitor,
             source,
+            device,
             name: name.clone(),
         });
         microphone.test_generation
@@ -403,13 +420,15 @@ fn start_test(app: &Rc<App>) {
     });
 }
 
-/// Keeps a running test on the microphone a dictation would use. A tested
-/// microphone that went away ends the test, as on macOS.
+/// Keeps a running test on the microphone a dictation would use. A chosen
+/// microphone that went away ends the test, as on macOS; with the default
+/// input, the test moves to the new default, which some audio servers do
+/// not do for a stream that is open.
 fn follow_test(app: &Rc<App>) {
     let (tested, now, gone, renamed) = {
         let mut microphone = app.microphone.borrow_mut();
         let name = test_name(&microphone.priority);
-        let source = microphone.priority.source();
+        let now = device(&microphone.priority);
         let connected = microphone.priority.connected().clone();
         let Some(test) = microphone.test.as_mut() else {
             return;
@@ -420,7 +439,7 @@ fn follow_test(app: &Rc<App>) {
             .is_some_and(|id| !connected.is_connected(id));
         let renamed = (test.name != name).then(|| name.clone());
         test.name = name;
-        (test.source.clone(), source, gone, renamed)
+        (test.device.clone(), now, gone, renamed)
     };
     if gone {
         stop_test(app);
@@ -447,6 +466,26 @@ mod tests {
         // At 1500 ms the first timer no longer counts; the second does at 2900 ms.
         assert!(!absences.current("usb", first));
         assert!(absences.current("usb", second));
+    }
+
+    #[test]
+    fn the_device_is_the_chosen_one_or_a_listed_default() {
+        let input = |id: &str| microphones::Microphone {
+            id: id.into(),
+            name: id.into(),
+        };
+        let mut priority = Priority::default();
+        priority.set_connected(Microphones {
+            inputs: vec![input("usb")],
+            default: Some(input("usb")),
+        });
+        assert_eq!(device(&priority).as_deref(), Some("usb"));
+        // A monitor as the default is no microphone.
+        priority.set_connected(Microphones {
+            inputs: vec![input("usb")],
+            default: Some(input("monitor")),
+        });
+        assert_eq!(device(&priority), None);
     }
 
     #[test]
