@@ -2236,7 +2236,11 @@ fn show_plugin_pages(app: &Rc<App>) {
         .collect();
     for plugin in plugins {
         let id = plugin.manifest.id.clone();
-        let settings = if is_server_engine(&plugin) {
+        // A plugin that cannot run here has no settings to show, and its
+        // key is not read.
+        let settings = if !plugin.is_compatible() {
+            None
+        } else if is_server_engine(&plugin) {
             Some(show_server_profiles(app, &plugin))
         } else if is_cloud(&plugin) {
             Some(show_api_key_group(app, &plugin))
