@@ -409,13 +409,8 @@ fn update_offers(
         .iter()
         .filter_map(|(id, version)| {
             let plugin = state.plugins.iter().find(|p| &p.manifest.id == id)?;
-            let route = catalog.get(id)?.route(host);
-            let offer = match plugin.origin {
-                Origin::Catalog if matches!(route, Ok(Route::Download(_))) => UpdateOffer::Download,
-                Origin::Catalog | Origin::AddOn => UpdateOffer::Software,
-                Origin::Package => UpdateOffer::System,
-                Origin::Development => return None,
-            };
+            let route = catalog.get(id)?.route(host).ok()?;
+            let offer = update_offer(plugin.origin, &route)?;
             let update = Update {
                 version: catalog::short_version(version),
                 offer,
@@ -423,6 +418,22 @@ fn update_offers(
             Some((id.clone(), update))
         })
         .collect()
+}
+
+/// How the newer version reaches a plugin from where it comes from and the
+/// way this installation gets the catalog's plugins. A copy in the user's
+/// plugin folder is only downloaded again where the app downloads; where
+/// the plugin comes as an add-on or a package, that one takes over, as the
+/// higher version wins.
+fn update_offer(origin: Origin, route: &Route) -> Option<UpdateOffer> {
+    Some(match (origin, route) {
+        (Origin::Development, _) => return None,
+        (Origin::AddOn, _) => UpdateOffer::Software,
+        (Origin::Package, _) => UpdateOffer::System,
+        (Origin::Catalog, Route::Download(_)) => UpdateOffer::Download,
+        (Origin::Catalog, Route::FlatpakAddon { .. }) => UpdateOffer::AddOn,
+        (Origin::Catalog, Route::Package { .. } | Route::Aur { .. }) => UpdateOffer::Command,
+    })
 }
 
 /// Shows the downloads that run or failed in their rows and on the
@@ -620,10 +631,17 @@ pub(super) fn open_software(
     let Some(extension) = extension else {
         return;
     };
-    let verb = if purpose == Purpose::Remove {
-        "uninstall"
+    // A copy in the user's plugin folder gets the newer version by
+    // installing the add-on.
+    let purpose = if purpose == Purpose::Update && sandbox::addon_of(&plugin.dir).is_none() {
+        Purpose::Install
     } else {
-        "update"
+        purpose
+    };
+    let verb = match purpose {
+        Purpose::Install => "install",
+        Purpose::Update => "update",
+        Purpose::Remove => "uninstall",
     };
     let user = if sandbox::user_installation() {
         "--user "
@@ -638,6 +656,29 @@ pub(super) fn open_software(
         Some(command),
         purpose,
     );
+}
+
+/// Shows the command that installs the newer version of a plugin whose copy
+/// in the user's plugin folder the package manager does not update, from
+/// its page. The package's higher version then takes over.
+pub(super) fn show_update_command(app: &Rc<App>, plugin: &tw_plugin_host::InstalledPlugin) {
+    let command = {
+        let discover = app.discover.borrow();
+        discover
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.get(&plugin.manifest.id))
+            .and_then(|entry| entry.route(&discover.host).ok())
+            .and_then(|route| route.command())
+    };
+    if let Some(command) = command {
+        show_command(
+            app,
+            &tr_with("Update {plugin}", &[("plugin", &plugin.manifest.name)]),
+            &command,
+            &tr("Run this in a terminal, then restart TypeWhisper."),
+        );
+    }
 }
 
 /// Shows the command that removes a plugin's system package, from its page.
@@ -1043,5 +1084,41 @@ mod tests {
             fnv1a(b"https://example.org/a.svg"),
             fnv1a(b"https://example.org/b.svg")
         );
+    }
+
+    #[test]
+    fn offers_the_update_that_reaches_the_plugin_here() {
+        use tw_plugin_catalog::{Download, PackageManager};
+        let download = Route::Download(Download {
+            url: "https://github.com/TypeWhisper/typewhisper-linux/releases/download/t/f.zip"
+                .into(),
+            sha256: "0".repeat(64),
+            size: 1,
+        });
+        let addon = Route::FlatpakAddon {
+            extension: "com.typewhisper.TypeWhisper.Plugin.Groq".into(),
+        };
+        let package = Route::Package {
+            name: "typewhisper-plugin-groq".into(),
+            manager: PackageManager::Dnf,
+        };
+        let aur = Route::Aur {
+            name: "typewhisper-plugin-groq".into(),
+        };
+        let offer = |origin, route: &Route| update_offer(origin, route);
+        assert_eq!(
+            offer(Origin::Catalog, &download),
+            Some(UpdateOffer::Download)
+        );
+        // A copy in the user's folder of a build without downloads gets the
+        // add-on, and natively the package, not Software or nothing.
+        assert_eq!(offer(Origin::Catalog, &addon), Some(UpdateOffer::AddOn));
+        assert_eq!(offer(Origin::Catalog, &package), Some(UpdateOffer::Command));
+        assert_eq!(offer(Origin::Catalog, &aur), Some(UpdateOffer::Command));
+        for route in [&download, &addon, &package] {
+            assert_eq!(offer(Origin::AddOn, route), Some(UpdateOffer::Software));
+            assert_eq!(offer(Origin::Package, route), Some(UpdateOffer::System));
+            assert_eq!(offer(Origin::Development, route), None);
+        }
     }
 }

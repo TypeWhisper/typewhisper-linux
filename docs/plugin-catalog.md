@@ -287,7 +287,11 @@ place. If the app quits or crashes in between, the next search puts the old
 version back, so the plugin is always there in one version or the other. A
 folder `plugins/<id>` that holds another plugin's manifest is never replaced.
 An add-on's update arrives with the software updates and a package's with the
-system's; their pages say so.
+system's; their pages say so. A copy in the user's plugin folder on an
+installation that does not download, such as a Flathub build or a native
+install, shows how to install the newer version as an add-on ("Open in
+Software") or as a package ("Copy Command"); the higher version then takes
+over.
 
 "Uninstall…" on the page of a plugin from the catalog asks first. Its switch
 "Also remove downloaded models, settings and API key" is off by default; off,

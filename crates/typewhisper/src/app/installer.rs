@@ -358,54 +358,80 @@ pub(super) fn cancel(app: &Rc<App>, id: &str) {
     show(app);
 }
 
-/// Uninstalls a plugin from the catalog: its folder goes once no dictation
-/// runs, and with `data` its models, settings and API key.
-pub(super) fn uninstall(app: &Rc<App>, plugin: &InstalledPlugin, data: bool) {
-    let id = plugin.manifest.id.clone();
+/// Uninstalls the plugin with this ID from the catalog: its folder goes once
+/// no dictation runs, and with `data` its models, settings and API key. The
+/// plugin is looked up as it is now, as an update since the dialog opened
+/// may have moved its folder.
+pub(super) fn uninstall(app: &Rc<App>, id: &str, data: bool) {
+    let plugins = app.state.borrow().plugins.clone();
+    // The ID names its folder in plugin-data, so it must not lead elsewhere.
+    let models = if data && store::is_folder_name(id) {
+        tw_platform::plugin_data_path(id).ok()
+    } else {
+        None
+    };
     {
         let mut installer = app.installer.borrow_mut();
-        let ours = installer
-            .store
-            .as_ref()
-            .is_some_and(|store| store.holds(&plugin.dir));
-        // The ID names its folder in plugin-data, so it must not lead
-        // elsewhere.
-        let models = if data {
-            tw_platform::plugin_data_path(&id).ok()
-        } else {
-            None
+        let removal = plan_removal(&plugins, installer.store.as_ref(), id, data, models);
+        let change = match removal {
+            Ok(change) => change,
+            // Gone meanwhile, as by another removal.
+            Err(None) => return,
+            Err(Some(name)) => {
+                drop(installer);
+                app.toast(&tr_with(
+                    "{plugin} could not be uninstalled.",
+                    &[("plugin", &name)],
+                ));
+                return;
+            }
         };
-        if !ours || !store::is_folder_name(&id) || (data && models.is_none()) {
-            drop(installer);
-            app.toast(&tr_with(
-                "{plugin} could not be uninstalled.",
-                &[("plugin", &plugin.manifest.name)],
-            ));
-            return;
-        }
-        if let Some(job) = installer.jobs.remove(&id) {
+        if let Some(job) = installer.jobs.remove(id) {
             job.cancel.store(true, Ordering::Relaxed);
         }
         // An update that waits to be put in place goes too.
         let (dropped, pending): (Vec<Change>, Vec<Change>) = std::mem::take(&mut installer.pending)
             .into_iter()
-            .partition(|change| matches!(change, Change::Put { id: put, .. } if *put == id));
+            .partition(|change| matches!(change, Change::Put { id: put, .. } if put == id));
         installer.pending = pending;
         for change in dropped {
             if let Change::Put { staged, .. } = change {
                 drop(gio::spawn_blocking(move || store::remove_tree(&staged)));
             }
         }
-        installer.removing.insert(id.clone());
-        installer.pending.push(Change::Remove {
-            id,
-            name: plugin.manifest.name.clone(),
-            dir: plugin.dir.clone(),
-            data: models,
-        });
+        installer.removing.insert(id.to_owned());
+        installer.pending.push(change);
     }
     app.request(Request::FindEngines);
     show(app);
+}
+
+/// The removal of the plugin with this ID as it is installed now, with
+/// `models`, its folder in `plugin-data`, for `data`. Fails with the
+/// plugin's name when it is not one of the store's or its ID could lead
+/// elsewhere, and with `None` when it is no longer installed.
+fn plan_removal(
+    plugins: &[InstalledPlugin],
+    store: Option<&Store>,
+    id: &str,
+    data: bool,
+    models: Option<PathBuf>,
+) -> Result<Change, Option<String>> {
+    let plugin = plugins
+        .iter()
+        .find(|plugin| plugin.manifest.id == id)
+        .ok_or(None)?;
+    let name = plugin.manifest.name.clone();
+    let ours = store.is_some_and(|store| store.holds(&plugin.dir));
+    if !ours || !store::is_folder_name(id) || (data && models.is_none()) {
+        return Err(Some(name));
+    }
+    Ok(Change::Remove {
+        id: id.to_owned(),
+        name,
+        dir: plugin.dir.clone(),
+        data: models.filter(|_| data),
+    })
 }
 
 /// For the search of the engines: the plugin folder and what to change in
@@ -941,6 +967,69 @@ mod tests {
         // The plugin stays out of reach of a new installation until the
         // keys are gone, which happens after the search.
         assert!(installer.removing.contains("com.typewhisper.groq"));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    fn installed(id: &str, dir: PathBuf) -> InstalledPlugin {
+        let manifest = serde_json::json!({
+            "id": id, "name": "Groq", "version": "0.1.1", "protocolVersion": 1,
+            "minHostVersion": "0.1.0", "executable": "bin/tw-plugin-groq",
+            "categories": ["transcription"], "locality": "cloud",
+            "architectures": ["x64", "arm64"]
+        });
+        InstalledPlugin {
+            manifest: serde_json::from_value(manifest).unwrap(),
+            dir,
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        }
+    }
+
+    #[test]
+    fn an_uninstall_takes_the_plugins_folder_as_it_is_now() {
+        let data = temporary("plan");
+        let store = Store::at(&data);
+        let id = "com.typewhisper.groq";
+        // The dialog opened while the plugin was in plugins/groq; an update
+        // since moved it to plugins/<id>.
+        let now = vec![installed(id, data.join("plugins").join(id))];
+        let Ok(Change::Remove {
+            dir, data: models, ..
+        }) = plan_removal(&now, Some(&store), id, false, None)
+        else {
+            panic!("no removal");
+        };
+        assert_eq!(dir, data.join("plugins").join(id));
+        assert_eq!(models, None);
+        let models_dir = data.join("plugin-data").join(id);
+        let Ok(Change::Remove { data: models, .. }) =
+            plan_removal(&now, Some(&store), id, true, Some(models_dir.clone()))
+        else {
+            panic!("no removal");
+        };
+        assert_eq!(models, Some(models_dir));
+        // Removed meanwhile: nothing to do, and nothing to say.
+        assert!(matches!(
+            plan_removal(&[], Some(&store), id, false, None),
+            Err(None)
+        ));
+        // Not one of the store's, or data without a models folder: refused.
+        let system = vec![installed(
+            id,
+            PathBuf::from("/usr/lib/typewhisper/plugins").join(id),
+        )];
+        assert!(matches!(
+            plan_removal(&system, Some(&store), id, false, None),
+            Err(Some(_))
+        ));
+        assert!(matches!(
+            plan_removal(&now, None, id, false, None),
+            Err(Some(_))
+        ));
+        assert!(matches!(
+            plan_removal(&now, Some(&store), id, true, None),
+            Err(Some(_))
+        ));
         let _ = std::fs::remove_dir_all(data);
     }
 }

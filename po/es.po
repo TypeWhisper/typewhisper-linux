@@ -151,6 +151,11 @@ msgstr "Ejecuta esto en una terminal y luego reinicia TypeWhisper."
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
+msgid "Update {plugin}"
+msgstr "Actualizar {plugin}"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
 msgid "Uninstall {plugin}"
 msgstr "Desinstalar {plugin}"
 
@@ -163,11 +168,6 @@ msgstr "En Discover, abre Complementos e instala {plugin}."
 #: crates/typewhisper/src/app/discover.rs
 msgid "In Discover, open Add-ons to find {plugin}."
 msgstr "En Discover, abre Complementos para encontrar {plugin}."
-
-#. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/discover.rs
-msgid "Update {plugin}"
-msgstr "Actualizar {plugin}"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper."
@@ -1996,6 +1996,14 @@ msgstr "Llegará con tus actualizaciones de software."
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "It arrives with your system updates."
 msgstr "Llegará con tus actualizaciones del sistema."
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Install its add-on in Software to update it."
+msgstr "Instala su complemento en Software para actualizarlo."
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Install its package with your package manager to update it."
+msgstr "Instala su paquete con tu gestor de paquetes para actualizarlo."
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"

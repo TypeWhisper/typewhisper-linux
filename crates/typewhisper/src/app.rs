@@ -2370,6 +2370,13 @@ fn add_plugin_pages(app: &Rc<App>) {
                 move || installer::cancel(&app, &id)
             ),
         );
+        page.connect_update_command(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            plugin,
+            move || discover::show_update_command(&app, &plugin)
+        ));
         page.connect_open_software(glib::clone!(
             #[weak]
             app,
@@ -2513,7 +2520,7 @@ fn confirm_uninstall(app: &Rc<App>, plugin: &InstalledPlugin) {
         .build();
     dialog.add_responses(&[("cancel", &tr("Cancel")), ("uninstall", &tr("Uninstall"))]);
     dialog.set_response_appearance("uninstall", adw::ResponseAppearance::Destructive);
-    let plugin = plugin.clone();
+    let id = plugin.manifest.id.clone();
     dialog.connect_response(
         Some("uninstall"),
         glib::clone!(
@@ -2521,7 +2528,7 @@ fn confirm_uninstall(app: &Rc<App>, plugin: &InstalledPlugin) {
             app,
             #[weak]
             data,
-            move |_, _| installer::uninstall(&app, &plugin, data.is_active())
+            move |_, _| installer::uninstall(&app, &id, data.is_active())
         ),
     );
     dialog.present(Some(&app.ui.window.window));

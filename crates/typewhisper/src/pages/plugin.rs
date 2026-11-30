@@ -25,6 +25,12 @@ pub enum UpdateOffer {
     Software,
     /// With the system's updates, for a package.
     System,
+    /// A copy in the user's plugin folder, where this build takes the
+    /// add-on: installing it brings the newer version.
+    AddOn,
+    /// A copy in the user's plugin folder on a native install: installing
+    /// the package brings the newer version.
+    Command,
 }
 
 /// A newer version in the catalog.
@@ -127,6 +133,8 @@ pub struct PluginPage {
     update_job: JobControl,
     /// Opens GNOME Software or Discover, for an add-on's update.
     update_software: gtk::Button,
+    /// Shows the command that installs the newer version as a package.
+    update_command: gtk::Button,
     uninstall: Option<Uninstall>,
     /// The update the row showed last, for a download that still runs when
     /// the catalog no longer offers it.
@@ -265,6 +273,10 @@ impl PluginPage {
             .label(tr("Open in Software"))
             .valign(gtk::Align::Center)
             .build();
+        let update_command = gtk::Button::builder()
+            .label(tr("Copy Command"))
+            .valign(gtk::Align::Center)
+            .build();
         let update_row = adw::ActionRow::builder()
             .use_markup(false)
             .title_lines(0)
@@ -273,6 +285,7 @@ impl PluginPage {
             .build();
         update_row.add_suffix(&update_job.widget);
         update_row.add_suffix(&update_software);
+        update_row.add_suffix(&update_command);
         plugin_group.add(&update_row);
         let uninstall = Self::uninstall_row(plugin);
         if let Some(uninstall) = &uninstall {
@@ -304,6 +317,7 @@ impl PluginPage {
             update_row,
             update_job,
             update_software,
+            update_command,
             uninstall,
             shown_update: RefCell::default(),
         };
@@ -353,6 +367,11 @@ impl PluginPage {
         self.update_job.cancel.connect_clicked(move |_| cancel());
     }
 
+    /// `copy` runs for "Copy Command" on the update row.
+    pub fn connect_update_command(&self, copy: impl Fn() + 'static) {
+        self.update_command.connect_clicked(move |_| copy());
+    }
+
     /// `open` runs for "Open in Software": with false on the update row, with
     /// true on an add-on's Uninstall row.
     pub fn connect_open_software(&self, open: impl Fn(bool) + 'static) {
@@ -399,6 +418,10 @@ impl PluginPage {
             (UpdateOffer::Download, None) => tr("Updating restarts only this plugin."),
             (UpdateOffer::Software, None) => tr("It arrives with your software updates."),
             (UpdateOffer::System, None) => tr("It arrives with your system updates."),
+            (UpdateOffer::AddOn, None) => tr("Install its add-on in Software to update it."),
+            (UpdateOffer::Command, None) => {
+                tr("Install its package with your package manager to update it.")
+            }
         };
         self.update_row.set_subtitle(&subtitle);
         if failed.is_some() {
@@ -410,8 +433,12 @@ impl PluginPage {
             .widget
             .set_visible(update.offer == UpdateOffer::Download);
         self.update_job.show(job);
-        self.update_software
-            .set_visible(update.offer == UpdateOffer::Software);
+        self.update_software.set_visible(matches!(
+            update.offer,
+            UpdateOffer::Software | UpdateOffer::AddOn
+        ));
+        self.update_command
+            .set_visible(update.offer == UpdateOffer::Command);
         self.update_row.set_visible(true);
     }
 

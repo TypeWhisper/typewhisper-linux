@@ -151,6 +151,11 @@ msgstr "请在终端中运行以下命令，然后重启 TypeWhisper。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
+msgid "Update {plugin}"
+msgstr "更新 {plugin}"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
 msgid "Uninstall {plugin}"
 msgstr "卸载 {plugin}"
 
@@ -163,11 +168,6 @@ msgstr "在 Discover 中打开“附加组件”，然后安装 {plugin}。"
 #: crates/typewhisper/src/app/discover.rs
 msgid "In Discover, open Add-ons to find {plugin}."
 msgstr "在 Discover 中打开“附加组件”即可找到 {plugin}。"
-
-#. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/discover.rs
-msgid "Update {plugin}"
-msgstr "更新 {plugin}"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper."
@@ -1996,6 +1996,14 @@ msgstr "它会随软件更新一起提供。"
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "It arrives with your system updates."
 msgstr "它会随系统更新一起提供。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Install its add-on in Software to update it."
+msgstr "请在软件中心安装其附加组件以进行更新。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Install its package with your package manager to update it."
+msgstr "请用你的软件包管理器安装其软件包以进行更新。"
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"
