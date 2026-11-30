@@ -9,6 +9,7 @@ pub mod data_control;
 pub mod files;
 pub mod i18n;
 pub mod insert;
+pub mod microphones;
 pub mod portal;
 pub mod secrets;
 pub mod settings;

@@ -1,13 +1,15 @@
 //! Dictation, in the order of the macOS app's page: the spoken language, the
-//! engine and its model, the silence stop of toggle mode, the clipboard,
-//! terminal apps, output formatting and the permissions. The output after recording follows the clipboard, as on
-//! Windows; the macOS app has no such choice.
+//! engine and its model, the microphone, the silence stop of toggle mode, the
+//! clipboard, terminal apps, output formatting and the permissions. The output
+//! after recording follows the clipboard, as on Windows; the macOS app has no
+//! such choice.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
 
+use super::microphone::MicrophoneGroup;
 use super::spoken_language::SpokenLanguageGroup;
 use super::{AccessRow, button, granted, row, switch_row};
 use crate::engine_setup::{ModelAction, ModelState};
@@ -32,6 +34,7 @@ pub struct DictationPage {
     model_progress_label: gtk::Label,
     model_spinner: adw::Spinner,
     model_ready: gtk::Box,
+    pub microphone: Rc<MicrophoneGroup>,
     pub silence_stop: adw::SwitchRow,
     /// The seconds of silence, shown only while the stop is on.
     pub silence_duration: adw::SpinRow,
@@ -206,10 +209,12 @@ impl DictationPage {
         permissions.add(&access.row);
 
         let spoken_language = SpokenLanguageGroup::new();
+        let microphone = MicrophoneGroup::new();
 
         let page = adw::PreferencesPage::new();
         page.add(&spoken_language.group);
         page.add(&engine);
+        page.add(&microphone.group);
         page.add(&toggle_mode);
         page.add(&clipboard);
         page.add(&output);
@@ -231,6 +236,7 @@ impl DictationPage {
             model_progress_label,
             model_spinner,
             model_ready,
+            microphone,
             silence_stop,
             silence_duration,
             preserve_clipboard,

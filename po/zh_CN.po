@@ -67,6 +67,33 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "无法保存设置：{error}"
+
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected"
+msgstr "麦克风已断开连接"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected. Using {microphone} instead."
+msgstr "麦克风连接已断开，已改用 {microphone}。"
+
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected. Falling back to system default."
+msgstr "麦克风连接已断开，已切换到系统默认设备。"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "System Default ({microphone})"
+msgstr "系统默认（{microphone}）"
+
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "System Default"
+msgstr "系统默认"
+
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
 msgstr "离线运行，无需 API 密钥。"
@@ -78,11 +105,6 @@ msgstr "使用你的 API 密钥在云端运行。"
 #: crates/typewhisper/src/app.rs
 msgid "Runs on a server of your choice."
 msgstr "在你选择的服务器上运行。"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "无法保存设置：{error}"
 
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
@@ -1162,6 +1184,69 @@ msgstr "按键在桌面的设置中分配。"
 msgid "Recent Transcriptions"
 msgstr "最近转录"
 
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Input Device"
+msgstr "输入设备"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone Priority"
+msgstr "麦克风优先级"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Add Microphone"
+msgstr "添加麦克风"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone level"
+msgstr "麦克风电平"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Test Microphone"
+msgstr "测试麦克风"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "Microphone"
+msgstr "麦克风"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Disconnected"
+msgstr "未连接"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "No more microphones"
+msgstr "没有其他麦克风"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Up"
+msgstr "上移"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Move {microphone} up"
+msgstr "上移 {microphone}"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Down"
+msgstr "下移"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Move {microphone} down"
+msgstr "下移 {microphone}"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Remove microphone"
+msgstr "移除麦克风"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Remove {microphone}"
+msgstr "移除 {microphone}"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Stop Preview"
+msgstr "停止预览"
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
 msgstr "键盘和剪贴板访问权限"
@@ -1313,18 +1398,10 @@ msgstr "此模型无法翻译。"
 msgid "Not supported by the model"
 msgstr "模型不支持"
 
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Move Up"
-msgstr "上移"
-
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Move {language} up"
 msgstr "上移 {language}"
-
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Move Down"
-msgstr "下移"
 
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
@@ -1766,6 +1843,11 @@ msgstr "关于 TypeWhisper"
 #: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
 msgid "Quit"
 msgstr "退出"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "{microphone} (disconnected)"
+msgstr "{microphone}（未连接）"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Auto-detect"

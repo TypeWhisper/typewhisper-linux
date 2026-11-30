@@ -143,7 +143,7 @@ fn label(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::languages::LanguageSelection;
-    use crate::status_menu::{Activity, Choice, MenuState, Status};
+    use crate::status_menu::{Activity, Choice, MenuState, MicrophoneChoice, Status};
 
     fn state() -> MenuState {
         let choice = |id: &str, label: &str, selected| Choice {
@@ -156,6 +156,14 @@ mod tests {
             hotkey: "Ctrl+Alt+D".to_owned(),
             activity: Activity::Idle,
             can_start: true,
+            default_microphone: Some("Built-in Audio".to_owned()),
+            microphones: vec![MicrophoneChoice {
+                id: "usb".to_owned(),
+                label: "USB_Mic".to_owned(),
+                selected: false,
+                connected: false,
+            }],
+            microphone_enabled: true,
             engines: vec![
                 choice("com.typewhisper.parakeet", "NVIDIA Parakeet", true),
                 choice("com.typewhisper.whisper-cpp", "Whisper", false),
@@ -193,7 +201,7 @@ mod tests {
             prop(&root, "children-display"),
             Some(&Prop::Str("submenu".into()))
         );
-        assert_eq!(root.children.len(), 14);
+        assert_eq!(root.children.len(), 15);
         assert_eq!(ids.key(root.children[0].id), Some("status"));
         assert_eq!(ids.key(0), None);
         assert_eq!(ids.key(-1), None);
@@ -213,7 +221,7 @@ mod tests {
         };
         let after = layout(&Menu::new(&recording), &mut ids);
         assert_eq!(by_key(&after, &ids, "quit").id, quit);
-        assert_eq!(after.children.len(), 13, "no model submenu");
+        assert_eq!(after.children.len(), 14, "no model submenu");
     }
 
     #[test]
@@ -278,6 +286,16 @@ mod tests {
         );
         let german = by_key(&root, &ids, "language:de");
         assert_eq!(prop(german, "toggle-state"), Some(&Prop::Int(1)));
+        let unplugged = by_key(&root, &ids, "microphone:usb");
+        assert_eq!(
+            unplugged.props,
+            [
+                ("label", Prop::Str("USB__Mic (disconnected)".into())),
+                ("enabled", Prop::Bool(false)),
+                ("toggle-type", Prop::Str("radio".into())),
+                ("toggle-state", Prop::Int(0)),
+            ]
+        );
         let languages = by_key(&root, &ids, "language");
         assert_eq!(
             languages.children.len(),

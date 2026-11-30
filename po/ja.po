@@ -67,6 +67,33 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "設定を保存できませんでした: {error}"
+
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected"
+msgstr "マイクが切断されました"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected. Using {microphone} instead."
+msgstr "マイクが切断されました。代わりに {microphone} を使用します。"
+
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected. Falling back to system default."
+msgstr "マイクが切断されました。システムのデフォルトに切り替えます。"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "System Default ({microphone})"
+msgstr "システム標準（{microphone}）"
+
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "System Default"
+msgstr "システム標準"
+
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
 msgstr "APIキーなしでオフラインで動作します。"
@@ -78,11 +105,6 @@ msgstr "APIキーを使ってクラウドで動作します。"
 #: crates/typewhisper/src/app.rs
 msgid "Runs on a server of your choice."
 msgstr "任意のサーバーで実行します。"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "設定を保存できませんでした: {error}"
 
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
@@ -1162,6 +1184,69 @@ msgstr "キーはデスクトップの設定で割り当てます。"
 msgid "Recent Transcriptions"
 msgstr "最後のテキスト履歴"
 
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Input Device"
+msgstr "入力デバイス"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone Priority"
+msgstr "マイクの優先順位"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Add Microphone"
+msgstr "マイクを追加"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone level"
+msgstr "マイクレベル"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Test Microphone"
+msgstr "マイクをテスト"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "Microphone"
+msgstr "マイク"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Disconnected"
+msgstr "接続解除"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "No more microphones"
+msgstr "追加できるマイクはありません"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Up"
+msgstr "上へ移動"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Move {microphone} up"
+msgstr "{microphone} を上へ移動"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Down"
+msgstr "下へ移動"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Move {microphone} down"
+msgstr "{microphone} を下へ移動"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Remove microphone"
+msgstr "マイクを削除"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Remove {microphone}"
+msgstr "{microphone} を削除"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Stop Preview"
+msgstr "プレビューを停止"
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
 msgstr "キーボードとクリップボードへのアクセス"
@@ -1313,18 +1398,10 @@ msgstr "このモデルは翻訳できません。"
 msgid "Not supported by the model"
 msgstr "モデル非対応"
 
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Move Up"
-msgstr "上へ移動"
-
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Move {language} up"
 msgstr "{language} を上へ移動"
-
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Move Down"
-msgstr "下へ移動"
 
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
@@ -1766,6 +1843,11 @@ msgstr "TypeWhisperについて"
 #: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
 msgid "Quit"
 msgstr "終了"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "{microphone} (disconnected)"
+msgstr "{microphone}（接続解除）"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Auto-detect"

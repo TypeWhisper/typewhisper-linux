@@ -7,7 +7,6 @@
 //! neither the keyboard focus nor clicks.
 
 use std::cell::{Cell, RefCell};
-use std::f64::consts::PI;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -357,7 +356,9 @@ impl Overlay {
         let heights = Rc::new(Cell::new([0.0; waveform::BAR_COUNT]));
         let drawn = Rc::clone(&heights);
         self.waveform.set_draw_func(move |_, cr, _, height| {
-            draw_bars(cr, f64::from(height), &drawn.get());
+            // White, as in the macOS app.
+            let white = gdk::RGBA::new(1.0, 1.0, 1.0, 0.9);
+            waveform::draw_bars(cr, f64::from(height), &drawn.get(), &white);
         });
         let model = RefCell::new(BarModel::new());
         let level = Rc::clone(&self.level);
@@ -396,22 +397,6 @@ impl Overlay {
             tick.remove();
         }
     }
-}
-
-/// Rounded white bars, centered vertically, as in the macOS app.
-fn draw_bars(cr: &cairo::Context, height: f64, heights: &[f64]) {
-    let radius = waveform::BAR_WIDTH / 2.0;
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.9);
-    for (index, bar) in heights.iter().enumerate() {
-        let bar_height = waveform::bar_height(*bar);
-        let x = index as f64 * (waveform::BAR_WIDTH + waveform::BAR_SPACING);
-        let y = (height - bar_height) / 2.0;
-        cr.new_sub_path();
-        cr.arc(x + radius, y + radius, radius, PI, 0.0);
-        cr.arc(x + radius, y + bar_height - radius, radius, 0.0, PI);
-        cr.close_path();
-    }
-    let _ = cr.fill();
 }
 
 #[cfg(test)]

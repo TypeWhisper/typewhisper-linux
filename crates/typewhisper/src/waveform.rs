@@ -6,9 +6,11 @@
 //! drift per bar, so they keep moving while the level holds. Attack and release
 //! smoothing keeps them from jumping between the 30 level updates a second.
 //! At the start, while the level is still near zero, one bar bounces from left
-//! to right instead.
+//! to right instead. The indicator and the microphone test draw them.
 
 use std::f64::consts::PI;
+
+use gtk::{cairo, gdk};
 
 /// Bars in the indicator, as in the macOS app's compact waveform.
 pub const BAR_COUNT: usize = 5;
@@ -95,6 +97,27 @@ fn drift(index: usize, now: f64) -> f64 {
 /// The pixel height of a bar: a dot of the bar's width at 0, `MAX_HEIGHT` at 1.
 pub fn bar_height(height: f64) -> f64 {
     BAR_WIDTH + (MAX_HEIGHT - BAR_WIDTH) * height.clamp(0.0, 1.0)
+}
+
+/// Rounded bars in `color`, centered vertically, as in the macOS app.
+pub fn draw_bars(cr: &cairo::Context, height: f64, heights: &[f64], color: &gdk::RGBA) {
+    let radius = BAR_WIDTH / 2.0;
+    cr.set_source_rgba(
+        f64::from(color.red()),
+        f64::from(color.green()),
+        f64::from(color.blue()),
+        f64::from(color.alpha()),
+    );
+    for (index, bar) in heights.iter().enumerate() {
+        let bar_height = bar_height(*bar);
+        let x = index as f64 * (BAR_WIDTH + BAR_SPACING);
+        let y = (height - bar_height) / 2.0;
+        cr.new_sub_path();
+        cr.arc(x + radius, y + radius, radius, PI, 0.0);
+        cr.arc(x + radius, y + bar_height - radius, radius, 0.0, PI);
+        cr.close_path();
+    }
+    let _ = cr.fill();
 }
 
 #[cfg(test)]

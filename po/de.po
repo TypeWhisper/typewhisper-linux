@@ -67,6 +67,33 @@ msgstr "Strg"
 msgid "Shift"
 msgstr "Umschalt"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
+
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected"
+msgstr "Mikrofon getrennt"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected. Using {microphone} instead."
+msgstr "Mikrofon getrennt. Stattdessen wird {microphone} verwendet."
+
+#: crates/typewhisper/src/app/microphone.rs
+msgid "Microphone disconnected. Falling back to system default."
+msgstr "Mikrofon getrennt. Systemstandard wird verwendet."
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "System Default ({microphone})"
+msgstr "Systemstandard ({microphone})"
+
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "System Default"
+msgstr "Systemstandard"
+
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
 msgstr "Läuft offline ohne API-Key."
@@ -78,11 +105,6 @@ msgstr "Läuft in der Cloud mit deinem API-Schlüssel."
 #: crates/typewhisper/src/app.rs
 msgid "Runs on a server of your choice."
 msgstr "Läuft auf einem Server deiner Wahl."
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
 
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
@@ -1162,6 +1184,69 @@ msgstr "Die Tasten werden in den Einstellungen der Arbeitsumgebung zugewiesen."
 msgid "Recent Transcriptions"
 msgstr "Letzte Transkriptionen"
 
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Input Device"
+msgstr "Eingabegerät"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone Priority"
+msgstr "Mikrofon-Priorität"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Add Microphone"
+msgstr "Mikrofon hinzufügen"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Microphone level"
+msgstr "Mikrofonpegel"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Test Microphone"
+msgstr "Mikrofon testen"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+msgid "Microphone"
+msgstr "Mikrofon"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Disconnected"
+msgstr "Getrennt"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "No more microphones"
+msgstr "Keine weiteren Mikrofone"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Up"
+msgstr "Nach oben bewegen"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Move {microphone} up"
+msgstr "{microphone} nach oben verschieben"
+
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Move Down"
+msgstr "Nach unten bewegen"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Move {microphone} down"
+msgstr "{microphone} nach unten verschieben"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Remove microphone"
+msgstr "Mikrofon entfernen"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Remove {microphone}"
+msgstr "{microphone} entfernen"
+
+#: crates/typewhisper/src/pages/microphone.rs
+msgid "Stop Preview"
+msgstr "Vorschau stoppen"
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
 msgstr "Zugriff auf Tastatur und Zwischenablage"
@@ -1313,18 +1398,10 @@ msgstr "Dieses Modell kann nicht übersetzen."
 msgid "Not supported by the model"
 msgstr "Vom Modell nicht unterstützt"
 
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Move Up"
-msgstr "Nach oben bewegen"
-
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Move {language} up"
 msgstr "{language} nach oben verschieben"
-
-#: crates/typewhisper/src/pages/spoken_language.rs
-msgid "Move Down"
-msgstr "Nach unten bewegen"
 
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
@@ -1766,6 +1843,11 @@ msgstr "Über TypeWhisper"
 #: crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
 msgid "Quit"
 msgstr "Beenden"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/status_menu.rs
+msgid "{microphone} (disconnected)"
+msgstr "{microphone} (getrennt)"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Auto-detect"

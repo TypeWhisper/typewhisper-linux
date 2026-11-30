@@ -1,0 +1,379 @@
+//! The microphone dictations record from, as on macOS: the input device and
+//! the priority list on Dictation and in the status menu, the microphones the
+//! audio server reports as they come and go, the microphone test, and a
+//! microphone that goes away while it records.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::glib;
+use tw_platform::audio::LevelMonitor;
+use tw_platform::i18n::{tr, tr_with};
+use tw_platform::microphones::{self, Microphones};
+
+use super::{App, Phase, discard_dictation};
+use crate::microphone_priority::{Edit, Priority};
+use crate::pages::microphone::Notice;
+use crate::status_menu::MicrophoneChoice;
+
+/// How long a microphone stays missing before it counts as disconnected, as
+/// on macOS, where a device can go away for a moment while it reconfigures.
+const DISCONNECT_CONFIRMATION: Duration = Duration::from_millis(1500);
+/// How long the notice of a disconnected microphone shows, as on macOS.
+const DISCONNECT_NOTICE: Duration = Duration::from_secs(5);
+/// How often the test checks that its microphone can still be read.
+const TEST_CHECK: Duration = Duration::from_millis(250);
+
+/// The app's microphone state.
+#[derive(Default)]
+pub(super) struct Microphone {
+    priority: Priority,
+    test: Option<Test>,
+    /// Counts tests, so that a check only looks at its own.
+    test_generation: u64,
+    /// Counts notices, so that a timer only hides its own.
+    notice_generation: u64,
+}
+
+/// The running microphone test.
+struct Test {
+    /// Reading stops when it is dropped.
+    monitor: LevelMonitor,
+    /// The source it hears; `None` for the default input.
+    source: Option<String>,
+    /// What the test row calls it.
+    name: String,
+}
+
+/// Shows the saved list and follows the microphones the audio server reports.
+pub(super) fn start(app: &Rc<App>) {
+    app.microphone.borrow_mut().priority = Priority::load(&app.settings.borrow());
+    let group = &app.ui.dictation.microphone;
+    group.show(&app.microphone.borrow().priority);
+    group.connect_edit(glib::clone!(
+        #[weak]
+        app,
+        move |edit| {
+            // After the widget's own signal, as the change rebuilds its rows.
+            glib::idle_add_local_once(glib::clone!(
+                #[weak]
+                app,
+                move || apply(&app, edit)
+            ));
+        }
+    ));
+    group.connect_test(glib::clone!(
+        #[weak]
+        app,
+        move || {
+            if app.microphone.borrow().test.is_some() {
+                stop_test(&app);
+            } else {
+                start_test(&app);
+            }
+        }
+    ));
+    // The test does not go on unseen, with another page or the window closed.
+    group.connect_hidden(glib::clone!(
+        #[weak]
+        app,
+        move || stop_test(&app)
+    ));
+    let changes = microphones::watch();
+    let app = Rc::downgrade(app);
+    glib::spawn_future_local(async move {
+        while let Ok(connected) = changes.recv().await {
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            connected_changed(&app, connected);
+        }
+    });
+}
+
+/// The source the next recording opens; `None` for the default input.
+pub(super) fn source(app: &App) -> Option<String> {
+    app.microphone.borrow().priority.source()
+}
+
+/// The microphone chosen in the status menu, as the input device on Dictation.
+pub(super) fn choose(app: &Rc<App>, id: Option<String>) {
+    apply(app, Edit::Choose(id));
+}
+
+/// The name of the default input and the microphones, for the status menu.
+pub(super) fn menu(app: &App) -> (Option<String>, Vec<MicrophoneChoice>) {
+    let microphone = app.microphone.borrow();
+    let priority = &microphone.priority;
+    let active = priority.active().map(|e| e.id.as_str());
+    let connected = &priority.connected().inputs;
+    let mut choices: Vec<MicrophoneChoice> = connected
+        .iter()
+        .map(|m| MicrophoneChoice {
+            id: m.id.clone(),
+            label: m.name.clone(),
+            selected: active == Some(m.id.as_str()),
+            connected: true,
+        })
+        .collect();
+    choices.extend(
+        priority
+            .entries()
+            .iter()
+            .filter(|e| !priority.is_connected(e))
+            .map(|e| MicrophoneChoice {
+                id: e.id.clone(),
+                label: e.name.clone(),
+                selected: false,
+                connected: false,
+            }),
+    );
+    let default = priority
+        .connected()
+        .default
+        .as_ref()
+        .map(|d| d.name.clone());
+    (default, choices)
+}
+
+/// Stops the test while a dictation records, and keeps it from starting.
+pub(super) fn refresh_test(app: &Rc<App>) {
+    let recording = app.state.borrow().phase == Phase::Recording;
+    if recording {
+        stop_test(app);
+    }
+    app.ui.dictation.microphone.set_test_sensitive(!recording);
+}
+
+pub(super) fn stop_test(app: &Rc<App>) {
+    let test = {
+        let mut microphone = app.microphone.borrow_mut();
+        microphone.test_generation += 1;
+        microphone.test.take()
+    };
+    if test.is_some() {
+        app.ui.dictation.microphone.show_test(None);
+    }
+}
+
+fn apply(app: &Rc<App>, edit: Edit) {
+    let edited = app.microphone.borrow_mut().priority.apply(edit);
+    if edited {
+        show_notice(app, None);
+    }
+    changed(app);
+}
+
+/// Takes in what the audio server reports. A microphone in use that is gone
+/// counts as disconnected once it stays away, as on macOS.
+fn connected_changed(app: &Rc<App>, connected: Microphones) {
+    let selected = {
+        let mut microphone = app.microphone.borrow_mut();
+        let selected = microphone.priority.source();
+        microphone.priority.set_connected(connected);
+        selected
+    };
+    let recording = app
+        .state
+        .borrow()
+        .recorder
+        .as_ref()
+        .and_then(|r| r.microphone.clone());
+    let gone = |id: &Option<String>| {
+        id.as_ref()
+            .filter(|id| {
+                !app.microphone
+                    .borrow()
+                    .priority
+                    .connected()
+                    .is_connected(id)
+            })
+            .cloned()
+    };
+    if let Some(id) = gone(&selected) {
+        confirm_disconnect(app, id, true);
+    }
+    if let Some(id) = gone(&recording).filter(|id| Some(id) != selected.as_ref()) {
+        confirm_disconnect(app, id, false);
+    }
+    changed(app);
+}
+
+/// Saves and shows the list after a change, and moves the test to the
+/// microphone a dictation would use now.
+fn changed(app: &Rc<App>) {
+    {
+        let microphone = app.microphone.borrow();
+        let mut settings = app.settings.borrow_mut();
+        if !microphone.priority.is_saved_in(&settings)
+            && let Err(error) = settings.set_values(microphone.priority.stored())
+        {
+            app.toast(&tr_with(
+                "The setting could not be saved: {error}",
+                &[("error", &error.to_string())],
+            ));
+        }
+    }
+    app.ui
+        .dictation
+        .microphone
+        .show(&app.microphone.borrow().priority);
+    follow_test(app);
+    app.refresh_status_menu();
+}
+
+/// After `DISCONNECT_CONFIRMATION`, a microphone `id` that is still gone ends
+/// the recording that uses it with "Microphone disconnected", and, if it was
+/// the `selected` one, Dictation says which microphone is used instead.
+fn confirm_disconnect(app: &Rc<App>, id: String, selected: bool) {
+    let app = Rc::downgrade(app);
+    glib::timeout_add_local_once(DISCONNECT_CONFIRMATION, move || {
+        let Some(app) = app.upgrade() else {
+            return;
+        };
+        if app
+            .microphone
+            .borrow()
+            .priority
+            .connected()
+            .is_connected(&id)
+        {
+            return;
+        }
+        let records = {
+            let state = app.state.borrow();
+            state.phase == Phase::Recording
+                && state
+                    .recorder
+                    .as_ref()
+                    .is_some_and(|r| r.microphone.as_ref() == Some(&id))
+        };
+        // As on macOS, the recording is dropped rather than transcribed with
+        // a gap.
+        if records && discard_dictation(&app) {
+            app.dictation_failed(&tr("Microphone disconnected"));
+        }
+        if selected {
+            let text = match app.microphone.borrow().priority.active() {
+                Some(entry) => tr_with(
+                    "Microphone disconnected. Using {microphone} instead.",
+                    &[("microphone", &entry.name)],
+                ),
+                None => tr("Microphone disconnected. Falling back to system default."),
+            };
+            show_notice(&app, Some((&text, Notice::Warning)));
+            let generation = app.microphone.borrow().notice_generation;
+            let app = Rc::downgrade(&app);
+            glib::timeout_add_local_once(DISCONNECT_NOTICE, move || {
+                if let Some(app) = app.upgrade()
+                    && app.microphone.borrow().notice_generation == generation
+                {
+                    show_notice(&app, None);
+                }
+            });
+        }
+    });
+}
+
+fn show_notice(app: &App, notice: Option<(&str, Notice)>) {
+    app.microphone.borrow_mut().notice_generation += 1;
+    app.ui.dictation.microphone.show_notice(notice);
+}
+
+/// What the test row calls the microphone it hears.
+fn test_name(priority: &Priority) -> String {
+    if let Some(entry) = priority.active() {
+        return entry.name.clone();
+    }
+    match &priority.connected().default {
+        Some(default) => tr_with(
+            "System Default ({microphone})",
+            &[("microphone", &default.name)],
+        ),
+        None => tr("System Default"),
+    }
+}
+
+/// Opens the microphone a dictation would use now and shows its level, as
+/// "Test Microphone" does on macOS, until it is stopped.
+fn start_test(app: &Rc<App>) {
+    if app.state.borrow().phase == Phase::Recording {
+        return;
+    }
+    stop_test(app);
+    show_notice(app, None);
+    let (source, name) = {
+        let microphone = app.microphone.borrow();
+        (
+            microphone.priority.source(),
+            test_name(&microphone.priority),
+        )
+    };
+    let monitor = match LevelMonitor::start(source.as_deref()) {
+        Ok(monitor) => monitor,
+        Err(error) => {
+            show_notice(app, Some((&error, Notice::Error)));
+            return;
+        }
+    };
+    let meter = monitor.level_meter();
+    let generation = {
+        let mut microphone = app.microphone.borrow_mut();
+        microphone.test = Some(Test {
+            monitor,
+            source,
+            name: name.clone(),
+        });
+        microphone.test_generation
+    };
+    app.ui.dictation.microphone.show_test(Some((&name, meter)));
+    let app = Rc::downgrade(app);
+    glib::timeout_add_local(TEST_CHECK, move || {
+        let Some(app) = app.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let failure = {
+            let microphone = app.microphone.borrow();
+            if microphone.test_generation != generation {
+                return glib::ControlFlow::Break;
+            }
+            microphone.test.as_ref().and_then(|t| t.monitor.failure())
+        };
+        match failure {
+            Some(error) => {
+                stop_test(&app);
+                show_notice(&app, Some((&error, Notice::Error)));
+                glib::ControlFlow::Break
+            }
+            None => glib::ControlFlow::Continue,
+        }
+    });
+}
+
+/// Keeps a running test on the microphone a dictation would use. A tested
+/// microphone that went away ends the test, as on macOS.
+fn follow_test(app: &Rc<App>) {
+    let (tested, now, gone, renamed) = {
+        let mut microphone = app.microphone.borrow_mut();
+        let name = test_name(&microphone.priority);
+        let source = microphone.priority.source();
+        let connected = microphone.priority.connected().clone();
+        let Some(test) = microphone.test.as_mut() else {
+            return;
+        };
+        let gone = test
+            .source
+            .as_ref()
+            .is_some_and(|id| !connected.is_connected(id));
+        let renamed = (test.name != name).then(|| name.clone());
+        test.name = name;
+        (test.source.clone(), source, gone, renamed)
+    };
+    if gone {
+        stop_test(app);
+    } else if tested != now {
+        start_test(app);
+    } else if let Some(name) = renamed {
+        app.ui.dictation.microphone.rename_test(&name);
+    }
+}

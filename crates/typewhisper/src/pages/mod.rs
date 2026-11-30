@@ -5,6 +5,7 @@ pub mod advanced;
 pub mod dictation;
 pub mod home;
 pub mod hotkeys;
+pub mod microphone;
 pub mod plugin;
 pub mod recovery;
 pub mod spoken_language;

@@ -1,6 +1,8 @@
 //! The app: the settings window, the hotkeys, and the flow from recording to
 //! transcription to insertion.
 
+mod microphone;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -215,6 +217,7 @@ struct App {
     tray_events: async_channel::Sender<tray::Event>,
     /// The recovery recordings, and the file of the recording that runs.
     recovery: RefCell<Store>,
+    microphone: RefCell<microphone::Microphone>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -234,6 +237,8 @@ struct Recording {
     /// For a paste locked to the field the recording began in, that field
     /// and its window, while AT-SPI is asked for them.
     target: Option<glib::JoinHandle<Target>>,
+    /// The source it records from; `None` for the default input.
+    microphone: Option<String>,
 }
 
 /// What a dictation's recording gave.
@@ -264,11 +269,13 @@ pub fn startup(application: &adw::Application) {
     application.add_action(&quit);
     application.set_accels_for_action("app.quit", &["<Control>q"]);
 
-    // libadwaita has no style for a key that is named in running text.
+    // libadwaita has no style for a key that is named in running text, nor
+    // for a row's subtitle that warns.
     let css = gtk::CssProvider::new();
     css.load_from_string(
         ".tw-key { padding: 2px 8px; border-radius: 6px; font-weight: 500; \
-         background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent); }",
+         background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent); } \
+         row.tw-disconnected .subtitle { color: var(--warning-color); opacity: 1; }",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -313,6 +320,7 @@ pub fn startup(application: &adw::Application) {
         configuring: Cell::new(false),
         tray_events,
         recovery: RefCell::new(Store::new(recovery)),
+        microphone: RefCell::default(),
     });
     start_recovery(&app);
     app.refresh_model();
@@ -482,6 +490,7 @@ pub fn startup(application: &adw::Application) {
         ),
     );
     app.state.borrow_mut().terminal_apps = Some(terminal_apps);
+    microphone::start(&app);
     application.connect_shutdown(glib::clone!(
         #[weak]
         app,
@@ -1208,6 +1217,7 @@ impl App {
         self.refresh_picker_sensitivity();
         self.refresh_hotkeys();
         self.refresh_cancel_key();
+        microphone::refresh_test(self);
     }
 
     /// Picks the one thing the status card says: an activity first, then the
@@ -1366,6 +1376,7 @@ impl App {
             })
             .collect();
         let idle = state.phase == Phase::Idle && !state.busy;
+        let (default_microphone, microphones) = microphone::menu(self);
         MenuState {
             status: Status::new(
                 state.portal_error.is_some(),
@@ -1376,6 +1387,9 @@ impl App {
             hotkey: hotkeys.dictation_key(),
             activity,
             can_start: idle && state.portal_error.is_none() && setup.can_dictate(),
+            default_microphone,
+            microphones,
+            microphone_enabled: idle,
             engines,
             models,
             choices_enabled: idle && setup.settled(),
@@ -1491,6 +1505,7 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
     };
     match action {
         Action::ToggleDictation => toggle_dictation(app),
+        Action::ChooseMicrophone(id) => microphone::choose(app, id),
         Action::ChooseEngine(engine) => app.request(Request::ChooseEngine(engine)),
         Action::ChooseModel(model) => {
             let request = {
@@ -1651,10 +1666,23 @@ fn escape_pressed(app: &Rc<App>) {
 /// at once that the dictation is over. Once the text is back, inserting it
 /// can no longer be cancelled.
 fn cancel_dictation(app: &Rc<App>) {
+    if !discard_dictation(app) {
+        return;
+    }
+    if app.cancellation_behavior().shows_banner() {
+        app.indicator_feedback("cancelled", &tr("Cancelled"), hotkeys::CANCELLED_FEEDBACK);
+    } else {
+        app.indicator("idle", "");
+    }
+}
+
+/// Ends the dictation that runs without its text, for a cancel or a
+/// microphone that went away. False when none runs.
+fn discard_dictation(app: &Rc<App>) -> bool {
     let recorder = {
         let mut state = app.state.borrow_mut();
         if !state.runs.cancel() {
-            return;
+            return false;
         }
         state.escape.clear();
         state.warning_generation += 1;
@@ -1675,11 +1703,7 @@ fn cancel_dictation(app: &Rc<App>) {
     }
     app.set_phase(Phase::Idle);
     app.request(Request::DictationEnded(Ending::Done));
-    if app.cancellation_behavior().shows_banner() {
-        app.indicator_feedback("cancelled", &tr("Cancelled"), hotkeys::CANCELLED_FEEDBACK);
-    } else {
-        app.indicator("idle", "");
-    }
+    true
 }
 
 /// Puts the last dictation on the clipboard. The menu leaves the app without
@@ -2877,8 +2901,11 @@ fn start_recording(app: &Rc<App>) {
         }
         return;
     }
+    // The test does not run while a dictation records.
+    microphone::stop_test(app);
+    let source = microphone::source(app);
     let (tap, phases, watched) = recording_tap(app);
-    match Recorder::start_with(tap) {
+    match Recorder::start_with(source.as_deref(), tap) {
         Ok(recorder) => {
             let meter = recorder.level_meter();
             // The engine and model that transcribe it stay until it ends, as
@@ -2898,6 +2925,7 @@ fn start_recording(app: &Rc<App>) {
                 run,
                 output,
                 target,
+                microphone: source,
             });
             drop(state);
             // No setup step starts until the dictation has ended.
@@ -3030,6 +3058,7 @@ fn stop_recording(app: Rc<App>) {
         run,
         output,
         target,
+        ..
     } = recording;
     let (plugin, plugin_id) = {
         let setup = app.setup.borrow();

@@ -17,6 +17,11 @@ use crate::languages::{self, LanguageSelection};
 const STATUS: &str = "status";
 const HOTKEY: &str = "hotkey";
 const DICTATION: &str = "dictation";
+const MICROPHONE: &str = "microphone";
+/// The system's default input, in the microphone submenu.
+const DEFAULT_MICROPHONE: &str = "microphone-default";
+/// "Dictation Settings…" at the end of the microphone submenu, as on macOS.
+const MICROPHONE_SETTINGS: &str = "microphone-settings";
 const ENGINE: &str = "engine";
 const MODEL: &str = "model";
 const LANGUAGE: &str = "language";
@@ -32,6 +37,8 @@ const QUIT: &str = "quit";
 /// The prefixes of the IDs of an engine's or a model's entry.
 const ENGINE_PREFIX: &str = "engine:";
 const MODEL_PREFIX: &str = "model:";
+/// The prefix of a microphone's entry, followed by its source name.
+const MICROPHONE_PREFIX: &str = "microphone:";
 /// The prefix of a language's entry, followed by its code or `auto`.
 const LANGUAGE_PREFIX: &str = "language:";
 const AUTO: &str = "auto";
@@ -109,6 +116,18 @@ pub struct Choice {
     pub selected: bool,
 }
 
+/// A microphone in the menu: a connected one, or one of the priority list
+/// that is not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MicrophoneChoice {
+    /// The source name.
+    pub id: String,
+    pub label: String,
+    /// Dictations record from it.
+    pub selected: bool,
+    pub connected: bool,
+}
+
 /// The app's state, as far as the menu shows it.
 #[derive(Clone, Debug)]
 pub struct MenuState {
@@ -118,6 +137,13 @@ pub struct MenuState {
     pub activity: Activity,
     /// A dictation can start now.
     pub can_start: bool,
+    /// The name of the system's default input, if there is one.
+    pub default_microphone: Option<String>,
+    /// The connected microphones, then those of the priority list that are
+    /// not. While none is selected, dictations use the default input.
+    pub microphones: Vec<MicrophoneChoice>,
+    /// The microphone can change: no dictation runs, as on macOS.
+    pub microphone_enabled: bool,
     pub engines: Vec<Choice>,
     /// The running engine's models.
     pub models: Vec<Choice>,
@@ -150,6 +176,8 @@ pub enum LanguageChoice {
 pub enum Action {
     /// Starts a dictation, or stops the one that records.
     ToggleDictation,
+    /// The microphone with this source name alone, or the system default.
+    ChooseMicrophone(Option<String>),
     /// The engine with this plugin ID.
     ChooseEngine(String),
     /// The running engine's model with this ID.
@@ -168,6 +196,9 @@ pub enum Action {
 
 impl Action {
     fn from_id(id: &str) -> Option<Self> {
+        if let Some(microphone) = id.strip_prefix(MICROPHONE_PREFIX) {
+            return Some(Action::ChooseMicrophone(Some(microphone.to_owned())));
+        }
         if let Some(engine) = id.strip_prefix(ENGINE_PREFIX) {
             return Some(Action::ChooseEngine(engine.to_owned()));
         }
@@ -185,7 +216,8 @@ impl Action {
             LANGUAGE_SELECTION => Action::ChooseLanguage(LanguageChoice::Selection),
             MORE_LANGUAGES => Action::MoreLanguages,
             DICTATION => Action::ToggleDictation,
-            DICTATION_SETTINGS => Action::DictationSettings,
+            DEFAULT_MICROPHONE => Action::ChooseMicrophone(None),
+            DICTATION_SETTINGS | MICROPHONE_SETTINGS => Action::DictationSettings,
             PAUSE => Action::TogglePause,
             COPY_LAST => Action::CopyLastTranscription,
             SETTINGS => Action::Settings,
@@ -317,8 +349,7 @@ pub struct Menu {
 
 impl Menu {
     /// The entries from top to bottom. Later blocks of the app add theirs here:
-    /// the microphone, the history, file transcription, the recorder and
-    /// reading back.
+    /// the history, file transcription, the recorder and reading back.
     pub fn new(state: &MenuState) -> Self {
         let status = state.status.label();
         let hotkey = if state.hotkey.is_empty() {
@@ -334,6 +365,13 @@ impl Menu {
                 Activity::Transcribing => Item::action(DICTATION, tr("Start Dictation"), false),
                 Activity::Idle => Item::action(DICTATION, tr("Start Dictation"), state.can_start),
             },
+            // First of the dictation's choices, as on macOS.
+            Item::new(
+                MICROPHONE,
+                tr("Microphone"),
+                Kind::Submenu(microphone_items(state)),
+                state.microphone_enabled,
+            ),
         ];
         // As the pickers on Dictation: the engines once they are found, the
         // models only when there is a choice.
@@ -413,6 +451,47 @@ impl Menu {
         })
         .to_string()
     }
+}
+
+/// The microphone submenu, as in the Mac's menu: the system default with the
+/// name of the input it stands for, the connected microphones, and those of
+/// the priority list that are not connected, so that it is clear why
+/// dictations use another one.
+fn microphone_items(state: &MenuState) -> Vec<Item> {
+    let enabled = state.microphone_enabled;
+    let default = match &state.default_microphone {
+        Some(name) => tr_with("System Default ({microphone})", &[("microphone", name)]),
+        None => tr("System Default"),
+    };
+    let mut items = vec![Item::new(
+        DEFAULT_MICROPHONE,
+        default,
+        Kind::Choice {
+            selected: !state.microphones.iter().any(|m| m.selected),
+        },
+        enabled,
+    )];
+    for microphone in &state.microphones {
+        let label = if microphone.connected {
+            microphone.label.clone()
+        } else {
+            tr_with(
+                "{microphone} (disconnected)",
+                &[("microphone", &microphone.label)],
+            )
+        };
+        items.push(Item::new(
+            &format!("{MICROPHONE_PREFIX}{}", microphone.id),
+            label,
+            Kind::Choice {
+                selected: microphone.selected,
+            },
+            enabled && microphone.connected,
+        ));
+    }
+    items.push(Item::separator("separator-microphones"));
+    items.push(Item::window(MICROPHONE_SETTINGS, tr("Dictation Settings…")));
+    items
 }
 
 /// The language submenu, as in the Mac's menu: automatic detection, the
@@ -499,6 +578,12 @@ mod tests {
             hotkey: "Ctrl+Alt+D".to_owned(),
             activity: Activity::Idle,
             can_start: true,
+            default_microphone: Some("Built-in Audio".to_owned()),
+            microphones: vec![
+                microphone("builtin", "Built-in Audio", false, true),
+                microphone("usb", "USB Microphone", false, true),
+            ],
+            microphone_enabled: true,
             engines: vec![
                 choice("com.typewhisper.parakeet", "NVIDIA Parakeet", true),
                 choice("com.typewhisper.whisper-cpp", "Whisper", false),
@@ -510,6 +595,15 @@ mod tests {
             has_last_transcription: false,
             hotkeys_paused: false,
             can_pause: true,
+        }
+    }
+
+    fn microphone(id: &str, label: &str, selected: bool, connected: bool) -> MicrophoneChoice {
+        MicrophoneChoice {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            selected,
+            connected,
         }
     }
 
@@ -552,6 +646,7 @@ mod tests {
                 STATUS,
                 HOTKEY,
                 DICTATION,
+                MICROPHONE,
                 ENGINE,
                 LANGUAGE,
                 DICTATION_SETTINGS,
@@ -622,6 +717,98 @@ mod tests {
         });
         assert!(!item(&loading, DICTATION).enabled);
         assert_eq!(loading.action(DICTATION), None);
+    }
+
+    /// The microphone submenu's entries as IDs, labels, whether each is
+    /// marked and whether it can be chosen.
+    fn microphone_entries(menu: &Menu) -> Vec<(String, String, bool, bool)> {
+        let Kind::Submenu(entries) = &item(menu, MICROPHONE).kind else {
+            panic!("the microphones are a submenu");
+        };
+        entries
+            .iter()
+            .map(|e| {
+                let marked = matches!(e.kind, Kind::Choice { selected: true });
+                (e.id.clone(), e.label.clone(), marked, e.enabled)
+            })
+            .collect()
+    }
+
+    fn entry(id: &str, label: &str, marked: bool, enabled: bool) -> (String, String, bool, bool) {
+        (id.to_owned(), label.to_owned(), marked, enabled)
+    }
+
+    #[test]
+    fn lists_the_default_the_microphones_and_those_that_went_away() {
+        let state = MenuState {
+            microphones: vec![
+                microphone("builtin", "Built-in Audio", false, true),
+                microphone("usb", "USB Microphone", true, true),
+                microphone("headset", "Headset", false, false),
+            ],
+            ..ready()
+        };
+        let menu = Menu::new(&state);
+        assert_eq!(
+            microphone_entries(&menu),
+            [
+                entry(
+                    DEFAULT_MICROPHONE,
+                    "System Default (Built-in Audio)",
+                    false,
+                    true
+                ),
+                entry("microphone:builtin", "Built-in Audio", false, true),
+                entry("microphone:usb", "USB Microphone", true, true),
+                entry("microphone:headset", "Headset (disconnected)", false, false),
+                entry("separator-microphones", "", false, true),
+                entry(MICROPHONE_SETTINGS, "Dictation Settings…", false, true),
+            ]
+        );
+        assert_eq!(
+            menu.action("microphone:builtin"),
+            Some(Action::ChooseMicrophone(Some("builtin".to_owned())))
+        );
+        assert_eq!(
+            menu.action(DEFAULT_MICROPHONE),
+            Some(Action::ChooseMicrophone(None))
+        );
+        assert_eq!(menu.action("microphone:headset"), None);
+        assert_eq!(
+            menu.action(MICROPHONE_SETTINGS),
+            Some(Action::DictationSettings)
+        );
+    }
+
+    #[test]
+    fn marks_the_system_default_while_no_microphone_is_selected() {
+        let menu = Menu::new(&MenuState {
+            default_microphone: None,
+            microphones: Vec::new(),
+            ..ready()
+        });
+        let entries = microphone_entries(&menu);
+        assert_eq!(
+            entries[0],
+            entry(DEFAULT_MICROPHONE, "System Default", true, true)
+        );
+        assert_eq!(entries.len(), 3);
+        assert!(microphone_entries(&Menu::new(&ready()))[0].2);
+    }
+
+    #[test]
+    fn locks_the_microphone_while_a_dictation_runs() {
+        let menu = Menu::new(&MenuState {
+            status: Status::Recording,
+            activity: Activity::Recording,
+            microphone_enabled: false,
+            ..ready()
+        });
+        assert!(!item(&menu, MICROPHONE).enabled);
+        let choices = microphone_entries(&menu);
+        assert!(choices.iter().take(3).all(|e| !e.3), "{choices:?}");
+        assert_eq!(menu.action("microphone:usb"), None);
+        assert_eq!(menu.action(DEFAULT_MICROPHONE), None);
     }
 
     #[test]
@@ -942,6 +1129,23 @@ mod tests {
         assert_eq!(
             items[3],
             json!({
+                "id": "microphone", "type": "submenu", "label": "Microphone", "enabled": true,
+                "items": [
+                    {"id": "microphone-default", "type": "choice",
+                     "label": "System Default (Built-in Audio)", "enabled": true, "selected": true},
+                    {"id": "microphone:builtin", "type": "choice",
+                     "label": "Built-in Audio", "enabled": true, "selected": false},
+                    {"id": "microphone:usb", "type": "choice",
+                     "label": "USB Microphone", "enabled": true, "selected": false},
+                    {"id": "separator-microphones", "type": "separator"},
+                    {"id": "microphone-settings", "type": "action",
+                     "label": "Dictation Settings…", "enabled": true, "window": true},
+                ],
+            })
+        );
+        assert_eq!(
+            items[4],
+            json!({
                 "id": "engine", "type": "submenu", "label": "Engine", "enabled": true,
                 "items": [
                     {"id": "engine:com.typewhisper.parakeet", "type": "choice",
@@ -952,7 +1156,7 @@ mod tests {
             })
         );
         assert_eq!(
-            items[4],
+            items[5],
             json!({
                 "id": "language", "type": "submenu", "label": "Language", "enabled": true,
                 "items": [
@@ -969,20 +1173,20 @@ mod tests {
             })
         );
         assert_eq!(
-            items[5],
+            items[6],
             json!({"id": "dictation-settings", "type": "action",
                    "label": "Dictation Settings…", "enabled": true, "window": true})
         );
         assert_eq!(
-            items[6],
+            items[7],
             json!({"id": "separator-transcription", "type": "separator"})
         );
         assert_eq!(
-            items[7],
+            items[8],
             json!({"id": "pause-hotkeys", "type": "action",
                    "label": "Pause Dictation Hotkeys", "enabled": true})
         );
-        assert_eq!(items[8]["enabled"], json!(true));
+        assert_eq!(items[9]["enabled"], json!(true));
         assert_eq!(items.last().unwrap()["id"], json!(QUIT));
     }
 }

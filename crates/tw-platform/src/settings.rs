@@ -59,6 +59,18 @@ pub const TOGGLE_SILENCE_STOP_DURATION: &str = "toggleDictationSilenceStopDurati
 /// 180, 0 for ever, or -1 to write none. The macOS key and values.
 pub const DICTATION_RECOVERY_RETENTION_DAYS: &str = "dictationRecoveryRetentionDays";
 
+/// The microphones in the order the user prefers them. Dictations record from
+/// the first that is connected, and from the system's default input when none
+/// is. The macOS key and format, a list of objects with the device's `uid`,
+/// here the PulseAudio source name, and its `name` as it was last seen, so
+/// that a microphone that is not connected still has one. macOS keeps the
+/// same JSON as data.
+pub const INPUT_DEVICE_PRIORITY_LIST: &str = "inputDevicePriorityList";
+/// The source name of the first connected microphone of that list, missing
+/// while dictations use the default input. The macOS key, where it holds a
+/// Core Audio device UID.
+pub const SELECTED_INPUT_DEVICE_UID: &str = "selectedInputDeviceUID";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {
@@ -108,6 +120,11 @@ impl Settings {
     /// A whole number; a number with a fraction gives `None`.
     pub fn integer(&self, key: &str) -> Option<i64> {
         self.values.get(key).and_then(Value::as_i64)
+    }
+
+    /// A value as it is stored, for settings with a structure of their own.
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        self.values.get(key)
     }
 
     /// A list of strings. Entries that are not strings are skipped.
@@ -187,6 +204,19 @@ impl Settings {
 
     pub fn set_integer(&mut self, key: &str, value: i64) -> std::io::Result<()> {
         self.values.insert(key.to_owned(), Value::from(value));
+        self.save()
+    }
+
+    /// Changes several values and writes the file once, so they change
+    /// together. `Null` removes a value.
+    pub fn set_values(&mut self, values: Vec<(&str, Value)>) -> std::io::Result<()> {
+        for (key, value) in values {
+            if value.is_null() {
+                self.values.remove(key);
+            } else {
+                self.values.insert(key.to_owned(), value);
+            }
+        }
         self.save()
     }
 
@@ -332,6 +362,27 @@ mod tests {
         assert_eq!(again.integer(DICTATION_RECOVERY_RETENTION_DAYS), Some(-1));
         // A whole number reads as a number too, as macOS writes 3 for 3.0.
         assert_eq!(again.number(DICTATION_RECOVERY_RETENTION_DAYS), Some(-1.0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn changes_and_removes_values_together() {
+        let dir = std::env::temp_dir().join(format!("tw-settings-values-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"selectedInputDeviceUID": "a"}"#).unwrap();
+
+        let mut settings = Settings::load_from(path.clone());
+        let list = serde_json::json!([{"name": "Mic", "uid": "b"}]);
+        settings
+            .set_values(vec![
+                (INPUT_DEVICE_PRIORITY_LIST, list.clone()),
+                (SELECTED_INPUT_DEVICE_UID, Value::Null),
+            ])
+            .unwrap();
+        let again = Settings::load_from(path);
+        assert_eq!(again.value(INPUT_DEVICE_PRIORITY_LIST), Some(&list));
+        assert_eq!(again.value(SELECTED_INPUT_DEVICE_UID), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

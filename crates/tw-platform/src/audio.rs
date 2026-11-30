@@ -1,8 +1,8 @@
 //! Microphone capture through the PulseAudio API, which PipeWire serves on every
 //! current desktop and which Flatpak allows with `--socket=pulseaudio`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use libpulse_binding::def::BufferAttr;
@@ -23,7 +23,9 @@ const TAIL_CHUNKS: usize = 6;
 const SILENT_DB: f32 = -55.0;
 const LOUD_DB: f32 = -18.0;
 
-fn connect() -> Result<Simple, String> {
+/// Opens `source`, a PulseAudio source name, or the default source. `stream`
+/// names the recording in the desktop's sound settings.
+fn connect(source: Option<&str>, stream: &str) -> Result<Simple, String> {
     let spec = Spec {
         format: Format::F32le,
         channels: 1,
@@ -42,8 +44,8 @@ fn connect() -> Result<Simple, String> {
         None,
         "TypeWhisper",
         Direction::Record,
-        None,
-        "Dictation",
+        source,
+        stream,
         &spec,
         None,
         Some(&attr),
@@ -67,7 +69,7 @@ fn read_chunk(simple: &Simple, bytes: &mut [u8], samples: &mut Vec<f32>) -> Resu
 
 /// Records `seconds` from the default source as 16 kHz mono f32.
 pub fn record(seconds: f32) -> Result<Vec<f32>, String> {
-    let simple = connect()?;
+    let simple = connect(None, "Dictation")?;
     let total = (seconds * SAMPLE_RATE as f32) as usize;
     let mut samples = Vec::with_capacity(total + CHUNK_SAMPLES);
     let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
@@ -112,8 +114,8 @@ impl LevelMeter {
     }
 }
 
-/// A running recording from the default source. PulseAudio resamples and mixes
-/// down, so the samples are already 16 kHz mono.
+/// A running recording. PulseAudio resamples and mixes down, so the samples
+/// are already 16 kHz mono.
 pub struct Recorder {
     running: Arc<AtomicBool>,
     meter: LevelMeter,
@@ -121,17 +123,22 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Starts recording on a background thread. The thread opens the
+    /// Starts recording from `source`, a PulseAudio source name, or from the
+    /// default source, on a background thread. The thread opens the
     /// microphone, so the caller's main loop does not wait for the audio server;
     /// a failure to open it is reported by [`Recorder::stop`].
-    pub fn start() -> Result<Self, String> {
-        Self::start_with(|_| {})
+    pub fn start(source: Option<&str>) -> Result<Self, String> {
+        Self::start_with(source, |_| {})
     }
 
     /// Like [`Recorder::start`], and hands each chunk to `tap` as it arrives,
     /// on the recording thread, the tail after the stop included. The tap is
     /// dropped when the thread ends, before [`Recorder::stop`] returns.
-    pub fn start_with(mut tap: impl FnMut(&[f32]) + Send + 'static) -> Result<Self, String> {
+    pub fn start_with(
+        source: Option<&str>,
+        mut tap: impl FnMut(&[f32]) + Send + 'static,
+    ) -> Result<Self, String> {
+        let source = source.map(str::to_owned);
         let running = Arc::new(AtomicBool::new(true));
         let flag = Arc::clone(&running);
         let meter = LevelMeter::default();
@@ -140,7 +147,7 @@ impl Recorder {
             .name("tw-recorder".into())
             .spawn(move || {
                 let recorded = (|| {
-                    let simple = connect()?;
+                    let simple = connect(source.as_deref(), "Dictation")?;
                     let mut samples = Vec::new();
                     let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
                     while flag.load(Ordering::Acquire) {
@@ -196,6 +203,77 @@ impl Drop for Recorder {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+/// Reads a source only for its level, as the microphone test does. Nothing
+/// it hears is kept.
+pub struct LevelMonitor {
+    running: Arc<AtomicBool>,
+    meter: LevelMeter,
+    failure: Arc<Mutex<Option<String>>>,
+}
+
+impl LevelMonitor {
+    /// Starts reading `source`, a PulseAudio source name, or the default
+    /// source, on a background thread; a failure shows in
+    /// [`LevelMonitor::failure`].
+    pub fn start(source: Option<&str>) -> Result<Self, String> {
+        let source = source.map(str::to_owned);
+        let running = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&running);
+        let meter = LevelMeter::default();
+        let levels = meter.clone();
+        let failure = Arc::new(Mutex::new(None));
+        let failed = Arc::clone(&failure);
+        std::thread::Builder::new()
+            .name("tw-level".into())
+            .spawn(move || {
+                let read = (|| {
+                    let simple = connect(source.as_deref(), "Microphone Test")?;
+                    let mut samples = Vec::with_capacity(CHUNK_SAMPLES);
+                    let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
+                    while flag.load(Ordering::Acquire) {
+                        samples.clear();
+                        read_chunk(&simple, &mut bytes, &mut samples)?;
+                        levels.set(level_of(&samples));
+                    }
+                    Ok(())
+                })();
+                levels.set(0.0);
+                if let Err(error) = read
+                    && let Ok(mut failure) = failed.lock()
+                {
+                    *failure = Some(error);
+                }
+            })
+            .map_err(|e| {
+                tr_with(
+                    "Could not start the recorder: {error}",
+                    &[("error", &format!("{e}"))],
+                )
+            })?;
+        Ok(Self {
+            running,
+            meter,
+            failure,
+        })
+    }
+
+    pub fn level_meter(&self) -> LevelMeter {
+        self.meter.clone()
+    }
+
+    /// Why the source could not be read, once reading has stopped for it.
+    pub fn failure(&self) -> Option<String> {
+        self.failure.lock().ok().and_then(|f| f.clone())
+    }
+}
+
+impl Drop for LevelMonitor {
+    /// The thread ends after its current chunk, without anyone waiting for it.
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Release);
     }
 }
 
