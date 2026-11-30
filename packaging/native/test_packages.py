@@ -18,14 +18,15 @@ sys.path.insert(0, str(HERE))
 import packages  # noqa: E402
 
 
-def gpg(home, *args, stdin=None):
-    return subprocess.run(["gpg", "--homedir", home, "--batch", "--pinentry-mode", "loopback",
-                           "--passphrase", "", *args], input=stdin, check=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True).stdout
+def gpg(home, *args):
+    return ["gpg", "--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "", *args]
 
 
 @unittest.skipUnless(shutil.which("gpg"), "needs gpg")
 class Key(unittest.TestCase):
+    """gpg writes every export into the key file itself, so no key, and in
+    particular no private key, passes through the test as text."""
+
     def setUp(self):
         # gpg-agent's socket path must stay short.
         self.home = tempfile.mkdtemp(prefix="twk", dir="/tmp")
@@ -33,25 +34,34 @@ class Key(unittest.TestCase):
         self.addCleanup(subprocess.run, ["gpgconf", "--homedir", self.home, "--kill", "all"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.chmod(self.home, 0o700)
+        self.path = Path(self.home) / "key.asc"
 
     def key(self, name):
-        gpg(self.home, "--quick-gen-key", f"{name} <{name}@example.invalid>", "ed25519", "sign", "1d")
-        return gpg(self.home, "--armor", "--export", f"{name}@example.invalid")
+        subprocess.run(gpg(self.home, "--quick-gen-key", f"{name} <{name}@example.invalid>", "ed25519", "sign", "1d"),
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def write(self, text):
-        path = Path(self.home) / "key.asc"
-        path.write_text(text, encoding="utf-8")
-        return path
+    def export(self, *what):
+        """Exports into the key file, replacing it."""
+        subprocess.run(gpg(self.home, "--yes", "--armor", "--output", str(self.path), *what),
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return self.path
+
+    def append(self, *what):
+        """Lets gpg add an export to the end of the key file."""
+        with open(self.path, "ab") as file:
+            subprocess.run(gpg(self.home, "--armor", *what), check=True, stdout=file, stderr=subprocess.DEVNULL)
+        return self.path
 
     def test_takes_a_public_key_and_names_its_fingerprint(self):
-        fingerprints = packages.check_key(self.write(self.key("one")))
+        self.key("one")
+        fingerprints = packages.check_key(self.export("--export"))
         self.assertEqual(len(fingerprints), 1)
         self.assertRegex(fingerprints[0], r"^[0-9A-F]{40}$")
 
     def test_takes_several_keys_in_one_block(self):
         self.key("one")
         self.key("two")
-        self.assertEqual(len(packages.check_key(self.write(gpg(self.home, "--armor", "--export")))), 2)
+        self.assertEqual(len(packages.check_key(self.export("--export"))), 2)
 
     def test_refuses_the_placeholder(self):
         with self.assertRaisesRegex(packages.PackageError, "has not been added yet"):
@@ -59,25 +69,28 @@ class Key(unittest.TestCase):
 
     def test_refuses_a_private_key(self):
         self.key("one")
-        secret = gpg(self.home, "--armor", "--export-secret-keys")
         with self.assertRaisesRegex(packages.PackageError, "private key"):
-            packages.check_key(self.write(secret))
+            packages.check_key(self.export("--export-secret-keys"))
 
     def test_refuses_a_private_key_next_to_a_public_one(self):
-        public = self.key("one")
-        secret = gpg(self.home, "--armor", "--export-secret-keys")
+        self.key("one")
+        self.export("--export")
         with self.assertRaisesRegex(packages.PackageError, "private key"):
-            packages.check_key(self.write(public + secret))
+            packages.check_key(self.append("--export-secret-keys"))
 
     def test_refuses_anything_around_the_key(self):
+        self.key("one")
+        self.path.write_text("Our key:\n", encoding="utf-8")
         with self.assertRaisesRegex(packages.PackageError, "nothing else"):
-            packages.check_key(self.write("Our key:\n" + self.key("one")))
+            packages.check_key(self.append("--export"))
 
     def test_refuses_a_damaged_key(self):
-        lines = self.key("one").splitlines()
+        self.key("one")
+        lines = self.export("--export").read_text(encoding="utf-8").splitlines()
         lines[3] = lines[3][::-1]
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         with self.assertRaisesRegex(packages.PackageError, "cannot read"):
-            packages.check_key(self.write("\n".join(lines) + "\n"))
+            packages.check_key(self.path)
 
 
 class Contents(unittest.TestCase):
