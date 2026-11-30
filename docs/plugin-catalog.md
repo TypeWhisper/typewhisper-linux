@@ -97,8 +97,9 @@ zeros, signs or suffixes: `0.2.0`, `1.10`, `2`. Versions compare number by
 number, and missing numbers count as zero, so `1.0` and `1.0.0` are equal and
 `0.10.0` is newer than `0.9.0`.
 
-A list of names holds lowercase letters and digits joined by single hyphens
-(`supportedArchitectures` allows `_` too), each name once.
+A list of names holds each name once. A name is lowercase letters and digits
+joined by single hyphens; in `supportedArchitectures` it is lowercase letters,
+digits and `_`.
 
 ### `flatpak`
 
