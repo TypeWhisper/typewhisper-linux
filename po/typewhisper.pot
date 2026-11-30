@@ -67,9 +67,43 @@ msgstr ""
 msgid "Shift"
 msgstr ""
 
+#: crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
+msgstr ""
+
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Restart Required"
+msgstr ""
+
+#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/pages/general.rs
+msgid "The language change will take effect after restarting TypeWhisper."
+msgstr ""
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Later"
+msgstr ""
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Restart Now"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper could not restart: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/general.rs
+msgid "Launch at Login could not be changed: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/general.rs
+msgid "The desktop did not allow TypeWhisper to start at login."
 msgstr ""
 
 #: crates/typewhisper/src/app/microphone.rs
@@ -90,7 +124,7 @@ msgstr ""
 msgid "System Default ({microphone})"
 msgstr ""
 
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
 msgid "System Default"
 msgstr ""
 
@@ -1032,6 +1066,10 @@ msgstr ""
 msgid "Chinese"
 msgstr ""
 
+#: crates/typewhisper/src/main.rs
+msgid "Start without opening the window, as at login"
+msgstr ""
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr ""
@@ -1222,6 +1260,26 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Try Again"
+msgstr ""
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "App Language"
+msgstr ""
+
+#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr ""
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Launch at Login"
+msgstr ""
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "TypeWhisper will start automatically when you log in."
+msgstr ""
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Startup"
 msgstr ""
 
 #: crates/typewhisper/src/pages/home.rs
@@ -1910,10 +1968,6 @@ msgstr ""
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Start Dictation"
-msgstr ""
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Language"
 msgstr ""
 
 #: crates/typewhisper/src/status_menu.rs

@@ -3,6 +3,7 @@
 
 pub mod advanced;
 pub mod dictation;
+pub mod general;
 pub mod home;
 pub mod hotkeys;
 pub mod microphone;

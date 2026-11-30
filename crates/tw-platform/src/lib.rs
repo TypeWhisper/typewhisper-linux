@@ -5,6 +5,7 @@
 
 pub mod accessibility;
 pub mod audio;
+pub mod autostart;
 pub mod data_control;
 pub mod files;
 pub mod gain;
@@ -34,6 +35,27 @@ pub fn data_dir() -> std::io::Result<PathBuf> {
 /// `$XDG_CONFIG_HOME/typewhisper`, created on first use for the user alone.
 pub fn config_dir() -> std::io::Result<PathBuf> {
     xdg_dir("XDG_CONFIG_HOME", ".config")
+}
+
+/// The program that runs, to start it again. A program that an update
+/// replaced while it ran is gone, and Linux names it `<path> (deleted)`; the
+/// new one is at the old path.
+pub fn executable() -> std::io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    if program.exists() {
+        return Ok(program);
+    }
+    program
+        .to_str()
+        .and_then(|path| path.strip_suffix(" (deleted)"))
+        .map(PathBuf::from)
+        .filter(|path| path.exists())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("{} is gone", program.display()),
+            )
+        })
 }
 
 /// The folder in the data folder that holds a folder for each plugin.

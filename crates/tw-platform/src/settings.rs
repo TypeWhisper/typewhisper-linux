@@ -93,6 +93,16 @@ pub const INPUT_DEVICE_PRIORITY_LIST: &str = "inputDevicePriorityList";
 /// Core Audio device UID.
 pub const SELECTED_INPUT_DEVICE_UID: &str = "selectedInputDeviceUID";
 
+/// The language of the app's texts, in the macOS key and codes: `en`, `de`,
+/// `ja`, `zh-Hans` or `es`. Missing means the system's language. It applies
+/// from the next start.
+pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
+/// Whether the Background portal starts the Flatpak at login, as it last
+/// answered. A Flatpak cannot see the autostart file on the host, so this is
+/// what General shows; outside Flatpak, the file itself tells. The macOS key,
+/// where it holds the user's choice.
+pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {

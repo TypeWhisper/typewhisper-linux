@@ -67,10 +67,44 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Mayús"
 
+#: crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
+msgstr "TypeWhisper se abre al iniciar sesión para que los atajos de dictado funcionen de inmediato."
+
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "No se pudo guardar el ajuste: {error}"
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Restart Required"
+msgstr "Es necesario reiniciar"
+
+#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/pages/general.rs
+msgid "The language change will take effect after restarting TypeWhisper."
+msgstr "El cambio de idioma se aplicará después de reiniciar TypeWhisper."
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Later"
+msgstr "Más tarde"
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Restart Now"
+msgstr "Reiniciar ahora"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper could not restart: {error}"
+msgstr "No se pudo reiniciar TypeWhisper: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/general.rs
+msgid "Launch at Login could not be changed: {error}"
+msgstr "No se pudo cambiar «Abrir al iniciar sesión»: {error}"
+
+#: crates/typewhisper/src/app/general.rs
+msgid "The desktop did not allow TypeWhisper to start at login."
+msgstr "El escritorio no permitió que TypeWhisper se abra al iniciar sesión."
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -90,7 +124,7 @@ msgstr "Micrófono desconectado. Se usará el predeterminado del sistema."
 msgid "System Default ({microphone})"
 msgstr "Predeterminado del sistema ({microphone})"
 
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
 msgid "System Default"
 msgstr "Predeterminado del sistema"
 
@@ -1032,6 +1066,10 @@ msgstr "cantonés"
 msgid "Chinese"
 msgstr "chino"
 
+#: crates/typewhisper/src/main.rs
+msgid "Start without opening the window, as at login"
+msgstr "Iniciar sin abrir la ventana, como al iniciar sesión"
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr "Insertar directamente"
@@ -1223,6 +1261,26 @@ msgstr "Reiniciar"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Try Again"
 msgstr "Volver a intentarlo"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "App Language"
+msgstr "Idioma de la app"
+
+#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr "Idioma"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Launch at Login"
+msgstr "Abrir al iniciar sesión"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "TypeWhisper will start automatically when you log in."
+msgstr "TypeWhisper se abrirá automáticamente al iniciar sesión."
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Startup"
+msgstr "Arranque"
 
 #: crates/typewhisper/src/pages/home.rs
 msgid "Last Transcription"
@@ -1911,10 +1969,6 @@ msgstr "Detener dictado"
 #: crates/typewhisper/src/status_menu.rs
 msgid "Start Dictation"
 msgstr "Iniciar dictado"
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Language"
-msgstr "Idioma"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"

@@ -5,6 +5,7 @@
   "sdk": "org.gnome.Sdk",
   "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
   "command": "typewhisper",
+  "separate-locales": false,
   "finish-args": [
     "--socket=wayland",
     "--socket=fallback-x11",

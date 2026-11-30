@@ -12,6 +12,7 @@ use tw_platform::i18n::{n_, tr, tr_with};
 use crate::APP_ID;
 
 pub const HOME: &str = "home";
+pub const GENERAL: &str = "general";
 pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
@@ -23,7 +24,7 @@ pub const ADVANCED: &str = "advanced";
 const SECTIONS: &[&[(&str, &str, &str)]] = &[
     &[(HOME, n_("Home"), "user-home-symbolic")],
     &[
-        ("general", n_("General"), "applications-system-symbolic"),
+        (GENERAL, n_("General"), "applications-system-symbolic"),
         (
             "appearance",
             n_("Appearance"),

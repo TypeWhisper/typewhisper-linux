@@ -67,10 +67,44 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#: crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
+msgstr "TypeWhisper 会在登录时启动，让听写快捷键立即可用。"
+
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Restart Required"
+msgstr "需要重启"
+
+#: crates/typewhisper/src/app/general.rs crates/typewhisper/src/pages/general.rs
+msgid "The language change will take effect after restarting TypeWhisper."
+msgstr "重新启动 TypeWhisper 后，语言更改才会生效。"
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Later"
+msgstr "稍后"
+
+#: crates/typewhisper/src/app/general.rs
+msgid "Restart Now"
+msgstr "立即重启"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper could not restart: {error}"
+msgstr "无法重启 TypeWhisper：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/general.rs
+msgid "Launch at Login could not be changed: {error}"
+msgstr "无法更改“登录时启动”：{error}"
+
+#: crates/typewhisper/src/app/general.rs
+msgid "The desktop did not allow TypeWhisper to start at login."
+msgstr "桌面不允许 TypeWhisper 在登录时启动。"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -90,7 +124,7 @@ msgstr "麦克风连接已断开，已切换到系统默认设备。"
 msgid "System Default ({microphone})"
 msgstr "系统默认（{microphone}）"
 
-#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
 msgid "System Default"
 msgstr "系统默认"
 
@@ -1032,6 +1066,10 @@ msgstr "粤语"
 msgid "Chinese"
 msgstr "中文"
 
+#: crates/typewhisper/src/main.rs
+msgid "Start without opening the window, as at login"
+msgstr "像登录时一样启动，不打开窗口"
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr "直接插入"
@@ -1223,6 +1261,26 @@ msgstr "重新启动"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Try Again"
 msgstr "重试"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "App Language"
+msgstr "应用语言"
+
+#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr "语言"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Launch at Login"
+msgstr "登录时启动"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "TypeWhisper will start automatically when you log in."
+msgstr "登录系统时，TypeWhisper 将自动启动。"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Startup"
+msgstr "启动"
 
 #: crates/typewhisper/src/pages/home.rs
 msgid "Last Transcription"
@@ -1911,10 +1969,6 @@ msgstr "停止听写"
 #: crates/typewhisper/src/status_menu.rs
 msgid "Start Dictation"
 msgstr "开始听写"
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Language"
-msgstr "语言"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"

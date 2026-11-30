@@ -1,6 +1,7 @@
 //! The app: the settings window, the hotkeys, and the flow from recording to
 //! transcription to insertion.
 
+mod general;
 mod microphone;
 mod preroll;
 
@@ -47,6 +48,7 @@ use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
 use crate::pages::dictation::DictationPage;
+use crate::pages::general::GeneralPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
@@ -98,10 +100,22 @@ const MODEL_LOADING_REVEAL: Duration = Duration::from_millis(750);
 /// that its dialog waits for the user; such a bind takes a fraction of it.
 const HOTKEY_DIALOG_REVEAL: Duration = Duration::from_secs(1);
 
+/// How long an app started without its window waits for the status menu to
+/// show, before it opens the window after all.
+const STATUS_MENU_WAIT: Duration = Duration::from_secs(5);
+const STATUS_MENU_CHECK: Duration = Duration::from_millis(500);
+
+thread_local! {
+    /// Set by `--background` until the first activation, which then opens
+    /// no window.
+    static IN_BACKGROUND: Cell<bool> = const { Cell::new(false) };
+}
+
 /// The window and the pages whose content the app keeps up to date.
 struct Ui {
     window: Rc<SettingsWindow>,
     home: HomePage,
+    general: GeneralPage,
     dictation: DictationPage,
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
@@ -275,7 +289,31 @@ enum Delivered {
     Review(ReviewReason),
 }
 
-pub fn startup(application: &adw::Application) {
+/// With `--background`, as the autostart file starts it, the app starts
+/// without opening its window. When it runs already, that start leaves it as
+/// it is; any other start opens its window.
+pub fn handle_local_options(
+    application: &adw::Application,
+    options: &glib::VariantDict,
+) -> std::ops::ControlFlow<glib::ExitCode> {
+    let option = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
+    if !options.contains(option) {
+        return std::ops::ControlFlow::Continue(());
+    }
+    // Registering starts the app here, unless it runs already.
+    IN_BACKGROUND.set(true);
+    if let Err(error) = application.register(gio::Cancellable::NONE) {
+        eprintln!("typewhisper: {error}");
+        return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+    }
+    if application.is_remote() {
+        return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+    }
+    std::ops::ControlFlow::Continue(())
+}
+
+/// Builds the app. After a restart it opens `restart_page`.
+pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     // The shortcut keeps working after the window is closed.
     std::mem::forget(application.hold());
     let quit = gio::SimpleAction::new("quit", None);
@@ -462,6 +500,9 @@ pub fn startup(application: &adw::Application) {
             if page == window::RECOVERY {
                 app.clean_up_recovery();
             }
+            if page == window::GENERAL {
+                general::refresh(&app);
+            }
         }
     ));
     for (row, key, default) in [
@@ -567,8 +608,46 @@ pub fn startup(application: &adw::Application) {
     app.request(Request::FindEngines);
     let defer_load = app.auto_unload() != AutoUnload::Never;
     app.request(Request::Start { defer_load });
+    general::start(&app);
+    if let Some(page) = restart_page {
+        app.ui.window.show(page);
+    }
+    if IN_BACKGROUND.get() {
+        glib::spawn_future_local(reveal_without_status_menu(
+            Rc::clone(&app),
+            application.dbus_connection(),
+        ));
+    }
     let bus = application.dbus_connection();
     glib::spawn_future_local(initialize(app, bus));
+}
+
+/// Started without the window, the app shows only in the status menu, as on
+/// macOS: in the extension's panel button on GNOME, or as a tray icon. On a
+/// desktop that shows neither, the window opens after all, or the app would
+/// run out of sight.
+async fn reveal_without_status_menu(app: Rc<App>, bus: Option<gio::DBusConnection>) {
+    let deadline = Instant::now() + STATUS_MENU_WAIT;
+    loop {
+        let extension = app
+            .state
+            .borrow()
+            .bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.extension_shown());
+        let tray = match bus.as_ref() {
+            Some(bus) if !extension => tray::host_shows_items(bus).await,
+            _ => false,
+        };
+        if extension || tray {
+            return;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        glib::timeout_future(STATUS_MENU_CHECK).await;
+    }
+    app.present(None, None);
 }
 
 /// On KDE Plasma, has KWin report the active window, so that terminals without
@@ -609,6 +688,9 @@ fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default:
 }
 
 pub fn activate(application: &adw::Application) {
+    if IN_BACKGROUND.replace(false) {
+        return;
+    }
     // Review windows belong to the app as well; activating it opens the settings.
     let settings = application
         .windows()
@@ -623,6 +705,7 @@ pub fn activate(application: &adw::Application) {
 /// pages follow once the plugins are found.
 fn build_ui(application: &adw::Application) -> Ui {
     let home = HomePage::new();
+    let general = GeneralPage::new();
     let dictation = DictationPage::new();
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
@@ -631,6 +714,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         application,
         &[
             (window::HOME, home.page.clone().upcast()),
+            (window::GENERAL, general.page.clone().upcast()),
             (window::DICTATION, dictation.page.clone().upcast()),
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
@@ -640,6 +724,7 @@ fn build_ui(application: &adw::Application) -> Ui {
     Ui {
         window,
         home,
+        general,
         dictation,
         recovery,
         hotkeys,

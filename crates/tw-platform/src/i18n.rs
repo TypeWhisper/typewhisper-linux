@@ -4,12 +4,106 @@
 //! a text without a translation shows in English. `tools/i18n/update-translations.py`
 //! collects the texts passed to [`tr`], [`tr_with`] and [`n_`] into `po/`, and the
 //! build compiles the catalogs to `<prefix>/share/locale/<language>/LC_MESSAGES/typewhisper.mo`.
-//! GTK sets the locale from the environment when it starts.
+//! GTK sets the locale from the environment when it starts. An app language
+//! chosen on General takes the system's place through `LANGUAGE`, see
+//! [`use_app_language`].
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The gettext domain, also the name of the `.mo` files.
 pub const DOMAIN: &str = "typewhisper";
+
+/// A language the app's texts can be shown in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppLanguage {
+    /// The macOS app's code, which the settings keep.
+    pub code: &'static str,
+    /// The gettext language of its catalog, and of GTK's and libadwaita's.
+    pub catalog: &'static str,
+    /// Its own name, which reads the same in every language.
+    pub name: &'static str,
+}
+
+/// The app languages, in the order of the macOS app's picker. English needs
+/// no catalog: its texts are the message IDs.
+pub const APP_LANGUAGES: &[AppLanguage] = &[
+    AppLanguage {
+        code: "en",
+        catalog: "en",
+        name: "English",
+    },
+    AppLanguage {
+        code: "de",
+        catalog: "de",
+        name: "Deutsch",
+    },
+    AppLanguage {
+        code: "ja",
+        catalog: "ja",
+        name: "日本語",
+    },
+    AppLanguage {
+        code: "zh-Hans",
+        catalog: "zh_CN",
+        name: "简体中文",
+    },
+    AppLanguage {
+        code: "es",
+        catalog: "es",
+        name: "Español",
+    },
+];
+
+/// The app language with the macOS code `code`.
+pub fn app_language(code: &str) -> Option<AppLanguage> {
+    APP_LANGUAGES.iter().find(|l| l.code == code).copied()
+}
+
+/// What [`use_app_language`] found: the app language in use, if not the
+/// system's, and `LANGUAGE` as the system set it.
+struct Started {
+    language: Option<AppLanguage>,
+    system: Option<OsString>,
+}
+
+static STARTED: OnceLock<Started> = OnceLock::new();
+
+/// Shows the texts in `code`, the app language from the settings, in place of
+/// the system's language; `None` or an unknown code keeps the system's. gettext
+/// reads `LANGUAGE` before the locale, as GTK and libadwaita do for their own
+/// texts, so the whole window follows. A locale of plain `C` makes gettext
+/// ignore it, which no desktop session has.
+///
+/// # Safety
+///
+/// It changes the environment, so no other thread may run yet: call it
+/// first thing in `main`.
+pub unsafe fn use_app_language(code: Option<&str>) {
+    let language = code.and_then(app_language);
+    let system = std::env::var_os("LANGUAGE");
+    if let Some(language) = language {
+        // SAFETY: the caller makes sure that no other thread runs.
+        unsafe { std::env::set_var("LANGUAGE", language.catalog) };
+    }
+    let _ = STARTED.set(Started { language, system });
+}
+
+/// The app language the texts are shown in since the start, by its macOS
+/// code; `None` for the system's language.
+pub fn app_language_in_use() -> Option<&'static str> {
+    STARTED.get().and_then(|s| s.language).map(|l| l.code)
+}
+
+/// `LANGUAGE` as it was before [`use_app_language`], for a restart that picks
+/// the language anew.
+pub fn system_language_variable() -> Option<OsString> {
+    match STARTED.get() {
+        Some(started) => started.system.clone(),
+        None => std::env::var_os("LANGUAGE"),
+    }
+}
 
 /// Binds the domain to the installed catalogs. Call it before any text is
 /// translated; without catalogs, every text stays English.
@@ -122,6 +216,15 @@ mod tests {
         let values = [("a", "{b}"), ("b", "done")];
         assert_eq!(fill("{a} / {b}".to_owned(), &values), "{b} / done");
         assert_eq!(fill("{unknown} {a}".to_owned(), &values), "{unknown} {b}");
+    }
+
+    #[test]
+    fn knows_the_macos_codes() {
+        assert_eq!(app_language("zh-Hans").map(|l| l.catalog), Some("zh_CN"));
+        assert_eq!(app_language("de").map(|l| l.name), Some("Deutsch"));
+        assert_eq!(app_language("fr"), None);
+        let codes: Vec<&str> = APP_LANGUAGES.iter().map(|l| l.code).collect();
+        assert_eq!(codes, ["en", "de", "ja", "zh-Hans", "es"]);
     }
 
     #[test]

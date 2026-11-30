@@ -15,7 +15,8 @@
 use std::collections::HashMap;
 
 use futures_util::{StreamExt, stream};
-use gtk::glib;
+use gtk::prelude::*;
+use gtk::{gio, glib};
 use tw_platform::zbus::{self, Message, MessageStream, ObjectPath, Variant, message};
 
 use crate::APP_ID;
@@ -205,6 +206,28 @@ async fn serve(
         }
     }
     Ok(())
+}
+
+/// True while a tray host shows the items, such as KDE Plasma's panel or
+/// GNOME's AppIndicator extension. Without one the tray icon shows nowhere.
+pub async fn host_shows_items(bus: &gio::DBusConnection) -> bool {
+    let answer = bus
+        .call_future(
+            Some(WATCHER),
+            WATCHER_PATH,
+            PROPERTIES,
+            "Get",
+            Some(&(WATCHER, "IsStatusNotifierHostRegistered").to_variant()),
+            Some(&<(glib::Variant,)>::static_variant_type()),
+            gio::DBusCallFlags::NO_AUTO_START,
+            1000,
+        )
+        .await;
+    answer
+        .ok()
+        .and_then(|answer| answer.child_value(0).as_variant())
+        .and_then(|value| value.get::<bool>())
+        .unwrap_or(false)
 }
 
 /// Registers the item with the watcher. The watcher may ask the item for its
