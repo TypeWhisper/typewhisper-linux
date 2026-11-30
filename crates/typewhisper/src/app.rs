@@ -237,7 +237,8 @@ struct Recording {
     /// For a paste locked to the field the recording began in, that field
     /// and its window, while AT-SPI is asked for them.
     target: Option<glib::JoinHandle<Target>>,
-    /// The source it records from; `None` for the default input.
+    /// The microphone it records from, the default input's too; `None`
+    /// when the server names no default it lists.
     microphone: Option<String>,
 }
 
@@ -2925,7 +2926,7 @@ fn start_recording(app: &Rc<App>) {
                 run,
                 output,
                 target,
-                microphone: source,
+                microphone: microphone::recording_device(app),
             });
             drop(state);
             // No setup step starts until the dictation has ended.

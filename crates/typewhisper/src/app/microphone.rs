@@ -130,6 +130,22 @@ pub(super) fn source(app: &App) -> Option<String> {
     app.microphone.borrow().priority.source()
 }
 
+/// The microphone a dictation that starts now records from: the chosen one,
+/// or the server's default input, so that losing either ends the recording
+/// as on macOS. A default that is a monitor or unknown counts as none.
+pub(super) fn recording_device(app: &App) -> Option<String> {
+    let microphone = app.microphone.borrow();
+    let priority = &microphone.priority;
+    priority.source().or_else(|| {
+        let connected = priority.connected();
+        connected
+            .default
+            .as_ref()
+            .map(|default| default.id.clone())
+            .filter(|id| connected.is_connected(id))
+    })
+}
+
 /// The microphone chosen in the status menu, as the input device on Dictation.
 pub(super) fn choose(app: &Rc<App>, id: Option<String>) {
     apply(app, Edit::Choose(id));
