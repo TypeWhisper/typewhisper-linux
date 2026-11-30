@@ -231,7 +231,8 @@ impl Settings {
     }
 
     /// Changes one setting of a plugin and writes the file right away. `Null`
-    /// removes it.
+    /// removes it. If the file cannot be written, the setting keeps its value,
+    /// so that a later write does not save the change after all.
     pub fn set_plugin_value(
         &mut self,
         plugin_id: &str,
@@ -239,12 +240,19 @@ impl Settings {
         value: Value,
     ) -> std::io::Result<()> {
         let key = plugin_key(plugin_id, name);
-        if value.is_null() {
-            self.values.remove(&key);
+        let previous = if value.is_null() {
+            self.values.remove(&key)
         } else {
-            self.values.insert(key, value);
+            self.values.insert(key.clone(), value)
+        };
+        let saved = self.save();
+        if saved.is_err() {
+            match previous {
+                Some(previous) => self.values.insert(key, previous),
+                None => self.values.remove(&key),
+            };
         }
-        self.save()
+        saved
     }
 
     /// Changes one value and writes the file right away.
@@ -434,6 +442,32 @@ mod tests {
         assert_eq!(values.keys().collect::<Vec<_>>(), ["selectedModel"]);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"plugin.com.typewhisper.groq.enabled\": false"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keeps_a_plugin_setting_that_could_not_be_written() {
+        let dir = std::env::temp_dir().join(format!("tw-settings-unsaved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file where the settings' folder should be, which fails even for root.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let mut settings = Settings::load_from(blocker.join("settings.json"));
+        settings.values.insert(
+            plugin_key("com.typewhisper.groq", "selectedModel"),
+            "a".into(),
+        );
+
+        let off = settings.set_plugin_value("com.typewhisper.groq", PLUGIN_ENABLED, false.into());
+        assert!(off.is_err());
+        assert!(settings.plugin_enabled("com.typewhisper.groq"));
+        let removed =
+            settings.set_plugin_value("com.typewhisper.groq", "selectedModel", Value::Null);
+        assert!(removed.is_err());
+        assert_eq!(
+            settings.plugin_values("com.typewhisper.groq")["selectedModel"],
+            "a"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
