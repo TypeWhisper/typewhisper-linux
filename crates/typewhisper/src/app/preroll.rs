@@ -6,10 +6,11 @@
 //! dictation does not wait for the headset to switch to its headset mode.
 //!
 //! Both release the microphone while the screen is locked and while the
-//! system sleeps, and open it again afterwards. A stream that fails opens
-//! again after a pause; after the fourth failure within a minute it stays
-//! closed until a setting, the microphone, sleep or the lock changes, or a
-//! dictation has recorded.
+//! system sleeps, and open it again afterwards. While the lock is not known,
+//! such as without logind, the microphone stays closed. A stream that fails
+//! opens again after a pause; after the fourth failure within a minute it
+//! stays closed until a setting, the microphone, sleep or the lock changes,
+//! or a dictation has recorded.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -32,10 +33,10 @@ const STALL_LIMIT: Duration = Duration::from_secs(1);
 pub(super) struct Preroll {
     armed: Option<Armed>,
     asleep: bool,
-    locked: bool,
-    /// False until logind has said whether the screen is locked, so that a
-    /// start on a locked screen does not open the microphone.
-    lock_known: bool,
+    /// Whether the screen is locked; `None` until logind has said. The
+    /// microphone stays closed while it is not known, so that a start on a
+    /// locked screen, or without logind, does not open it.
+    locked: Option<bool>,
     rearm: Rearm,
     /// Counts the timers that open a failed stream again, so that only the
     /// last one does.
@@ -151,18 +152,16 @@ pub(super) fn start(app: &Rc<App>) {
         let Some(app) = weak.upgrade() else {
             return;
         };
-        {
-            let mut preroll = app.preroll.borrow_mut();
-            preroll.lock_known = true;
-            match watched {
-                Ok((watch, locked)) => {
-                    preroll._watch = Some(watch);
-                    preroll.locked = locked;
-                }
-                Err(error) => {
-                    eprintln!("typewhisper: sleep and the screen lock cannot be followed: {error}");
-                }
+        match watched {
+            Ok((watch, locked)) => {
+                let mut preroll = app.preroll.borrow_mut();
+                preroll._watch = Some(watch);
+                preroll.started_locked(locked);
             }
+            Err(error) => eprintln!(
+                "typewhisper: sleep and the screen lock cannot be followed, so the microphone \
+                 does not stay open between dictations: {error}"
+            ),
         }
         refresh(&app);
     });
@@ -172,25 +171,40 @@ pub(super) fn start(app: &Rc<App>) {
 /// one. As on macOS, waking leaves it closed while the screen is still
 /// locked, and unlocking while the system is still asleep.
 fn session_changed(app: &Rc<App>, event: Event) {
-    {
-        let mut preroll = app.preroll.borrow_mut();
+    app.preroll.borrow_mut().apply(event);
+    refresh(app);
+}
+
+impl Preroll {
+    fn apply(&mut self, event: Event) {
         match event {
             Event::Sleeping(asleep) => {
-                preroll.asleep = asleep;
+                self.asleep = asleep;
                 if !asleep {
                     // A stream from before the sleep is not trusted, also
                     // when the signal before it was missed.
-                    preroll.armed = None;
+                    self.armed = None;
                 }
             }
-            Event::Locked(locked) => preroll.locked = locked,
+            Event::Locked(locked) => self.locked = Some(locked),
         }
-        let resumed = matches!(event, Event::Sleeping(false) | Event::Locked(false));
-        if resumed {
-            preroll.rearm.reset();
+        if matches!(event, Event::Sleeping(false) | Event::Locked(false)) {
+            self.rearm.reset();
         }
     }
-    refresh(app);
+
+    /// Takes the lock state logind reported at startup, unless a change of
+    /// the lock came in while it answered, which is newer.
+    fn started_locked(&mut self, locked: Option<bool>) {
+        if self.locked.is_none() {
+            self.locked = locked;
+        }
+    }
+
+    /// The system is awake and the screen known to be unlocked.
+    fn session_allows(&self) -> bool {
+        !self.asleep && self.locked == Some(false)
+    }
 }
 
 /// Opens, keeps or closes the stream for the settings, the microphone and
@@ -215,9 +229,7 @@ pub(super) fn refresh(app: &Rc<App>) {
     }
     let allowed = enabled
         && input.device.is_some()
-        && preroll.lock_known
-        && !preroll.asleep
-        && !preroll.locked
+        && preroll.session_allows()
         && preroll.rearm.allows(Instant::now());
     let wanted = allowed.then_some(Wanted {
         source: input.source,
@@ -365,6 +377,47 @@ mod tests {
         // The first is more than a minute old by then.
         let later = start + Duration::from_secs(70);
         assert_eq!(rearm.failed(later), Some(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn stays_closed_until_the_screen_is_known_to_be_unlocked() {
+        let mut preroll = Preroll::default();
+        assert!(!preroll.session_allows());
+        // logind could not say at startup.
+        preroll.started_locked(None);
+        assert!(!preroll.session_allows());
+        // A later change says it.
+        preroll.apply(Event::Locked(false));
+        assert!(preroll.session_allows());
+
+        let mut preroll = Preroll::default();
+        preroll.started_locked(Some(false));
+        assert!(preroll.session_allows());
+    }
+
+    #[test]
+    fn a_lock_during_startup_beats_the_first_answer() {
+        let mut preroll = Preroll::default();
+        // The screen locked while logind answered with its older state.
+        preroll.apply(Event::Locked(true));
+        preroll.started_locked(Some(false));
+        assert!(!preroll.session_allows());
+    }
+
+    #[test]
+    fn waking_on_a_locked_screen_stays_closed_until_the_unlock() {
+        let mut preroll = Preroll::default();
+        preroll.started_locked(Some(false));
+        for event in [
+            Event::Sleeping(true),
+            Event::Locked(true),
+            Event::Sleeping(false),
+        ] {
+            preroll.apply(event);
+            assert!(!preroll.session_allows());
+        }
+        preroll.apply(Event::Locked(false));
+        assert!(preroll.session_allows());
     }
 
     #[test]

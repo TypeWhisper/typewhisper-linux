@@ -260,13 +260,13 @@ impl MicrophoneGroup {
         let weak = Rc::downgrade(&this);
         this.gain_mode.connect_selected_notify(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.gain_changed();
+                this.gain_changed(false);
             }
         });
         let weak = Rc::downgrade(&this);
         this.boost.connect_value_changed(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.gain_changed();
+                this.gain_changed(true);
             }
         });
         let weak = Rc::downgrade(&this);
@@ -317,20 +317,20 @@ impl MicrophoneGroup {
         self.boost_row.set_visible(setting.mode == GainMode::Manual);
     }
 
-    /// The gain as the user set it.
-    fn gain(&self) -> GainSetting {
+    /// The gain as the user set it; `slider` when the change is the boost's.
+    fn gain(&self, slider: bool) -> GainSetting {
         let mode = GainMode::ALL
             .get(self.gain_mode.selected() as usize)
             .copied()
             .unwrap_or_default();
-        GainSetting::new(mode, self.boost.value().round())
+        GainSetting::new(mode, boost_db(self.boost.value(), slider))
     }
 
-    fn gain_changed(&self) {
+    fn gain_changed(&self, slider: bool) {
         if self.showing.get() {
             return;
         }
-        let setting = self.gain();
+        let setting = self.gain(slider);
         self.show_boost(setting);
         if let Some(changed) = self.on_gain.borrow().as_ref() {
             changed(setting);
@@ -556,6 +556,13 @@ impl MicrophoneGroup {
     }
 }
 
+/// The boost to save: the slider's value in whole decibels once the user
+/// moves it, as on macOS, and otherwise the saved one, which another change
+/// keeps as it is.
+fn boost_db(value: f64, slider: bool) -> f64 {
+    if slider { value.round() } else { value }
+}
+
 /// What the gain picker calls a mode, as on macOS.
 fn gain_mode_title(mode: GainMode) -> String {
     match mode {
@@ -604,5 +611,17 @@ mod level {
                 .property("accessible-role", gtk::AccessibleRole::Meter)
                 .build()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_slider_rounds_the_boost() {
+        assert_eq!(boost_db(6.4, false), 6.4);
+        assert_eq!(boost_db(6.4, true), 6.0);
+        assert_eq!(boost_db(11.6, true), 12.0);
     }
 }

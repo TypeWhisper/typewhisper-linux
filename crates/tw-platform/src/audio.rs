@@ -322,8 +322,9 @@ impl Capture {
 
     /// Passes one chunk to the ring or the recording.
     fn deliver(&self, chunk: &[f32]) -> Flow {
-        self.last_chunk.store(self.since_start(), Ordering::Relaxed);
         let mut holder = self.holder();
+        // Under the lock, so that a claim sees the time and the ring as one.
+        self.last_chunk.store(self.since_start(), Ordering::Relaxed);
         let finished = match &mut *holder {
             Holder::Ring(ring) => {
                 if !self.open.load(Ordering::Acquire) {
@@ -348,6 +349,13 @@ impl Capture {
         } else {
             Flow::End
         }
+    }
+
+    /// Nothing wants the stream any more: it was closed, and no recording
+    /// has it. A recorder's own stream starts closed but with its recording,
+    /// so it reads until that recording has ended.
+    fn unwanted(&self) -> bool {
+        !self.open.load(Ordering::Acquire) && matches!(*self.holder(), Holder::Ring(_))
     }
 
     /// The stream failed: a recording that has it ends with the error.
@@ -412,23 +420,7 @@ fn spawn(capture: &Arc<Capture>, source: Option<&str>) -> Result<(), String> {
     let capture = Arc::clone(capture);
     std::thread::Builder::new()
         .name("tw-recorder".into())
-        .spawn(move || {
-            let read = (|| {
-                let simple = connect(source.as_deref(), "Dictation")?;
-                let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
-                let mut chunk = Vec::with_capacity(CHUNK_SAMPLES);
-                loop {
-                    chunk.clear();
-                    read_chunk(&simple, &mut bytes, &mut chunk)?;
-                    if capture.deliver(&chunk) == Flow::End {
-                        return Ok(());
-                    }
-                }
-            })();
-            if let Err(error) = read {
-                capture.fail(error);
-            }
-        })
+        .spawn(move || run(&capture, source.as_deref()))
         .map(drop)
         .map_err(|e| {
             tr_with(
@@ -436,6 +428,31 @@ fn spawn(capture: &Arc<Capture>, source: Option<&str>) -> Result<(), String> {
                 &[("error", &format!("{e}"))],
             )
         })
+}
+
+/// Reads `source` into `capture` until nothing wants it any more. A
+/// microphone closed before its thread got to open it stays closed, and one
+/// closed while it connected reads nothing.
+fn run(capture: &Capture, source: Option<&str>) {
+    let read = (|| {
+        if capture.unwanted() {
+            return Ok(());
+        }
+        let simple = connect(source, "Dictation")?;
+        let mut bytes = vec![0u8; CHUNK_SAMPLES * 4];
+        let mut chunk = Vec::with_capacity(CHUNK_SAMPLES);
+        while !capture.unwanted() {
+            chunk.clear();
+            read_chunk(&simple, &mut bytes, &mut chunk)?;
+            if capture.deliver(&chunk) == Flow::End {
+                break;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = read {
+        capture.fail(error);
+    }
 }
 
 /// A running recording. PulseAudio resamples and mixes down, so the samples
@@ -808,6 +825,22 @@ mod tests {
                 .claim(SharedGain::default(), |_: &[f32]| {})
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_microphone_closed_before_it_opened_stays_closed() {
+        let capture = open_capture();
+        assert!(!capture.unwanted());
+        capture.open.store(false, Ordering::Release);
+        assert!(capture.unwanted());
+        // Opening it would fail without an audio server and leave a failure.
+        run(&capture, Some("tw-no-such-source"));
+        assert_eq!(capture.failure(), None);
+        // A recorder's own stream starts closed but is wanted by its recording.
+        let (take, _done, _meter) =
+            Take::new(Vec::new(), SharedGain::default(), Box::new(|_: &[f32]| {}));
+        let recorder = Capture::new(0, Holder::Take(Box::new(take)), false);
+        assert!(!recorder.unwanted());
     }
 
     #[test]

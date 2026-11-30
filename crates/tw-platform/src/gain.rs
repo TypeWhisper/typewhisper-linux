@@ -177,7 +177,7 @@ impl GainProcessor {
         // Automatic gain never drops below 1; a manual boost may, while its
         // limiter lowers a block that is already louder than the ceiling.
         if gain != 1.0 {
-            apply_gain(gain, block);
+            apply_gain(gain, block, setting.mode == GainMode::Automatic);
         }
         input_rms
     }
@@ -262,16 +262,25 @@ fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0, |peak, s| peak.max(s.abs()))
 }
 
-fn apply_gain(gain: f32, samples: &mut [f32]) {
-    let mut loudest = 0f32;
+/// Multiplies `samples` by `gain` and bends what then passes the knee
+/// toward the ceiling. With `only_raise`, as for Whisper Mode, the limiter
+/// takes no sample below its level before the gain: a loud block that gets
+/// a gain just above 1 would otherwise come out quieter than it went in.
+fn apply_gain(gain: f32, samples: &mut [f32], only_raise: bool) {
+    let loudest = samples
+        .iter()
+        .fold(0f32, |loudest, sample| loudest.max((sample * gain).abs()));
+    let limit = loudest > LIMITER_KNEE;
     for sample in samples.iter_mut() {
-        *sample *= gain;
-        loudest = loudest.max(sample.abs());
-    }
-    if loudest > LIMITER_KNEE {
-        for sample in samples.iter_mut() {
-            *sample = soft_limited(*sample);
+        let raw = *sample;
+        let mut out = raw * gain;
+        if limit {
+            out = soft_limited(out);
         }
+        if only_raise && out.abs() < raw.abs() {
+            out = raw;
+        }
+        *sample = out;
     }
 }
 
@@ -447,6 +456,29 @@ mod tests {
         processor.process(&mut shout, setting);
         assert!(processor.gain <= PEAK_CEILING / 0.49);
         assert!(shout.iter().all(|s| s.abs() <= LIMITER_CEILING));
+    }
+
+    #[test]
+    fn whisper_mode_never_makes_a_loud_block_quieter() {
+        let setting = GainSetting::new(GainMode::Automatic, 6.0);
+        let mut processor = GainProcessor::default();
+        processor.process(&mut tone(0.01, 1.0), setting);
+        assert!(processor.gain > 10.0);
+        // Right after quiet speech, a block near full scale gets a gain just
+        // above 1; the limiter must not take it below what came in.
+        let input = tone(0.95, 0.02);
+        let mut output = input.clone();
+        processor.process(&mut output, setting);
+        assert!(processor.gain >= MINIMUM_GAIN && processor.gain <= PEAK_CEILING / 0.94);
+        for (raw, out) in input.iter().zip(&output) {
+            assert!(out.abs() >= raw.abs() - 1e-6, "{raw} became {out}");
+            assert!(out.abs() <= raw.abs().max(LIMITER_CEILING));
+            assert!(out.signum() == raw.signum() || *raw == 0.0);
+        }
+        // A manual boost still lowers such a block, as on macOS.
+        let mut manual = input.clone();
+        GainProcessor::default().process(&mut manual, GainSetting::new(GainMode::Manual, 12.0));
+        assert!(peak(&manual) < peak(&input));
     }
 
     #[test]

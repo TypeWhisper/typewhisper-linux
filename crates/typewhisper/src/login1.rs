@@ -34,9 +34,11 @@ pub struct Watch {
 
 /// Follows sleep and the screen lock of the user's session and calls `event`
 /// for each change. Also returns whether the screen is locked now, as the
-/// changes only report later ones. Fails without logind, such as in a
-/// Flatpak without the permission.
-pub async fn watch(event: impl Fn(Event) + Clone + 'static) -> Result<(Watch, bool), String> {
+/// changes only report later ones, or `None` when logind does not say. Fails
+/// without logind, such as in a Flatpak without the permission.
+pub async fn watch(
+    event: impl Fn(Event) + Clone + 'static,
+) -> Result<(Watch, Option<bool>), String> {
     let connection = gio::bus_get_future(gio::BusType::System)
         .await
         .map_err(|e| e.to_string())?;
@@ -85,7 +87,7 @@ pub async fn watch(event: impl Fn(Event) + Clone + 'static) -> Result<(Watch, bo
                     _sleep: sleep,
                     _lock: None,
                 },
-                false,
+                None,
             ));
         }
     };
@@ -116,8 +118,10 @@ pub async fn watch(event: impl Fn(Event) + Clone + 'static) -> Result<(Watch, bo
         .await
         .ok()
         .and_then(|reply| reply.get::<(glib::Variant,)>())
-        .and_then(|(value,)| value.get::<bool>())
-        .unwrap_or(false);
+        .and_then(|(value,)| value.get::<bool>());
+    if locked.is_none() {
+        eprintln!("typewhisper: the screen lock is not known until it changes");
+    }
     Ok((
         Watch {
             _sleep: sleep,
