@@ -95,9 +95,11 @@ and write the translated desktop file and metadata with `msgfmt`.
 
 Every plugin is its own executable with a `manifest.json`. The app starts it and
 talks to it over stdin and stdout (see `crates/tw-plugin-protocol`). A plugin
-crash cannot take the app down. Plugins will come from the in-app catalog, as
-Flatpak extensions (`com.typewhisper.TypeWhisper.Plugin.*`) and as `.deb`/`.rpm`
-packages.
+crash cannot take the app down. The Flatpak downloads plugins from the in-app
+catalog on Discover Plugins into its data folder; they also come as Flatpak
+extensions (`com.typewhisper.TypeWhisper.Plugin.*`) and later as `.deb`/`.rpm`
+packages. [docs/plugin-catalog.md](docs/plugin-catalog.md) describes the catalog,
+the checks of a download, and the build without downloads for Flathub.
 
 A plugin that needs settings, such as the API key of a cloud service, gets them
 from the app over the same connection and stores nothing itself. The app keeps

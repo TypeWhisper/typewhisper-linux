@@ -1,7 +1,7 @@
 //! A page for each installed plugin, as on macOS: where it runs and its
 //! version, the button that makes a transcription plugin the engine, where
-//! the plugin comes from, its own settings, details, and the switch that turns
-//! it on or off.
+//! the plugin comes from, its own settings, details, the switch that turns
+//! it on or off, its update and how to uninstall it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,7 +11,29 @@ use gtk::glib;
 use tw_platform::i18n::{tr, tr_with};
 use tw_plugin_host::{ARCHITECTURE, Incompatible, InstalledPlugin, Origin};
 
+use super::job::JobControl;
 use super::{button, granted, row};
+use crate::catalog::job::JobState;
+use crate::sandbox::{self, SoftwareCenter};
+
+/// How the catalog's newer version reaches the plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOffer {
+    /// The app downloads it, for a plugin from the catalog.
+    Download,
+    /// With the Flatpak add-ons, through GNOME Software or Discover.
+    Software,
+    /// With the system's updates, for a package.
+    System,
+}
+
+/// A newer version in the catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Update {
+    /// As people read it, such as `0.2`.
+    pub version: String,
+    pub offer: UpdateOffer,
+}
 
 /// The icon in the sidebar and in the page's head: where the plugin runs.
 pub fn icon(plugin: &InstalledPlugin) -> &'static str {
@@ -98,6 +120,31 @@ pub struct PluginPage {
     compatible: bool,
     /// "Use as Engine" and the switch work, see [`Self::set_use_sensitive`].
     engine_controls: Cell<bool>,
+    /// The plugin as the page shows it; a page of another version or folder
+    /// is made anew.
+    pub plugin: InstalledPlugin,
+    update_row: adw::ActionRow,
+    update_job: JobControl,
+    /// Opens GNOME Software or Discover, for an add-on's update.
+    update_software: gtk::Button,
+    uninstall: Option<Uninstall>,
+}
+
+/// The row that uninstalls the plugin, or says how, by where it comes from.
+struct Uninstall {
+    row: adw::ActionRow,
+    /// "Uninstall…" for a plugin from the catalog, "Open in Software" for an
+    /// add-on, "Copy Command" for a package whose name the catalog knows.
+    button: gtk::Button,
+}
+
+/// "Add-ons are removed in GNOME Software."
+fn removed_in_software() -> String {
+    match sandbox::software_center() {
+        SoftwareCenter::GnomeSoftware => tr("Add-ons are removed in GNOME Software."),
+        SoftwareCenter::Discover => tr("Add-ons are removed in Discover."),
+        SoftwareCenter::Either => tr("Add-ons are removed in GNOME Software or Discover."),
+    }
 }
 
 impl PluginPage {
@@ -210,6 +257,24 @@ impl PluginPage {
             .build();
         let plugin_group = adw::PreferencesGroup::builder().title(tr("Plugin")).build();
         plugin_group.add(&enabled);
+        let update_job = JobControl::new(&tr("Update"), &manifest.name);
+        let update_software = gtk::Button::builder()
+            .label(tr("Open in Software"))
+            .valign(gtk::Align::Center)
+            .build();
+        let update_row = adw::ActionRow::builder()
+            .use_markup(false)
+            .title_lines(0)
+            .subtitle_lines(0)
+            .visible(false)
+            .build();
+        update_row.add_suffix(&update_job.widget);
+        update_row.add_suffix(&update_software);
+        plugin_group.add(&update_row);
+        let uninstall = Self::uninstall_row(plugin);
+        if let Some(uninstall) = &uninstall {
+            plugin_group.add(&uninstall.row);
+        }
 
         let page = adw::PreferencesPage::new();
         page.add(&head_group);
@@ -232,9 +297,131 @@ impl PluginPage {
             showing: Rc::default(),
             compatible: plugin.is_compatible(),
             engine_controls: Cell::new(true),
+            plugin: plugin.clone(),
+            update_row,
+            update_job,
+            update_software,
+            uninstall,
         };
         this.show_enabled(true);
         this
+    }
+
+    fn uninstall_row(plugin: &InstalledPlugin) -> Option<Uninstall> {
+        let (subtitle, label) = match plugin.origin {
+            Origin::Development => return None,
+            Origin::Catalog => (
+                tr("Removes the plugin from this computer."),
+                tr("Uninstall…"),
+            ),
+            Origin::AddOn => (removed_in_software(), tr("Open in Software")),
+            Origin::Package => (
+                tr("Remove it with your package manager."),
+                tr("Copy Command"),
+            ),
+        };
+        let button = gtk::Button::builder()
+            .label(label)
+            .valign(gtk::Align::Center)
+            .build();
+        button.update_property(&[gtk::accessible::Property::Description(
+            &plugin.manifest.name,
+        )]);
+        match plugin.origin {
+            Origin::Catalog => button.add_css_class("destructive-action"),
+            // Shown once the catalog names the package.
+            Origin::Package => button.set_visible(false),
+            _ => {}
+        }
+        let row = adw::ActionRow::builder()
+            .title(tr("Uninstall"))
+            .subtitle(subtitle)
+            .use_markup(false)
+            .subtitle_lines(0)
+            .build();
+        row.add_suffix(&button);
+        Some(Uninstall { row, button })
+    }
+
+    /// `update` runs for Update and Retry, `cancel` for Cancel.
+    pub fn connect_update(&self, update: impl Fn() + 'static, cancel: impl Fn() + 'static) {
+        self.update_job.button.connect_clicked(move |_| update());
+        self.update_job.cancel.connect_clicked(move |_| cancel());
+    }
+
+    /// `open` runs for "Open in Software": with false on the update row, with
+    /// true on an add-on's Uninstall row.
+    pub fn connect_open_software(&self, open: impl Fn(bool) + 'static) {
+        let open = Rc::new(open);
+        let update = Rc::clone(&open);
+        self.update_software.connect_clicked(move |_| update(false));
+        if let Some(uninstall) = &self.uninstall
+            && self.plugin.origin == Origin::AddOn
+        {
+            uninstall.button.connect_clicked(move |_| open(true));
+        }
+    }
+
+    /// `uninstall` runs for "Uninstall…" of a plugin from the catalog, and
+    /// for "Copy Command" of a package.
+    pub fn connect_uninstall(&self, uninstall: impl Fn() + 'static) {
+        if let Some(row) = &self.uninstall
+            && matches!(self.plugin.origin, Origin::Catalog | Origin::Package)
+        {
+            row.button.connect_clicked(move |_| uninstall());
+        }
+    }
+
+    /// Shows the catalog's newer version and how it comes, and the download
+    /// of an update while it runs or after it failed.
+    pub fn show_update(&self, update: Option<&Update>, job: Option<JobState>) {
+        let Some(update) = update else {
+            self.update_row.set_visible(false);
+            return;
+        };
+        self.update_row.set_title(&tr_with(
+            "Version {version} is available",
+            &[("version", &update.version)],
+        ));
+        let failed = match job {
+            Some(JobState::Failed(problem)) => Some(problem.text()),
+            _ => None,
+        };
+        let subtitle = match (&update.offer, &failed) {
+            (_, Some(problem)) => problem.clone(),
+            (UpdateOffer::Download, None) => tr("Updating restarts only this plugin."),
+            (UpdateOffer::Software, None) => tr("It arrives with your software updates."),
+            (UpdateOffer::System, None) => tr("It arrives with your system updates."),
+        };
+        self.update_row.set_subtitle(&subtitle);
+        if failed.is_some() {
+            self.update_row.add_css_class("tw-failed");
+        } else {
+            self.update_row.remove_css_class("tw-failed");
+        }
+        self.update_job
+            .widget
+            .set_visible(update.offer == UpdateOffer::Download);
+        self.update_job.show(job);
+        self.update_software
+            .set_visible(update.offer == UpdateOffer::Software);
+        self.update_row.set_visible(true);
+    }
+
+    /// Shows "Copy Command" for a package once the catalog names it.
+    pub fn show_remove_command(&self, known: bool) {
+        if let Some(uninstall) = &self.uninstall
+            && self.plugin.origin == Origin::Package
+        {
+            uninstall.button.set_visible(known);
+        }
+    }
+
+    /// The plugin is about to go; Uninstall takes no second press.
+    pub fn show_removing(&self, removing: bool) {
+        if let Some(uninstall) = &self.uninstall {
+            uninstall.button.set_sensitive(!removing);
+        }
     }
 
     /// `choose` runs when "Use as Engine" is pressed.

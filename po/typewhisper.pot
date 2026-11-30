@@ -55,7 +55,7 @@ msgstr ""
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr ""
 
-#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs
 msgid "Cancelled"
 msgstr ""
 
@@ -140,8 +140,18 @@ msgstr ""
 msgid "%b %-d, %Y"
 msgstr ""
 
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Install {plugin}"
+msgstr ""
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "Run this in a terminal, then restart TypeWhisper."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Uninstall {plugin}"
 msgstr ""
 
 #. Leave {plugin} as it is.
@@ -149,13 +159,18 @@ msgstr ""
 msgid "In Discover, open Add-ons and install {plugin}."
 msgstr ""
 
+#. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
-msgid "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper."
+msgid "In Discover, open Add-ons to find {plugin}."
 msgstr ""
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
-msgid "Install {plugin}"
+msgid "Update {plugin}"
+msgstr ""
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper."
 msgstr ""
 
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/review.rs
@@ -236,6 +251,44 @@ msgstr ""
 
 #: crates/typewhisper/src/app/general.rs
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
+msgstr ""
+
+#: crates/typewhisper/src/app/installer.rs
+msgid "The plugin folder cannot be found."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is uninstalled."
+msgstr ""
+
+#. Leave {error} and {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled: {error}"
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is updated."
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed."
+msgstr ""
+
+#: crates/typewhisper/src/app/installer.rs
+msgid "Open"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "The API key could not be removed from the keyring: {error}"
 msgstr ""
 
 #: crates/typewhisper/src/app/microphone.rs
@@ -424,12 +477,29 @@ msgstr ""
 msgid "Disable {plugin}?"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
 msgid "Disable"
+msgstr ""
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Removes the plugin from this computer."
+msgstr ""
+
+#: crates/typewhisper/src/app.rs
+msgid "Also remove downloaded models, settings and API key"
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "Uninstall {plugin}?"
+msgstr ""
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Uninstall"
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
@@ -540,6 +610,22 @@ msgstr ""
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "The recording could not be read: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The download was interrupted."
+msgstr ""
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The download did not match the catalog."
+msgstr ""
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The plugin package is damaged."
+msgstr ""
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The plugin could not be saved."
 msgstr ""
 
 #. Leave {engine} as it is.
@@ -1545,7 +1631,7 @@ msgstr ""
 msgid "Loading Plugins"
 msgstr ""
 
-#: crates/typewhisper/src/pages/discover.rs
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
 msgid "Retry"
 msgstr ""
 
@@ -1562,15 +1648,15 @@ msgid "Open the plugin's page on the web"
 msgstr ""
 
 #: crates/typewhisper/src/pages/discover.rs
+msgid "Install"
+msgstr ""
+
+#: crates/typewhisper/src/pages/discover.rs
 msgid "Install…"
 msgstr ""
 
-#: crates/typewhisper/src/pages/discover.rs
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
 msgid "Copy Command"
-msgstr ""
-
-#: crates/typewhisper/src/pages/discover.rs
-msgid "Install"
 msgstr ""
 
 #. Leave {count} as it is.
@@ -1620,6 +1706,20 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/hotkeys.rs
 msgid "Recent Transcriptions"
+msgstr ""
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/pages/job.rs
+msgid "Downloading {plugin}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/job.rs
+msgid "Installing…"
+msgstr ""
+
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/job.rs
+msgid "{percent}%"
 msgstr ""
 
 #: crates/typewhisper/src/pages/microphone.rs
@@ -1795,6 +1895,18 @@ msgstr ""
 msgid "It does not run on this computer."
 msgstr ""
 
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Add-ons are removed in GNOME Software."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Add-ons are removed in Discover."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Add-ons are removed in GNOME Software or Discover."
+msgstr ""
+
 #. Leave {version} as it is.
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Version {version}"
@@ -1830,6 +1942,39 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Plugin"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Update"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Open in Software"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Uninstall…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Remove it with your package manager."
+msgstr ""
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Version {version} is available"
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Updating restarts only this plugin."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It arrives with your software updates."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It arrives with your system updates."
 msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs

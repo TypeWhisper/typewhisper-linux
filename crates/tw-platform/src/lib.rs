@@ -73,9 +73,14 @@ const PLUGIN_DATA: &str = "plugin-data";
 /// `plugin-data/<plugin ID>` in the data folder, the folder the host gives
 /// the plugin for its models. Created on first use for the user alone.
 pub fn plugin_data_dir(plugin_id: &str) -> std::io::Result<PathBuf> {
-    let dir = data_dir()?.join(PLUGIN_DATA).join(plugin_id);
+    let dir = plugin_data_path(plugin_id)?;
     files::create_private_folder(&dir)?;
     Ok(dir)
+}
+
+/// Where [`plugin_data_dir`] is, without creating it, such as to remove it.
+pub fn plugin_data_path(plugin_id: &str) -> std::io::Result<PathBuf> {
+    Ok(data_dir()?.join(PLUGIN_DATA).join(plugin_id))
 }
 
 /// Makes the app's folders, and the files right in them, the user's alone.

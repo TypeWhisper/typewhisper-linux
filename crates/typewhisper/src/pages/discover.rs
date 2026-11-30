@@ -11,6 +11,8 @@ use gtk::{gdk, glib};
 use tw_platform::i18n::{tr, tr_with};
 use tw_plugin_catalog::{Locality, Unavailable};
 
+use super::job::JobControl;
+use crate::catalog::job::JobState;
 use crate::catalog::{
     Counts, FUNCTIONS, Filter, Hosting, Offer, Row, function_options, short_version,
 };
@@ -19,6 +21,10 @@ use crate::catalog::{
 pub enum Action {
     /// Open the add-on in GNOME Software or Discover.
     Install(Row),
+    /// Download the plugin into the plugin folder.
+    Download(Row),
+    /// Stop the download.
+    Cancel(Row),
     CopyCommand(Row),
     Restart(Row),
     /// The plugin's page on typewhisper.com.
@@ -134,6 +140,10 @@ struct Shown {
     /// The description in the app's language.
     description: String,
     icon: gtk::Image,
+    /// For a download: its button, progress and Cancel.
+    job: Option<JobControl>,
+    /// Why the last download failed.
+    error: gtk::Label,
 }
 
 #[derive(Default)]
@@ -145,6 +155,8 @@ struct State {
     act: Option<Rc<dyn Fn(Action)>>,
     /// The words for a row this installation has no build for.
     package_form: String,
+    /// The downloads that run or failed, by plugin ID.
+    jobs: HashMap<String, JobState>,
 }
 
 pub struct DiscoverPage {
@@ -452,6 +464,15 @@ impl DiscoverPage {
         self.list.invalidate_filter();
     }
 
+    /// Shows the downloads that run or failed, by plugin ID, in their rows.
+    pub fn show_jobs(&self, jobs: &HashMap<String, JobState>) {
+        let mut state = self.state.borrow_mut();
+        state.jobs = jobs.clone();
+        for shown in &state.shown {
+            show_job(shown, jobs.get(&shown.row.entry.id).copied());
+        }
+    }
+
     /// Uses a plugin's brand icon, once loaded, for every row that names it.
     pub fn add_icon(&self, url: &str, texture: &gdk::Texture) {
         let mut state = self.state.borrow_mut();
@@ -545,8 +566,21 @@ impl DiscoverPage {
                 .wrap(true)
                 .build(),
         );
+        let error = gtk::Label::builder()
+            .css_classes(["error", "caption"])
+            .xalign(0.0)
+            .wrap(true)
+            .visible(false)
+            .build();
+        text.append(&error);
 
-        let end = self.offer_widget(&row, package_form);
+        let (end, job) = match &row.offer {
+            Offer::Download { .. } => {
+                let job = self.job_control(&row);
+                (job.widget.clone().upcast(), Some(job))
+            }
+            _ => (self.offer_widget(&row, package_form), None),
+        };
         let content = gtk::Box::builder()
             .spacing(12)
             .margin_top(10)
@@ -572,12 +606,37 @@ impl DiscoverPage {
         if entry.details_url.is_some() {
             widget.set_tooltip_text(Some(&tr("Open the plugin's page on the web")));
         }
-        Shown {
+        let shown = Shown {
             row,
             widget,
             description,
             icon,
+            job,
+            error,
+        };
+        let state = self.state.borrow().jobs.get(&shown.row.entry.id).copied();
+        show_job(&shown, state);
+        shown
+    }
+
+    /// Install, then the download's progress with Cancel, for a plugin the
+    /// app downloads.
+    fn job_control(&self, row: &Row) -> JobControl {
+        let job = JobControl::new(&tr("Install"), &row.entry.name);
+        for (button, action) in [
+            (&job.button, Action::Download as fn(Row) -> Action),
+            (&job.cancel, Action::Cancel),
+        ] {
+            let state = Rc::downgrade(&self.state);
+            let row = row.clone();
+            button.connect_clicked(move |_| {
+                let act = state.upgrade().and_then(|s| s.borrow().act.clone());
+                if let Some(act) = act {
+                    act(action(row.clone()));
+                }
+            });
         }
+        job
     }
 
     /// The button or the reason on a row's right.
@@ -622,12 +681,8 @@ impl DiscoverPage {
             }
             Offer::Command(_) => button(&tr("Copy Command"), false, Action::CopyCommand).upcast(),
             Offer::Restart => button(&tr("Restart"), true, Action::Restart).upcast(),
-            Offer::Download { .. } => {
-                // Downloads come with a later version; the row is ready for them.
-                let install = button(&tr("Install"), true, Action::Install);
-                install.set_sensitive(false);
-                install.upcast()
-            }
+            // See `job_control`.
+            Offer::Download { .. } => gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast(),
             Offer::Unavailable(reason) => gtk::Label::builder()
                 .label(unavailable_text(reason, package_form))
                 .css_classes(["dim-label"])
@@ -736,6 +791,35 @@ impl DiscoverPage {
             checks.push((Some(function), check));
         }
         *self.checks.borrow_mut() = checks;
+    }
+}
+
+/// Shows a download's state in its row: the control, and why it failed.
+fn show_job(shown: &Shown, state: Option<JobState>) {
+    let Some(job) = &shown.job else {
+        return;
+    };
+    job.show(state);
+    match state {
+        Some(JobState::Failed(problem)) => {
+            shown.error.set_label(&problem.text());
+            shown.error.set_visible(true);
+            shown
+                .widget
+                .update_property(&[gtk::accessible::Property::Description(&format!(
+                    "{} {}",
+                    shown.description,
+                    problem.text()
+                ))]);
+        }
+        _ => {
+            if shown.error.is_visible() {
+                shown.error.set_visible(false);
+                shown
+                    .widget
+                    .update_property(&[gtk::accessible::Property::Description(&shown.description)]);
+            }
+        }
     }
 }
 

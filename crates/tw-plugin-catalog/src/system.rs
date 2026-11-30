@@ -51,6 +51,16 @@ pub enum Installation {
 }
 
 impl Installation {
+    /// What removes a plugin's system package in a terminal, where the
+    /// installation has a package manager for it.
+    pub fn remove_command(&self, package: &str) -> Option<String> {
+        match self {
+            Installation::Native(manager) => Some(manager.remove_command(package)),
+            Installation::ArchLinux => Some(format!("sudo pacman -R {package}")),
+            _ => None,
+        }
+    }
+
     pub fn detect(facts: &SystemFacts) -> Self {
         if let Some(info) = &facts.flatpak_info {
             return if facts.downloads_enabled {
@@ -146,12 +156,20 @@ impl PackageManager {
 
     /// What to run in a terminal where PackageKit is missing.
     pub fn install_command(self, package: &str) -> String {
-        let tool = match self {
+        format!("sudo {} install {package}", self.tool())
+    }
+
+    /// What removes the package in a terminal.
+    pub fn remove_command(self, package: &str) -> String {
+        format!("sudo {} remove {package}", self.tool())
+    }
+
+    fn tool(self) -> &'static str {
+        match self {
             PackageManager::Apt => "apt",
             PackageManager::Dnf => "dnf",
             PackageManager::Zypper => "zypper",
-        };
-        format!("sudo {tool} install {package}")
+        }
     }
 }
 
@@ -396,6 +414,18 @@ mod tests {
             PackageManager::Zypper.install_command("typewhisper-plugin-groq"),
             "sudo zypper install typewhisper-plugin-groq"
         );
+        let remove =
+            |installation: Installation| installation.remove_command("typewhisper-plugin-groq");
+        assert_eq!(
+            remove(Installation::Native(PackageManager::Apt)).as_deref(),
+            Some("sudo apt remove typewhisper-plugin-groq")
+        );
+        assert_eq!(
+            remove(Installation::ArchLinux).as_deref(),
+            Some("sudo pacman -R typewhisper-plugin-groq")
+        );
+        assert_eq!(remove(Installation::FlatpakAddons), None);
+        assert_eq!(remove(Installation::Unsupported), None);
     }
 
     #[test]

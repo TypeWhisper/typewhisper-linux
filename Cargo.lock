@@ -2668,6 +2668,7 @@ dependencies = [
  "libadwaita",
  "regex",
  "serde_json",
+ "sha2",
  "tw-openai-compatible",
  "tw-platform",
  "tw-plugin-catalog",
@@ -2675,6 +2676,7 @@ dependencies = [
  "tw-plugin-protocol",
  "unicode-segmentation",
  "ureq 3.5.2",
+ "zip",
 ]
 
 [[package]]

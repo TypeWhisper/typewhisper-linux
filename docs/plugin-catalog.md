@@ -160,9 +160,9 @@ that publishes the feed refuses to publish while any entry is rejected.
 
 Fetching is the app's job, not the crate's: the feed and every download come
 over HTTPS only, also after redirects. A download must have exactly the size
-and SHA-256 of the feed before the app unpacks it. The checksum ties the
-download to the feed; it does not prove who published the feed, which is not
-signed yet.
+and SHA-256 of the feed before the app unpacks it, see "Downloads" below. The
+checksum ties the download to the feed; it does not prove who published the
+feed, which is not signed yet.
 
 ## Compatibility
 
@@ -241,8 +241,69 @@ the feed.
 `https://` address, or a file such as the fixture,
 `file:///path/to/plugins-v1.json`. A file is read as it is, without a copy.
 
-For now the app installs nothing itself. Every Flatpak takes the add-on
-route until plugin downloads arrive: "Install…" opens
+### Downloads
+
+The default build of the Flatpak downloads plugins itself, as the macOS and
+Windows apps do. "Install" on a row starts the download of the ZIP for this
+computer's architecture; the row shows its progress and "Cancel". The
+download comes over HTTPS only, also after redirects, from
+`https://github.com/TypeWhisper/typewhisper-linux/releases/download/`, and
+stops after 30 seconds without data. It lands in
+`$XDG_CACHE_HOME/typewhisper/catalog/downloads/` and must have exactly the
+size and SHA-256 of the feed.
+
+The app then unpacks it, as Windows does, into a new folder in
+`$XDG_DATA_HOME/typewhisper/plugin-staging/`:
+
+- only plain files and folders, no links, devices or pipes;
+- no absolute paths, no `..`, `.` or empty parts, no backslashes, only UTF-8
+  names, each name once;
+- at most 20,000 entries and 4 GiB unpacked, and no entry larger than its
+  header says;
+- mode 755 for files the ZIP marks as executable, 644 for every other file;
+- `manifest.json` at the top, with the feed's `id` and `version`, the app's
+  plugin protocol, this computer's architecture, a `minHostVersion` the app
+  meets, and its `executable` inside the folder and executable.
+
+The plugin waits there until the app looks for its plugins again, which it
+does once no dictation runs and the engine is not loading or downloading a
+model. Only then does the app rename the folder to
+`$XDG_DATA_HOME/typewhisper/plugins/<id>` (in the Flatpak
+`~/.var/app/com.typewhisper.TypeWhisper/data/typewhisper/plugins/<id>`), so the
+plugin folder never holds half a plugin and no plugin changes under a
+dictation. A new plugin is switched on (`plugin.<id>.enabled` is `true`), gets
+its page and leaves Discover Plugins; the app needs no restart. Failures show
+in the row: "The download was interrupted.", "The download did not match the
+catalog." (size or SHA-256), "The plugin package is damaged." (unpacking or
+manifest), with the details in the log.
+
+A plugin from the catalog whose entry has a higher version shows "Update" on
+its page. The update downloads and checks the same way and replaces the
+plugin's folder at the next search; the plugin's process starts again from the
+new files, the app keeps running, and the plugin's models, settings and keys
+stay. An add-on's update arrives with the software updates and a package's
+with the system's; their pages say so.
+
+"Uninstall…" on the page of a plugin from the catalog asks first. Its switch
+"Also remove downloaded models, settings and API key" is off by default; off,
+only the plugin's folder and `plugin.<id>.enabled` go. On, its folder in
+`plugin-data`, every `plugin.<id>.<name>` setting and, for a cloud or
+configurable engine, its secrets in the keyring go too. If the plugin is the
+engine in use, the first other engine that is on takes over and is saved, as
+when its plugin is switched off. The pages of add-ons and packages show how to
+remove them instead: "Open in Software" for an add-on, the package manager's
+command for a package the catalog names.
+
+### Builds without downloads
+
+The Cargo feature `plugin-downloads` of the `typewhisper` crate switches the
+downloads on and is on by default. A build for Flathub leaves it out:
+
+```sh
+cargo build --release --locked --offline -p typewhisper --no-default-features
+```
+
+Such a Flatpak takes the add-on route for every plugin: "Install…" opens
 `appstream://<add-on ID>` through the OpenURI portal, so GNOME Software shows
 the add-on (on KDE Plasma, Discover shows TypeWhisper's page with its
 add-ons), and "Copy Command" gives `flatpak install [--user] <add-on ID>`.
@@ -250,8 +311,23 @@ Flatpak mounts add-ons only when a sandbox starts, so the app asks a new
 sandbox through the Flatpak portal (`org.freedesktop.portal.Flatpak.Spawn`)
 which add-ons it has whenever the page opens or the window comes back, and a
 new one turns its row into "Restart". Restart starts the app in a new
-sandbox through the same portal and quits; neither needs a permission in
-the manifest. Native installs show the package manager's command.
+sandbox through the same portal and quits; neither needs a permission in the
+manifest. The default build offers an add-on too, for a plugin without a
+download for this computer.
+
+Native installs never download, with or without the feature; they show the
+package manager's command.
+
+### Testing downloads
+
+The feed and the ZIPs of a real release are not needed. A feed in a file,
+given with `TYPEWHISPER_CATALOG_URL=file:///path/to/plugins-v1.json`, may name
+downloads as `file://` addresses of files right next to it, such as
+`file:///path/to/com.typewhisper.groq-0.1.1-flatpak-gnome51-arm64.zip`. Size,
+SHA-256, unpacking and the manifest are checked as for a release. A feed from
+an `https://` address only takes release downloads, so users never get a
+download from anywhere else. `tools/catalog/plugin_release.py pack` makes the
+ZIPs as the release workflow does.
 
 ## Test fixture
 

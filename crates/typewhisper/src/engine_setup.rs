@@ -231,27 +231,21 @@ pub enum ModelAction {
 /// What the window and the dictation ask of the setup.
 #[derive(Debug)]
 pub enum Request {
+    /// Looks for the engines, at the start and again after a plugin was
+    /// installed, updated or removed.
     FindEngines,
     /// Starts the chosen engine once the engines are found. The app asks for
     /// it at startup along with the search, as the engine needs none of the
     /// desktop portals. With `defer_load`, a local engine's model waits for
     /// the first dictation, as the macOS app loads models at its start only
     /// when they never unload.
-    Start {
-        defer_load: bool,
-    },
+    Start { defer_load: bool },
     /// The engine with this ID.
     ChooseEngine(String),
     /// The user switched the plugin of the engine with this ID on or off.
-    SetEngineEnabled {
-        engine: String,
-        enabled: bool,
-    },
+    SetEngineEnabled { engine: String, enabled: bool },
     /// A model of those an engine lists. [`EngineSetup::choose_model`] makes it.
-    ChooseModel {
-        engine: String,
-        model: String,
-    },
+    ChooseModel { engine: String, model: String },
     /// The model row's button, with the action it offered and the engine and
     /// model it was about when it was pressed. [`EngineSetup::press_button`]
     /// makes it.
@@ -261,10 +255,7 @@ pub enum Request {
         model: Option<String>,
     },
     /// Saves the API key of the engine with this ID, or removes it with `None`.
-    SaveKey {
-        engine: String,
-        key: Option<String>,
-    },
+    SaveKey { engine: String, key: Option<String> },
     /// The settings of the engine with this ID changed, such as the server
     /// profiles.
     SettingsChanged(String),
@@ -492,6 +483,9 @@ pub struct EngineSetup<P> {
     enabled: Vec<bool>,
     /// The ID of the engine saved as chosen, for the next start.
     saved: Option<String>,
+    /// The engines are to be looked for, at the start or again after a
+    /// plugin was installed, updated or removed. The search waits for the
+    /// dictation and the step that run.
     find_asked: bool,
     /// The engines have been looked for.
     searched: bool,
@@ -1003,29 +997,7 @@ impl<P: Clone> EngineSetup<P> {
             return;
         };
         match (step.kind, outcome) {
-            (Kind::Find, Outcome::Found(found)) => {
-                self.searched = true;
-                // Every plugin gets its page, also without an engine.
-                effects.push(Effect::EnginesFound);
-                match found {
-                    Ok(found) => {
-                        // A saved engine that is no longer installed or is
-                        // switched off leaves the choice saved, in case it
-                        // comes back, and dictation uses the default engine
-                        // meanwhile.
-                        self.enabled = found
-                            .engines
-                            .iter()
-                            .map(|e| !found.disabled.contains(&e.manifest.id))
-                            .collect();
-                        self.engines = found.engines;
-                        self.saved = found.saved;
-                        self.engine = self.preferred();
-                        effects.push(Effect::Pickers);
-                    }
-                    Err(error) => self.model = ModelState::Unavailable(error),
-                }
-            }
+            (Kind::Find, Outcome::Found(found)) => self.found(found, effects),
             (Kind::Start(engine), Outcome::Started(started)) => match started {
                 Ok(started) => {
                     self.plugin_ids += 1;
@@ -1102,6 +1074,99 @@ impl<P: Clone> EngineSetup<P> {
             (_, Outcome::Started(Ok(started))) => effects.push(Effect::Stop(started.plugin)),
             _ => {}
         }
+    }
+
+    /// The engines are found, at the start or again after a plugin was
+    /// installed, updated or removed. A saved engine that is not installed
+    /// or is switched off leaves the choice saved, in case it comes back,
+    /// and dictation uses the default engine meanwhile.
+    ///
+    /// A search again keeps the plugin that runs while its files stay as
+    /// they were. One whose files changed or went stops, and its engine
+    /// starts again from the new files. When the chosen engine went, the
+    /// first engine that is on takes over and is saved, as when its plugin is
+    /// switched off.
+    fn found(&mut self, found: Result<Found, String>, effects: &mut Vec<Effect<P>>) {
+        let again = std::mem::replace(&mut self.searched, true);
+        // Every plugin gets its page, also without an engine.
+        effects.push(Effect::EnginesFound);
+        let (found, error) = match found {
+            Ok(found) => (found, None),
+            Err(error) => {
+                let none = Found {
+                    engines: Vec::new(),
+                    saved: self.saved.clone(),
+                    disabled: Vec::new(),
+                };
+                (none, Some(error))
+            }
+        };
+        let before = std::mem::take(&mut self.engines);
+        let chosen = self.engine.map(|i| before[i].manifest.id.clone());
+        // Where an engine of before is now, if its plugin stayed as it was.
+        let same = |index: usize| {
+            let old = &before[index];
+            found.engines.iter().position(|new| {
+                new.manifest.id == old.manifest.id
+                    && new.dir == old.dir
+                    && new.manifest.version == old.manifest.version
+            })
+        };
+        let plugin = self.plugin.as_ref().map(|p| same(p.engine));
+        let models = self.models_engine.map(same);
+        let chosen_same = self.engine.and_then(same);
+        self.enabled = found
+            .engines
+            .iter()
+            .map(|e| !found.disabled.contains(&e.manifest.id))
+            .collect();
+        self.engines = found.engines;
+        self.saved = found.saved;
+        let mut stopped = false;
+        match plugin {
+            Some(Some(index)) => {
+                if let Some(plugin) = self.plugin.as_mut() {
+                    plugin.engine = index;
+                }
+            }
+            Some(None) => {
+                self.stop_plugin(effects);
+                stopped = true;
+            }
+            None => {}
+        }
+        match models {
+            Some(Some(index)) => self.models_engine = Some(index),
+            // The new plugin lists its models anew.
+            Some(None) => {
+                self.models.clear();
+                self.models_engine = None;
+                self.model_index = None;
+            }
+            None => {}
+        }
+        self.engine = self.preferred();
+        if again {
+            let now = self.engine_id().map(str::to_owned);
+            let gone = chosen
+                .as_ref()
+                .is_some_and(|id| !self.engines.iter().any(|e| &e.manifest.id == id));
+            if gone && let Some(id) = &now {
+                self.saved = Some(id.clone());
+                effects.push(Effect::SaveEngine(id.clone()));
+            }
+            // Another engine, or new files of the same one: a failure or an
+            // unloaded model of the old one holds no longer.
+            let changed = now != chosen || (now.is_some() && self.engine != chosen_same);
+            if changed || stopped {
+                self.want.asked += 1;
+                self.want.restarts += 1;
+            }
+        }
+        if let Some(error) = error {
+            self.model = ModelState::Unavailable(error);
+        }
+        effects.push(Effect::Pickers);
     }
 
     /// The settings of the engine with this ID changed, or its key. The plugin
@@ -1184,7 +1249,7 @@ impl<P: Clone> EngineSetup<P> {
             }
             return;
         }
-        if self.find_asked && !self.searched {
+        if self.find_asked {
             self.find_asked = false;
             return self.run(Kind::Find, Step::FindEngines, effects);
         }
@@ -2933,5 +2998,177 @@ mod tests {
         assert!(parakeet.installed && !parakeet.english_only && !parakeet.recommended);
         assert_eq!(parakeet.languages, SpokenLanguages::default());
         assert!(ModelInfo::from_json(&json!({"id": "x"}), &plugin).is_none());
+    }
+
+    /// The engines of [`Test::engines`] with `change` applied, as a search
+    /// again finds them after a plugin was installed, updated or removed.
+    fn search_again(
+        test: &mut Test,
+        saved: &str,
+        change: impl FnOnce(&mut Vec<InstalledPlugin>),
+    ) -> Vec<String> {
+        let mut engines = vec![
+            plugin(PARAKEET, "local"),
+            plugin(GROQ, "cloud"),
+            plugin(SERVER, "configurable"),
+            plugin(WHISPER, "local"),
+        ];
+        change(&mut engines);
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        test.finish(Outcome::Found(Ok(Found {
+            engines,
+            saved: Some(saved.into()),
+            disabled: vec![],
+        })))
+    }
+
+    /// A newer version of a plugin, as an update leaves it.
+    fn updated(id: &str, locality: &str) -> InstalledPlugin {
+        let mut plugin = plugin(id, locality);
+        plugin.manifest.version = "0.1.1".into();
+        plugin
+    }
+
+    #[test]
+    fn a_new_plugin_leaves_the_running_engine_alone() {
+        let mut test = Test::parakeet();
+        let log = search_again(&mut test, PARAKEET, |engines| {
+            engines.insert(0, plugin("com.example.new", "cloud"));
+        });
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        assert!(test.setup.can_dictate());
+        assert_eq!(test.offered().len(), 5);
+        assert_eq!(test.setup.engine_id(), Some(PARAKEET));
+        // The plugin that runs moved in the list and is still the engine's.
+        assert_eq!(
+            test.choose_engine(GROQ),
+            [
+                format!("save engine {GROQ}"),
+                "stop 1".into(),
+                format!("start {GROQ}")
+            ]
+        );
+    }
+
+    #[test]
+    fn an_update_restarts_the_engines_plugin() {
+        let mut test = Test::parakeet();
+        let log = search_again(&mut test, PARAKEET, |engines| {
+            engines[0] = updated(PARAKEET, "local");
+        });
+        assert_eq!(log, ["stop 1".to_owned(), format!("start {PARAKEET}")]);
+        // The new plugin lists its models, and the chosen one loads again.
+        assert_eq!(
+            test.started(vec![model("v3", true)], false, "v3"),
+            ["load v3 in 2"]
+        );
+    }
+
+    #[test]
+    fn an_update_of_another_plugin_leaves_the_engine_alone() {
+        let mut test = Test::parakeet();
+        let log = search_again(&mut test, PARAKEET, |engines| {
+            engines[1] = updated(GROQ, "cloud");
+        });
+        assert!(log.is_empty(), "{log:?}");
+        assert!(test.setup.can_dictate());
+    }
+
+    #[test]
+    fn an_update_of_an_unloaded_engine_starts_its_new_plugin() {
+        let mut test = Test::unloaded_whisper();
+        let log = search_again(&mut test, WHISPER, |engines| {
+            engines[3] = updated(WHISPER, "local");
+        });
+        assert_eq!(log, [format!("start {WHISPER}")]);
+        // An unrelated change leaves an unloaded model unloaded.
+        let mut test = Test::unloaded_whisper();
+        let log = search_again(&mut test, WHISPER, |engines| {
+            engines[1] = updated(GROQ, "cloud");
+        });
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(*test.setup.state(), ModelState::Unloaded);
+    }
+
+    #[test]
+    fn an_update_ends_a_failed_start() {
+        let mut test = Test::found(GROQ);
+        assert!(
+            test.finish(Outcome::Started(Err("crashed".into())))
+                .is_empty()
+        );
+        assert_eq!(
+            *test.setup.state(),
+            ModelState::Unavailable("crashed".into())
+        );
+        // Another plugin does not end it.
+        let log = search_again(&mut test, GROQ, |engines| {
+            engines[3] = updated(WHISPER, "local");
+        });
+        assert!(log.is_empty(), "{log:?}");
+        let log = search_again(&mut test, GROQ, |engines| {
+            engines[1] = updated(GROQ, "cloud");
+        });
+        assert_eq!(log, [format!("start {GROQ}")]);
+    }
+
+    #[test]
+    fn removing_the_engine_hands_over_to_the_first_and_saves_it() {
+        let mut test = Test::whisper();
+        let log = search_again(&mut test, WHISPER, |engines| {
+            engines.retain(|e| e.manifest.id != WHISPER);
+        });
+        assert_eq!(
+            log,
+            [
+                "stop 1".to_owned(),
+                format!("save engine {PARAKEET}"),
+                format!("start {PARAKEET}")
+            ]
+        );
+        assert_eq!(test.offered(), [PARAKEET, GROQ, SERVER]);
+    }
+
+    #[test]
+    fn removing_the_last_engine_leaves_none_until_one_comes() {
+        let mut test = Test::groq();
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        let none = "No speech engine is installed.";
+        let log = test.finish(Outcome::Found(Err(none.into())));
+        assert_eq!(log, ["stop 1"]);
+        assert_eq!(*test.setup.state(), ModelState::Unavailable(none.into()));
+        assert!(test.offered().is_empty());
+        assert!(!test.setup.can_dictate());
+        let log = search_again(&mut test, GROQ, |engines| engines.truncate(1));
+        assert_eq!(log, [format!("start {PARAKEET}")]);
+    }
+
+    #[test]
+    fn a_search_waits_for_the_dictation_and_the_step() {
+        let mut test = Test::parakeet();
+        assert!(test.dictate().is_empty());
+        assert!(test.ask(Request::FindEngines).is_empty());
+        assert_eq!(test.ask(Request::DictationEnded(Ending::Done)), ["find"]);
+        let mut test = Test::found(PARAKEET);
+        assert!(test.ask(Request::FindEngines).is_empty());
+        assert_eq!(test.started(vec![model("v3", true)], false, "v3"), ["find"]);
+        let log = search_again_found(&mut test, PARAKEET);
+        assert_eq!(log, ["load v3 in 1"]);
+    }
+
+    /// Answers a search that already runs with the engines of [`Test::engines`].
+    fn search_again_found(test: &mut Test, saved: &str) -> Vec<String> {
+        let engines = vec![
+            plugin(PARAKEET, "local"),
+            plugin(GROQ, "cloud"),
+            plugin(SERVER, "configurable"),
+            plugin(WHISPER, "local"),
+        ];
+        test.finish(Outcome::Found(Ok(Found {
+            engines,
+            saved: Some(saved.into()),
+            disabled: vec![],
+        })))
     }
 }

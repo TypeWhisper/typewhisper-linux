@@ -15,7 +15,7 @@ mod version;
 
 pub use feed::{
     Catalog, Download, Entry, EntryError, FeedError, Flatpak, Locality, Package, Source,
-    is_release_download,
+    is_local_download, is_release_download,
 };
 pub use route::{Host, Route, Unavailable};
 pub use system::{

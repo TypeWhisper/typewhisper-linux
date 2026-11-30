@@ -320,15 +320,23 @@ impl SettingsWindow {
         this
     }
 
-    /// Adds a plugin's page after Discover Plugins and the plugins added
-    /// before it.
+    /// Adds a plugin's page after Discover Plugins, among the plugins by
+    /// name.
     pub fn add_plugin_page(&self, id: &str, title: &str, icon: &str, page: &gtk::Widget) {
-        let position = self
-            .entries
-            .borrow()
-            .iter()
-            .rposition(|e| e.section == PLUGIN_SECTION)
-            .map_or(0, |i| i + 1);
+        let position = {
+            let entries = self.entries.borrow();
+            let key = title.to_lowercase();
+            entries
+                .iter()
+                .position(|e| plugin_of(&e.name).is_some() && e.title.to_lowercase() > key)
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .rposition(|e| e.section == PLUGIN_SECTION)
+                        .map(|i| i + 1)
+                })
+                .unwrap_or(0)
+        };
         self.insert(
             Some(position),
             PLUGIN_SECTION,
@@ -337,6 +345,30 @@ impl SettingsWindow {
             icon,
             page,
         );
+    }
+
+    /// Removes a plugin's page. Returns whether it was the open one, so that
+    /// the caller opens another.
+    pub fn remove_plugin_page(&self, id: &str) -> bool {
+        let name = plugin_page(id);
+        let showing = self.showing(&name);
+        let entry = {
+            let mut entries = self.entries.borrow_mut();
+            let Some(index) = entries.iter().position(|e| e.name == name) else {
+                return false;
+            };
+            entries.remove(index)
+        };
+        if showing {
+            // The focus would otherwise move on to the next row and open it.
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+        }
+        self.sidebar.remove(&entry.row);
+        if let Some(page) = self.stack.child_by_name(&name) {
+            self.stack.remove(&page);
+        }
+        self.sidebar.invalidate_headers();
+        showing
     }
 
     /// Dims a plugin's entry while the plugin does not run, as macOS dims a
@@ -509,6 +541,19 @@ impl SettingsWindow {
                 .timeout(10)
                 .build(),
         );
+    }
+
+    /// A toast with a button that runs `pressed`, such as one that opens the
+    /// page of a plugin that was just installed.
+    pub fn toast_with_button(&self, text: &str, button: &str, pressed: impl Fn() + 'static) {
+        let toast = adw::Toast::builder()
+            .title(text)
+            .use_markup(false)
+            .button_label(button)
+            .timeout(12)
+            .build();
+        toast.connect_button_clicked(move |_| pressed());
+        self.toasts.add_toast(toast);
     }
 
     /// A toast with a button that runs the action `action`, such as

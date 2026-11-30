@@ -55,7 +55,7 @@ msgstr "TypeWhisper 无权输入。请在桌面的对话框中允许远程交互
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper 无权使用剪贴板。请在桌面的对话框中允许访问剪贴板。"
 
-#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs
 msgid "Cancelled"
 msgstr "已取消"
 
@@ -140,23 +140,38 @@ msgstr "没有软件包版本"
 msgid "%b %-d, %Y"
 msgstr "%Y年%-m月%-d日"
 
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Install {plugin}"
+msgstr "安装 {plugin}"
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "Run this in a terminal, then restart TypeWhisper."
 msgstr "请在终端中运行以下命令，然后重启 TypeWhisper。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
+msgid "Uninstall {plugin}"
+msgstr "卸载 {plugin}"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
 msgid "In Discover, open Add-ons and install {plugin}."
 msgstr "在 Discover 中打开“附加组件”，然后安装 {plugin}。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "In Discover, open Add-ons to find {plugin}."
+msgstr "在 Discover 中打开“附加组件”即可找到 {plugin}。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/discover.rs
+msgid "Update {plugin}"
+msgstr "更新 {plugin}"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper."
 msgstr "GNOME Software 或 Discover 无法打开该附加组件。请改为在终端中运行以下命令，然后重启 TypeWhisper。"
-
-#. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/discover.rs
-msgid "Install {plugin}"
-msgstr "安装 {plugin}"
 
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/review.rs
 msgid "Close"
@@ -237,6 +252,44 @@ msgstr "桌面不允许 TypeWhisper 在登录时启动。"
 #: crates/typewhisper/src/app/general.rs
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "桌面不允许此更改，因此 TypeWhisper 仍会在登录时启动。请在桌面的自动启动或后台应用设置中将其移除。"
+
+#: crates/typewhisper/src/app/installer.rs
+msgid "The plugin folder cannot be found."
+msgstr "找不到插件文件夹。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled."
+msgstr "无法卸载 {plugin}。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is uninstalled."
+msgstr "{plugin} 已卸载。"
+
+#. Leave {error} and {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} could not be uninstalled: {error}"
+msgstr "无法卸载 {plugin}：{error}"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is updated."
+msgstr "{plugin} 已更新。"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "{plugin} is installed."
+msgstr "{plugin} 已安装。"
+
+#: crates/typewhisper/src/app/installer.rs
+msgid "Open"
+msgstr "打开"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/installer.rs
+msgid "The API key could not be removed from the keyring: {error}"
+msgstr "无法从密钥环中移除 API 密钥：{error}"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -424,13 +477,30 @@ msgstr "{plugin} 是你的听写引擎，且没有其他已启用的引擎。启
 msgid "Disable {plugin}?"
 msgstr "要禁用 {plugin} 吗？"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
 msgstr "取消"
 
 #: crates/typewhisper/src/app.rs
 msgid "Disable"
 msgstr "停用"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Removes the plugin from this computer."
+msgstr "从这台电脑上移除该插件。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Also remove downloaded models, settings and API key"
+msgstr "同时移除已下载的模型、设置和 API 密钥"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "Uninstall {plugin}?"
+msgstr "要卸载 {plugin} 吗？"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Uninstall"
+msgstr "卸载"
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers"
@@ -541,6 +611,22 @@ msgstr "无法删除录音：{error}"
 #: crates/typewhisper/src/app.rs
 msgid "The recording could not be read: {error}"
 msgstr "无法读取录音：{error}"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The download was interrupted."
+msgstr "下载已中断。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The download did not match the catalog."
+msgstr "下载的文件与目录不符。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The plugin package is damaged."
+msgstr "插件包已损坏。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The plugin could not be saved."
+msgstr "无法保存该插件。"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -1545,7 +1631,7 @@ msgstr "插件"
 msgid "Loading Plugins"
 msgstr "正在加载插件"
 
-#: crates/typewhisper/src/pages/discover.rs
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/job.rs
 msgid "Retry"
 msgstr "重试"
 
@@ -1562,16 +1648,16 @@ msgid "Open the plugin's page on the web"
 msgstr "在网页上打开插件页面"
 
 #: crates/typewhisper/src/pages/discover.rs
+msgid "Install"
+msgstr "安装"
+
+#: crates/typewhisper/src/pages/discover.rs
 msgid "Install…"
 msgstr "安装…"
 
-#: crates/typewhisper/src/pages/discover.rs
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/plugin.rs
 msgid "Copy Command"
 msgstr "复制命令"
-
-#: crates/typewhisper/src/pages/discover.rs
-msgid "Install"
-msgstr "安装"
 
 #. Leave {count} as it is.
 #: crates/typewhisper/src/pages/discover.rs
@@ -1621,6 +1707,20 @@ msgstr "按键在桌面的设置中分配。"
 #: crates/typewhisper/src/pages/hotkeys.rs
 msgid "Recent Transcriptions"
 msgstr "最近转录"
+
+#. Leave {plugin} as it is.
+#: crates/typewhisper/src/pages/job.rs
+msgid "Downloading {plugin}"
+msgstr "正在下载 {plugin}"
+
+#: crates/typewhisper/src/pages/job.rs
+msgid "Installing…"
+msgstr "正在安装…"
+
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/job.rs
+msgid "{percent}%"
+msgstr "{percent}%"
 
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Input Device"
@@ -1795,6 +1895,18 @@ msgstr "此插件未针对 {architecture} 构建。"
 msgid "It does not run on this computer."
 msgstr "无法在此电脑上运行。"
 
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Add-ons are removed in GNOME Software."
+msgstr "附加组件需在 GNOME Software 中移除。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Add-ons are removed in Discover."
+msgstr "附加组件需在 Discover 中移除。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Add-ons are removed in GNOME Software or Discover."
+msgstr "附加组件需在 GNOME Software 或 Discover 中移除。"
+
 #. Leave {version} as it is.
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Version {version}"
@@ -1831,6 +1943,39 @@ msgstr "已启用"
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Plugin"
 msgstr "插件"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Update"
+msgstr "更新"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Open in Software"
+msgstr "在软件中心中打开"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Uninstall…"
+msgstr "卸载…"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Remove it with your package manager."
+msgstr "请用你的软件包管理器移除它。"
+
+#. Leave {version} as it is.
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Version {version} is available"
+msgstr "版本 {version} 可用"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "Updating restarts only this plugin."
+msgstr "更新时只会重启此插件。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It arrives with your software updates."
+msgstr "它会随软件更新一起提供。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It arrives with your system updates."
+msgstr "它会随系统更新一起提供。"
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"

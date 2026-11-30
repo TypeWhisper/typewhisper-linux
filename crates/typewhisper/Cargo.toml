@@ -24,3 +24,14 @@ unicode-segmentation = "1"
 gtk4-layer-shell = "0.8"
 # Fetches the plugin catalog; the plugins use it already.
 ureq = "3"
+# Plugin downloads: unpacking the plugin ZIPs and checking their SHA-256.
+# Both are in Cargo.lock already, for sherpa-onnx and the Parakeet plugin.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+sha2 = { version = "0.11", optional = true }
+
+[features]
+default = ["plugin-downloads"]
+# The Flatpak downloads plugins from the catalog into its data folder. A
+# build for Flathub turns it off with --no-default-features and offers the
+# Flatpak add-ons instead; native installs never download.
+plugin-downloads = ["dep:zip", "dep:sha2"]

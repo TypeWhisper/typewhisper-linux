@@ -220,14 +220,17 @@ fn parse(body: &[u8]) -> Result<Catalog, LoadError> {
 }
 
 /// The path of a `file://` address. Percent signs are taken literally.
-fn file_path(url: &str) -> Option<PathBuf> {
+pub fn file_path(url: &str) -> Option<PathBuf> {
     url.strip_prefix("file://").map(PathBuf::from)
 }
 
+/// A feed in a file may name downloads next to it, for tests; see
+/// [`Catalog::parse_local`].
 fn read_file(path: &Path) -> Result<Catalog, LoadError> {
     let body = std::fs::read(path)
         .map_err(|error| LoadError::File(format!("{}: {error}", path.display())))?;
-    parse(&body)
+    let folder = path.parent().unwrap_or(Path::new("/"));
+    Catalog::parse_local(&body, folder).map_err(|error| LoadError::Feed(error.to_string()))
 }
 
 /// Asks the server, over HTTPS also after redirects, for the feed unless it

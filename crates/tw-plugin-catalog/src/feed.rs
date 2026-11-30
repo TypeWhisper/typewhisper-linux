@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +28,17 @@ impl Catalog {
     /// Reads a feed. A broken feed fails as a whole; a broken entry only
     /// lands in [`Catalog::rejected`].
     pub fn parse(json: &[u8]) -> Result<Self, FeedError> {
+        Self::parse_with(json, None)
+    }
+
+    /// Reads a feed from a file in `folder`, for tests. Its downloads may
+    /// also be `file://` addresses of files right in that folder, see
+    /// [`is_local_download`]; every other rule stays.
+    pub fn parse_local(json: &[u8], folder: &Path) -> Result<Self, FeedError> {
+        Self::parse_with(json, Some(folder))
+    }
+
+    fn parse_with(json: &[u8], folder: Option<&Path>) -> Result<Self, FeedError> {
         if json.len() > MAX_FEED_BYTES {
             return Err(FeedError::TooLarge(json.len()));
         }
@@ -58,7 +70,7 @@ impl Catalog {
         for (index, item) in items.iter().enumerate() {
             let checked = Entry::deserialize(item)
                 .map_err(|e| e.to_string())
-                .and_then(|entry| entry.check().map(|()| entry));
+                .and_then(|entry| entry.check(folder).map(|()| entry));
             match checked {
                 Ok(entry) => catalog.plugins.push(entry),
                 Err(message) => catalog.rejected.push(EntryError {
@@ -299,8 +311,9 @@ impl Entry {
         &self.description
     }
 
-    /// Every rule of `docs/plugin-catalog.md` that the types alone do not enforce.
-    fn check(&self) -> Result<(), String> {
+    /// Every rule of `docs/plugin-catalog.md` that the types alone do not
+    /// enforce. `folder` holds a local feed, whose downloads may lie next to it.
+    fn check(&self, folder: Option<&Path>) -> Result<(), String> {
         fn fail(field: &str, problem: &str) -> Result<(), String> {
             Err(format!("{field} {problem}"))
         }
@@ -357,7 +370,7 @@ impl Entry {
             return fail("the entry", "needs flatpak, package or both");
         }
         if let Some(flatpak) = &self.flatpak {
-            self.check_flatpak(flatpak)?;
+            self.check_flatpak(flatpak, folder)?;
         }
         if let Some(package) = &self.package {
             if !package
@@ -375,7 +388,7 @@ impl Entry {
         Ok(())
     }
 
-    fn check_flatpak(&self, flatpak: &Flatpak) -> Result<(), String> {
+    fn check_flatpak(&self, flatpak: &Flatpak, folder: Option<&Path>) -> Result<(), String> {
         if flatpak.extension.is_none() && flatpak.downloads.is_empty() {
             return Err("flatpak needs extension, downloads or both".into());
         }
@@ -398,7 +411,8 @@ impl Entry {
                     "{field} is for an architecture that supportedArchitectures leaves out"
                 ));
             }
-            if !is_release_download(&download.url) {
+            let local = folder.is_some_and(|folder| is_local_download(&download.url, folder));
+            if !is_release_download(&download.url) && !local {
                 return Err(format!(
                     "{field}.url must be {RELEASE_DOWNLOAD_PREFIX}<tag>/<file>"
                 ));
@@ -543,14 +557,30 @@ pub fn is_release_download(url: &str) -> bool {
         return false;
     };
     let segments: Vec<&str> = rest.split('/').collect();
-    segments.len() == 2
-        && segments.iter().all(|segment| {
-            let mut bytes = segment.bytes();
-            let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-');
-            bytes.next().is_some_and(allowed)
-                && bytes.all(|b| allowed(b) || b == b'.')
-                && !segment.contains("..")
-        })
+    segments.len() == 2 && segments.iter().all(|segment| is_file_name(segment))
+}
+
+/// A `file://` address of a file right in `folder`, named as a release
+/// asset may be. Only a feed that is a file itself, as in tests, may name
+/// such downloads; see [`Catalog::parse_local`].
+pub fn is_local_download(url: &str, folder: &Path) -> bool {
+    let Some(folder) = folder.to_str() else {
+        return false;
+    };
+    url.strip_prefix("file://")
+        .and_then(|path| path.strip_prefix(folder.trim_end_matches('/')))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(is_file_name)
+}
+
+/// Letters, digits, `_`, `+`, `-` and dots, never two dots in a row, not
+/// starting with a dot: a name that cannot leave its folder.
+fn is_file_name(segment: &str) -> bool {
+    let mut bytes = segment.bytes();
+    let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-');
+    bytes.next().is_some_and(allowed)
+        && bytes.all(|b| allowed(b) || b == b'.')
+        && !segment.contains("..")
 }
 
 #[cfg(test)]
@@ -824,6 +854,49 @@ mod tests {
             let message = rejection(|e| e["flatpak"]["downloads"]["x64"]["url"] = json!(url));
             assert!(message.contains("downloads.x64.url"), "{url}: {message}");
         }
+    }
+
+    #[test]
+    fn a_local_feed_may_name_files_next_to_it() {
+        let folder = Path::new("/home/me/feed");
+        let local = |url: &str| {
+            let mut entry = whisper();
+            entry["flatpak"]["downloads"]["x64"]["url"] = json!(url);
+            (
+                Catalog::parse(&feed(vec![entry.clone()])).unwrap(),
+                Catalog::parse_local(&feed(vec![entry]), folder).unwrap(),
+            )
+        };
+        let (online, offline) = local("file:///home/me/feed/groq-0.1.0-x64.zip");
+        // Only a feed read from a file takes them.
+        assert!(online.plugins.is_empty());
+        assert_eq!(offline.plugins.len(), 1);
+        assert!(is_local_download(
+            "file:///home/me/feed/f.zip",
+            Path::new("/home/me/feed/")
+        ));
+        for url in [
+            "file:///home/me/feed/sub/f.zip",
+            "file:///home/me/feed/../f.zip",
+            "file:///home/me/feed/.hidden.zip",
+            "file:///home/me/feedx/f.zip",
+            "file:///home/me/f.zip",
+            "file:///etc/passwd",
+            "file://home/me/feed/f.zip",
+            "http:///home/me/feed/f.zip",
+        ] {
+            assert!(!is_local_download(url, folder), "{url}");
+            let (_, offline) = local(url);
+            assert!(offline.plugins.is_empty(), "{url}");
+        }
+        // Release downloads stay fine in a local feed.
+        assert_eq!(
+            Catalog::parse_local(&feed(vec![whisper()]), folder)
+                .unwrap()
+                .plugins
+                .len(),
+            1
+        );
     }
 
     #[test]

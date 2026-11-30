@@ -255,6 +255,38 @@ impl Settings {
         saved
     }
 
+    /// Removes a plugin's settings and writes the file once: all of them,
+    /// or with `all` false only what the app keeps about it, such as
+    /// [`PLUGIN_ENABLED`]. As in [`Self::plugin_values`], names with a dot
+    /// belong to another plugin. If the file cannot be written, nothing is
+    /// removed.
+    pub fn remove_plugin_values(&mut self, plugin_id: &str, all: bool) -> std::io::Result<()> {
+        let prefix = plugin_key(plugin_id, "");
+        let removed: Vec<(String, Value)> = self
+            .values
+            .iter()
+            .filter(|(key, _)| {
+                key.strip_prefix(&prefix).is_some_and(|name| {
+                    !name.is_empty()
+                        && !name.contains('.')
+                        && (all || HOST_PLUGIN_SETTINGS.contains(&name))
+                })
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if removed.is_empty() {
+            return Ok(());
+        }
+        for (key, _) in &removed {
+            self.values.remove(key);
+        }
+        let saved = self.save();
+        if saved.is_err() {
+            self.values.extend(removed);
+        }
+        saved
+    }
+
     /// Changes one value and writes the file right away.
     pub fn set_bool(&mut self, key: &str, value: bool) -> std::io::Result<()> {
         self.values.insert(key.to_owned(), Value::Bool(value));
@@ -446,6 +478,53 @@ mod tests {
     }
 
     #[test]
+    fn removes_a_plugins_settings_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("tw-settings-remove-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "plugin.com.typewhisper.openai.enabled": false,
+                "plugin.com.typewhisper.openai.selectedModel": "gpt",
+                "plugin.com.typewhisper.openai.knownProviderIds": ["openai"],
+                "plugin.com.typewhisper.openai-compatible.profiles": [],
+                "plugin.com.typewhisper.openai.memory.enabled": true,
+                "selectedEngine": "com.typewhisper.openai"
+            }"#,
+        )
+        .unwrap();
+        let mut settings = Settings::load_from(path.clone());
+        // Without its data, only what the app keeps about the plugin goes.
+        settings
+            .remove_plugin_values("com.typewhisper.openai", false)
+            .unwrap();
+        let kept = Settings::load_from(path.clone());
+        assert!(kept.plugin_enabled("com.typewhisper.openai"));
+        assert_eq!(
+            kept.plugin_values("com.typewhisper.openai")
+                .keys()
+                .collect::<Vec<_>>(),
+            ["selectedModel"]
+        );
+        settings
+            .remove_plugin_values("com.typewhisper.openai", true)
+            .unwrap();
+        let removed = Settings::load_from(path.clone());
+        assert!(removed.plugin_values("com.typewhisper.openai").is_empty());
+        // Another plugin whose ID starts the same keeps its settings, and so
+        // does the app.
+        for key in [
+            "plugin.com.typewhisper.openai-compatible.profiles",
+            "plugin.com.typewhisper.openai.memory.enabled",
+            "selectedEngine",
+        ] {
+            assert!(removed.value(key).is_some(), "{key}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn keeps_a_plugin_setting_that_could_not_be_written() {
         let dir = std::env::temp_dir().join(format!("tw-settings-unsaved-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -464,6 +543,15 @@ mod tests {
         let removed =
             settings.set_plugin_value("com.typewhisper.groq", "selectedModel", Value::Null);
         assert!(removed.is_err());
+        assert_eq!(
+            settings.plugin_values("com.typewhisper.groq")["selectedModel"],
+            "a"
+        );
+        assert!(
+            settings
+                .remove_plugin_values("com.typewhisper.groq", true)
+                .is_err()
+        );
         assert_eq!(
             settings.plugin_values("com.typewhisper.groq")["selectedModel"],
             "a"

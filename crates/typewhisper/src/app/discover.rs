@@ -1,13 +1,15 @@
 //! Discover Plugins: loads the catalog when the page opens, shows what each
 //! plugin offers here, and counts the installed plugins' updates in the
-//! sidebar, as on macOS.
+//! sidebar and on their pages, as on macOS.
 //!
-//! This version installs Flatpak add-ons only: "Install…" opens GNOME
-//! Software or Discover on the add-on, "Copy Command" gives the `flatpak`
-//! command. Flatpak mounts add-ons when a sandbox starts, so the page asks a
-//! new sandbox which add-ons it would have whenever the window comes back,
-//! and offers to restart in one. Native installs show the package manager's
-//! command.
+//! The Flatpak downloads plugins into its data folder, see `installer`. A
+//! build without the Cargo feature `plugin-downloads`, as for Flathub,
+//! offers the Flatpak add-ons instead: "Install…" opens GNOME Software or
+//! Discover on the add-on, "Copy Command" gives the `flatpak` command.
+//! Flatpak mounts add-ons when a sandbox starts, so the page asks a new
+//! sandbox which add-ons it would have whenever the window comes back, and
+//! offers to restart in one. Native installs show the package manager's
+//! command until the app installs packages itself.
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -16,13 +18,16 @@ use std::time::{Duration, Instant, SystemTime};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use tw_platform::i18n::{self, n_, tr, tr_with};
-use tw_plugin_catalog::{Catalog, Host, Installation, SystemFacts, Version};
+use tw_plugin_catalog::{Catalog, Host, Installation, Route, SystemFacts, Version};
+use tw_plugin_host::Origin;
 
-use super::{App, Phase};
+use super::{App, Phase, installer};
 use crate::catalog::{self, Cache, LoadError, Loaded, Offer, Row};
 use crate::pages::discover::{Action, Banner};
+use crate::pages::plugin::{Update, UpdateOffer};
+use crate::restart;
+use crate::sandbox::{self, SoftwareCenter, software_center};
 use crate::window::{self, Mark};
-use crate::{restart, sandbox};
 
 /// The page loads the catalog again when it opens after this long.
 const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
@@ -53,14 +58,15 @@ pub(super) struct Discover {
     icons: Icons,
     /// A restart is starting the new sandbox.
     restarting: bool,
+    /// The catalog's newer versions of installed plugins, for their pages.
+    updates: HashMap<String, Update>,
 }
 
 impl Discover {
     pub(super) fn new() -> Self {
-        // Plugin downloads come in a later version, and with them the
-        // Cargo feature that a Flathub build switches off; until then every
-        // Flatpak takes the add-ons.
-        let installation = Installation::detect(&SystemFacts::read(false));
+        // A Flathub build switches the downloads off and takes the add-ons.
+        let downloads = cfg!(feature = "plugin-downloads");
+        let installation = Installation::detect(&SystemFacts::read(downloads));
         let host = Host {
             version: Version::parse(env!("CARGO_PKG_VERSION")).expect("a catalog version"),
             protocol_version: tw_plugin_protocol::PROTOCOL_VERSION,
@@ -85,8 +91,15 @@ impl Discover {
             pending_page: None,
             icons: Icons::default(),
             restarting: false,
+            updates: HashMap::new(),
         }
     }
+}
+
+/// Where the catalog comes from.
+#[cfg(feature = "plugin-downloads")]
+pub(super) fn url(app: &App) -> String {
+    app.discover.borrow().url.clone()
 }
 
 /// Which brand icons the page asked for. One that failed is asked again
@@ -347,8 +360,23 @@ pub(super) fn refresh(app: &Rc<App>) {
         user_installation: sandbox::user_installation(),
     };
     let rows = catalog::rows(catalog, &context);
-    let updates = catalog::updates(catalog, &discover.host, &installed);
+    // A plugin of a development folder is the developer's to update.
+    let updatable: HashMap<String, Option<Version>> = app
+        .state
+        .borrow()
+        .plugins
+        .iter()
+        .filter(|plugin| plugin.origin != Origin::Development)
+        .map(|plugin| {
+            (
+                plugin.manifest.id.clone(),
+                installed[&plugin.manifest.id].clone(),
+            )
+        })
+        .collect();
+    let updates = catalog::updates(catalog, &discover.host, &updatable);
     let counts = catalog::counts(&rows, installed.len(), updates.len());
+    let offers = update_offers(app, catalog, &discover.host, &updates);
     let banner = banner(&discover);
     let package_form = package_form(&discover.host.installation);
     let icons: Vec<String> = rows
@@ -356,12 +384,65 @@ pub(super) fn refresh(app: &Rc<App>) {
         .filter_map(|row| row.entry.icon_url.clone())
         .collect();
     drop(discover);
+    app.discover.borrow_mut().updates = offers;
     page.show_rows(rows, &counts, &i18n::message_languages(), &package_form);
     page.show_banner(banner.as_ref());
     mark_updates(app, &updates);
+    show_jobs(app);
     // Only the page needs them, so the app asks the web for nothing before.
     if app.ui.window.showing(window::DISCOVER_PLUGINS) {
         load_icons(app, icons);
+    }
+}
+
+/// How each newer version reaches its plugin, by where the plugin comes
+/// from: a plugin from the catalog downloads it, if this build downloads; an
+/// add-on gets it with the software updates, a package with the system's.
+fn update_offers(
+    app: &App,
+    catalog: &Catalog,
+    host: &Host,
+    updates: &[(String, Version)],
+) -> HashMap<String, Update> {
+    let state = app.state.borrow();
+    updates
+        .iter()
+        .filter_map(|(id, version)| {
+            let plugin = state.plugins.iter().find(|p| &p.manifest.id == id)?;
+            let route = catalog.get(id)?.route(host);
+            let offer = match plugin.origin {
+                Origin::Catalog if matches!(route, Ok(Route::Download(_))) => UpdateOffer::Download,
+                Origin::Catalog | Origin::AddOn => UpdateOffer::Software,
+                Origin::Package => UpdateOffer::System,
+                Origin::Development => return None,
+            };
+            let update = Update {
+                version: catalog::short_version(version),
+                offer,
+            };
+            Some((id.clone(), update))
+        })
+        .collect()
+}
+
+/// Shows the downloads that run or failed in their rows and on the
+/// plugins' pages, and the plugins that are about to be removed.
+pub(super) fn show_jobs(app: &App) {
+    let jobs = installer::jobs(app);
+    app.ui.discover.show_jobs(&jobs);
+    let discover = app.discover.borrow();
+    for page in app.plugin_pages.borrow().iter() {
+        page.show_update(discover.updates.get(&page.id), jobs.get(&page.id).copied());
+        page.show_removing(installer::removing(app, &page.id));
+        let package = discover
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.get(&page.id))
+            .and_then(|entry| entry.package.as_ref())
+            .map(|package| package.name.clone());
+        page.show_remove_command(
+            package.is_some_and(|name| discover.host.installation.remove_command(&name).is_some()),
+        );
     }
 }
 
@@ -455,33 +536,16 @@ fn date(time: SystemTime) -> String {
 /// month a number where GLib would name it in the system's language.
 const DATE_FORMAT: &str = n_("%b %-d, %Y");
 
-enum SoftwareCenter {
-    GnomeSoftware,
-    Discover,
-    Either,
-}
-
-/// KDE Plasma has Discover; GNOME and most other desktops GNOME Software.
-fn software_center() -> SoftwareCenter {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    let names: Vec<String> = desktop.split(':').map(str::to_ascii_lowercase).collect();
-    if names.iter().any(|n| n == "kde") {
-        SoftwareCenter::Discover
-    } else if names.iter().any(|n| n == "gnome") {
-        SoftwareCenter::GnomeSoftware
-    } else {
-        SoftwareCenter::Either
-    }
-}
-
 fn act(app: &Rc<App>, action: Action) {
     match action {
         Action::Install(row) => open_in_software(app, &row),
+        Action::Download(row) => download(app, &row.entry),
+        Action::Cancel(row) => installer::cancel(app, &row.entry.id),
         Action::CopyCommand(row) => {
             if let Some(command) = command(&row) {
                 show_command(
                     app,
-                    &row,
+                    &tr_with("Install {plugin}", &[("plugin", &row.entry.name)]),
                     &command,
                     &tr("Run this in a terminal, then restart TypeWhisper."),
                 );
@@ -503,16 +567,128 @@ fn open_uri(app: &App, uri: &str, done: impl FnOnce(Result<(), glib::Error>) + '
     gtk::UriLauncher::new(uri).launch(Some(&app.ui.window.window), gio::Cancellable::NONE, done);
 }
 
-/// Opens the add-on in the software center through the OpenURI portal. On
-/// KDE Plasma it opens TypeWhisper's page, which lists the add-ons: whether
-/// Discover finds an add-on by its own ID is not known.
+/// Downloads a plugin from its row: the route this installation takes for
+/// it, which the row offered.
+fn download(app: &Rc<App>, entry: &tw_plugin_catalog::Entry) {
+    let route = entry.route(&app.discover.borrow().host);
+    match route {
+        #[cfg(feature = "plugin-downloads")]
+        Ok(Route::Download(download)) => installer::install(app, entry, &download, false),
+        route => eprintln!("typewhisper: {} has no download here: {route:?}", entry.id),
+    }
+}
+
+/// Updates an installed plugin from the catalog, from its page.
+pub(super) fn update(app: &Rc<App>, id: &str) {
+    let entry = app
+        .discover
+        .borrow()
+        .catalog
+        .as_ref()
+        .and_then(|catalog| catalog.get(id).cloned());
+    let Some(entry) = entry else {
+        return;
+    };
+    let route = entry.route(&app.discover.borrow().host);
+    match route {
+        #[cfg(feature = "plugin-downloads")]
+        Ok(Route::Download(download)) => installer::install(app, &entry, &download, true),
+        route => eprintln!("typewhisper: {id} has no download here: {route:?}"),
+    }
+}
+
+/// What the software center is opened for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Install,
+    Update,
+    Remove,
+}
+
+/// Opens an installed plugin's add-on in GNOME Software or Discover, from
+/// its page, to update or remove it.
+pub(super) fn open_software(
+    app: &Rc<App>,
+    plugin: &tw_plugin_host::InstalledPlugin,
+    purpose: Purpose,
+) {
+    let extension = sandbox::addon_of(&plugin.dir).or_else(|| {
+        let discover = app.discover.borrow();
+        let entry = discover.catalog.as_ref()?.get(&plugin.manifest.id)?;
+        entry.flatpak.as_ref()?.extension.clone()
+    });
+    let Some(extension) = extension else {
+        return;
+    };
+    let verb = if purpose == Purpose::Remove {
+        "uninstall"
+    } else {
+        "update"
+    };
+    let user = if sandbox::user_installation() {
+        "--user "
+    } else {
+        ""
+    };
+    let command = format!("flatpak {verb} {user}{extension}");
+    open_addon(
+        app,
+        &extension,
+        &plugin.manifest.name,
+        Some(command),
+        purpose,
+    );
+}
+
+/// Shows the command that removes a plugin's system package, from its page.
+pub(super) fn show_remove_command(app: &Rc<App>, plugin: &tw_plugin_host::InstalledPlugin) {
+    let command = {
+        let discover = app.discover.borrow();
+        discover
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.get(&plugin.manifest.id))
+            .and_then(|entry| entry.package.as_ref())
+            .and_then(|package| discover.host.installation.remove_command(&package.name))
+    };
+    if let Some(command) = command {
+        show_command(
+            app,
+            &tr_with("Uninstall {plugin}", &[("plugin", &plugin.manifest.name)]),
+            &command,
+            &tr("Run this in a terminal, then restart TypeWhisper."),
+        );
+    }
+}
+
+/// Opens the add-on in the software center through the OpenURI portal.
 fn open_in_software(app: &Rc<App>, row: &Row) {
     let Offer::AddOn { extension, .. } = &row.offer else {
         return;
     };
+    open_addon(
+        app,
+        extension,
+        &row.entry.name,
+        command(row),
+        Purpose::Install,
+    );
+}
+
+/// Opens the add-on `extension` in the software center through the OpenURI
+/// portal. On KDE Plasma it opens TypeWhisper's page, which lists the
+/// add-ons: whether Discover finds an add-on by its own ID is not known. If
+/// neither opens, `command` does the same in a terminal.
+fn open_addon(
+    app: &Rc<App>,
+    extension: &str,
+    name: &str,
+    command: Option<String>,
+    purpose: Purpose,
+) {
     let discover = matches!(software_center(), SoftwareCenter::Discover);
     let id = if discover { crate::APP_ID } else { extension };
-    let row = row.clone();
+    let name = name.to_owned();
     open_uri(
         app,
         &format!("appstream://{id}"),
@@ -520,17 +696,27 @@ fn open_in_software(app: &Rc<App>, row: &Row) {
             #[weak]
             app,
             move |opened| match opened {
+                Ok(()) if discover && purpose == Purpose::Install =>
+                    app.ui.window.toast_long(&tr_with(
+                        "In Discover, open Add-ons and install {plugin}.",
+                        &[("plugin", &name)],
+                    )),
                 Ok(()) if discover => app.ui.window.toast_long(&tr_with(
-                    "In Discover, open Add-ons and install {plugin}.",
-                    &[("plugin", &row.entry.name)],
+                    "In Discover, open Add-ons to find {plugin}.",
+                    &[("plugin", &name)],
                 )),
                 Ok(()) => {}
                 Err(error) => {
                     eprintln!("typewhisper: opening the software center: {error}");
-                    if let Some(command) = command(&row) {
+                    if let Some(command) = command {
+                        let heading = match purpose {
+                            Purpose::Install => tr_with("Install {plugin}", &[("plugin", &name)]),
+                            Purpose::Update => tr_with("Update {plugin}", &[("plugin", &name)]),
+                            Purpose::Remove => tr_with("Uninstall {plugin}", &[("plugin", &name)]),
+                        };
                         show_command(
                             &app,
-                            &row,
+                            &heading,
                             &command,
                             &tr(
                                 "GNOME Software or Discover could not open the add-on. Run this in a terminal instead, then restart TypeWhisper.",
@@ -543,8 +729,8 @@ fn open_in_software(app: &Rc<App>, row: &Row) {
     );
 }
 
-/// Shows the command that installs the plugin, with a button that copies it.
-fn show_command(app: &Rc<App>, row: &Row, command: &str, body: &str) {
+/// Shows a command with a button that copies it.
+fn show_command(app: &Rc<App>, heading: &str, command: &str, body: &str) {
     // Selectable for the mouse; the focus goes to the buttons, so the whole
     // command does not start out selected.
     let text = gtk::Label::builder()
@@ -564,7 +750,7 @@ fn show_command(app: &Rc<App>, row: &Row, command: &str, body: &str) {
     let frame = gtk::Box::builder().css_classes(["card"]).build();
     frame.append(&text);
     let dialog = adw::AlertDialog::builder()
-        .heading(tr_with("Install {plugin}", &[("plugin", &row.entry.name)]))
+        .heading(heading)
         .body(body)
         .extra_child(&frame)
         .default_response("copy")

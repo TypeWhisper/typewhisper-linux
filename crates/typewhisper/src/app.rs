@@ -4,6 +4,7 @@
 mod discover;
 mod feedback;
 mod general;
+mod installer;
 mod microphone;
 mod preroll;
 
@@ -266,6 +267,8 @@ struct App {
     feedback: RefCell<feedback::Feedback>,
     /// The plugin catalog on Discover Plugins.
     discover: RefCell<discover::Discover>,
+    /// Downloads, updates and removals of the plugins from the catalog.
+    installer: RefCell<installer::Installer>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -351,6 +354,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         ".tw-key { padding: 2px 8px; border-radius: 6px; font-weight: 500; \
          background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent); } \
          row.tw-disconnected .subtitle { color: var(--warning-color); opacity: 1; } \
+         row.tw-failed .subtitle { color: var(--error-color); opacity: 1; } \
          .tw-badge { padding: 1px 7px; border-radius: 999px; \
          background-color: color-mix(in srgb, currentColor 10%, transparent); } \
          .tw-badge-accent { color: var(--accent-color); \
@@ -408,7 +412,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         preroll: RefCell::default(),
         feedback: RefCell::new(feedback::Feedback::new()),
         discover: RefCell::new(discover::Discover::new()),
+        installer: RefCell::new(installer::Installer::new()),
     });
+    installer::start(&app);
     start_recovery(&app);
     app.refresh_model();
     app.refresh_typing_row();
@@ -2241,19 +2247,72 @@ impl server_profiles::Host for ServerHost {
     }
 }
 
-/// The plugins are found: each gets its page, and the catalog leaves them
-/// out and counts their updates.
+/// The plugins are found, at the start or after a plugin was installed,
+/// updated or removed: each gets its page, and the catalog leaves them out
+/// and counts their updates. A page of a plugin that went is removed, and
+/// one whose plugin changed is made anew; if it was open, the new page or
+/// Discover Plugins opens.
 fn show_plugin_pages(app: &Rc<App>) {
-    if app.plugin_pages.borrow().is_empty() {
-        add_plugin_pages(app);
+    let plugins = app.state.borrow().plugins.clone();
+    let stale: Vec<String> = app
+        .plugin_pages
+        .borrow()
+        .iter()
+        .filter(|page| {
+            !plugins
+                .iter()
+                .any(|plugin| same_plugin(plugin, &page.plugin))
+        })
+        .map(|page| page.id.clone())
+        .collect();
+    let mut reopen = None;
+    for id in &stale {
+        if app.ui.window.remove_plugin_page(id) {
+            reopen = Some(window::plugin_page(id));
+        }
+        app.plugin_pages.borrow_mut().retain(|page| &page.id != id);
+        app.api_keys
+            .borrow_mut()
+            .retain(|group| group.engine() != id);
+        if id == tw_openai_compatible::PLUGIN_ID {
+            app.state.borrow_mut().server_profiles = None;
+        }
     }
+    add_plugin_pages(app);
+    if let Some(page) = reopen {
+        if app.ui.window.has_page(&page) {
+            app.ui.window.show(&page);
+        } else {
+            app.ui.window.show(window::DISCOVER_PLUGINS);
+        }
+    }
+    app.refresh_plugin_pages();
     discover::plugins_found(app);
+    installer::after_search(app);
 }
 
-/// Adds a page for each installed plugin. A cloud engine's page holds its
-/// API key, the OpenAI-compatible engine's page its server profiles.
+/// The same plugin, as its page shows it.
+fn same_plugin(a: &InstalledPlugin, b: &InstalledPlugin) -> bool {
+    a.manifest == b.manifest
+        && a.dir == b.dir
+        && a.origin == b.origin
+        && a.incompatible == b.incompatible
+}
+
+/// Adds a page for each installed plugin that has none. A cloud engine's
+/// page holds its API key, the OpenAI-compatible engine's page its server
+/// profiles.
 fn add_plugin_pages(app: &Rc<App>) {
-    let plugins = app.state.borrow().plugins.clone();
+    let plugins: Vec<InstalledPlugin> = {
+        let pages = app.plugin_pages.borrow();
+        app.state
+            .borrow()
+            .plugins
+            .iter()
+            .filter(|plugin| !pages.iter().any(|page| page.id == plugin.manifest.id))
+            .cloned()
+            .collect()
+    };
     let engines: Vec<String> = app
         .setup
         .borrow()
@@ -2294,6 +2353,46 @@ fn add_plugin_pages(app: &Rc<App>) {
             #[strong]
             id,
             move |enabled| switch_plugin(&app, &id, enabled)
+        ));
+        page.connect_update(
+            glib::clone!(
+                #[weak]
+                app,
+                #[strong]
+                id,
+                move || discover::update(&app, &id)
+            ),
+            glib::clone!(
+                #[weak]
+                app,
+                #[strong]
+                id,
+                move || installer::cancel(&app, &id)
+            ),
+        );
+        page.connect_open_software(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            plugin,
+            move |remove| {
+                let purpose = if remove {
+                    discover::Purpose::Remove
+                } else {
+                    discover::Purpose::Update
+                };
+                discover::open_software(&app, &plugin, purpose);
+            }
+        ));
+        page.connect_uninstall(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            plugin,
+            move || match plugin.origin {
+                tw_plugin_host::Origin::Catalog => confirm_uninstall(&app, &plugin),
+                _ => discover::show_remove_command(&app, &plugin),
+            }
         ));
         app.ui.window.add_plugin_page(
             &id,
@@ -2363,6 +2462,66 @@ fn confirm_disable(app: &Rc<App>, id: &str) {
                     set_plugin_enabled(&app, &id, false);
                 }
             }
+        ),
+    );
+    dialog.present(Some(&app.ui.window.window));
+}
+
+/// Asks before uninstalling a plugin from the catalog, as on macOS, and
+/// whether its data goes too; by default it stays. Uninstalling the engine
+/// in use goes on with another engine, as switching it off does.
+fn confirm_uninstall(app: &Rc<App>, plugin: &InstalledPlugin) {
+    let name = plugin.manifest.name.clone();
+    let mut body = tr("Removes the plugin from this computer.");
+    if app
+        .engine()
+        .is_some_and(|e| e.manifest.id == plugin.manifest.id)
+    {
+        let replacement = app
+            .setup
+            .borrow()
+            .replacement(&plugin.manifest.id)
+            .map(|e| e.manifest.name.clone());
+        let engine = match replacement {
+            Some(engine) => tr_with(
+                "{plugin} is your dictation engine. Dictation switches to {engine}.",
+                &[("plugin", &name), ("engine", &engine)],
+            ),
+            None => tr_with(
+                "{plugin} is your dictation engine, and no other engine is enabled. You cannot dictate until you enable one.",
+                &[("plugin", &name)],
+            ),
+        };
+        body = format!("{body} {engine}");
+    }
+    let data = adw::SwitchRow::builder()
+        .title(tr("Also remove downloaded models, settings and API key"))
+        .title_lines(0)
+        .active(false)
+        .build();
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    list.append(&data);
+    let dialog = adw::AlertDialog::builder()
+        .heading(tr_with("Uninstall {plugin}?", &[("plugin", &name)]))
+        .body(body)
+        .extra_child(&list)
+        .default_response("cancel")
+        .close_response("cancel")
+        .build();
+    dialog.add_responses(&[("cancel", &tr("Cancel")), ("uninstall", &tr("Uninstall"))]);
+    dialog.set_response_appearance("uninstall", adw::ResponseAppearance::Destructive);
+    let plugin = plugin.clone();
+    dialog.connect_response(
+        Some("uninstall"),
+        glib::clone!(
+            #[weak]
+            app,
+            #[weak]
+            data,
+            move |_, _| installer::uninstall(&app, &plugin, data.is_active())
         ),
     );
     dialog.present(Some(&app.ui.window.window));
@@ -2967,14 +3126,31 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
 
 /// Finds the transcription plugins, or why there are none. Keeps every
 /// plugin for the sidebar, also those that cannot run here.
+/// Installs, updates and removes the plugins the catalog asked for first,
+/// while nothing runs that uses them.
 async fn find_engines(app: &App) -> Result<Found, String> {
-    let plugins = gio::spawn_blocking(|| -> Result<Vec<InstalledPlugin>, String> {
-        let data = tw_platform::data_dir().map_err(|e| e.to_string())?;
-        let host = Host::this(env!("CARGO_PKG_VERSION"));
-        Ok(discover(&plugin_dirs(&data.join("plugins")), host))
+    let (store, changes) = installer::take_pending(app);
+    let searched = gio::spawn_blocking(move || {
+        let done = installer::apply(store.as_ref(), changes);
+        let plugins = tw_platform::data_dir()
+            .map_err(|e| e.to_string())
+            .map(|data| {
+                let host = Host::this(env!("CARGO_PKG_VERSION"));
+                discover(&plugin_dirs(&data.join("plugins")), host)
+            });
+        (done, plugins)
     })
-    .await
-    .unwrap_or_else(|_| Err(tr("The plugin host crashed.")))?;
+    .await;
+    let plugins = match searched {
+        Ok((done, plugins)) => {
+            installer::applied(app, done);
+            plugins?
+        }
+        Err(_) => {
+            installer::lost(app);
+            return Err(tr("The plugin host crashed."));
+        }
+    };
     // By name, as the macOS app lists them.
     let mut listed = plugins.clone();
     listed.sort_by_cached_key(|p| p.manifest.name.to_lowercase());

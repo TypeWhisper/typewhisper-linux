@@ -1,0 +1,324 @@
+//! The user's plugin folder, `$XDG_DATA_HOME/typewhisper/plugins`, which the
+//! catalog fills. A plugin comes in unpacked in a folder of its own in the
+//! staging folder beside it, on the same file system, and is renamed into
+//! place, so the plugin folder never holds half a plugin. A plugin that goes,
+//! or that an update replaces, is renamed into the staging folder first and
+//! removed there.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const PLUGINS: &str = "plugins";
+const STAGING: &str = "plugin-staging";
+
+/// Tells apart the staging folders made in one run.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone)]
+pub struct Store {
+    plugins: PathBuf,
+    staging: PathBuf,
+}
+
+impl Store {
+    /// The plugin folder in `$XDG_DATA_HOME/typewhisper`.
+    pub fn open() -> io::Result<Self> {
+        Ok(Self::at(&tw_platform::data_dir()?))
+    }
+
+    /// The plugin folder in the data folder `data`.
+    pub fn at(data: &Path) -> Self {
+        Self {
+            plugins: data.join(PLUGINS),
+            staging: data.join(STAGING),
+        }
+    }
+
+    /// Whether `dir` is a plugin's folder in this store, the only ones the
+    /// app may replace or remove.
+    pub fn holds(&self, dir: &Path) -> bool {
+        dir.parent() == Some(self.plugins.as_path())
+            && dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !name.is_empty() && !name.starts_with('.'))
+    }
+
+    /// A new, empty folder in the staging folder, for one download.
+    #[cfg_attr(not(feature = "plugin-downloads"), allow(dead_code))]
+    pub fn stage(&self) -> io::Result<PathBuf> {
+        tw_platform::files::create_private_folder(&self.staging)?;
+        loop {
+            let dir = self.staging.join(unique_name());
+            match std::fs::create_dir(&dir) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+                Ok(()) => return Ok(dir),
+            }
+        }
+    }
+
+    /// Puts the plugin unpacked in `staged`, a folder from [`Self::stage`],
+    /// in place as `plugins/<id>`. A copy there, and `replaces` if it is in
+    /// this store, go. If the new plugin cannot be put in place, the old one
+    /// comes back. Returns the plugin's folder.
+    pub fn put(&self, id: &str, staged: &Path, replaces: Option<&Path>) -> io::Result<PathBuf> {
+        if !is_folder_name(id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{id:?} is no plugin folder name"),
+            ));
+        }
+        if staged.parent() != Some(self.staging.as_path()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not in the staging folder", staged.display()),
+            ));
+        }
+        tw_platform::files::create_private_folder(&self.plugins)?;
+        let target = self.plugins.join(id);
+        let mut old = Vec::new();
+        let replaced = replaces.filter(|dir| self.holds(dir) && *dir != target);
+        for dir in [Some(target.as_path()), replaced].into_iter().flatten() {
+            if std::fs::symlink_metadata(dir).is_err() {
+                continue;
+            }
+            let away = self.staging.join(unique_name());
+            if let Err(error) = std::fs::rename(dir, &away) {
+                restore(&old);
+                return Err(error);
+            }
+            old.push((dir.to_path_buf(), away));
+        }
+        if let Err(error) = std::fs::rename(staged, &target) {
+            restore(&old);
+            return Err(error);
+        }
+        for (_, away) in old {
+            remove_tree(&away);
+        }
+        Ok(target)
+    }
+
+    /// Removes a plugin's folder, which must be in this store.
+    pub fn remove(&self, dir: &Path) -> io::Result<()> {
+        if !self.holds(dir) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not in the plugin folder", dir.display()),
+            ));
+        }
+        tw_platform::files::create_private_folder(&self.staging)?;
+        let away = self.staging.join(unique_name());
+        std::fs::rename(dir, &away)?;
+        remove_tree(&away);
+        Ok(())
+    }
+
+    /// Removes what a download, update or removal of an earlier run left in
+    /// the staging folder, as when the app quit or crashed meanwhile. What
+    /// this run staged stays.
+    pub fn clean(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.staging) else {
+            return;
+        };
+        let own = format!("{}-", run());
+        for entry in entries.flatten() {
+            if !entry.file_name().to_string_lossy().starts_with(&own) {
+                remove_tree(&entry.path());
+            }
+        }
+    }
+}
+
+/// Moves replaced folders back after a failure.
+fn restore(old: &[(PathBuf, PathBuf)]) {
+    for (dir, away) in old.iter().rev() {
+        if let Err(error) = std::fs::rename(away, dir) {
+            eprintln!(
+                "typewhisper: putting {} back as {}: {error}",
+                away.display(),
+                dir.display()
+            );
+        }
+    }
+}
+
+/// Removes a folder or file; a failure only goes to the log, as the staging
+/// folder is cleaned again at the next start.
+pub fn remove_tree(path: &Path) {
+    let removed = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = removed {
+        eprintln!("typewhisper: removing {}: {error}", path.display());
+    }
+}
+
+/// Tells this run of the app from earlier ones. Inside Flatpak the app
+/// often has the same process ID every time, so the time it started counts
+/// too.
+fn run() -> &'static str {
+    static RUN: OnceLock<String> = OnceLock::new();
+    RUN.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        format!("{}.{nanos}", std::process::id())
+    })
+}
+
+/// A name no other staging folder of this or an earlier run has.
+fn unique_name() -> String {
+    format!("{}-{}", run(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// A plugin ID as a folder name: one path component, not hidden.
+pub fn is_folder_name(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('.')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tw-store-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A staged plugin with one file that names its version.
+    fn staged(store: &Store, version: &str) -> PathBuf {
+        let dir = store.stage().unwrap();
+        std::fs::write(dir.join("manifest.json"), version).unwrap();
+        dir
+    }
+
+    fn version(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("manifest.json")).unwrap()
+    }
+
+    fn staging_is_empty(data: &Path) -> bool {
+        std::fs::read_dir(data.join(STAGING)).unwrap().count() == 0
+    }
+
+    #[test]
+    fn puts_a_plugin_in_place_and_replaces_it_on_update() {
+        let data = temporary("put");
+        let store = Store::at(&data);
+        let first = staged(&store, "0.1.0");
+        let dir = store.put("com.typewhisper.groq", &first, None).unwrap();
+        assert_eq!(dir, data.join("plugins/com.typewhisper.groq"));
+        assert_eq!(version(&dir), "0.1.0");
+        assert!(!first.exists());
+        let second = staged(&store, "0.1.1");
+        let again = store
+            .put("com.typewhisper.groq", &second, Some(&dir))
+            .unwrap();
+        assert_eq!(again, dir);
+        assert_eq!(version(&dir), "0.1.1");
+        assert!(staging_is_empty(&data));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn an_update_replaces_a_copy_under_another_name() {
+        let data = temporary("rename");
+        let store = Store::at(&data);
+        let own = data.join("plugins/groq");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("manifest.json"), "0.1.0").unwrap();
+        let new = staged(&store, "0.2.0");
+        let dir = store.put("com.typewhisper.groq", &new, Some(&own)).unwrap();
+        assert_eq!(version(&dir), "0.2.0");
+        assert!(!own.exists());
+        // A folder outside the store is never touched.
+        let elsewhere = data.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let newer = staged(&store, "0.3.0");
+        store
+            .put("com.typewhisper.groq", &newer, Some(&elsewhere))
+            .unwrap();
+        assert!(elsewhere.exists());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_failed_update_keeps_the_old_plugin() {
+        let data = temporary("fail");
+        let store = Store::at(&data);
+        let first = staged(&store, "0.1.0");
+        let dir = store.put("com.typewhisper.groq", &first, None).unwrap();
+        // A folder that is not in the staging folder is refused, and the
+        // installed plugin stays.
+        let outside = data.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(store.put("com.typewhisper.groq", &outside, None).is_err());
+        // A staged folder that went missing: the rename fails after the old
+        // copy moved away, which then comes back.
+        let gone = staged(&store, "0.2.0");
+        std::fs::remove_dir_all(&gone).unwrap();
+        assert!(
+            store
+                .put("com.typewhisper.groq", &gone, Some(&dir))
+                .is_err()
+        );
+        assert_eq!(version(&dir), "0.1.0");
+        for id in ["", ".hidden", "../x", "a/b"] {
+            let new = staged(&store, "0.3.0");
+            assert!(store.put(id, &new, None).is_err(), "{id:?}");
+        }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn removes_only_folders_of_the_store() {
+        let data = temporary("remove");
+        let store = Store::at(&data);
+        let new = staged(&store, "0.1.0");
+        let dir = store.put("com.typewhisper.groq", &new, None).unwrap();
+        for other in [
+            data.join("plugins"),
+            data.join("plugins/../plugin-data"),
+            data.join("plugin-data/com.typewhisper.groq"),
+            PathBuf::from("/usr/lib/typewhisper/plugins/com.typewhisper.groq"),
+        ] {
+            assert!(store.remove(&other).is_err(), "{}", other.display());
+        }
+        store.remove(&dir).unwrap();
+        assert!(!dir.exists());
+        assert!(staging_is_empty(&data));
+        assert!(store.remove(&dir).is_err());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn cleans_what_an_earlier_run_left() {
+        let data = temporary("clean");
+        let store = Store::at(&data);
+        let own = staged(&store, "0.1.0");
+        let earlier = data.join(STAGING).join("2.1764000000-0");
+        std::fs::create_dir_all(earlier.join("bin")).unwrap();
+        std::fs::write(data.join(STAGING).join("download.zip"), b"zip").unwrap();
+        store.clean();
+        assert!(own.exists());
+        assert!(!earlier.exists());
+        std::fs::remove_dir_all(&own).unwrap();
+        assert!(staging_is_empty(&data));
+        // Without a staging folder there is nothing to clean.
+        Store::at(&data.join("none")).clean();
+        let _ = std::fs::remove_dir_all(data);
+    }
+}

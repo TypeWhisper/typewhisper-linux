@@ -141,6 +141,23 @@ impl SecretStore {
     }
 }
 
+impl SecretStore {
+    /// Removes every secret of the plugin, as when it is uninstalled with
+    /// its data.
+    pub async fn delete_all(&self, plugin_id: &str) -> Result<(), SecretError> {
+        match &self.backend {
+            Backend::Keyring(keyring) => {
+                unlock(keyring).await?;
+                keyring.delete(&search(plugin_id)).await?;
+            }
+            Backend::Memory(secrets) => {
+                memory(secrets).retain(|(plugin, _), _| plugin != plugin_id);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A locked keyring asks the user for its password; the login keyring is
 /// usually unlocked already.
 async fn unlock(keyring: &oo7::Keyring) -> Result<(), SecretError> {
@@ -224,6 +241,21 @@ mod tests {
     #[test]
     fn keeps_secrets_per_plugin_and_entry() {
         round_trip(&SecretStore::in_memory());
+    }
+
+    #[test]
+    fn removes_every_secret_of_one_plugin() {
+        let store = SecretStore::in_memory();
+        async_io::block_on(async {
+            store.store(TEST_PLUGIN, "api-key", "one").await.unwrap();
+            store.store(TEST_PLUGIN, "server-2", "two").await.unwrap();
+            store.store(OTHER_PLUGIN, "api-key", "other").await.unwrap();
+            store.delete_all(TEST_PLUGIN).await.unwrap();
+            assert!(store.load_all(TEST_PLUGIN).await.unwrap().is_empty());
+            assert_eq!(store.load_all(OTHER_PLUGIN).await.unwrap().len(), 1);
+            // Nothing left to remove is fine.
+            store.delete_all(TEST_PLUGIN).await.unwrap();
+        });
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod discover;
 pub mod general;
 pub mod home;
 pub mod hotkeys;
+pub mod job;
 pub mod microphone;
 pub mod plugin;
 pub mod recovery;

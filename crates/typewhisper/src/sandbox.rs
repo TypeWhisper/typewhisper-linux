@@ -57,6 +57,36 @@ fn is_user_installation(flatpak_info: &str) -> bool {
     false
 }
 
+/// The software centre that installs and removes add-ons.
+pub enum SoftwareCenter {
+    GnomeSoftware,
+    Discover,
+    Either,
+}
+
+/// KDE Plasma has Discover; GNOME and most other desktops GNOME Software.
+pub fn software_center() -> SoftwareCenter {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let names: Vec<String> = desktop.split(':').map(str::to_ascii_lowercase).collect();
+    if names.iter().any(|n| n == "kde") {
+        SoftwareCenter::Discover
+    } else if names.iter().any(|n| n == "gnome") {
+        SoftwareCenter::GnomeSoftware
+    } else {
+        SoftwareCenter::Either
+    }
+}
+
+/// The add-on that mounts the plugin in `dir`, `/app/plugins/<Name>/<id>`.
+pub fn addon_of(dir: &Path) -> Option<String> {
+    let mount = dir.parent()?;
+    if mount.parent() != Some(Path::new(FLATPAK_EXTENSIONS_DIR)) {
+        return None;
+    }
+    let name = mount.file_name()?.to_str()?;
+    addons([name.to_owned()]).into_iter().next()
+}
+
 /// The add-ons this sandbox has, by ID.
 pub fn mounted_addons() -> BTreeSet<String> {
     let names = std::fs::read_dir(FLATPAK_EXTENSIONS_DIR)
@@ -214,5 +244,16 @@ mod tests {
                 "com.typewhisper.TypeWhisper.Plugin.Parakeet".to_owned(),
             ])
         );
+        assert_eq!(
+            addon_of(Path::new("/app/plugins/Groq/com.typewhisper.groq")).as_deref(),
+            Some("com.typewhisper.TypeWhisper.Plugin.Groq")
+        );
+        for dir in [
+            "/app/plugins/Groq",
+            "/usr/lib/typewhisper/plugins/com.typewhisper.groq",
+            "/app/plugins/.hidden/com.typewhisper.groq",
+        ] {
+            assert_eq!(addon_of(Path::new(dir)), None, "{dir}");
+        }
     }
 }
