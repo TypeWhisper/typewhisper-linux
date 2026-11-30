@@ -71,6 +71,12 @@ class Names(unittest.TestCase):
             "https://github.com/TypeWhisper/typewhisper-linux/releases/download/"
             f"plugin-whisper-cpp-v{plugin.version}/com.typewhisper.whisper-cpp-{plugin.version}-flatpak-gnome51-arm64.zip")
 
+    def test_the_workflows_can_run_the_scripts(self):
+        # The workflows call them directly, not through sh or python3.
+        for script in [SCRIPT, *HERE.glob("*.sh")]:
+            with self.subTest(script=script.name):
+                self.assertTrue(os.access(script, os.X_OK), f"{script.name} is not executable")
+
     def test_every_plugin_folder_has_catalog_data(self):
         catalog = json.loads((REPO / "packaging/plugin-catalog.json").read_text())
         folders = sorted(path.parent.name for path in (REPO / "plugins").glob("*/manifest.json"))

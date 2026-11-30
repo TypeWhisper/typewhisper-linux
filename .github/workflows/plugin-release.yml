@@ -193,10 +193,12 @@ jobs:
     environment:
       name: release
       url: https://typewhisper.github.io/typewhisper-linux/plugins-v1.json
-    # One release at a time writes gh-pages.
+    # One release at a time writes gh-pages. The others wait in order; by
+    # default a third would cancel the one already waiting.
     concurrency:
       group: plugin-release-publish
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       # Reading the environment's protection rules.
@@ -246,8 +248,9 @@ jobs:
           python3 tools/catalog/plugin_release.py feed "$SLUG" zips "$RUNNER_TEMP/plugins-v1.json" "$@"
       - name: Publish the release
         run: |
-          # The commit of an existing tag; an annotated tag lists it as <tag>^{}.
-          tagged=$(git ls-remote --tags origin "$TAG" | awk -v ref="refs/tags/$TAG" '
+          # The commit of an existing tag. An annotated tag lists it as <tag>^{},
+          # which ls-remote only shows when asked for by name.
+          tagged=$(git ls-remote --tags origin "$TAG" "$TAG^{}" | awk -v ref="refs/tags/$TAG" '
             $2 == ref { plain = $1 } $2 == ref "^{}" { peeled = $1 }
             END { print (peeled != "" ? peeled : plain) }')
           if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
