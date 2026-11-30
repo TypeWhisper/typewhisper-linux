@@ -88,7 +88,8 @@ impl Status {
             _ if paused => Status::Paused,
             (_, ModelState::Searching | ModelState::Loading) => Status::LoadingModel,
             (_, ModelState::Downloading(_)) => Status::DownloadingModel,
-            (_, ModelState::Ready) => Status::Ready,
+            // An unloaded model loads again with the next dictation.
+            (_, ModelState::Ready | ModelState::Unloaded) => Status::Ready,
             _ => Status::NoModel,
         }
     }
@@ -1095,6 +1096,7 @@ mod tests {
             (ModelState::Downloading(Some(0.5)), Status::DownloadingModel),
             (ModelState::Downloading(None), Status::DownloadingModel),
             (ModelState::Ready, Status::Ready),
+            (ModelState::Unloaded, Status::Ready),
             (ModelState::NotDownloaded, Status::NoModel),
             (ModelState::NeedsKey, Status::NoModel),
             (ModelState::Lost, Status::NoModel),

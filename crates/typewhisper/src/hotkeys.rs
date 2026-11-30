@@ -694,6 +694,11 @@ impl Runs {
         self.running.is_some()
     }
 
+    /// Dictation `run` has not been cancelled, and its text is not back.
+    pub fn is_current(&self, run: u64) -> bool {
+        self.running == Some(run)
+    }
+
     /// Cancels the dictation that runs. True if one ran: it is over now,
     /// and the setup hears so.
     pub fn cancel(&mut self) -> bool {

@@ -325,6 +325,8 @@ impl DictationPage {
             state,
             ModelState::Searching | ModelState::Downloading(None) | ModelState::Loading
         ));
-        self.model_ready.set_visible(*state == ModelState::Ready);
+        // An unloaded model is ready too: it loads again for the dictation.
+        self.model_ready
+            .set_visible(matches!(state, ModelState::Ready | ModelState::Unloaded));
     }
 }

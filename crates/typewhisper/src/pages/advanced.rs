@@ -1,9 +1,11 @@
-//! Advanced. For now only its Recording group, with what Esc does while a
-//! dictation runs, as on macOS.
+//! Advanced. For now only its Recording group, as on macOS: when a local
+//! model is unloaded, how short or quiet recordings are judged, and what Esc
+//! does while a dictation runs.
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
 
+use crate::engine_setup::AutoUnload;
 use crate::hotkeys::CancellationBehavior;
 
 /// Why Esc cannot cancel, if it cannot.
@@ -20,11 +22,32 @@ pub enum EscapeNote {
 
 pub struct AdvancedPage {
     pub page: adw::PreferencesPage,
+    /// "Auto-unload model", with the choices in the order of
+    /// `AutoUnload::ALL`.
+    pub auto_unload: adw::ComboRow,
+    pub quiet_clips: adw::SwitchRow,
     pub cancellation: adw::ComboRow,
 }
 
 impl AdvancedPage {
     pub fn new() -> Self {
+        let titles: Vec<String> = AutoUnload::ALL.iter().map(|a| a.title()).collect();
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let auto_unload = adw::ComboRow::builder()
+            .title(tr("Auto-unload model"))
+            .subtitle(tr(
+                "Automatically unloads local models from memory after inactivity. It reloads when needed. Does not affect cloud engines.",
+            ))
+            .model(&gtk::StringList::new(&titles))
+            .build();
+        // The explanation beside it would cut "Immediate" short.
+        super::show_whole_choices(&auto_unload);
+        let quiet_clips = adw::SwitchRow::builder()
+            .title(tr("Transcribe short / quiet clips more aggressively"))
+            .subtitle(tr(
+                "Still discards accidental ultra-short taps, but keeps more very short or quiet recordings instead of classifying them as no speech.",
+            ))
+            .build();
         let titles: Vec<String> = CancellationBehavior::ALL
             .iter()
             .map(|b| b.title())
@@ -37,12 +60,35 @@ impl AdvancedPage {
         let recording = adw::PreferencesGroup::builder()
             .title(tr("Recording"))
             .build();
+        recording.add(&auto_unload);
+        recording.add(&quiet_clips);
         recording.add(&cancellation);
         let page = adw::PreferencesPage::new();
         page.add(&recording);
-        let page = Self { page, cancellation };
+        let page = Self {
+            page,
+            auto_unload,
+            quiet_clips,
+            cancellation,
+        };
         page.show_escape(EscapeNote::None);
         page
+    }
+
+    pub fn show_auto_unload(&self, choice: AutoUnload) {
+        let index = AutoUnload::ALL
+            .iter()
+            .position(|a| *a == choice)
+            .unwrap_or_default();
+        self.auto_unload.set_selected(index as u32);
+    }
+
+    /// The time the user picked.
+    pub fn auto_unload_choice(&self) -> AutoUnload {
+        AutoUnload::ALL
+            .get(self.auto_unload.selected() as usize)
+            .copied()
+            .unwrap_or(AutoUnload::DEFAULT)
     }
 
     pub fn show_behavior(&self, behavior: CancellationBehavior) {

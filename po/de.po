@@ -144,6 +144,10 @@ msgstr "Für die Transkription ist ein API-Schlüssel erforderlich."
 msgid "Sends recordings to {server}."
 msgstr "Sendet Aufnahmen an {server}."
 
+#: crates/typewhisper/src/app.rs
+msgid "Unloaded to free memory. It loads again with the next dictation."
+msgstr "Entladen, um Arbeitsspeicher freizugeben. Es wird mit dem nächsten Diktat wieder geladen."
+
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "Keine Verbindung zur Arbeitsumgebung"
@@ -283,10 +287,6 @@ msgid "Still working on the last dictation."
 msgstr "Das letzte Diktat wird noch verarbeitet."
 
 #: crates/typewhisper/src/app.rs
-msgid "The speech model is not loaded."
-msgstr "Das Sprachmodell ist nicht geladen."
-
-#: crates/typewhisper/src/app.rs
 msgid "No speech detected"
 msgstr "Keine Sprache erkannt"
 
@@ -309,6 +309,10 @@ msgstr "Die Aufnahme wurde in der Diktat-Wiederherstellung gespeichert."
 #: crates/typewhisper/src/app.rs
 msgid "Open Recovery"
 msgstr "Wiederherstellung öffnen"
+
+#: crates/typewhisper/src/app.rs
+msgid "The speech model is not loaded."
+msgstr "Das Sprachmodell ist nicht geladen."
 
 #: crates/typewhisper/src/app.rs
 msgid "TypeWhisper quit before the dictation finished."
@@ -418,6 +422,34 @@ msgstr "API-Schlüssel entfernen"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model} (Englisch)"
+
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+msgid "Never"
+msgstr "Nie"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "Immediate"
+msgstr "Sofort"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 2 minutes"
+msgstr "Nach 2 Minuten"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 5 minutes"
+msgstr "Nach 5 Minuten"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 10 minutes"
+msgstr "Nach 10 Minuten"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 30 minutes"
+msgstr "Nach 30 Minuten"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 1 hour"
+msgstr "Nach 1 Stunde"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
@@ -1037,6 +1069,22 @@ msgid "Transcribed from a recovery recording. Copy the text, then paste it into 
 msgstr "Aus einer Wiederherstellungsaufnahme transkribiert. Kopiere den Text und füge ihn in das gewünschte Feld ein."
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Auto-unload model"
+msgstr "Modell automatisch entladen"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Automatically unloads local models from memory after inactivity. It reloads when needed. Does not affect cloud engines."
+msgstr "Entlädt lokale Modelle nach Inaktivität automatisch aus dem Arbeitsspeicher. Bei Bedarf werden sie neu geladen. Cloud-Engines sind nicht betroffen."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe short / quiet clips more aggressively"
+msgstr "Kurze oder leise Aufnahmen stärker berücksichtigen"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Still discards accidental ultra-short taps, but keeps more very short or quiet recordings instead of classifying them as no speech."
+msgstr "Verwirft weiterhin versehentliche, extrem kurze Tipper, behält aber mehr sehr kurze oder leise Aufnahmen, statt sie als „keine Sprache“ einzustufen."
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
 msgstr "Abbruchverhalten"
 
@@ -1460,10 +1508,6 @@ msgstr "90 Tage"
 #: crates/typewhisper/src/recovery.rs
 msgid "180 days"
 msgstr "180 Tage"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "Never"
-msgstr "Nie"
 
 #: crates/typewhisper/src/review.rs
 msgid "Dictation result"

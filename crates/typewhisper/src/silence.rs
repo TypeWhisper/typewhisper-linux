@@ -74,9 +74,10 @@ fn frame_contains_speech(frame: &[f32]) -> bool {
 /// microphone tap delivers: 256 frames, about 5 ms at 48 kHz, which are 85
 /// samples here.
 const PEAK_WINDOW: usize = 85;
-/// Below this peak, a recording of a second or more has no speech.
+/// Below this peak, a recording has no speech, however short.
 const QUIET_PEAK_FLOOR: f32 = 0.003;
-/// Below this peak, a recording of 8 seconds or more has no speech.
+/// Below this peak, a recording of a second or more has no speech, or of 8
+/// seconds or more while short quiet clips are transcribed.
 const PEAK_FLOOR: f32 = 0.006;
 const LONG_QUIET_SECONDS: f64 = 8.0;
 
@@ -89,21 +90,24 @@ fn peak(samples: &[f32]) -> f32 {
 }
 
 /// Whether a dictation's recording has no speech, so that it does not go to
-/// the engine, as the macOS app decides with its default of transcribing
-/// short quiet clips: exact zeros, which a muted or dead input delivers, a
-/// recording of a second or more whose loudest moment stays below 0.003 RMS,
-/// or one of 8 seconds or more below 0.006. Anything shorter than a second
-/// with a sound in it is transcribed.
-pub fn no_speech(samples: &[f32]) -> bool {
+/// the engine, as the macOS app decides. Exact zeros, which a muted or dead
+/// input delivers, never have speech. With `aggressive`, the macOS default of
+/// transcribing short and quiet clips more aggressively, anything shorter
+/// than a second with a sound in it is transcribed, and a longer recording
+/// has no speech when its loudest moment stays below 0.003 RMS, or below
+/// 0.006 from 8 seconds on. Without it, the loudest moment has to reach
+/// 0.003 below a second and 0.006 from a second on.
+pub fn no_speech(samples: &[f32], aggressive: bool) -> bool {
     if samples.iter().all(|s| *s == 0.0) {
         return true;
     }
     let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
-    if seconds < 1.0 {
-        return false;
-    }
     let peak = peak(samples);
-    peak < QUIET_PEAK_FLOOR || (peak < PEAK_FLOOR && seconds >= LONG_QUIET_SECONDS)
+    if seconds < 1.0 {
+        return !aggressive && peak < QUIET_PEAK_FLOOR;
+    }
+    let long = !aggressive || seconds >= LONG_QUIET_SECONDS;
+    peak < QUIET_PEAK_FLOOR || (peak < PEAK_FLOOR && long)
 }
 
 fn frames(seconds: f64) -> u32 {
@@ -361,20 +365,39 @@ mod tests {
     #[test]
     fn finds_recordings_without_speech_like_the_mac() {
         // Exact zeros, however short.
-        assert!(no_speech(&silence(0.5)));
-        assert!(no_speech(&silence(3.0)));
-        assert!(no_speech(&[]));
+        assert!(no_speech(&silence(0.5), true));
+        assert!(no_speech(&silence(3.0), true));
+        assert!(no_speech(&[], true));
         // Short quiet clips are transcribed, as on macOS.
-        assert!(!no_speech(&vec![0.001; 8000]));
+        assert!(!no_speech(&vec![0.001; 8000], true));
         // From a second on, a peak below 0.003 is silence.
-        assert!(no_speech(&vec![0.002; 32_000]));
+        assert!(no_speech(&vec![0.002; 32_000], true));
         let mut quiet = vec![0.004; 32_000];
-        assert!(!no_speech(&quiet));
+        assert!(!no_speech(&quiet, true));
         // From 8 seconds on, the floor is 0.006, but one loud moment is enough.
         quiet.resize(16_000 * 9, 0.004);
-        assert!(no_speech(&quiet));
+        assert!(no_speech(&quiet, true));
         quiet.extend(speech(0.1));
-        assert!(!no_speech(&quiet));
+        assert!(!no_speech(&quiet, true));
+    }
+
+    #[test]
+    fn without_the_aggressive_setting_quiet_clips_are_no_speech() {
+        // Exact zeros stay no speech.
+        assert!(no_speech(&silence(0.5), false));
+        assert!(no_speech(&[], false));
+        // Below a second, the peak needs 0.003; any sound is no longer enough.
+        assert!(no_speech(&vec![0.001; 8000], false));
+        assert!(!no_speech(&vec![0.004; 8000], false));
+        // From a second on, it needs 0.006 at once, not only from 8 seconds.
+        let quiet = vec![0.004; 32_000];
+        assert!(no_speech(&quiet, false));
+        assert!(!no_speech(&quiet, true));
+        assert!(!no_speech(&vec![0.006; 32_000], false));
+        let mut long = vec![0.004; 16_000 * 9];
+        assert!(no_speech(&long, false));
+        long.extend(speech(0.1));
+        assert!(!no_speech(&long, false));
     }
 
     #[test]
@@ -384,9 +407,9 @@ mod tests {
         let mut clip = vec![0.001; 48_000];
         clip[16_000..16_160].fill(0.008);
         assert!(peak(&clip) >= QUIET_PEAK_FLOOR);
-        assert!(!no_speech(&clip));
+        assert!(!no_speech(&clip, true));
         clip[16_000..16_160].fill(0.001);
-        assert!(no_speech(&clip));
+        assert!(no_speech(&clip, true));
     }
 
     #[test]

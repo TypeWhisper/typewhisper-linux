@@ -58,6 +58,13 @@ pub const TOGGLE_SILENCE_STOP_DURATION: &str = "toggleDictationSilenceStopDurati
 /// How many days recovery recordings stay: 1, 7, 30 (the default), 60, 90 or
 /// 180, 0 for ever, or -1 to write none. The macOS key and values.
 pub const DICTATION_RECOVERY_RETENTION_DAYS: &str = "dictationRecoveryRetentionDays";
+/// When a local engine's model is unloaded after its last use, in seconds: 0
+/// for never, -1 right after each use, or 120, 300, 600 (the default), 1800
+/// or 3600. The macOS key and values.
+pub const MODEL_AUTO_UNLOAD_SECONDS: &str = "modelAutoUnloadSeconds";
+/// Transcribe very short or quiet recordings instead of discarding them as
+/// no speech. On by default, as on macOS.
+pub const TRANSCRIBE_SHORT_QUIET_CLIPS_AGGRESSIVELY: &str = "transcribeShortQuietClipsAggressively";
 
 /// The microphones in the order the user prefers them. Dictations record from
 /// the first that is connected, and from the system's default input when none

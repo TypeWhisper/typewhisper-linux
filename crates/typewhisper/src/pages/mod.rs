@@ -44,22 +44,32 @@ pub fn button(label: &str) -> gtk::Button {
 /// Shows a combo row's choices in full, in the row and in its list, where
 /// libadwaita cuts them after 20 characters. The list marks the chosen one.
 pub fn show_full_choices(combo: &adw::ComboRow) {
+    full_choices(combo, gtk::pango::EllipsizeMode::End);
+}
+
+/// Like [`show_full_choices`], and the row never shortens the chosen one,
+/// which a long subtitle beside it would otherwise do.
+pub fn show_whole_choices(combo: &adw::ComboRow) {
+    full_choices(combo, gtk::pango::EllipsizeMode::None);
+}
+
+fn full_choices(combo: &adw::ComboRow, in_row: gtk::pango::EllipsizeMode) {
     fn text(item: &gtk::ListItem) -> String {
         item.item()
             .and_downcast::<gtk::StringObject>()
             .map(|s| s.string().to_string())
             .unwrap_or_default()
     }
-    fn label() -> gtk::Label {
+    fn label(ellipsize: gtk::pango::EllipsizeMode) -> gtk::Label {
         gtk::Label::builder()
             .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .ellipsize(ellipsize)
             .build()
     }
     let row = gtk::SignalListItemFactory::new();
-    row.connect_setup(|_, item| {
+    row.connect_setup(move |_, item| {
         if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-            item.set_child(Some(&label()));
+            item.set_child(Some(&label(in_row)));
         }
     });
     row.connect_bind(|_, item| {
@@ -80,7 +90,7 @@ pub fn show_full_choices(combo: &adw::ComboRow) {
             .sync_create()
             .build();
         let content = gtk::Box::builder().spacing(6).build();
-        content.append(&label());
+        content.append(&label(gtk::pango::EllipsizeMode::End));
         content.append(&check);
         item.set_child(Some(&content));
     });

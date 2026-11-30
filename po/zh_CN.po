@@ -144,6 +144,10 @@ msgstr "转录需要 API 密钥。"
 msgid "Sends recordings to {server}."
 msgstr "将录音发送到 {server}。"
 
+#: crates/typewhisper/src/app.rs
+msgid "Unloaded to free memory. It loads again with the next dictation."
+msgstr "已卸载以释放内存。下次听写时会重新加载。"
+
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "未连接到桌面"
@@ -283,10 +287,6 @@ msgid "Still working on the last dictation."
 msgstr "仍在处理上一次听写。"
 
 #: crates/typewhisper/src/app.rs
-msgid "The speech model is not loaded."
-msgstr "语音模型尚未加载。"
-
-#: crates/typewhisper/src/app.rs
 msgid "No speech detected"
 msgstr "未检测到语音"
 
@@ -309,6 +309,10 @@ msgstr "录音已保存到“听写恢复”。"
 #: crates/typewhisper/src/app.rs
 msgid "Open Recovery"
 msgstr "打开听写恢复"
+
+#: crates/typewhisper/src/app.rs
+msgid "The speech model is not loaded."
+msgstr "语音模型尚未加载。"
 
 #: crates/typewhisper/src/app.rs
 msgid "TypeWhisper quit before the dictation finished."
@@ -418,6 +422,34 @@ msgstr "移除 API 密钥"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model}（英语）"
+
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+msgid "Never"
+msgstr "从不"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "Immediate"
+msgstr "立即"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 2 minutes"
+msgstr "2分钟后"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 5 minutes"
+msgstr "5分钟后"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 10 minutes"
+msgstr "10分钟后"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 30 minutes"
+msgstr "30分钟后"
+
+#: crates/typewhisper/src/engine_setup.rs
+msgid "After 1 hour"
+msgstr "1小时后"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
@@ -1037,6 +1069,22 @@ msgid "Transcribed from a recovery recording. Copy the text, then paste it into 
 msgstr "已从恢复录音转录。请复制文本，然后粘贴到你要使用的输入框中。"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Auto-unload model"
+msgstr "自动卸载模型"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Automatically unloads local models from memory after inactivity. It reloads when needed. Does not affect cloud engines."
+msgstr "在闲置后自动将本地模型从内存中卸载。需要时会重新加载。不会影响云端引擎。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe short / quiet clips more aggressively"
+msgstr "更积极地转录短暂或低音量片段"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Still discards accidental ultra-short taps, but keeps more very short or quiet recordings instead of classifying them as no speech."
+msgstr "仍然会丢弃意外的超短按键录音，但会保留更多极短或音量很低的录音，而不是将其归类为无语音。"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Cancellation behavior"
 msgstr "取消方式"
 
@@ -1460,10 +1508,6 @@ msgstr "90 天"
 #: crates/typewhisper/src/recovery.rs
 msgid "180 days"
 msgstr "180 天"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "Never"
-msgstr "从不"
 
 #: crates/typewhisper/src/review.rs
 msgid "Dictation result"

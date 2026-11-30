@@ -10,8 +10,15 @@
 //! is asked for: of quick choices, the last one counts. No step starts while a
 //! dictation runs; what was asked for meanwhile follows when it ends.
 //!
+//! As on macOS, a local engine's model is unloaded once it has not been used
+//! for a while, see [`AutoUnload`]: its plugin stops, and the next dictation
+//! starts it again and loads the model while the user speaks. Those steps are
+//! the only ones that run during a dictation.
+//!
 //! The state machine knows nothing of GTK or of plugin processes, so the tests
 //! replay the flows with numbers for plugins.
+
+use std::time::Duration;
 
 use serde_json::Value;
 use tw_platform::i18n::{tr, tr_with};
@@ -38,6 +45,9 @@ pub enum ModelState {
     /// new one; there is no automatic restart, so a model that crashes the
     /// plugin on every load cannot cause a loop.
     Lost,
+    /// A local engine's model is not loaded and its plugin does not run, to
+    /// free the memory, until the next dictation loads it again.
+    Unloaded,
 }
 
 impl ModelState {
@@ -100,6 +110,98 @@ pub fn pick_model(models: &[ModelInfo], saved: Option<&str>) -> Option<usize> {
         .or_else(|| (!models.is_empty()).then_some(0))
 }
 
+/// When a local engine's model is unloaded after its last use, the macOS
+/// app's "Auto-unload model" with its values in seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoUnload {
+    Never,
+    /// Right after each use.
+    Immediately,
+    /// After this many seconds without use.
+    After(u32),
+}
+
+impl AutoUnload {
+    /// The choices in the order of the macOS picker.
+    pub const ALL: [AutoUnload; 7] = [
+        AutoUnload::Never,
+        AutoUnload::Immediately,
+        AutoUnload::After(120),
+        AutoUnload::After(300),
+        AutoUnload::After(600),
+        AutoUnload::After(1800),
+        AutoUnload::After(3600),
+    ];
+    /// Ten minutes, as on macOS.
+    pub const DEFAULT: AutoUnload = AutoUnload::After(600);
+
+    /// The saved value: 0 for never, -1 for right after each use, otherwise
+    /// seconds. A value the picker does not offer gives the default, as on
+    /// Windows.
+    pub fn from_value(value: Option<i64>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|choice| Some(choice.value()) == value)
+            .unwrap_or(Self::DEFAULT)
+    }
+
+    pub fn value(self) -> i64 {
+        match self {
+            AutoUnload::Never => 0,
+            AutoUnload::Immediately => -1,
+            AutoUnload::After(seconds) => i64::from(seconds),
+        }
+    }
+
+    /// How long a loaded model waits after its last use, or `None` while it
+    /// stays loaded. Right after a use means 100 ms, as on macOS, once the
+    /// dictation has let go of the plugin.
+    pub fn delay(self) -> Option<Duration> {
+        match self {
+            AutoUnload::Never => None,
+            AutoUnload::Immediately => Some(Duration::from_millis(100)),
+            AutoUnload::After(seconds) => Some(Duration::from_secs(seconds.into())),
+        }
+    }
+
+    pub fn title(self) -> String {
+        match self {
+            AutoUnload::Never => tr("Never"),
+            AutoUnload::Immediately => tr("Immediate"),
+            AutoUnload::After(120) => tr("After 2 minutes"),
+            AutoUnload::After(300) => tr("After 5 minutes"),
+            AutoUnload::After(600) => tr("After 10 minutes"),
+            AutoUnload::After(1800) => tr("After 30 minutes"),
+            AutoUnload::After(3600) => tr("After 1 hour"),
+            AutoUnload::After(seconds) => seconds.to_string(),
+        }
+    }
+}
+
+/// A local engine's model that is loaded and not in use, for the timer that
+/// unloads it. Another use or another plugin process gives another value, so
+/// a timer that was armed before them unloads nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Idle {
+    plugin: u64,
+    uses: u64,
+}
+
+/// The plugin for the dictation that runs, see [`EngineSetup::dictation_plugin`].
+#[derive(Debug, PartialEq)]
+pub enum ForDictation<P> {
+    /// No dictation runs, or its end has come through.
+    None,
+    /// The dictation began while the model was unloaded, and it is still
+    /// loading.
+    Loading,
+    /// The plugin, with the ID that [`Request::PluginLost`] names, has the
+    /// dictation's engine and model.
+    Ready { plugin: P, id: u64 },
+    /// The model could not be loaded again; the state says why.
+    Failed(ModelState),
+}
+
 #[derive(Debug, PartialEq)]
 pub enum CallError {
     /// The plugin or the recording reported an error; the process is fine.
@@ -126,7 +228,12 @@ pub enum ModelAction {
 pub enum Request {
     FindEngines,
     /// Starts the chosen engine, once the desktop portals have answered.
-    Start,
+    /// With `defer_load`, a local engine's model waits for the first
+    /// dictation, as the macOS app loads models at its start only when they
+    /// never unload.
+    Start {
+        defer_load: bool,
+    },
     /// The engine with this ID.
     ChooseEngine(String),
     /// A model of those an engine lists. [`EngineSetup::choose_model`] makes it.
@@ -152,9 +259,12 @@ pub enum Request {
     SettingsChanged(String),
     /// The dictation that [`EngineSetup::begin_dictation`] counted is over.
     DictationEnded(Ending),
-    /// The plugin with this [`EngineSetup::plugin_id`] died outside a
+    /// The plugin with this ID, from [`ForDictation::Ready`], died outside a
     /// dictation, such as in the transcription of one that was cancelled.
     PluginLost(u64),
+    /// The model of [`EngineSetup::idle`] was not used for the time the user
+    /// chose; it is unloaded if nothing has used it since.
+    Unload(Idle),
 }
 
 /// How a dictation ended, as far as the engine is concerned.
@@ -326,6 +436,21 @@ impl Halt {
     }
 }
 
+/// A dictation, from its start until its end comes through.
+struct Dictation {
+    /// What was asked for when it began.
+    want: Want,
+    /// The engine and model it began with while they were unloaded, until
+    /// they are loaded again.
+    reload: Option<Reload>,
+}
+
+struct Reload {
+    /// An index into `engines`.
+    engine: usize,
+    model: String,
+}
+
 struct Running {
     generation: u64,
     kind: Kind,
@@ -380,10 +505,23 @@ pub struct EngineSetup<P> {
     generation: u64,
     /// The ID of the last plugin process that started.
     plugin_ids: u64,
-    /// What was asked for when the dictation that runs began. Only one runs:
-    /// the next one waits until the end of the last one has come through, so
-    /// that a plugin that died in it is replaced first.
-    dictation: Option<Want>,
+    /// The dictation that runs. Only one runs: the next one waits until the
+    /// end of the last one has come through, so that a plugin that died in it
+    /// is replaced first.
+    dictation: Option<Dictation>,
+    /// Counts the dictations that began, so that the wait before an unload
+    /// starts again after each.
+    uses: u64,
+    /// The chosen engine's model was unloaded when this was asked for. It
+    /// stays unloaded until a dictation or a new request needs it.
+    parked: Option<Want>,
+    /// Set by [`Request::Start`]: the first model to load waits for a
+    /// dictation, unless the user asks for something before.
+    defer_load: bool,
+    /// A dictation that began with the model unloaded ended before it was
+    /// loaded again, with this asked for when it began. The next dictation
+    /// waits for the same load, see [`Self::joins_reload`].
+    joinable: Option<Want>,
 }
 
 impl<P: Clone> Default for EngineSetup<P> {
@@ -409,6 +547,10 @@ impl<P: Clone> Default for EngineSetup<P> {
             generation: 0,
             plugin_ids: 0,
             dictation: None,
+            uses: 0,
+            parked: None,
+            defer_load: false,
+            joinable: None,
         }
     }
 }
@@ -444,13 +586,16 @@ impl<P: Clone> EngineSetup<P> {
         &self.model
     }
 
-    /// The plugin that runs.
-    pub fn plugin(&self) -> Option<&P> {
+    /// The plugin that runs. A dictation gets it from
+    /// [`Self::dictation_plugin`].
+    #[cfg(test)]
+    fn plugin(&self) -> Option<&P> {
         self.plugin.as_ref().map(|p| &p.handle)
     }
 
-    /// The ID of the plugin that runs, for [`Request::PluginLost`].
-    pub fn plugin_id(&self) -> Option<u64> {
+    /// The ID of the plugin that runs.
+    #[cfg(test)]
+    fn plugin_id(&self) -> Option<u64> {
         self.plugin.as_ref().map(|p| p.id)
     }
 
@@ -508,16 +653,37 @@ impl<P: Clone> EngineSetup<P> {
     }
 
     /// A dictation can use the plugin: it is ready with the chosen engine and
-    /// model, no step uses it and no other dictation runs. Saving a key leaves
-    /// the plugin alone.
+    /// model, or they are unloaded and load again for it, no step uses the
+    /// plugin and no other dictation runs. Saving a key leaves the plugin
+    /// alone.
     pub fn can_dictate(&self) -> bool {
-        self.model == ModelState::Ready
-            && self.dictation.is_none()
-            && self.choice_ready()
+        if self.dictation.is_some() {
+            return false;
+        }
+        if self.joins_reload() {
+            return true;
+        }
+        let usable = match self.model {
+            ModelState::Ready => self.choice_ready(),
+            ModelState::Unloaded => self.parked(),
+            _ => false,
+        };
+        usable
             && self
                 .step
                 .as_ref()
                 .is_none_or(|s| matches!(s.kind, Kind::SaveKey(..)))
+    }
+
+    /// The model that the last dictation began to load again is still
+    /// loading, and nothing was asked for since, as when that dictation was
+    /// cancelled or too short. As on macOS, the next one waits for the same
+    /// load instead of being turned away.
+    fn joins_reload(&self) -> bool {
+        self.joinable.as_ref() == Some(&self.want)
+            && self.step.as_ref().is_some_and(|s| {
+                matches!(s.kind, Kind::Start(_) | Kind::Configure(_) | Kind::Load(_))
+            })
     }
 
     /// A dictation runs, or its end has not come through yet.
@@ -527,8 +693,70 @@ impl<P: Clone> EngineSetup<P> {
 
     /// Counts a dictation that starts, after [`Self::can_dictate`] allowed
     /// it; no step starts until it has ended with [`Request::DictationEnded`].
-    pub fn begin_dictation(&mut self) {
-        self.dictation = Some(self.want.clone());
+    /// An unloaded model loads again right away, so that the load runs while
+    /// the user speaks, as on macOS; the effects start it.
+    pub fn begin_dictation(&mut self) -> Vec<Effect<P>> {
+        self.uses += 1;
+        self.defer_load = false;
+        let joins = self.joins_reload();
+        self.joinable = None;
+        let reload = if self.parked.take().is_some() || joins {
+            self.engine
+                .zip(self.current_model())
+                .map(|(engine, model)| Reload {
+                    engine,
+                    model: model.id.clone(),
+                })
+        } else {
+            None
+        };
+        self.dictation = Some(Dictation {
+            want: self.want.clone(),
+            reload,
+        });
+        let mut effects = Vec::new();
+        self.advance(&mut effects);
+        effects
+    }
+
+    /// The plugin the dictation that runs transcribes with, once it has the
+    /// engine and model the dictation began with.
+    pub fn dictation_plugin(&self) -> ForDictation<P> {
+        let Some(dictation) = &self.dictation else {
+            return ForDictation::None;
+        };
+        if dictation.reload.is_some() && self.step.is_some() {
+            return ForDictation::Loading;
+        }
+        // A reload that is no longer under way and not done has failed.
+        match &self.plugin {
+            Some(plugin) if dictation.reload.is_none() => ForDictation::Ready {
+                plugin: plugin.handle.clone(),
+                id: plugin.id,
+            },
+            _ => ForDictation::Failed(self.model.clone()),
+        }
+    }
+
+    /// The local engine's model that is loaded and not in use, if any. The
+    /// app unloads it with [`Request::Unload`] once the user's
+    /// [`AutoUnload`] time has passed; a cloud engine has nothing to unload.
+    pub fn idle(&self) -> Option<Idle> {
+        let plugin = self.plugin.as_ref()?;
+        let local = self.engines.get(plugin.engine).is_some_and(is_local);
+        let unused = self.model == ModelState::Ready
+            && self.choice_ready()
+            && self.step.is_none()
+            && self.dictation.is_none();
+        (local && unused).then_some(Idle {
+            plugin: plugin.id,
+            uses: self.uses,
+        })
+    }
+
+    /// The model was unloaded, and nothing was asked for since.
+    fn parked(&self) -> bool {
+        self.parked.as_ref() == Some(&self.want)
     }
 
     /// Applies a request or an outcome and returns what the app does next,
@@ -548,6 +776,10 @@ impl<P: Clone> EngineSetup<P> {
             Input::Done(generation, outcome) => self.done(generation, outcome, &mut effects),
         }
         self.advance(&mut effects);
+        // Once no step runs, there is no load left to join.
+        if self.step.is_none() {
+            self.joinable = None;
+        }
         // A choice that waits for a step or a dictation is not ready yet, and
         // the window must not show the last one as ready for it.
         if self.model == ModelState::Ready && !self.choice_ready() {
@@ -571,7 +803,10 @@ impl<P: Clone> EngineSetup<P> {
     fn request(&mut self, request: Request, effects: &mut Vec<Effect<P>>) {
         match request {
             Request::FindEngines => self.find_asked = true,
-            Request::Start => self.started = true,
+            Request::Start { defer_load } => {
+                self.started = true;
+                self.defer_load = defer_load;
+            }
             Request::ChooseEngine(id) => {
                 let Some(index) = self.engines.iter().position(|e| e.manifest.id == id) else {
                     // The picker shows something the setup does not know.
@@ -637,9 +872,12 @@ impl<P: Clone> EngineSetup<P> {
             }
             Request::SettingsChanged(engine) => self.settings_changed(&engine, false),
             Request::DictationEnded(ending) => {
-                let Some(want) = self.dictation.take() else {
+                let Some(Dictation { want, reload }) = self.dictation.take() else {
                     return;
                 };
+                if reload.is_some() {
+                    self.joinable = Some(want.clone());
+                }
                 match ending {
                     Ending::Done => {}
                     // Held only until the user asks for something new, which
@@ -668,6 +906,11 @@ impl<P: Clone> EngineSetup<P> {
                     self.stop_plugin(effects);
                     self.halt = None;
                     self.model = ModelState::Searching;
+                }
+            }
+            Request::Unload(idle) => {
+                if self.idle() == Some(idle) {
+                    self.park(effects);
                 }
             }
         }
@@ -825,6 +1068,15 @@ impl<P: Clone> EngineSetup<P> {
         }
     }
 
+    /// Unloads the chosen engine's model by stopping its plugin, which frees
+    /// all of its memory. The lists stay for the pickers, and the next
+    /// dictation or request starts the plugin again.
+    fn park(&mut self, effects: &mut Vec<Effect<P>>) {
+        self.stop_plugin(effects);
+        self.parked = Some(self.want.clone());
+        self.model = ModelState::Unloaded;
+    }
+
     fn run(&mut self, kind: Kind, step: Step<P>, effects: &mut Vec<Effect<P>>) {
         self.generation += 1;
         self.step = Some(Running {
@@ -840,7 +1092,14 @@ impl<P: Clone> EngineSetup<P> {
     /// plugin that runs; then the chosen engine's plugin, its settings and its
     /// model, in that order.
     fn advance(&mut self, effects: &mut Vec<Effect<P>>) {
-        if self.step.is_some() || self.dictation.is_some() {
+        if self.step.is_some() {
+            return;
+        }
+        if let Some(dictation) = &self.dictation {
+            if let Some(reload) = &dictation.reload {
+                let reload = (reload.engine, reload.model.clone());
+                self.reload(reload, effects);
+            }
             return;
         }
         if self.find_asked && !self.searched {
@@ -875,6 +1134,11 @@ impl<P: Clone> EngineSetup<P> {
             }
             self.halt = None;
         }
+        if self.parked() {
+            self.model = ModelState::Unloaded;
+            return;
+        }
+        self.parked = None;
         let engine = self.engines[index].clone();
         if self.plugin.is_none() {
             return self.start(index, engine, effects);
@@ -921,6 +1185,13 @@ impl<P: Clone> EngineSetup<P> {
             return;
         }
         if plugin.loaded.as_ref() != Some(&model.id) {
+            // Only the first load decides, and only while nothing was asked.
+            let defer = std::mem::take(&mut self.defer_load)
+                && self.want == Want::default()
+                && is_local(&engine);
+            if defer {
+                return self.park(effects);
+            }
             // A load that fails may leave the plugin without any model.
             plugin.loaded = None;
             self.model = ModelState::Loading;
@@ -935,6 +1206,58 @@ impl<P: Clone> EngineSetup<P> {
         self.model = ModelState::Ready;
     }
 
+    /// Sets up again the engine and model a dictation began with while they
+    /// were unloaded, whatever was chosen since; a new choice follows when
+    /// the dictation ends. A failed step ends it, and the dictation hears of
+    /// it through [`Self::dictation_plugin`].
+    fn reload(&mut self, (index, id): (usize, String), effects: &mut Vec<Effect<P>>) {
+        if let Some(halt) = &self.halt {
+            self.model = halt.state.clone();
+            return;
+        }
+        let engine = self.engines[index].clone();
+        let revision = self.revision;
+        let model = self.models.iter().find(|m| m.id == id).cloned();
+        let Some(plugin) = self.plugin.as_mut() else {
+            // The lists stay as they are until the plugin lists its models.
+            self.model = ModelState::Loading;
+            return self.run(Kind::Start(index), Step::Start(engine), effects);
+        };
+        let handle = plugin.handle.clone();
+        if plugin.takes_settings && plugin.configured != Some(revision) {
+            plugin.loaded = None;
+            let step = Step::Configure {
+                engine,
+                plugin: handle,
+                model,
+            };
+            return self.run(Kind::Configure(revision), step, effects);
+        }
+        // The plugin that started again no longer lists the model as
+        // downloaded.
+        let Some(model) = model.filter(|m| m.installed) else {
+            self.model = ModelState::NotDownloaded;
+            return;
+        };
+        if plugin.loaded.as_ref() != Some(&model.id) {
+            plugin.loaded = None;
+            self.model = ModelState::Loading;
+            let kind = Kind::Load(model.id.clone());
+            let step = Step::Load {
+                engine,
+                plugin: handle,
+                model,
+            };
+            return self.run(kind, step, effects);
+        }
+        // Loaded: the dictation can transcribe, and later changes wait for
+        // its end.
+        if let Some(dictation) = self.dictation.as_mut() {
+            dictation.reload = None;
+        }
+        self.model = ModelState::Ready;
+    }
+
     fn start(&mut self, index: usize, engine: InstalledPlugin, effects: &mut Vec<Effect<P>>) {
         self.models.clear();
         self.models_engine = None;
@@ -945,6 +1268,12 @@ impl<P: Clone> EngineSetup<P> {
         effects.push(Effect::EngineStarting(engine.clone()));
         self.run(Kind::Start(index), Step::Start(engine), effects);
     }
+}
+
+/// The engine runs on this computer and has a model to unload. A cloud
+/// engine or a server of the user's choice has none.
+fn is_local(engine: &InstalledPlugin) -> bool {
+    engine.manifest.locality == "local"
 }
 
 #[cfg(test)]
@@ -1023,6 +1352,13 @@ mod tests {
         /// The engines are found and the app is ready; `saved` is the engine
         /// chosen last time.
         fn found(saved: &str) -> Self {
+            let mut test = Self::engines(saved);
+            assert_eq!(test.start(false), [format!("start {saved}")]);
+            test
+        }
+
+        /// The engines are found, but the app is not ready yet.
+        fn engines(saved: &str) -> Self {
             let mut test = Self::new();
             let engines = vec![
                 plugin(PARAKEET, "local"),
@@ -1035,10 +1371,27 @@ mod tests {
                 saved: Some(saved.into()),
             };
             assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
-            assert_eq!(test.ask(Request::Start), [format!("start {saved}")]);
             test
         }
 
+        /// Parakeet, ready with `v3` in plugin 1.
+        fn parakeet() -> Self {
+            let mut test = Self::found(PARAKEET);
+            let models = vec![model("v3", true)];
+            assert_eq!(test.started(models, false, "v3"), ["load v3 in 1"]);
+            assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+            assert_eq!(*test.setup.state(), ModelState::Ready);
+            test
+        }
+
+        /// Whisper as in [`Self::whisper`], with its model unloaded: plugin 1
+        /// has stopped.
+        fn unloaded_whisper() -> Self {
+            let mut test = Self::whisper();
+            assert_eq!(test.unload(), ["stop 1"]);
+            assert_eq!(*test.setup.state(), ModelState::Unloaded);
+            test
+        }
         /// Whisper, ready with `tiny` in plugin 1; `small` is downloaded too,
         /// `base` is not.
         fn whisper() -> Self {
@@ -1084,8 +1437,13 @@ mod tests {
         }
 
         fn handle(&mut self, input: Input<u32>) -> Vec<String> {
+            let effects = self.setup.handle(input);
+            self.log(effects)
+        }
+
+        fn log(&mut self, effects: Vec<Effect<u32>>) -> Vec<String> {
             let mut log = Vec::new();
-            for effect in self.setup.handle(input) {
+            for effect in effects {
                 match effect {
                     Effect::Run(generation, step) => {
                         assert!(
@@ -1114,6 +1472,28 @@ mod tests {
 
         fn ask(&mut self, request: Request) -> Vec<String> {
             self.handle(Input::Request(request))
+        }
+
+        fn start(&mut self, defer_load: bool) -> Vec<String> {
+            self.ask(Request::Start { defer_load })
+        }
+
+        /// A dictation begins, as the app counts it.
+        fn dictate(&mut self) -> Vec<String> {
+            assert!(self.setup.can_dictate());
+            let effects = self.setup.begin_dictation();
+            self.log(effects)
+        }
+
+        /// The unload timer of the idle model fires.
+        fn unload(&mut self) -> Vec<String> {
+            let idle = self.setup.idle().expect("an idle model");
+            self.ask(Request::Unload(idle))
+        }
+
+        /// The plugin for the dictation, by number.
+        fn dictation_plugin(&self) -> ForDictation<u32> {
+            self.setup.dictation_plugin()
         }
 
         fn finish(&mut self, outcome: Outcome<u32>) -> Vec<String> {
@@ -1190,7 +1570,7 @@ mod tests {
         // A choice before the portals have answered waits for them.
         assert_eq!(test.choose_engine(GROQ), [format!("save engine {GROQ}")]);
         assert!(!test.setup.settled());
-        assert_eq!(test.ask(Request::Start), [format!("start {GROQ}")]);
+        assert_eq!(test.start(false), [format!("start {GROQ}")]);
     }
 
     #[test]
@@ -1198,7 +1578,7 @@ mod tests {
         let mut test = Test::new();
         let missing = Outcome::Found(Err("The Parakeet plugin is not installed.".into()));
         assert!(test.finish(missing).is_empty());
-        assert!(test.ask(Request::Start).is_empty());
+        assert!(test.start(false).is_empty());
         assert_eq!(
             *test.setup.state(),
             ModelState::Unavailable("The Parakeet plugin is not installed.".into())
@@ -1573,6 +1953,384 @@ mod tests {
         assert_eq!(
             test.ask(Request::DictationEnded(Ending::Lost)),
             ["stop 2".to_owned(), format!("start {WHISPER}")]
+        );
+    }
+
+    fn whisper_models() -> Vec<ModelInfo> {
+        vec![
+            model("tiny", true),
+            model("small", true),
+            model("base", false),
+        ]
+    }
+
+    #[test]
+    fn an_idle_local_model_unloads_and_loads_again_for_the_next_dictation() {
+        let mut test = Test::whisper();
+        let idle = test.setup.idle().expect("idle once loaded");
+        assert_eq!(test.ask(Request::Unload(idle)), ["stop 1"]);
+        assert_eq!(*test.setup.state(), ModelState::Unloaded);
+        assert!(test.setup.settled());
+        assert!(test.setup.plugin().is_none());
+        assert!(test.setup.idle().is_none());
+        // The pickers keep the models and the choice.
+        assert_eq!(test.setup.models().len(), 3);
+        assert_eq!(test.model_id(), Some("tiny"));
+        // Neither the old timer nor news of the stopped plugin change it.
+        assert!(test.ask(Request::Unload(idle)).is_empty());
+        assert!(test.ask(Request::PluginLost(1)).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Unloaded);
+
+        // A dictation can start at once; the model loads while it records.
+        assert_eq!(test.dictate(), [format!("start {WHISPER}")]);
+        assert_eq!(test.dictation_plugin(), ForDictation::Loading);
+        assert_eq!(*test.setup.state(), ModelState::Loading);
+        assert!(!test.setup.can_dictate());
+        assert_eq!(
+            test.started(whisper_models(), false, "tiny"),
+            ["load tiny in 2"]
+        );
+        assert_eq!(test.dictation_plugin(), ForDictation::Loading);
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 2, id: 2 }
+        );
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        // In use until the dictation ends.
+        assert!(test.setup.idle().is_none());
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        assert_eq!(test.dictation_plugin(), ForDictation::None);
+        assert!(test.setup.can_dictate());
+        assert!(test.setup.idle().is_some());
+    }
+
+    #[test]
+    fn a_dictation_restarts_the_wait_before_an_unload() {
+        let mut test = Test::whisper();
+        let before = test.setup.idle().unwrap();
+        assert!(test.dictate().is_empty());
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 1, id: 1 }
+        );
+        assert!(test.setup.idle().is_none());
+        // A timer that fires during the dictation unloads nothing.
+        assert!(test.ask(Request::Unload(before)).is_empty());
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        // Nor does it after the dictation, which started the wait again.
+        let after = test.setup.idle().unwrap();
+        assert_ne!(before, after);
+        assert!(test.ask(Request::Unload(before)).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        assert_eq!(test.ask(Request::Unload(after)), ["stop 1"]);
+    }
+
+    #[test]
+    fn unloading_after_each_dictation_loads_the_model_for_each() {
+        // "Immediate": the app unloads the model as soon as it is idle.
+        let mut test = Test::unloaded_whisper();
+        for plugin in 2..5 {
+            assert_eq!(test.dictate(), [format!("start {WHISPER}")]);
+            assert_eq!(
+                test.started(whisper_models(), false, "tiny"),
+                [format!("load tiny in {plugin}")]
+            );
+            test.finish(Outcome::Loaded(Ok(())));
+            assert_eq!(
+                test.dictation_plugin(),
+                ForDictation::Ready {
+                    plugin,
+                    id: u64::from(plugin)
+                }
+            );
+            test.ask(Request::DictationEnded(Ending::Done));
+            assert_eq!(test.unload(), [format!("stop {plugin}")]);
+        }
+    }
+
+    #[test]
+    fn a_cloud_engine_or_server_has_nothing_to_unload() {
+        let test = Test::groq();
+        assert!(test.setup.can_dictate());
+        assert!(test.setup.idle().is_none());
+        let test = Test::server();
+        assert!(test.setup.can_dictate());
+        assert!(test.setup.idle().is_none());
+        let test = Test::parakeet();
+        assert!(test.setup.idle().is_some());
+    }
+
+    #[test]
+    fn a_choice_while_unloaded_loads_at_once() {
+        // Another model of the same engine starts the plugin and loads it,
+        // as on macOS.
+        let mut test = Test::unloaded_whisper();
+        assert_eq!(
+            test.choose_model("small"),
+            ["save model small".to_owned(), format!("start {WHISPER}")]
+        );
+        assert_eq!(*test.setup.state(), ModelState::Searching);
+        assert_eq!(
+            test.started(whisper_models(), false, "small"),
+            ["load small in 2"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        assert_eq!(test.model_id(), Some("small"));
+
+        // Another engine.
+        let mut test = Test::unloaded_whisper();
+        assert_eq!(
+            test.choose_engine(PARAKEET),
+            [
+                format!("save engine {PARAKEET}"),
+                format!("start {PARAKEET}")
+            ]
+        );
+        assert!(test.setup.models().is_empty());
+        assert_eq!(
+            test.started(vec![model("v3", true)], false, "v3"),
+            ["load v3 in 2"]
+        );
+    }
+
+    #[test]
+    fn a_choice_during_a_reload_follows_when_the_dictation_ends() {
+        // The dictation keeps the model it began with.
+        let mut test = Test::unloaded_whisper();
+        assert_eq!(test.dictate(), [format!("start {WHISPER}")]);
+        assert_eq!(test.choose_model("small"), ["save model small"]);
+        assert_eq!(
+            test.started(whisper_models(), false, "small"),
+            ["load tiny in 2"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 2, id: 2 }
+        );
+        // The window shows `small`, which is not loaded yet.
+        assert_eq!(*test.setup.state(), ModelState::Loading);
+        assert!(test.setup.idle().is_none());
+        assert_eq!(
+            test.ask(Request::DictationEnded(Ending::Done)),
+            ["load small in 2"]
+        );
+
+        // And the engine it began with.
+        let mut test = Test::unloaded_whisper();
+        assert_eq!(test.dictate(), [format!("start {WHISPER}")]);
+        assert_eq!(test.choose_engine(GROQ), [format!("save engine {GROQ}")]);
+        assert_eq!(
+            test.started(whisper_models(), false, "tiny"),
+            ["load tiny in 2"]
+        );
+        test.finish(Outcome::Loaded(Ok(())));
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 2, id: 2 }
+        );
+        assert_eq!(*test.setup.state(), ModelState::Searching);
+        assert_eq!(
+            test.ask(Request::DictationEnded(Ending::Done)),
+            ["stop 2".to_owned(), format!("start {GROQ}")]
+        );
+    }
+
+    #[test]
+    fn a_failed_reload_fails_the_dictation_and_waits_for_the_user() {
+        let mut test = Test::unloaded_whisper();
+        test.dictate();
+        test.started(whisper_models(), false, "tiny");
+        let failed = Outcome::Loaded(Err(CallError::Failed("bad file".into())));
+        assert!(test.finish(failed).is_empty());
+        let state = ModelState::Failed("bad file".into());
+        assert_eq!(test.dictation_plugin(), ForDictation::Failed(state.clone()));
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        assert_eq!(*test.setup.state(), state);
+        assert!(!test.setup.can_dictate());
+        assert_eq!(test.press(ModelAction::Download), ["download tiny in 2"]);
+
+        // The plugin crashes while it loads the model again: no restart on
+        // its own.
+        let mut test = Test::unloaded_whisper();
+        test.dictate();
+        test.started(whisper_models(), false, "tiny");
+        assert_eq!(
+            test.finish(Outcome::Loaded(Err(CallError::Lost))),
+            ["stop 2"]
+        );
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Failed(ModelState::Lost)
+        );
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        assert_eq!(test.setup.button(), Some(ModelAction::Restart));
+
+        // The plugin no longer lists the model as downloaded.
+        let mut test = Test::unloaded_whisper();
+        test.dictate();
+        let models = vec![model("tiny", false), model("small", true)];
+        assert!(test.started(models, false, "tiny").is_empty());
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Failed(ModelState::NotDownloaded)
+        );
+        test.ask(Request::DictationEnded(Ending::Done));
+        assert_eq!(*test.setup.state(), ModelState::NotDownloaded);
+    }
+
+    #[test]
+    fn a_cancelled_reload_still_loads_the_model() {
+        let mut test = Test::unloaded_whisper();
+        test.dictate();
+        // Cancelled while the plugin starts: the dictation ends at once.
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        assert_eq!(test.dictation_plugin(), ForDictation::None);
+        assert_eq!(
+            test.started(whisper_models(), false, "tiny"),
+            ["load tiny in 2"]
+        );
+        test.finish(Outcome::Loaded(Ok(())));
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        // It unloads again after the next wait.
+        assert_eq!(test.unload(), ["stop 2"]);
+    }
+
+    #[test]
+    fn the_next_dictation_waits_for_a_reload_the_last_one_left() {
+        // Too short: the dictation ends while the plugin starts again.
+        let mut test = Test::unloaded_whisper();
+        test.dictate();
+        test.ask(Request::DictationEnded(Ending::Done));
+        assert_eq!(*test.setup.state(), ModelState::Loading);
+        assert!(test.setup.can_dictate());
+        assert!(test.dictate().is_empty());
+        assert_eq!(test.dictation_plugin(), ForDictation::Loading);
+        assert_eq!(
+            test.started(whisper_models(), false, "tiny"),
+            ["load tiny in 2"]
+        );
+        // Again while the model loads.
+        test.ask(Request::DictationEnded(Ending::Done));
+        assert!(test.setup.can_dictate());
+        test.dictate();
+        test.finish(Outcome::Loaded(Ok(())));
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 2, id: 2 }
+        );
+        test.ask(Request::DictationEnded(Ending::Done));
+        assert!(test.setup.can_dictate());
+
+        // A choice since then is loaded first, as any choice is.
+        let mut test = Test::unloaded_whisper();
+        test.dictate();
+        test.ask(Request::DictationEnded(Ending::Done));
+        test.choose_model("small");
+        assert!(!test.setup.can_dictate());
+        assert_eq!(
+            test.started(whisper_models(), false, "small"),
+            ["load small in 2"]
+        );
+        assert!(!test.setup.can_dictate());
+
+        // Nor does a later load count, once the reload is done.
+        let mut test = Test::unloaded_whisper();
+        test.dictate();
+        test.ask(Request::DictationEnded(Ending::Done));
+        test.started(whisper_models(), false, "tiny");
+        test.finish(Outcome::Loaded(Ok(())));
+        test.choose_model("small");
+        test.choose_model("tiny");
+        assert!(!test.setup.can_dictate());
+    }
+
+    #[test]
+    fn a_reload_waits_for_a_key_that_is_saved() {
+        let mut test = Test::unloaded_whisper();
+        test.ask(Request::SaveKey {
+            engine: GROQ.into(),
+            key: Some("gsk_new".into()),
+        });
+        assert!(test.dictate().is_empty());
+        assert_eq!(test.dictation_plugin(), ForDictation::Loading);
+        assert_eq!(
+            test.finish(Outcome::KeySaved(Ok(()))),
+            [
+                format!("saved Some(\"gsk_new\") for {GROQ}"),
+                format!("start {WHISPER}")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_load_waits_for_a_dictation_when_models_unload() {
+        // As on macOS, the model loads with the first dictation.
+        let mut test = Test::engines(PARAKEET);
+        assert_eq!(test.start(true), [format!("start {PARAKEET}")]);
+        assert_eq!(
+            test.started(vec![model("v3", true)], false, "v3"),
+            ["stop 1"]
+        );
+        assert_eq!(*test.setup.state(), ModelState::Unloaded);
+        assert!(test.setup.can_dictate());
+        assert_eq!(test.dictate(), [format!("start {PARAKEET}")]);
+        assert_eq!(
+            test.started(vec![model("v3", true)], false, "v3"),
+            ["load v3 in 2"]
+        );
+
+        // A model that is not downloaded waits for its download, and then
+        // loads, as the user asked for it.
+        let mut test = Test::engines(WHISPER);
+        test.start(true);
+        let models = vec![model("tiny", false)];
+        assert!(test.started(models, false, "tiny").is_empty());
+        assert_eq!(*test.setup.state(), ModelState::NotDownloaded);
+        assert_eq!(test.press(ModelAction::Download), ["download tiny in 1"]);
+        assert_eq!(test.finish(Outcome::Downloaded(Ok(()))), ["load tiny in 1"]);
+
+        // An engine the user chooses while the first one starts loads.
+        let mut test = Test::engines(WHISPER);
+        test.start(true);
+        test.choose_engine(PARAKEET);
+        assert_eq!(
+            test.started(whisper_models(), false, "tiny"),
+            ["stop 1".to_owned(), format!("start {PARAKEET}")]
+        );
+        assert_eq!(
+            test.started(vec![model("v3", true)], false, "v3"),
+            ["load v3 in 2"]
+        );
+
+        // A cloud engine has nothing to unload and loads its model.
+        let mut test = Test::engines(GROQ);
+        test.start(true);
+        test.started(vec![model("turbo", true)], true, "turbo");
+        assert_eq!(test.configured(true, None), ["load turbo in 1"]);
+    }
+
+    #[test]
+    fn auto_unload_uses_the_mac_values() {
+        assert_eq!(AutoUnload::from_value(None), AutoUnload::After(600));
+        assert_eq!(AutoUnload::from_value(Some(0)), AutoUnload::Never);
+        assert_eq!(AutoUnload::from_value(Some(-1)), AutoUnload::Immediately);
+        assert_eq!(AutoUnload::from_value(Some(1800)), AutoUnload::After(1800));
+        // A value the picker does not offer.
+        assert_eq!(AutoUnload::from_value(Some(42)), AutoUnload::DEFAULT);
+        for choice in AutoUnload::ALL {
+            assert_eq!(AutoUnload::from_value(Some(choice.value())), choice);
+        }
+        assert_eq!(AutoUnload::Never.delay(), None);
+        assert_eq!(
+            AutoUnload::Immediately.delay(),
+            Some(Duration::from_millis(100))
+        );
+        assert_eq!(
+            AutoUnload::After(120).delay(),
+            Some(Duration::from_secs(120))
         );
     }
 

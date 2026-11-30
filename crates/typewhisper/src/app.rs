@@ -30,8 +30,8 @@ use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, 
 use crate::APP_ID;
 use crate::cloud::{self, ApiKeyGroup};
 use crate::engine_setup::{
-    CallError, Configured, Effect, Ending, EngineSetup, Found, Input, ModelInfo, ModelState,
-    Outcome, Request, Started, Step,
+    AutoUnload, CallError, Configured, Effect, Ending, EngineSetup, ForDictation, Found, Idle,
+    Input, ModelInfo, ModelState, Outcome, Request, Started, Step,
 };
 use crate::formatting;
 use crate::hotkeys::{
@@ -90,6 +90,9 @@ const NOTHING_TO_PASTE_FEEDBACK: Duration = Duration::from_millis(2500);
 /// How often recovery recordings past their time are removed while the app
 /// runs; it also does so at the start, at each recording and on Recovery.
 const RECOVERY_CLEANUP: Duration = Duration::from_secs(60 * 60);
+/// How long a model that loads again for a dictation may take before the
+/// indicator says so, as on macOS: a warm model loads in well under a second.
+const MODEL_LOADING_REVEAL: Duration = Duration::from_millis(750);
 
 /// The window and the pages whose content the app keeps up to date.
 struct Ui {
@@ -218,6 +221,10 @@ struct App {
     /// The recovery recordings, and the file of the recording that runs.
     recovery: RefCell<Store>,
     microphone: RefCell<microphone::Microphone>,
+    /// The timer that unloads the idle local model, and the model it is for.
+    unload_timer: RefCell<Option<(Idle, glib::SourceId)>>,
+    /// Waits for the next change of the setup, see `App::setup_changed`.
+    setup_waiters: RefCell<Vec<async_channel::Sender<()>>>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -240,6 +247,8 @@ struct Recording {
     /// The microphone it records from, the default input's too; `None`
     /// when the server names no default it lists.
     microphone: Option<String>,
+    /// When it began, which is when an unloaded model began to load again.
+    began: Instant,
 }
 
 /// What a dictation's recording gave.
@@ -322,6 +331,8 @@ pub fn startup(application: &adw::Application) {
         tray_events,
         recovery: RefCell::new(Store::new(recovery)),
         microphone: RefCell::default(),
+        unload_timer: RefCell::default(),
+        setup_waiters: RefCell::default(),
     });
     start_recovery(&app);
     app.refresh_model();
@@ -352,6 +363,33 @@ pub fn startup(application: &adw::Application) {
         move |_| configure_hotkeys(&app)
     ));
     let advanced = &app.ui.advanced;
+    advanced.show_auto_unload(app.auto_unload());
+    advanced.auto_unload.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            let choice = app.ui.advanced.auto_unload_choice();
+            let saved = app
+                .settings
+                .borrow_mut()
+                .set_integer(settings::MODEL_AUTO_UNLOAD_SECONDS, choice.value());
+            if let Err(error) = saved {
+                app.toast(&tr_with(
+                    "The setting could not be saved: {error}",
+                    &[("error", &error.to_string())],
+                ));
+            }
+            // As on macOS, the wait starts again with the new time. A model
+            // that is unloaded stays so until it is needed.
+            app.refresh_unload(true);
+        }
+    ));
+    bind_setting(
+        &app,
+        &advanced.quiet_clips,
+        settings::TRANSCRIBE_SHORT_QUIET_CLIPS_AGGRESSIVELY,
+        true,
+    );
     advanced.show_behavior(app.cancellation_behavior());
     advanced.cancellation.connect_selected_notify(glib::clone!(
         #[weak]
@@ -603,6 +641,60 @@ impl App {
     fn send(&self, input: Input<Plugin>) {
         // The channel is unbounded, and its receiver lives as long as the app.
         let _ = self.setup_inputs.try_send(input);
+    }
+
+    /// Hears the next change of the engine setup, once.
+    fn setup_changed(&self) -> async_channel::Receiver<()> {
+        let (sender, receiver) = async_channel::bounded(1);
+        self.setup_waiters.borrow_mut().push(sender);
+        receiver
+    }
+
+    /// When the user wants an idle local model unloaded.
+    fn auto_unload(&self) -> AutoUnload {
+        AutoUnload::from_value(
+            self.settings
+                .borrow()
+                .integer(settings::MODEL_AUTO_UNLOAD_SECONDS),
+        )
+    }
+
+    /// Arms the timer that unloads the idle local model once the chosen time
+    /// has passed, or stops it while the model is in use. A use or another
+    /// plugin restarts the wait, and so does `restart`, for a new time.
+    fn refresh_unload(self: &Rc<Self>, restart: bool) {
+        let idle = self.setup.borrow().idle();
+        let mut timer = self.unload_timer.borrow_mut();
+        if !restart && timer.as_ref().map(|(armed, _)| *armed) == idle {
+            return;
+        }
+        if let Some((_, source)) = timer.take() {
+            source.remove();
+        }
+        let (Some(idle), Some(delay)) = (idle, self.auto_unload().delay()) else {
+            return;
+        };
+        let app = Rc::downgrade(self);
+        let source = glib::timeout_add_local_once(delay, move || {
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            // The timer has run out, so its source is gone.
+            app.unload_timer.borrow_mut().take();
+            app.request(Request::Unload(idle));
+        });
+        *timer = Some((idle, source));
+    }
+
+    /// Shows a step of a dictation's processing in the indicator. A warning
+    /// after the first of two Esc presses stays.
+    fn show_step(&self, text: &str) {
+        self.indicator("processing", text);
+        let target = self.cancel_target();
+        let warned = self.state.borrow().escape.warning(target, Instant::now());
+        if let Some(target) = warned {
+            self.warning(&target.warning());
+        }
     }
 
     fn toast(&self, text: &str) {
@@ -1156,6 +1248,11 @@ impl App {
             }
             ModelState::Ready if engine.as_ref().is_some_and(is_cloud) => tr(CLOUD_MODEL_SUMMARY),
             ModelState::Ready => tr(MODEL_SUMMARY),
+            ModelState::Unloaded => format!(
+                "{} {}",
+                tr(MODEL_SUMMARY),
+                tr("Unloaded to free memory. It loads again with the next dictation.")
+            ),
         };
         let set_up =
             model == ModelState::NeedsKey && engine.as_ref().is_some_and(|e| server || is_cloud(e));
@@ -1315,7 +1412,8 @@ impl App {
                         &[("engine", &engine_name(setup.engine()))],
                     ),
                 ),
-                ModelState::Ready => {
+                // An unloaded model loads again with the dictation.
+                ModelState::Ready | ModelState::Unloaded => {
                     // One text, so that a translation can put the key anywhere.
                     let invitation = tr("Press {key} in any app to begin.");
                     let (before, after) = invitation
@@ -2189,7 +2287,10 @@ async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
     }
     app.state.borrow_mut().starting = false;
     app.refresh_hero();
-    app.request(Request::Start);
+    // As on macOS, a model that unloads on its own loads with the first
+    // dictation, not at the start.
+    let defer_load = app.auto_unload() != AutoUnload::Never;
+    app.request(Request::Start { defer_load });
 }
 
 /// On KDE Plasma, Esc goes through KGlobalAccel. A shortcut that a run that
@@ -2496,45 +2597,55 @@ fn missing_plugin() -> String {
 async fn drive_setup(app: Rc<App>, inputs: async_channel::Receiver<Input<Plugin>>) {
     while let Ok(input) = inputs.recv().await {
         let effects = app.setup.borrow_mut().handle(input);
-        let mut pickers = false;
-        for effect in effects {
-            match effect {
-                Effect::Run(generation, step) => {
-                    glib::spawn_future_local(run_step(Rc::clone(&app), generation, step));
-                }
-                Effect::Stop(plugin) => {
-                    // Stopping waits for the process to exit, so it happens
-                    // off the main thread.
-                    drop(gio::spawn_blocking(move || drop(plugin)));
-                }
-                Effect::EnginesFound => show_plugin_pages(&app),
-                Effect::Pickers => pickers = true,
-                Effect::EngineStarting(engine) => app.expect_api_key(&engine),
-                Effect::SaveEngine(id) => save_choice(&app, settings::SELECTED_ENGINE, &id),
-                Effect::SaveModel {
-                    model,
-                    plugin_engine,
-                } => {
-                    save_choice(&app, settings::SELECTED_MODEL, &model);
-                    if let Some(engine) = plugin_engine {
-                        app.save_plugin_model(&engine, &model);
-                    }
-                }
-                Effect::KeySaved { engine, key } => {
-                    app.show_api_key(&engine, key.as_deref());
-                    app.toast(&if key.is_some() {
-                        tr("API key saved.")
-                    } else {
-                        tr("API key removed.")
-                    });
-                }
-                Effect::KeyFailed(error) => app.toast(&error),
+        apply_setup(&app, effects);
+    }
+}
+
+/// Does what the engine setup asks for after a request, an outcome or the
+/// start of a dictation, and tells those who wait for the setup.
+fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
+    let mut pickers = false;
+    for effect in effects {
+        match effect {
+            Effect::Run(generation, step) => {
+                glib::spawn_future_local(run_step(Rc::clone(app), generation, step));
             }
+            Effect::Stop(plugin) => {
+                // Stopping waits for the process to exit, so it happens
+                // off the main thread.
+                drop(gio::spawn_blocking(move || drop(plugin)));
+            }
+            Effect::EnginesFound => show_plugin_pages(app),
+            Effect::Pickers => pickers = true,
+            Effect::EngineStarting(engine) => app.expect_api_key(&engine),
+            Effect::SaveEngine(id) => save_choice(app, settings::SELECTED_ENGINE, &id),
+            Effect::SaveModel {
+                model,
+                plugin_engine,
+            } => {
+                save_choice(app, settings::SELECTED_MODEL, &model);
+                if let Some(engine) = plugin_engine {
+                    app.save_plugin_model(&engine, &model);
+                }
+            }
+            Effect::KeySaved { engine, key } => {
+                app.show_api_key(&engine, key.as_deref());
+                app.toast(&if key.is_some() {
+                    tr("API key saved.")
+                } else {
+                    tr("API key removed.")
+                });
+            }
+            Effect::KeyFailed(error) => app.toast(&error),
         }
-        if pickers {
-            app.refresh_pickers();
-        }
-        app.refresh_model();
+    }
+    if pickers {
+        app.refresh_pickers();
+    }
+    app.refresh_model();
+    app.refresh_unload(false);
+    for waiter in app.setup_waiters.take() {
+        let _ = waiter.try_send(());
     }
 }
 
@@ -2927,12 +3038,15 @@ fn start_recording(app: &Rc<App>) {
                 output,
                 target,
                 microphone: microphone::recording_device(app),
+                began: Instant::now(),
             });
             drop(state);
-            // No setup step starts until the dictation has ended.
-            app.setup.borrow_mut().begin_dictation();
+            // No setup step starts until the dictation has ended, apart from
+            // those that load an unloaded model again while the user speaks.
+            let effects = app.setup.borrow_mut().begin_dictation();
             app.set_phase(Phase::Recording);
             app.indicator("recording", &tr("Recording"));
+            apply_setup(app, effects);
             report_levels(app, meter);
             watch_silence(app, run, phases);
         }
@@ -3059,35 +3173,37 @@ fn stop_recording(app: Rc<App>) {
         run,
         output,
         target,
+        began,
         ..
     } = recording;
-    let (plugin, plugin_id) = {
-        let setup = app.setup.borrow();
-        (setup.plugin().cloned(), setup.plugin_id())
-    };
+    // As on macOS, the setting counts as it is when the recording stops.
+    let aggressive = app
+        .settings
+        .borrow()
+        .bool(settings::TRANSCRIBE_SHORT_QUIET_CLIPS_AGGRESSIVELY, true);
+    // A model that loads again for the dictation says so once that takes
+    // longer than a moment.
+    let loading = matches!(app.setup.borrow().dictation_plugin(), ForDictation::Loading)
+        && began.elapsed() >= MODEL_LOADING_REVEAL;
     app.set_phase(Phase::Transcribing);
-    app.indicator("processing", &tr("Transcribing…"));
+    app.indicator(
+        "processing",
+        &if loading {
+            tr("Loading model…")
+        } else {
+            tr("Transcribing…")
+        },
+    );
     glib::spawn_future_local(async move {
-        let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
-            let samples = recorder.stop().map_err(CallError::Failed)?;
-            if samples.len() < MIN_SAMPLES {
-                return Ok(Heard::TooShort);
+        let heard = Heard::from_recording(recorder, aggressive).await;
+        let (transcribed, plugin_id) = match heard {
+            Ok(Ok(samples)) => {
+                let shown = Some((run, began));
+                transcribe_dictation(&app, samples, source, options, shown, loading).await
             }
-            if silence::no_speech(&samples) {
-                return Ok(Heard::Silent);
-            }
-            let plugin =
-                plugin.ok_or_else(|| CallError::Failed(tr("The speech model is not loaded.")))?;
-            let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-            let result = process
-                .transcribe_with(&samples, &options)
-                .map_err(|e| CallError::from_plugin(e, &source))?;
-            Ok(Heard::Text(
-                result["text"].as_str().unwrap_or_default().to_owned(),
-            ))
-        })
-        .await
-        .unwrap_or(Err(CallError::Lost));
+            Ok(Err(heard)) => (Ok(heard), None),
+            Err(error) => (Err(error), None),
+        };
         // A cancel already ended the dictation, also for the setup, but a
         // plugin that died in the dropped transcription is still replaced.
         if !app.state.borrow_mut().runs.finish(run) {
@@ -3173,6 +3289,117 @@ fn stop_recording(app: Rc<App>) {
             Err(error) => app.dictation_failed(&error),
         }
     });
+}
+
+impl Heard {
+    /// Stops the recording, and judges it before it goes to the engine, as
+    /// on macOS: its samples, or what it gave without the engine.
+    async fn from_recording(
+        recorder: Recorder,
+        aggressive: bool,
+    ) -> Result<Result<Vec<f32>, Heard>, CallError> {
+        gio::spawn_blocking(move || {
+            let samples = recorder.stop().map_err(CallError::Failed)?;
+            Ok(if samples.len() < MIN_SAMPLES {
+                Err(Heard::TooShort)
+            } else if silence::no_speech(&samples, aggressive) {
+                Err(Heard::Silent)
+            } else {
+                Ok(samples)
+            })
+        })
+        .await
+        .unwrap_or(Err(CallError::Lost))
+    }
+}
+
+/// Transcribes a dictation's samples, once the plugin has its model; `shown_for`
+/// and `shown` are as for `plugin_for_dictation`. Also returns the ID of the
+/// plugin they went to.
+async fn transcribe_dictation(
+    app: &Rc<App>,
+    samples: Vec<f32>,
+    source: Source,
+    options: TranscriptionOptions,
+    shown_for: Option<(u64, Instant)>,
+    shown: bool,
+) -> (Result<Heard, CallError>, Option<u64>) {
+    let (plugin, id) = match plugin_for_dictation(app, shown_for, shown).await {
+        Ok(found) => found,
+        Err(error) => return (Err(error), None),
+    };
+    let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
+        let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
+        let result = process
+            .transcribe_with(&samples, &options)
+            .map_err(|e| CallError::from_plugin(e, &source))?;
+        Ok(Heard::Text(
+            result["text"].as_str().unwrap_or_default().to_owned(),
+        ))
+    })
+    .await
+    .unwrap_or(Err(CallError::Lost));
+    (transcribed, Some(id))
+}
+
+/// The plugin for the dictation that runs, and its ID, once the model the
+/// dictation began with is loaded again, if it was unloaded. With the
+/// dictation's number and start, the indicator says that the model loads in
+/// place of "Transcribing…" once the load has taken longer than
+/// `MODEL_LOADING_REVEAL`, as on macOS; `shown` when it says so already. A
+/// cancelled dictation gets an error that goes nowhere.
+async fn plugin_for_dictation(
+    app: &Rc<App>,
+    shown_for: Option<(u64, Instant)>,
+    mut shown: bool,
+) -> Result<(Plugin, u64), CallError> {
+    let cancelled = || CallError::Failed(tr("Cancelled"));
+    loop {
+        if let Some((run, _)) = shown_for
+            && !app.state.borrow().runs.is_current(run)
+        {
+            return Err(cancelled());
+        }
+        let changed = app.setup_changed();
+        let now = app.setup.borrow().dictation_plugin();
+        match now {
+            ForDictation::Ready { plugin, id } => {
+                if shown {
+                    app.show_step(&tr("Transcribing…"));
+                }
+                return Ok((plugin, id));
+            }
+            ForDictation::Failed(state) => return Err(CallError::Failed(reload_error(&state))),
+            ForDictation::None => return Err(cancelled()),
+            ForDictation::Loading => {}
+        }
+        let reveal = shown_for
+            .filter(|_| !shown)
+            .map(|(_, began)| MODEL_LOADING_REVEAL.saturating_sub(began.elapsed()));
+        match reveal {
+            Some(left) if left.is_zero() => {
+                shown = true;
+                app.show_step(&tr("Loading model…"));
+            }
+            Some(left) => {
+                let changed = std::pin::pin!(changed.recv());
+                futures_util::future::select(changed, glib::timeout_future(left)).await;
+            }
+            None => {
+                let _ = changed.recv().await;
+            }
+        }
+    }
+}
+
+/// Why a model that was unloaded could not be loaded again for a dictation.
+fn reload_error(state: &ModelState) -> String {
+    match state {
+        ModelState::Unavailable(error) | ModelState::Failed(error) => error.clone(),
+        ModelState::Lost => tr("The speech model stopped unexpectedly."),
+        ModelState::NeedsKey => tr("An API key is required for transcription."),
+        _ => tr("The speech model is not loaded."),
+    }
 }
 
 /// Recovers the recording of a dictation that the app did not live to end,
@@ -3330,18 +3557,19 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     let Some(kind) = kind else {
         return;
     };
-    let plugin = app.setup.borrow().plugin().cloned();
     let source = app.source();
     let options = app.transcription_options();
-    app.setup.borrow_mut().begin_dictation();
+    let effects = app.setup.borrow_mut().begin_dictation();
     {
         let mut state = app.state.borrow_mut();
         state.recovering = Some(path.clone());
         state.recovery_errors.remove(&path);
     }
-    app.refresh_picker_sensitivity();
+    apply_setup(app, effects);
     let app = Rc::clone(app);
     glib::spawn_future_local(async move {
+        // An unloaded model loads again first.
+        let plugin = plugin_for_dictation(&app, None, false).await;
         let file = path.clone();
         let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
             let samples = recovery::read_samples(&file).map_err(|e| {
@@ -3350,8 +3578,7 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                     &[("error", &e.to_string())],
                 ))
             })?;
-            let plugin =
-                plugin.ok_or_else(|| CallError::Failed(tr("The speech model is not loaded.")))?;
+            let (plugin, _) = plugin?;
             let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
             let result = process
                 .transcribe_with(&samples, &options)
