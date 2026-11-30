@@ -106,12 +106,30 @@ pub enum Command {
     Resume,
 }
 
+/// Why a call to a player failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// The player answered with an error, so the call did nothing.
+    Refused(String),
+    /// No answer in time; the call may still take effect.
+    Unanswered,
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallError::Refused(error) => f.write_str(error),
+            CallError::Unanswered => f.write_str("no answer in time"),
+        }
+    }
+}
+
 /// The calls media pause makes, so that tests can stand in for the bus.
 pub trait Bus {
     /// Every player with its state, or why the bus could not list them.
     fn players(&self) -> impl Future<Output = Result<Listing, String>>;
     /// Calls `method`, `Pause` or `Play`, on the player behind `owner`.
-    fn call(&self, owner: &str, method: &str) -> impl Future<Output = Result<(), String>>;
+    fn call(&self, owner: &str, method: &str) -> impl Future<Output = Result<(), CallError>>;
 }
 
 /// The session bus.
@@ -122,10 +140,16 @@ impl Bus for SessionBus {
         players(&self.0).await.map_err(|e| e.to_string())
     }
 
-    async fn call(&self, owner: &str, method: &str) -> Result<(), String> {
-        call(&self.0, owner, method)
-            .await
-            .map_err(|e| e.to_string())
+    async fn call(&self, owner: &str, method: &str) -> Result<(), CallError> {
+        let call = self
+            .0
+            .call_method(Some(owner), PATH, Some(PLAYER), method, &());
+        pin_mut!(call);
+        match future::select(call, Timer::after(ANSWER_TIMEOUT)).await {
+            Either::Left((Ok(_), _)) => Ok(()),
+            Either::Left((Err(error), _)) => Err(CallError::Refused(error.to_string())),
+            Either::Right(_) => Err(CallError::Unanswered),
+        }
     }
 }
 
@@ -222,7 +246,9 @@ pub fn resume_now(bus: &impl Bus, paused: &Paused, timeout: Duration) {
 
 /// Pauses the players that play. They count as paused from the call on,
 /// so that quitting meanwhile resumes them; a player that refused is
-/// taken off again.
+/// taken off again. One that did not answer in time may still pause, so it
+/// stays: like every other, it is resumed only if it reports itself paused
+/// then.
 async fn pause_playing(bus: &impl Bus, paused: &Paused) {
     let players = match bus.players().await {
         Ok(listing) => listing.players,
@@ -236,9 +262,15 @@ async fn pause_playing(bus: &impl Bus, paused: &Paused) {
     let calls = chosen.iter().map(|p| bus.call(&p.owner, "Pause"));
     let results = future::join_all(calls).await;
     for (player, result) in chosen.iter().zip(results) {
-        if let Err(error) = result {
-            eprintln!("typewhisper: pausing {}: {error}", player.name);
-            paused.remove(player);
+        match result {
+            Ok(()) => {}
+            Err(CallError::Refused(error)) => {
+                eprintln!("typewhisper: pausing {}: {error}", player.name);
+                paused.remove(player);
+            }
+            Err(CallError::Unanswered) => {
+                eprintln!("typewhisper: pausing {}: no answer in time", player.name);
+            }
         }
     }
 }
@@ -336,16 +368,6 @@ fn player(
     })
 }
 
-async fn call(connection: &zbus::Connection, owner: &str, method: &str) -> zbus::Result<()> {
-    within(async {
-        connection
-            .call_method(Some(owner), PATH, Some(PLAYER), method, &())
-            .await
-            .map(drop)
-    })
-    .await
-}
-
 async fn dbus<R>(
     connection: &zbus::Connection,
     method: &str,
@@ -396,6 +418,8 @@ mod tests {
         calls: RefCell<Vec<String>>,
         /// A player that refuses every call.
         refusing: Option<&'static str>,
+        /// Owners of players that act on a call too late for its answer.
+        late: RefCell<Vec<String>>,
         /// How many of the next listings fail.
         failing_lists: std::cell::Cell<u32>,
         /// Owners of players that do not answer.
@@ -448,10 +472,10 @@ mod tests {
             })
         }
 
-        async fn call(&self, owner: &str, method: &str) -> Result<(), String> {
+        async fn call(&self, owner: &str, method: &str) -> Result<(), CallError> {
             self.calls.borrow_mut().push(format!("{method} {owner}"));
             if self.refusing == Some(owner) {
-                return Err("refused".into());
+                return Err(CallError::Refused("refused".into()));
             }
             self.set(
                 owner,
@@ -461,6 +485,9 @@ mod tests {
                     Status::Paused
                 },
             );
+            if self.late.borrow().iter().any(|o| o == owner) {
+                return Err(CallError::Unanswered);
+            }
             Ok(())
         }
     }
@@ -591,6 +618,37 @@ mod tests {
             .map(|p| p.owner)
             .collect();
         assert_eq!(kept, [":1.1"]);
+    }
+
+    #[test]
+    fn a_player_that_pauses_too_late_for_its_answer_is_resumed() {
+        let bus = FakeBus::with(&[
+            player("vlc", ":1.1", Status::Playing),
+            // Paused by the user before the recording.
+            player("mpv", ":1.2", Status::Paused),
+        ]);
+        bus.late.borrow_mut().push(":1.1".into());
+        let paused = Paused::default();
+        async_io::block_on(pause_playing(&bus, &paused));
+        assert_eq!(bus.status(":1.1"), Status::Paused);
+        assert!(!paused.is_empty());
+        bus.late.borrow_mut().clear();
+        let left = async_io::block_on(resume(&bus, &paused.take()));
+        assert!(left.is_empty());
+        assert_eq!(bus.status(":1.1"), Status::Playing);
+        assert_eq!(bus.status(":1.2"), Status::Paused);
+        assert_eq!(*bus.calls.borrow(), ["Pause :1.1", "Play :1.1"]);
+    }
+
+    #[test]
+    fn a_late_player_that_did_not_pause_is_not_resumed() {
+        let bus = FakeBus::with(&[player("vlc", ":1.1", Status::Playing)]);
+        // It answers neither in time nor at all, and keeps playing.
+        let paused = Paused::default();
+        paused.add(&[player("vlc", ":1.1", Status::Playing)]);
+        let left = async_io::block_on(resume(&bus, &paused.take()));
+        assert!(left.is_empty());
+        assert!(bus.calls.borrow().is_empty());
     }
 
     #[test]

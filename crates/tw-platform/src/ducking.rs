@@ -196,13 +196,26 @@ impl Ducking {
     }
 
     /// Gives every lowered stream its volume back, unless the user changed
-    /// it meanwhile.
+    /// it meanwhile. Another stream of a lowered app that ducking does not
+    /// follow yet, such as one that opened a moment ago and still settles,
+    /// got the lowered volume from the server, or still shows 0: its app's
+    /// entry stays until that stream has settled and been restored.
     pub fn restore(&mut self, streams: &[Stream]) -> Vec<Change> {
         if !self.is_ducked() {
             return Vec::new();
         }
+        let ducked = std::mem::take(&mut self.ducked);
+        let followed: Vec<u32> = ducked.iter().map(|(index, _)| *index).collect();
+        for stream in streams.iter().filter(|s| !followed.contains(&s.index)) {
+            let inherited = ducked.iter().map(|(_, e)| e).find(|e| {
+                e.key == stream.key && (!audible(stream) || same(&stream.volume, &e.ducked))
+            });
+            if let Some(entry) = inherited {
+                self.keep_pending(entry.clone());
+            }
+        }
         let mut changes = Vec::new();
-        for (index, entry) in std::mem::take(&mut self.ducked) {
+        for (index, entry) in ducked {
             match streams.iter().find(|s| s.index == index) {
                 Some(stream) if same(&stream.volume, &entry.ducked) => {
                     changes.push(Change {
@@ -1393,6 +1406,23 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_that_opens_just_before_the_end_gets_its_volume() {
+        let audio = FakeAudio::default();
+        audio.play(stream(1, "player", &[FULL]));
+        let (ducking, journal, _) = ducking(Vec::new());
+        let (send, end) = run_session(&audio, ducking, Some(0.5));
+        eventually(|| audio.volume(1) == Some(vec![HALF]));
+        // The player opens a second stream, at the lowered volume the server
+        // remembers, and the recording ends before it has settled.
+        audio.play(stream(2, "player", &[HALF]));
+        restore_now(&send);
+        assert_eq!(audio.volume(1), Some(vec![FULL]));
+        eventually(|| audio.volume(2) == Some(vec![FULL]));
+        end.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(journal.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn the_watch_ends_after_its_time_and_keeps_the_journal() {
         let audio = FakeAudio::default();
         audio.play(stream(1, "player", &[FULL]));
@@ -1463,6 +1493,40 @@ mod tests {
         assert_eq!(
             ducking.recover(&[stream(4, "music", &[HALF, HALF])]),
             [change(4, &[FULL, FULL])]
+        );
+    }
+
+    #[test]
+    fn a_stream_of_a_lowered_app_still_settling_keeps_the_entry() {
+        let (mut ducking, journal, _) = ducking(Vec::new());
+        ducking.duck(0.5, &[stream(1, "player", &[FULL])]);
+        // A second stream of the player opened a moment ago, at the volume
+        // the server remembers, and one of the radio still shows 0.
+        ducking.add(&stream(5, "radio", &[FULL]));
+        ducking.confirm(&[]);
+        let now = [
+            stream(1, "player", &[HALF]),
+            stream(2, "player", &[HALF]),
+            stream(5, "radio", &[HALF]),
+            stream(6, "radio", &[0]),
+            stream(7, "other", &[HALF]),
+        ];
+        assert_eq!(
+            ducking.restore(&now),
+            [change(1, &[FULL]), change(5, &[FULL])]
+        );
+        ducking.confirm(&[]);
+        let keys: Vec<String> = journal
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| e.key.clone())
+            .collect();
+        assert_eq!(keys, ["player", "radio"]);
+        // Once they have settled, they get their volume back.
+        assert_eq!(
+            ducking.recover(&[stream(2, "player", &[HALF]), stream(6, "radio", &[HALF])]),
+            [change(2, &[FULL]), change(6, &[FULL])]
         );
     }
 
