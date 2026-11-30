@@ -25,7 +25,6 @@ import shlex
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 import xml.etree.ElementTree as ElementTree
@@ -169,26 +168,25 @@ def pack(args):
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / plugin.asset(arch)
-    with tempfile.NamedTemporaryFile(dir=out_dir, suffix=".part", delete=False) as temporary:
-        try:
-            with zipfile.ZipFile(temporary, "w", compresslevel=9) as archive:
-                for name, path, executable in entries:
-                    entry = zipfile.ZipInfo(name, ZIP_DATE)
-                    entry.create_system = 3  # Unix, so unzip and the app read the mode below.
-                    entry.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
-                    entry.compress_type = zipfile.ZIP_DEFLATED
-                    with path.open("rb") as source, archive.open(entry, "w") as sink:
-                        while chunk := source.read(1 << 20):
-                            sink.write(chunk)
-            temporary.close()
-            size = os.path.getsize(temporary.name)
-            if not 1 <= size <= MAX_PACKAGE_BYTES:
-                raise ReleaseError(f"the ZIP has {size} bytes, more than the catalog allows")
-            os.chmod(temporary.name, 0o644)
-            os.replace(temporary.name, target)
-        except BaseException:
-            os.unlink(temporary.name)
-            raise
+    # A broken run must not leave a ZIP under the final name.
+    partial = target.with_name(target.name + ".part")
+    try:
+        with zipfile.ZipFile(partial, "w", compresslevel=9) as archive:
+            for name, path, executable in entries:
+                entry = zipfile.ZipInfo(name, ZIP_DATE)
+                entry.create_system = 3  # Unix, so unzip and the app read the mode below.
+                entry.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                with path.open("rb") as source, archive.open(entry, "w") as sink:
+                    while chunk := source.read(1 << 20):
+                        sink.write(chunk)
+        size = partial.stat().st_size
+        if not 1 <= size <= MAX_PACKAGE_BYTES:
+            raise ReleaseError(f"the ZIP has {size} bytes, more than the catalog allows")
+        os.replace(partial, target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     print(target)
 
 
