@@ -90,7 +90,8 @@ jobs:
       # The build installs ONNX Runtime and sherpa-onnx into a folder named by
       # the manifest's modules and keeps it while they stay the same.
       - name: Restore ONNX Runtime and sherpa-onnx
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: restore-sherpa
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/packages-cache/plugins-${{ matrix.arch }}/sherpa-onnx-${{ steps.sherpa.outputs.key }}
           key: native-sherpa-onnx-${{ matrix.arch }}-${{ steps.sherpa.outputs.key }}
@@ -100,6 +101,23 @@ jobs:
           PACKAGES_CACHE: ${{ runner.temp }}/packages-cache
           PACKAGES_OUT: ${{ runner.temp }}/packages
         run: packaging/native/build.sh plugins
+      # Also when the plugins failed after it: ONNX Runtime alone takes about
+      # half an hour. The build marks a finished installation with .complete.
+      - name: Check for a finished ONNX Runtime build
+        id: built-sherpa
+        if: always() && steps.restore-sherpa.outputs.cache-hit != 'true'
+        env:
+          FOLDER: ${{ runner.temp }}/packages-cache/plugins-${{ matrix.arch }}/sherpa-onnx-${{ steps.sherpa.outputs.key }}
+        run: |
+          if [ -e "$FOLDER/.complete" ]; then
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep ONNX Runtime and sherpa-onnx
+        if: always() && steps.built-sherpa.outputs.complete == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/packages-cache/plugins-${{ matrix.arch }}/sherpa-onnx-${{ steps.sherpa.outputs.key }}
+          key: native-sherpa-onnx-${{ matrix.arch }}-${{ steps.sherpa.outputs.key }}
       - name: Keep the packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -74,7 +74,8 @@ install -Dm644 "$CARGO_HOME"/registry/src/*/"whisper-rs-sys-$whisper_sys/whisper
   "$stage/whisper-cpp/licenses/whisper.cpp/LICENSE"
 
 # Every executable must need nothing from the system but glibc and libgcc_s,
-# and every plugin must start here, on glibc 2.28.
+# and every plugin must start here, on glibc 2.28. libmvec is glibc's vector
+# math library, which GCC calls for vectorized loops on x86_64.
 status=0
 while IFS= read -r -d '' file; do
   if ! readelf -h "$file" > /dev/null 2>&1; then
@@ -82,7 +83,7 @@ while IFS= read -r -d '' file; do
   fi
   while read -r library; do
     case "$library" in
-      libc.so.6 | libm.so.6 | libgcc_s.so.1 | libpthread.so.0 | libdl.so.2 | librt.so.1 | ld-linux-*) ;;
+      libc.so.6 | libm.so.6 | libmvec.so.1 | libgcc_s.so.1 | libpthread.so.0 | libdl.so.2 | librt.so.1 | ld-linux-*) ;;
       *) echo "${file#"$stage"/} needs $library" >&2; status=1 ;;
     esac
   done < <(readelf -d "$file" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p')
