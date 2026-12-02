@@ -45,8 +45,8 @@ and openSUSE's package names. Leap 16.0 has no gtk4-layer-shell, so the
 
 The GNOME Shell extension lands in `/usr/share/gnome-shell/extensions/`,
 where GNOME Shell lists it among the system's extensions; users turn it on in
-Extensions. It declares GNOME 51 only, so GNOME Shell does not load it on
-Debian 13 and Leap 16.0 (GNOME 48) or Ubuntu 26.04 (GNOME 50). Launch at
+Extensions. It runs on GNOME 48 to 51, which covers Debian 13 and Leap 16.0
+(GNOME 48), Fedora 43 (GNOME 49) and Ubuntu 26.04 (GNOME 50). Launch at
 Login writes `/usr/bin/typewhisper --background` into the user's autostart
 file.
 

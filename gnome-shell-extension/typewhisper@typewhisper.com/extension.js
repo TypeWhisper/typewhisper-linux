@@ -21,6 +21,7 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Animation from 'resource:///org/gnome/shell/ui/animation.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
@@ -61,6 +62,16 @@ const BOUNCE_HEIGHT = 0.85;
 const BOUNCE_SECONDS = 0.5;
 const BOUNCE_LEVEL = 0.05;
 const FRAME_MS = 16;
+
+// The app that a menu entry's activation token names. GNOME 50 and later need none.
+// Mutter 48.0 to 48.6 and 49.0 crash on a token without one while Xwayland runs
+// (mutter!4705), so GNOME 48 and 49 get a stand-in for TypeWhisper.
+function tokenApp() {
+    if (parseInt(Config.PACKAGE_VERSION, 10) >= 50)
+        return null;
+    return Gio.AppInfo.create_from_commandline('typewhisper', 'TypeWhisper',
+        Gio.AppInfoCreateFlags.NONE);
+}
 
 // Bars near the center reach higher than the outer ones.
 function barShape(index) {
@@ -610,7 +621,7 @@ export default class TypeWhisperExtension extends Extension {
         if (entry?.window) {
             const context = global.create_app_launch_context(global.get_current_time(), -1);
             platformData['activation-token'] =
-                new GLib.Variant('s', context.get_startup_notify_id(null, []));
+                new GLib.Variant('s', context.get_startup_notify_id(tokenApp(), []));
         }
         Gio.DBus.session.call(APP_NAME, APP_PATH, SHELL_IFACE, 'ActivateMenuItem',
             new GLib.Variant('(usa{sv})', [PROTOCOL_VERSION, id, platformData]), null,
