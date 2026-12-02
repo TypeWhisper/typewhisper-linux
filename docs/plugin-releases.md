@@ -30,6 +30,10 @@ uploads files or edits the feed by hand.
    creates the tag on the commit it built.
 4. Approve the run when GitHub asks for the `release` environment.
 
+The same tag starts the workflow Package repositories, which publishes the
+plugin's `.deb` and `.rpm` to packages.typewhisper.com; approve that run too.
+[native-packages.md](native-packages.md#publishing) describes it.
+
 ## What the workflow does
 
 | Job | Does |
@@ -107,7 +111,8 @@ These settings belong to the repository and only an admin can make them.
      its first step and publishes nothing. GitHub creates `release` without any
      protection when a run first names it, which is why the job checks.
    - Deployment branches and tags: "Selected branches and tags", with the
-     branch `main` and the tag pattern `plugin-*`.
+     branch `main` and the tag patterns `plugin-*` and `v*` (the app's tag,
+     for the package repositories).
    - Optionally switch off "Allow administrators to bypass configured
      protection rules".
 2. **Workflow permissions.** Nothing to change. The publish job asks for

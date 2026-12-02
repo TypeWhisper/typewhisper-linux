@@ -4,8 +4,10 @@ Besides the Flatpak, TypeWhisper comes as `.deb` and `.rpm` packages for
 x86_64 and aarch64: the app, each plugin, and two small packages that set up
 TypeWhisper's package repositories. `packaging/native/` builds them in
 containers and tests them in containers of each supported distribution. The
-repositories themselves and their signatures are not part of this yet; nothing
-here publishes a package.
+workflow `.github/workflows/repositories.yml` publishes a release to the APT
+and RPM repositories at `https://packages.typewhisper.com`; [Installing from
+the repositories](#installing-from-the-repositories) is the setup guide for
+users.
 
 ## Distributions
 
@@ -92,14 +94,67 @@ then removes the packages and checks that nothing is left. With repository
 packages in the folder, it also installs them and checks that apt, dnf or
 zypper reads the repository they set up and that rpm imports the key.
 
+`test-repository.sh` publishes the packages in `PACKAGES_OUT` into a folder
+the way the release workflow publishes to packages.typewhisper.com, with a
+throwaway key that `repos.py test-key` makes: it builds the repository
+packages with that key, runs `publish.sh` with the folder as the remote, and
+runs it again to check that the same packages change nothing. With
+`REPOSITORY` naming that folder, `test.sh` then also serves it over HTTP in
+each container, sets the distribution up from it as the guide below does, and
+installs the app and the plugins from it with every signature checked. It
+needs gpg on the machine.
+
+```sh
+packaging/native/test-repository.sh target/repository
+REPOSITORY=target/repository packaging/native/test.sh
+```
+
 The versions come from the workspace's `Cargo.toml` (app) and each plugin's
 `manifest.json`; the package release is 1 (`PACKAGE_RELEASE`). The build
 pins Rust and nfpm in `packaging/native/container/common.sh`.
 
 CI runs `.github/workflows/packages.yml` on pull requests that touch the
 packaging, on `main`, and by hand: it builds every package for both
-architectures and runs the test on all four distributions. It keeps the
+architectures, publishes them into a folder with `test-repository.sh`, and
+runs the test with that folder on all four distributions. It keeps the
 packages as workflow artifacts for 14 days and publishes nothing.
+
+## Installing from the repositories
+
+The setup guide for users, for the website. Each distribution first gets the
+package that sets up the repository and its key; after that the app and the
+plugins come with the system's updates.
+
+Debian 13, Ubuntu 26.04 and newer:
+
+```sh
+curl -fsSLO https://packages.typewhisper.com/typewhisper-archive-keyring.deb
+sudo apt install ./typewhisper-archive-keyring.deb
+sudo apt update
+sudo apt install typewhisper
+```
+
+Fedora 43 and newer:
+
+```sh
+sudo rpm --import https://packages.typewhisper.com/typewhisper.asc
+sudo dnf install https://packages.typewhisper.com/typewhisper-repo.rpm
+sudo dnf install typewhisper
+```
+
+openSUSE Leap 16.0 and Tumbleweed:
+
+```sh
+sudo rpm --import https://packages.typewhisper.com/typewhisper.asc
+sudo zypper install https://packages.typewhisper.com/typewhisper-repo.rpm
+sudo zypper refresh
+sudo zypper install typewhisper
+```
+
+The plugins are `typewhisper-plugin-parakeet`, `-whisper`, `-groq` and
+`-openai-compatible`; install them the same way. The key's fingerprint, which
+`packaging/native/packages.py check-key` prints, belongs on the website next
+to the commands, so that users can compare it with what dnf and zypper show.
 
 ## The repository packages
 
@@ -113,8 +168,8 @@ no scripts. They point at:
 
 Until TypeWhisper's public key is in the repository,
 `packaging/repo/typewhisper-archive-keyring.asc` is a placeholder, and
-`build.sh repo` stops with a message. CI then skips these two packages. To
-add the key:
+`build.sh repo` stops with a message. CI builds these two packages with a
+throwaway key instead, only for its tests. To add the key:
 
 ```sh
 gpg --armor --export <fingerprint> > packaging/repo/typewhisper-archive-keyring.asc
@@ -124,6 +179,125 @@ packaging/native/packages.py check-key   # prints the fingerprint; needs gpg
 `check-key`, and with it every build of these packages, refuses the
 placeholder, any private key, and expired or revoked keys. Raise
 `REPO_PACKAGE_VERSION` in `packaging/native/packages.py` whenever the key or
-the repository definitions in `packaging/repo/` change. To try the packages
-with another key, such as a throwaway key for a test, set `REPO_KEY=<file>`
-for `build.sh repo`; never publish those packages.
+the repository definitions in `packaging/repo/` change; publishing stops
+while the newest repository packages hold another key than
+`packaging/repo/`. To try the packages with another key, such as a throwaway
+key for a test, set `REPO_KEY=<file>` for `build.sh repo`; never publish those
+packages.
+
+## The repositories
+
+packages.typewhisper.com serves a Cloudflare R2 bucket with this layout:
+
+| Path | Holds |
+| --- | --- |
+| `typewhisper.asc` | The public key |
+| `typewhisper-archive-keyring.deb`, `typewhisper-repo.rpm` | The newest repository packages, under fixed names for the guide |
+| `apt/pool/main/<package>/` | The `.deb` files |
+| `apt/dists/stable/` | `InRelease`, `Release` and `Release.gpg`, signed with the key; `main/binary-amd64/` and `main/binary-arm64/` with `Packages`, `.gz` and `.xz`, also under `by-hash/SHA256/` |
+| `rpm/x86_64/`, `rpm/aarch64/`, `rpm/noarch/` | The `.rpm` files, each signed with the key |
+| `rpm/repodata/` | The metadata of `createrepo_c`, `repomd.xml` with its signature `repomd.xml.asc` and the key as `repomd.xml.key` |
+
+`packaging/native/repos.py update` keeps this tree. It runs in a Debian 13
+container (`container/publish.sh`), which `packaging/native/publish.sh`
+starts:
+
+1. It downloads the whole bucket with rclone and checks it against the key:
+   the signatures of `InRelease`, `Release.gpg`, `repomd.xml.asc` and every
+   `.rpm`, and that every index names exactly the files that are there, with
+   their sizes and SHA-256. A tree that fails, such as an incomplete download
+   or files signed by another key, stops the run before anything is signed.
+2. It adds the packages that the bucket does not have. A version, by name,
+   version, release and architecture, is published once: a rebuild of a
+   published version is left out, and published files never change. It signs
+   the new `.rpm` files.
+3. It keeps the newest three versions of each package and architecture
+   (`REPO_KEEP`) and removes the older ones.
+4. It writes and signs the indexes: `Packages` and `Release` with
+   `apt-ftparchive`, the RPM metadata with `createrepo_c`. `by-hash/` keeps the
+   indexes of the previous `Release`, and `repodata/` keeps old metadata for a
+   day, for clients that read the previous index just before.
+5. It checks the result again, also that `typewhisper.asc`, `repomd.xml.key`
+   and the newest repository packages hold the key, and lists what changed.
+
+`publish.sh` then uploads in this order: the packages and every file the
+indexes name, cached for a year as immutable; the indexes; the signed files,
+`InRelease` and `repomd.xml` among them. Clients never see an index whose
+files are not there yet. The indexes and signed files go out with
+`Cache-Control: no-cache`. Last it deletes the removed files, compares the
+bucket with the tree and checks that the address serves the new indexes.
+Without new packages it uploads nothing.
+
+## Publishing
+
+`repositories.yml` publishes a release:
+
+- a tag `v<version>`, with the version in `Cargo.toml`, publishes the app;
+- a tag `plugin-<slug>-v<version>`, the tag of
+  [plugin-releases.md](plugin-releases.md), publishes that plugin;
+- by hand, Actions › Package repositories › Run workflow with the app or a
+  plugin. "Build and test everything, but publish nothing" is on by default;
+  publishing by hand needs `main`.
+
+Each run also publishes the repository packages when their version is new.
+
+| Job | Does |
+| --- | --- |
+| Name the release | Reads the release from the tag or the input and lists its packages. A tag whose version differs from `Cargo.toml` or the plugin's manifest stops here. |
+| Packages | `packages.yml`: builds every package, publishes into a folder with a throwaway key and installs on all four distributions. |
+| Publish | Only for a tag or a run by hand without dry run, in the environment `release`. Stops unless the environment has a required reviewer. Picks the release's eight files (a `.deb` and an `.rpm` for each architecture, or four of each for the app with its plugins), builds the repository packages with the key in `packaging/repo/`, and runs `publish.sh` against the bucket. Its summary lists what was added and removed. |
+
+`publish.sh` takes the bucket as an rclone remote and the secret signing key
+as a file. To publish by hand, which should not be needed:
+
+```sh
+export RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare \
+  RCLONE_CONFIG_R2_ENDPOINT=https://<account id>.r2.cloudflarestorage.com \
+  RCLONE_CONFIG_R2_ACCESS_KEY_ID=<key id> RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=<secret> \
+  RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
+PUBLISH_REMOTE=r2:typewhisper-packages REPO_SIGNING_KEY=<file> REPO_SIGNING_PASSPHRASE_FILE=<file> \
+  PUBLISH_DRY_RUN=1 packaging/native/publish.sh <folder with the packages>
+```
+
+`PUBLISH_DRY_RUN=1` downloads, updates and checks everything and lists the
+changes, but uploads nothing. The script's header lists its other settings.
+
+## Before the first publication
+
+These belong to the repository's admin and to whoever holds the key.
+
+1. **The key.** An OpenPGP key "TypeWhisper Linux Packages" whose primary key
+   only certifies and stays offline, with an RSA 4096 subkey that signs.
+   Give the subkey no expiry date: GnuPG replaces a subkey's binding
+   signature when the date moves, and rpm then rejects every package signed
+   before that, so all published `.rpm` files would fail. If the subkey is
+   ever lost, add a new one and raise `REPO_PACKAGE_VERSION`; signatures of
+   the old subkey stay valid. Replacing the whole key is not covered:
+   publishing stops while the bucket holds files signed by another key.
+
+   ```sh
+   gpg --quick-gen-key "TypeWhisper Linux Packages <hello@typewhisper.com>" rsa4096 cert never
+   gpg --quick-add-key <fingerprint> rsa4096 sign never
+   gpg --armor --export <fingerprint> > packaging/repo/typewhisper-archive-keyring.asc
+   gpg --armor --export-secret-subkeys <fingerprint> > signing-subkey.asc
+   ```
+
+   Commit the public key. `signing-subkey.asc` goes into the secret below and
+   is deleted afterwards.
+2. **The bucket.** A Cloudflare R2 bucket `typewhisper-packages` with the
+   custom domain `packages.typewhisper.com`, and an R2 API token with "Object
+   Read & Write" for this bucket only. Another bucket name goes into the
+   repository variable `R2_BUCKET`.
+3. **The environment `release`**, which [plugin-releases.md](plugin-releases.md)
+   sets up, with these secrets:
+
+   | Secret | Value |
+   | --- | --- |
+   | `R2_ACCOUNT_ID` | The Cloudflare account ID |
+   | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The token's S3 credentials |
+   | `REPO_GPG_PRIVATE_KEY` | `signing-subkey.asc`, the secret signing subkey without the primary key |
+   | `REPO_GPG_PASSPHRASE` | Its passphrase, if it has one |
+
+   Its deployment tags need `v*` next to `plugin-*`.
+
+The first run that publishes creates the tree in the empty bucket.

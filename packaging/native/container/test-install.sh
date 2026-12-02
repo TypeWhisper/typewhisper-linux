@@ -3,8 +3,11 @@
 # package manager, checks that the app starts and every plugin answers
 # initialize, and removes them again. With typewhisper-archive-keyring or
 # typewhisper-repo in /packages, it then checks that the package manager reads
-# the repository they set up. `packaging/native/test.sh` starts it in a
-# container of each distribution.
+# the repository they set up. With a repository in /repository, as
+# test-repository.sh publishes it, it serves that over HTTP in place of
+# packages.typewhisper.com and installs from it the way the setup guide in
+# docs/native-packages.md does, with every signature checked.
+# `packaging/native/test.sh` starts it in a container of each distribution.
 set -euo pipefail
 
 arch=$(uname -m)
@@ -118,5 +121,60 @@ if [ "${#repo_packages[@]}" -gt 0 ]; then
     pm_remove typewhisper-repo
   fi
   echo "The repository package sets up the repository"
+fi
+
+if [ -d /repository ]; then
+  echo "== installing from the repository in /repository"
+  python3 -m http.server 8080 --bind 127.0.0.1 --directory /repository > /tmp/http.log 2>&1 &
+  python3 -c 'import time, urllib.request
+for _ in range(100):
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8080/typewhisper.asc", timeout=1)
+        break
+    except OSError:
+        time.sleep(0.1)
+else:
+    raise SystemExit("the HTTP server for /repository did not start")'
+  served=http://127.0.0.1:8080/
+  mapfile -t plugins < <(python3 -c 'import json
+for entry in json.load(open("/src/packaging/plugin-catalog.json")).values():
+    print(entry["packageName"])')
+  # point <file>...: the repository definitions name the local server.
+  point() { sed -i "s#https://packages.typewhisper.com/#$served#" "$@"; }
+  if [ "$family" = deb ]; then
+    pm_install /repository/typewhisper-archive-keyring.deb
+    point /etc/apt/sources.list.d/typewhisper.sources
+    # Any warning, such as a signature problem, fails the update.
+    apt-get update -qq --error-on=any
+    pm_install typewhisper "${plugins[@]}"
+    apt-cache policy typewhisper > /tmp/policy
+    grep -q "${served}apt stable/main" /tmp/policy
+    pm_remove typewhisper "${plugins[@]}" typewhisper-archive-keyring
+  else
+    rpm --import /repository/typewhisper.asc
+    if [ "$ID" = fedora ]; then
+      dnf install -y -q /repository/typewhisper-repo.rpm
+      point /etc/yum.repos.d/typewhisper.repo
+      dnf install -y -q typewhisper "${plugins[@]}"
+    else
+      zypper --non-interactive --quiet install /repository/typewhisper-repo.rpm
+      point /etc/zypp/repos.d/typewhisper.repo
+      zypper --non-interactive --quiet refresh typewhisper
+      zypper --non-interactive --quiet install typewhisper "${plugins[@]}"
+    fi
+    for name in typewhisper "${plugins[@]}" typewhisper-repo; do
+      signature=$(rpm -q --qf '%{RSAHEADER:pgpsig}' "$name")
+      case "$signature" in
+        *"Key ID"*) echo "$name: $signature" ;;
+        *) echo "$name is not signed: $signature" >&2; exit 1 ;;
+      esac
+    done
+    pm_remove typewhisper "${plugins[@]}" typewhisper-repo
+  fi
+  if [ -n "$(installed)" ]; then
+    echo "Still installed: $(installed)" >&2
+    exit 1
+  fi
+  echo "Installed the app and the plugins from the repository"
 fi
 echo "== $PRETTY_NAME ($arch): all checks passed"

@@ -198,7 +198,8 @@ The first builds the app and the plugins as `.deb` and `.rpm` in containers
 with podman or docker, the second installs them in containers of Debian 13,
 Ubuntu 26.04, Fedora 45 and openSUSE Leap 16.0 and checks them.
 [docs/native-packages.md](docs/native-packages.md) describes the packages,
-the distributions they are for, and the repository packages.
+the distributions they are for, the package repositories at
+packages.typewhisper.com and how a release gets there.
 
 ## Related
 

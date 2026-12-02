@@ -1,14 +1,18 @@
 name: Packages
 
 # Builds the .deb and .rpm packages of the app and the plugins for x86_64 and
-# aarch64 and installs them in containers of Debian 13, Ubuntu 26.04, Fedora 45
-# and openSUSE Leap 16.0. It publishes nothing; the packages stay as workflow
-# artifacts. docs/native-packages.md describes the packages and the scripts.
+# aarch64, publishes them into a local repository with a throwaway key, and
+# installs them in containers of Debian 13, Ubuntu 26.04, Fedora 45 and
+# openSUSE Leap 16.0, from the files and from that repository. It publishes
+# nothing; the packages stay as workflow artifacts. repositories.yml runs it
+# before it publishes. docs/native-packages.md describes the packages and the
+# scripts.
 
 on:
   pull_request:
     paths:
       - .github/workflows/packages.yml
+      - .github/workflows/repositories.yml
       - packaging/native/**
       - packaging/repo/**
       - packaging/*.in
@@ -34,6 +38,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/packages.yml
+      - .github/workflows/repositories.yml
       - packaging/native/**
       - packaging/repo/**
       - packaging/*.in
@@ -54,6 +59,7 @@ on:
       - tools/ci/plugin_smoke.py
       - tools/i18n/**
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
@@ -160,39 +166,65 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Only with TypeWhisper's real public key in packaging/repo/; until then the
-  # file is a placeholder and the build would stop.
-  repo:
-    name: Repository packages
+  # Publishes every package into a folder the way repositories.yml publishes
+  # to packages.typewhisper.com, with a throwaway key, and builds the
+  # repository packages with that key. The test jobs install from it. The key,
+  # those packages and the folder are for tests only.
+  repository:
+    name: Repository
+    needs: [plugins, app]
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the repository packages
+      - name: Check TypeWhisper's repository key
+        run: |
+          if grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' packaging/repo/typewhisper-archive-keyring.asc; then
+            python3 packaging/native/packages.py check-key
+          else
+            echo "::notice::packaging/repo/typewhisper-archive-keyring.asc is still the placeholder for TypeWhisper's repository key, so nothing can be published yet. The test here uses a throwaway key."
+          fi
+      - name: Download the plugin packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: plugins-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/packages
+      - name: Download the app packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/packages
+      - name: Publish into a folder with a throwaway key, twice
         env:
           CONTAINER_ENGINE: docker
           PACKAGES_CACHE: ${{ runner.temp }}/packages-cache
           PACKAGES_OUT: ${{ runner.temp }}/packages
-        run: |
-          if ! grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' packaging/repo/typewhisper-archive-keyring.asc; then
-            echo "::notice::packaging/repo/typewhisper-archive-keyring.asc is still the placeholder for TypeWhisper's repository key, so typewhisper-archive-keyring and typewhisper-repo are not built."
-            exit 0
-          fi
-          packaging/native/build.sh repo
-      - name: Keep the packages
+        run: packaging/native/test-repository.sh "$RUNNER_TEMP/repository"
+      - name: Keep the repository packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repo-packages
-          path: ${{ runner.temp }}/packages/*
-          if-no-files-found: ignore
-          retention-days: 14
+          path: |
+            ${{ runner.temp }}/packages/typewhisper-archive-keyring_*
+            ${{ runner.temp }}/packages/typewhisper-repo-*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep the repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repository
+          path: ${{ runner.temp }}/repository
+          if-no-files-found: error
+          retention-days: 7
 
   test:
     name: Install on ${{ matrix.distribution }} (${{ matrix.arch }})
-    needs: [plugins, app, repo]
+    needs: [plugins, app, repository]
     strategy:
       fail-fast: false
       matrix:
@@ -219,12 +251,17 @@ jobs:
       - name: Download the repository packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: repo-packages
-          merge-multiple: true
+          name: repo-packages
           path: ${{ runner.temp }}/packages
-      - name: Install, check and remove the packages
+      - name: Download the repository
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: repository
+          path: ${{ runner.temp }}/repository
+      - name: Install, check and remove the packages, from the files and from the repository
         env:
           CONTAINER_ENGINE: docker
           PACKAGES_OUT: ${{ runner.temp }}/packages
+          REPOSITORY: ${{ runner.temp }}/repository
           DISTRIBUTION: ${{ matrix.distribution }}
         run: packaging/native/test.sh "$DISTRIBUTION"

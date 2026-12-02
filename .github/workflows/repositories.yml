@@ -1,0 +1,198 @@
+name: Package repositories
+
+# Publishes the .deb and .rpm packages of a release to TypeWhisper's APT and
+# RPM repositories at https://packages.typewhisper.com, a Cloudflare R2
+# bucket. A tag v<version> publishes the app, a tag plugin-<slug>-v<version>
+# that plugin; each run also publishes the repository packages when their
+# version is new. Packages.yml builds and tests everything first.
+# docs/native-packages.md describes it and what it needs first.
+#
+# By hand, a dry run builds and tests everything and publishes nothing;
+# publishing by hand needs main.
+
+on:
+  push:
+    tags: ['v*', 'plugin-*-v*']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: The app, or a plugin by its folder under plugins/
+        required: true
+        type: choice
+        options: [app, groq, openai-compatible, parakeet, whisper-cpp]
+      dry_run:
+        description: Build and test everything, but publish nothing
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-repositories-${{ github.ref_name }}-${{ inputs.release }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Name the release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      select: ${{ steps.names.outputs.select }}
+      publish: ${{ steps.names.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Name the release
+        id: names
+        env:
+          RELEASE: ${{ inputs.release }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # The tag must name the version in Cargo.toml or the plugin's manifest.json.
+            select="--tag $GITHUB_REF_NAME"
+            publish=true
+          else
+            if [ "$RELEASE" = app ]; then
+              select=--app
+            else
+              select="--plugin $RELEASE"
+            fi
+            publish=false
+            if [ "$DRY_RUN" = false ]; then
+              if [ "$GITHUB_REF" != refs/heads/main ]; then
+                echo "::error::Publishing by hand only works from main, not from $GITHUB_REF."
+                exit 1
+              fi
+              publish=true
+            fi
+          fi
+          # shellcheck disable=SC2086 # select holds options
+          packages=$(python3 packaging/native/repos.py names $select)
+          {
+            echo "### Packages of this release"
+            echo
+            while read -r package; do
+              echo "- $package"
+            done <<< "$packages"
+            echo
+            echo "Publish: $publish"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "select=$select" | tee -a "$GITHUB_OUTPUT"
+          echo "publish=$publish" | tee -a "$GITHUB_OUTPUT"
+
+  packages:
+    name: Packages
+    needs: prepare
+    uses: ./.github/workflows/packages.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: Publish
+    needs: [prepare, packages]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Holds the signing key and the bucket's credentials. GitHub creates the
+    # environment without any protection when a run first names it, so the
+    # first step checks it.
+    environment:
+      name: release
+      url: https://packages.typewhisper.com/
+    # One run at a time writes the bucket. The others wait in order; by
+    # default a third would cancel the one already waiting.
+    concurrency:
+      group: package-repositories-publish
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      # Reading the environment's protection rules.
+      actions: read
+    steps:
+      - name: Require a reviewer on the release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+            --jq '[(.protection_rules // [])[] | select(.type == "required_reviewers") | (.reviewers // [])[]] | length')
+          if [ "$reviewers" -lt 1 ]; then
+            echo "::error::The environment release has no required reviewer, so this run was not approved by anyone. Add one under Settings > Environments > release, then run the workflow again."
+            exit 1
+          fi
+          echo "The environment release has $reviewers required reviewer(s)."
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Not repo-packages or repository: Packages.yml made those with a throwaway key.
+      - name: Download the plugin packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: plugins-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/artifacts
+      - name: Download the app packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: app-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/artifacts
+      - name: Pick the packages of the release
+        env:
+          SELECT: ${{ needs.prepare.outputs.select }}
+        run: |
+          # shellcheck disable=SC2086 # SELECT holds options
+          python3 packaging/native/repos.py select "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/release" $SELECT
+      - name: Build the repository packages with TypeWhisper's key
+        env:
+          CONTAINER_ENGINE: docker
+          PACKAGES_CACHE: ${{ runner.temp }}/packages-cache
+          PACKAGES_OUT: ${{ runner.temp }}/release
+        run: packaging/native/build.sh repo
+      - name: Write the signing key into a file
+        env:
+          REPO_GPG_PRIVATE_KEY: ${{ secrets.REPO_GPG_PRIVATE_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$REPO_GPG_PRIVATE_KEY" ]; then
+            echo "::error::The environment release has no secret REPO_GPG_PRIVATE_KEY. docs/native-packages.md says what goes there."
+            exit 1
+          fi
+          umask 077
+          mkdir "$RUNNER_TEMP/secrets"
+          printf '%s\n' "$REPO_GPG_PRIVATE_KEY" > "$RUNNER_TEMP/secrets/signing.asc"
+          if [ -n "$REPO_GPG_PASSPHRASE" ]; then
+            printf '%s' "$REPO_GPG_PASSPHRASE" > "$RUNNER_TEMP/secrets/passphrase"
+            echo "REPO_SIGNING_PASSPHRASE_FILE=$RUNNER_TEMP/secrets/passphrase" >> "$GITHUB_ENV"
+          fi
+      - name: Publish
+        env:
+          CONTAINER_ENGINE: docker
+          PACKAGES_CACHE: ${{ runner.temp }}/packages-cache
+          PUBLISH_REMOTE: r2:${{ vars.R2_BUCKET || 'typewhisper-packages' }}
+          PUBLISH_URL: https://packages.typewhisper.com
+          PUBLISH_WORK: ${{ runner.temp }}/publish
+          REPO_SIGNING_KEY: ${{ runner.temp }}/secrets/signing.asc
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          # The token may write the bucket, not list or create buckets.
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+        run: packaging/native/publish.sh "$RUNNER_TEMP/release"
+      - name: Summarize
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/publish/changes/summary.md" ]; then
+            cat "$RUNNER_TEMP/publish/changes/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/secrets"
