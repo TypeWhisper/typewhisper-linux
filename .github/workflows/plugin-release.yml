@@ -201,8 +201,9 @@ jobs:
       queue: max
     permissions:
       contents: write
-      # Reading the environment's protection rules.
-      actions: read
+      # Reading the environment's protection rules, and starting the package
+      # repositories' workflow.
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       SLUG: ${{ needs.prepare.outputs.slug }}
@@ -286,3 +287,9 @@ jobs:
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Publish $NAME $VERSION"
           git push origin gh-pages
+      # A pushed tag starts the package repositories' workflow by itself. A tag
+      # that this job created with the workflow token starts none, so it is
+      # started here, on the tag, to publish the plugin's .deb and .rpm.
+      - name: Start publishing the native packages
+        if: github.event_name != 'push'
+        run: gh workflow run repositories.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f release="$SLUG" -f dry_run=false

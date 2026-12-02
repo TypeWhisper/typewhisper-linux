@@ -8,7 +8,9 @@ name: Package repositories
 # docs/native-packages.md describes it and what it needs first.
 #
 # By hand, a dry run builds and tests everything and publishes nothing;
-# publishing by hand needs main.
+# publishing by hand needs main or a release tag. A plugin release run by hand
+# creates its tag with the workflow token, which starts no workflow, so it
+# starts this one on the tag itself.
 
 on:
   push:
@@ -52,10 +54,15 @@ jobs:
           RELEASE: ${{ inputs.release }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            # The tag must name the version in Cargo.toml or the plugin's manifest.json.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # The tag names the release and must name the version in Cargo.toml
+            # or the plugin's manifest.json. A pushed tag publishes; a run by hand
+            # on a tag, as the plugin release starts it, follows its input.
             select="--tag $GITHUB_REF_NAME"
             publish=true
+            if [ "$GITHUB_EVENT_NAME" != push ] && [ "$DRY_RUN" != false ]; then
+              publish=false
+            fi
           else
             if [ "$RELEASE" = app ]; then
               select=--app

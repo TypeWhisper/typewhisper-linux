@@ -246,7 +246,10 @@ Without new packages it uploads nothing.
   [plugin-releases.md](plugin-releases.md), publishes that plugin;
 - by hand, Actions › Package repositories › Run workflow with the app or a
   plugin. "Build and test everything, but publish nothing" is on by default;
-  publishing by hand needs `main`.
+  publishing by hand needs `main` or a release tag. On a tag, the tag names
+  the release and the input is ignored. A plugin release run by hand starts
+  the workflow this way on the tag it created, since that tag starts no
+  workflow by itself.
 
 Each run also publishes the repository packages when their version is new.
 

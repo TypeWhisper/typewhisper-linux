@@ -32,6 +32,8 @@ uploads files or edits the feed by hand.
 
 The same tag starts the workflow Package repositories, which publishes the
 plugin's `.deb` and `.rpm` to packages.typewhisper.com; approve that run too.
+A release by hand creates its tag with the workflow token, which starts no
+workflow, so its publish job starts Package repositories on the tag.
 [native-packages.md](native-packages.md#publishing) describes it.
 
 ## What the workflow does
