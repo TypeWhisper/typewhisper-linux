@@ -12,14 +12,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import packages  # noqa: E402
 import repos  # noqa: E402
-from packages import PackageError  # noqa: E402
+
+mock = unittest.mock
+PackageError = packages.PackageError
 
 
 class Names(unittest.TestCase):
@@ -156,6 +158,10 @@ class Changes(unittest.TestCase):
         path = "rpm/x86_64/typewhisper-0.1.0-1.x86_64.rpm"
         with self.assertRaises(PackageError):
             repos.changes({path: "a"}, {path: "b"})
+
+    def test_replaces_what_an_interrupted_publication_left_over(self):
+        path = "rpm/x86_64/typewhisper-0.1.0-1.x86_64.rpm"
+        self.assertEqual(repos.changes({path: "a"}, {path: "b"}, {path})["content"], [path])
 
     def test_reads_the_sha256_entries_of_a_release_file(self):
         with tempfile.TemporaryDirectory() as folder:

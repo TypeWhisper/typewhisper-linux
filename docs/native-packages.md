@@ -203,10 +203,12 @@ container (`container/publish.sh`), which `packaging/native/publish.sh`
 starts:
 
 1. It downloads the whole bucket with rclone and checks it against the key:
-   the signatures of `InRelease`, `Release.gpg`, `repomd.xml.asc` and every
-   `.rpm`, and that every index names exactly the files that are there, with
-   their sizes and SHA-256. A tree that fails, such as an incomplete download
-   or files signed by another key, stops the run before anything is signed.
+   the signatures of `InRelease` and `repomd.xml.asc`, and that every file the
+   signed indexes name is there, with its size and SHA-256. Packages that no
+   signed index names are left over from a publication that stopped before
+   its indexes went out; the run drops them and adds them again if they are
+   part of this release. A tree that fails, such as an incomplete download or
+   indexes signed by another key, stops the run before anything is signed.
 2. It adds the packages that the bucket does not have. A version, by name,
    version, release and architecture, is published once: a rebuild of a
    published version is left out, and published files never change. It signs
@@ -217,8 +219,11 @@ starts:
    `apt-ftparchive`, the RPM metadata with `createrepo_c`. `by-hash/` keeps the
    indexes of the previous `Release`, and `repodata/` keeps old metadata for a
    day, for clients that read the previous index just before.
-5. It checks the result again, also that `typewhisper.asc`, `repomd.xml.key`
-   and the newest repository packages hold the key, and lists what changed.
+5. It checks the result again: every signature, `Release` against
+   `InRelease`, every `.rpm` against the key, and that `typewhisper.asc`,
+   `repomd.xml.key` and the newest repository packages hold the key. When the
+   key changed, the new signatures must also verify with the key that is
+   published now. Then it lists what changed.
 
 `publish.sh` then uploads in this order: the packages and every file the
 indexes name, cached for a year as immutable; the indexes; the signed files,
@@ -270,10 +275,19 @@ These belong to the repository's admin and to whoever holds the key.
    only certifies and stays offline, with an RSA 4096 subkey that signs.
    Give the subkey no expiry date: GnuPG replaces a subkey's binding
    signature when the date moves, and rpm then rejects every package signed
-   before that, so all published `.rpm` files would fail. If the subkey is
-   ever lost, add a new one and raise `REPO_PACKAGE_VERSION`; signatures of
-   the old subkey stay valid. Replacing the whole key is not covered:
-   publishing stops while the bucket holds files signed by another key.
+   before that, so all published `.rpm` files would fail. Replacing the whole
+   key is not covered: publishing stops while the bucket holds indexes signed
+   by another key.
+
+   A new signing subkey goes out in two releases, because machines know only
+   the key of their installed repository package. First add the subkey, raise
+   `REPO_PACKAGE_VERSION` and publish with the old subkey still in
+   `REPO_GPG_PRIVATE_KEY` (`gpg --armor --export-secret-subkeys <old subkey
+   fingerprint>!`); that ships the new key under a signature everyone can
+   check. In a later release, put the new subkey into the secret. Publishing
+   stops when the new signatures do not verify with the published key. If the
+   old subkey is lost, `PUBLISH_KEY_SWITCH=1` publishes anyway, and users
+   install the repository package again by hand, as in the setup guide.
 
    ```sh
    gpg --quick-gen-key "TypeWhisper Linux Packages <hello@typewhisper.com>" rsa4096 cert never

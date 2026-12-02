@@ -19,6 +19,8 @@
 #                     changes (default: a new temporary folder)
 # REPO_KEEP           versions of each package to keep (default 3)
 # PUBLISH_REINDEX=1   rewrite the indexes even without new packages
+# PUBLISH_KEY_SWITCH=1  sign although the published key cannot check the new
+#                     signatures; only when its signing subkey is lost
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -44,7 +46,7 @@ mkdir -p "$cache"
 options=(--rm --network host --security-opt label=disable -v "$repo:/src:ro" -v "$packages:/packages:ro"
   -v "$work:/work" -v "$cache:/cache" -v "$key:/key.asc:ro"
   -v "$(realpath "$REPO_SIGNING_KEY"):/secrets/signing.asc:ro"
-  -e PUBLISH_REMOTE -e PUBLISH_DRY_RUN -e PUBLISH_URL -e REPO_KEEP -e PUBLISH_REINDEX)
+  -e PUBLISH_REMOTE -e PUBLISH_DRY_RUN -e PUBLISH_URL -e REPO_KEEP -e PUBLISH_REINDEX -e PUBLISH_KEY_SWITCH)
 if [ -n "${REPO_SIGNING_PASSPHRASE_FILE:-}" ]; then
   options+=(-v "$(realpath "$REPO_SIGNING_PASSPHRASE_FILE"):/secrets/passphrase:ro")
 fi

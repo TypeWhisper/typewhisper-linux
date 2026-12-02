@@ -11,8 +11,9 @@
 # PUBLISH_REMOTE is the rclone path of the published repositories, set up by
 # RCLONE_CONFIG_* variables or a local folder. PUBLISH_DRY_RUN=1 stops before
 # the upload, PUBLISH_URL names the address that serves them, REPO_KEEP the
-# versions of each package to keep, and PUBLISH_REINDEX=1 rewrites the indexes
-# without new packages. docs/native-packages.md describes the whole flow.
+# versions of each package to keep, PUBLISH_REINDEX=1 rewrites the indexes
+# without new packages, and PUBLISH_KEY_SWITCH=1 accepts signatures that the
+# published key cannot check. docs/native-packages.md describes the whole flow.
 set -euo pipefail
 # shellcheck source=/dev/null
 . /src/packaging/native/container/common.sh
@@ -37,6 +38,9 @@ if [ -f /secrets/passphrase ]; then
 fi
 if [ "${PUBLISH_REINDEX:-}" = 1 ]; then
   options+=(--reindex)
+fi
+if [ "${PUBLISH_KEY_SWITCH:-}" = 1 ]; then
+  options+=(--key-switch)
 fi
 
 tree=/work/tree

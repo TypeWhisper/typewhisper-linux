@@ -52,7 +52,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import packages  # noqa: E402
-from packages import PackageError, plugin_release  # noqa: E402
+
+PackageError = packages.PackageError
+plugin_release = packages.plugin_release
 
 KEY = packages.KEY
 # How many versions of each package the repositories keep.
@@ -427,21 +429,22 @@ def classify(path):
     return "indexes"
 
 
-def changes(before, after):
-    """The uploads and deletions that turn the published tree into the new one."""
+def changes(before, after, replaceable=()):
+    """The uploads and deletions that turn the published tree into the new one.
+    Files in replaceable were uploaded but never named by a signed index."""
     result = {"content": [], "indexes": [], "signed": [], "delete": []}
     for path, digest in after.items():
         if before.get(path) == digest:
             continue
         kind = classify(path)
-        if kind == "content" and path in before:
+        if kind == "content" and path in before and path not in replaceable:
             raise PackageError(f"{path} is already published with other content; published files never change")
         result[kind].append(path)
     result["delete"] = sorted(set(before) - set(after))
     return result
 
 
-def write_changes(folder, result, added, skipped, removed, keep):
+def write_changes(folder, result, added, skipped, removed, keep, leftovers=()):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for kind, paths in result.items():
@@ -450,6 +453,7 @@ def write_changes(folder, result, added, skipped, removed, keep):
     lines += [f"| `{p.filename}` | added |" for p in added]
     lines += [f"| `{p.filename}` | already published |" for p in skipped]
     lines += [f"| `{p.filename}` | removed, older than the newest {keep} |" for p in removed]
+    lines += [f"| `{p.filename}` | left over from an interrupted publication |" for p in leftovers]
     (folder / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -458,13 +462,15 @@ def update(args):
     tree.mkdir(parents=True, exist_ok=True)
     packages.check_key(key)
     before = snapshot(tree)
-    key_changed = False
+    leftovers, stale = [], False
+    published_key = tree / "typewhisper.asc"
+    key_changed = published_key.is_file() and published_key.read_bytes() != key.read_bytes()
     if before:
-        # Only what the key signed gets signed again. The copies of the key
-        # itself may be older: a later expiry date or a new subkey changes
-        # them, and this update writes them anew.
-        verify_tree(tree, key, key_copies=False)
-        key_changed = (tree / "typewhisper.asc").read_bytes() != key.read_bytes()
+        leftovers, stale = published_state(tree, key)
+        for package in leftovers:
+            (tree / package.path).unlink()
+            print(f"left over from an interrupted publication: {package.filename}")
+    old_key = published_key.read_bytes() if key_changed else None
     added, skipped = add(tree, args.packages)
     sign_rpms(tree, added, args.signer, args.passphrase_file)
     removed = prune(tree, args.keep)
@@ -476,16 +482,71 @@ def update(args):
         print(f"removed {package.filename}")
     if key_changed:
         print("The public key changed")
-    if added or removed or key_changed or args.reindex or not before:
+    if added or removed or key_changed or leftovers or stale or args.reindex or not before:
         place_fixed_files(tree, key)
         index_apt(tree, args.signer, args.passphrase_file)
         index_rpm(tree, key, args.signer, args.passphrase_file)
     else:
         print("Nothing new to publish")
     verify_tree(tree, key)
-    result = changes(before, snapshot(tree))
+    if old_key and not args.key_switch:
+        check_published_key_verifies(tree, old_key, added)
+    result = changes(before, snapshot(tree), {p.path for p in leftovers})
     if args.changes:
-        write_changes(args.changes, result, added, skipped, removed, args.keep)
+        write_changes(args.changes, result, added, skipped, removed, args.keep, leftovers)
+
+
+def published_state(tree, key):
+    """What the signed indexes of the downloaded tree name, checked against
+    the key. Returns the package files that no signed index names, left over
+    from a publication that stopped before its indexes went out, and whether
+    a plain index is newer than InRelease. Every file the signed indexes name
+    must be there; a tree without them, such as an incomplete download, stops
+    the update before anything is signed."""
+    tree = Path(tree)
+    suite = tree / "apt/dists" / SUITE
+    repomd = tree / "rpm/repodata/repomd.xml"
+    has_apt, has_rpm = (suite / "InRelease").is_file(), repomd.is_file()
+    if has_apt != has_rpm:
+        raise PackageError("the tree has the signed indexes of only one of the repositories; "
+                           "it is incomplete, or a publication stopped while it uploaded them")
+    listed, stale = set(), False
+    if has_apt:
+        with tempfile.TemporaryDirectory(prefix="twr", dir="/tmp") as folder:
+            os.chmod(folder, 0o700)
+            keys = keyring(key, folder)
+            release = Path(folder) / "Release"
+            result = subprocess.run(["gpgv", "--keyring", str(keys), "--output", str(release), str(suite / "InRelease")],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if result.returncode != 0:
+                raise PackageError(f"bad signature on {suite / 'InRelease'}:\n{result.stdout.strip()}")
+            apt_files, stale = apt_listed(tree, release_hashes(release), by_hash=True)
+            listed |= apt_files
+            gpgv(keys, Path(str(repomd) + ".asc"), repomd)
+            listed |= rpm_listed(tree)
+    leftovers = [p for p in tree_packages(tree) if p.path not in listed]
+    return leftovers, stale
+
+
+def check_published_key_verifies(tree, old_key, added):
+    """With a changed key, the signatures must still verify with the key that
+    machines have now, or they could not update to the new key either."""
+    with tempfile.TemporaryDirectory(prefix="twr", dir="/tmp") as folder:
+        os.chmod(folder, 0o700)
+        old = Path(folder) / "published.asc"
+        old.write_bytes(old_key)
+        try:
+            keys = keyring(old, folder)
+            gpgv(keys, Path(tree) / "apt/dists" / SUITE / "InRelease")
+            repomd = Path(tree) / "rpm/repodata/repomd.xml"
+            gpgv(keys, Path(str(repomd) + ".asc"), repomd)
+            check_rpm_signatures(tree, [Path(tree) / p.path for p in added if p.format == "rpm"], old, folder)
+        except PackageError as error:
+            raise PackageError(
+                "the new signatures do not verify with the key that is published now, so machines that have it "
+                "could not update to the new one. Sign with a subkey that the published key already has until "
+                "users have the new repository packages (docs/native-packages.md, \"The key\"), or pass "
+                f"--key-switch if that subkey is lost.\n{error}") from None
 
 
 def keyring(key, folder):
@@ -522,6 +583,32 @@ def paragraphs(text):
             yield fields
 
 
+def apt_listed(tree, entries, by_hash=False):
+    """The .deb files that the Packages indexes in a Release's entries name,
+    each checked for its size and SHA-256. With by_hash, an index may come
+    from by-hash/ when the plain file is newer. Returns them and whether a
+    plain index differs."""
+    apt = Path(tree) / "apt"
+    suite = apt / "dists" / SUITE
+    listed, stale = set(), False
+    for arch in DEB_ARCHITECTURES:
+        name = f"{COMPONENT}/binary-{arch}/Packages"
+        if name not in entries:
+            raise PackageError(f"Release does not name {name}")
+        digest, size = entries[name]
+        index = suite / name
+        if not index.is_file() or index.stat().st_size != size or sha256(index) != digest:
+            if not by_hash:
+                raise PackageError(f"{index.relative_to(tree)} does not match its entry in Release")
+            stale = True
+            index = suite / Path(name).parent / "by-hash/SHA256" / digest
+            check_file(index, size, digest, "InRelease")
+        for fields in paragraphs(index.read_text(encoding="utf-8")):
+            check_file(apt / fields["Filename"], int(fields["Size"]), fields["SHA256"], f"binary-{arch}/Packages")
+            listed.add(f"apt/{fields['Filename']}")
+    return listed, stale
+
+
 def verify_apt(tree, keys):
     apt = tree / "apt"
     suite = apt / "dists" / SUITE
@@ -532,33 +619,22 @@ def verify_apt(tree, keys):
         raise PackageError("InRelease does not hold the text of Release")
     entries = release_hashes(suite / "Release")
     by_hash = re.search(r"^Acquire-By-Hash: yes$", release, re.MULTILINE)
-    for arch in DEB_ARCHITECTURES:
-        name = f"{COMPONENT}/binary-{arch}/Packages"
-        if name not in entries:
-            raise PackageError(f"Release does not name {name}")
     for name, (digest, size) in entries.items():
         check_file(suite / name, size, digest, "Release")
         if by_hash:
             check_file(suite / Path(name).parent / "by-hash/SHA256" / digest, size, digest, "Release")
-    listed = set()
-    for arch in DEB_ARCHITECTURES:
-        text = (suite / COMPONENT / f"binary-{arch}/Packages").read_text(encoding="utf-8")
-        for fields in paragraphs(text):
-            check_file(apt / fields["Filename"], int(fields["Size"]), fields["SHA256"], f"binary-{arch}/Packages")
-            listed.add(fields["Filename"])
+    listed, _ = apt_listed(tree, entries)
     for path in apt.glob("pool/*/*/*.deb"):
-        if path.relative_to(apt).as_posix() not in listed:
+        if path.relative_to(tree).as_posix() not in listed:
             raise PackageError(f"no Packages index names {path.relative_to(tree)}")
 
 
-def verify_rpm(tree, key, keys, folder, key_copies):
-    rpm = tree / "rpm"
-    repomd = rpm / "repodata/repomd.xml"
-    gpgv(keys, Path(str(repomd) + ".asc"), repomd)
-    if key_copies and (rpm / "repodata/repomd.xml.key").read_bytes() != Path(key).read_bytes():
-        raise PackageError("repomd.xml.key is not the public key")
+def rpm_listed(tree):
+    """The .rpm files that the metadata of repomd.xml names, each checked for
+    its size and SHA-256, like the metadata files themselves."""
+    rpm = Path(tree) / "rpm"
     listed = set()
-    for data in ElementTree.parse(repomd).getroot().iter(f"{REPO_XML}data"):
+    for data in ElementTree.parse(rpm / "repodata/repomd.xml").getroot().iter(f"{REPO_XML}data"):
         location = data.find(f"{REPO_XML}location").get("href")
         checksum = data.find(f"{REPO_XML}checksum")
         size = data.find(f"{REPO_XML}size")
@@ -574,20 +650,34 @@ def verify_rpm(tree, key, keys, folder, key_copies):
                     digest = package.find(f"{COMMON_XML}checksum").text
                     size = int(package.find(f"{COMMON_XML}size").get("package"))
                     check_file(rpm / href, size, digest, "primary.xml")
-                    listed.add(href)
+                    listed.add(f"rpm/{href}")
+    return listed
+
+
+def check_rpm_signatures(tree, files, key, folder):
+    if not files:
+        return
+    database = Path(tempfile.mkdtemp(prefix="rpmdb", dir=folder))
+    run("rpm", "--dbpath", str(database), "--import", str(key))
+    for path in files:
+        result = subprocess.run(["rpm", "--dbpath", str(database), "--checksig", str(path)],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode != 0 or not result.stdout.rstrip().endswith("digests signatures OK"):
+            raise PackageError(f"{Path(path).relative_to(tree)} is not signed with the key: {result.stdout.strip()}")
+
+
+def verify_rpm(tree, key, keys, folder):
+    rpm = tree / "rpm"
+    repomd = rpm / "repodata/repomd.xml"
+    gpgv(keys, Path(str(repomd) + ".asc"), repomd)
+    if (rpm / "repodata/repomd.xml.key").read_bytes() != Path(key).read_bytes():
+        raise PackageError("repomd.xml.key is not the public key")
+    listed = rpm_listed(tree)
     files = sorted(rpm.glob("*/*.rpm"))
     for path in files:
-        if path.relative_to(rpm).as_posix() not in listed:
+        if path.relative_to(tree).as_posix() not in listed:
             raise PackageError(f"repomd.xml does not name {path.relative_to(tree)}")
-    if files:
-        database = Path(folder) / "rpmdb"
-        database.mkdir()
-        run("rpm", "--dbpath", str(database), "--import", str(key))
-        for path in files:
-            result = subprocess.run(["rpm", "--dbpath", str(database), "--checksig", str(path)],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            if result.returncode != 0 or not result.stdout.rstrip().endswith("digests signatures OK"):
-                raise PackageError(f"{path.relative_to(tree)} is not signed with the key: {result.stdout.strip()}")
+    check_rpm_signatures(tree, files, key, folder)
 
 
 def package_file(path, installed):
@@ -601,12 +691,12 @@ def package_file(path, installed):
                           stdout=subprocess.PIPE).stdout
 
 
-def verify_tree(tree, key, key_copies=True):
-    """Checks signatures and indexes against the key, and with key_copies that
+def verify_tree(tree, key):
+    """Checks the signatures and indexes against the key, and that
     typewhisper.asc, repomd.xml.key and the newest repository packages hold
     exactly this key."""
     tree = Path(tree)
-    if key_copies and (tree / "typewhisper.asc").read_bytes() != Path(key).read_bytes():
+    if (tree / "typewhisper.asc").read_bytes() != Path(key).read_bytes():
         raise PackageError("typewhisper.asc is not the public key")
     for (fmt, name), (fixed, installed) in SETUP_PACKAGES.items():
         package = newest(tree, fmt, name)
@@ -614,14 +704,14 @@ def verify_tree(tree, key, key_copies=True):
             continue
         if (tree / fixed).read_bytes() != (tree / package.path).read_bytes():
             raise PackageError(f"{fixed} is not the newest {name}")
-        if key_copies and package_file(tree / package.path, installed) != Path(key).read_bytes():
+        if package_file(tree / package.path, installed) != Path(key).read_bytes():
             raise PackageError(f"{package.filename} installs another key than {key}; a changed key needs a new "
                                "version of the repository packages (REPO_PACKAGE_VERSION in packages.py)")
     with tempfile.TemporaryDirectory(prefix="twr", dir="/tmp") as folder:
         os.chmod(folder, 0o700)
         keys = keyring(key, folder)
         verify_apt(tree, keys)
-        verify_rpm(tree, key, keys, folder, key_copies)
+        verify_rpm(tree, key, keys, folder)
 
 
 def verify(args):
@@ -760,6 +850,8 @@ def main():
     command.add_argument("--keep", type=int, default=KEEP, help="versions of each package to keep")
     command.add_argument("--changes", help="folder for the lists of files to upload and delete")
     command.add_argument("--reindex", action="store_true", help="write the indexes even without new packages")
+    command.add_argument("--key-switch", action="store_true",
+                         help="accept signatures that the published key cannot check, when its signing subkey is lost")
     command.set_defaults(run=update)
     command = commands.add_parser("verify", help="check a tree's signatures and indexes")
     command.add_argument("tree")
