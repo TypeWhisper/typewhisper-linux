@@ -19,9 +19,8 @@ under /usr/lib/typewhisper/lib satisfy their own part.
 `repo` builds the packages that set up TypeWhisper's package repositories:
 typewhisper-archive-keyring (.deb) and typewhisper-repo (.rpm). They hold only
 fixed files: the public key and the repository definitions from
-packaging/repo/. `check-key` refuses the placeholder that stands in for the
-key until TypeWhisper's real key is committed, private keys, and anything but
-valid public keys, and prints their fingerprints.
+packaging/repo/. `check-key` refuses a file without a public key, private
+keys, and anything but valid public keys, and prints their fingerprints.
 """
 import argparse
 import json

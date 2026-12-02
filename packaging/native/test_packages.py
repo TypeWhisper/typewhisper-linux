@@ -63,9 +63,14 @@ class Key(unittest.TestCase):
         self.key("two")
         self.assertEqual(len(packages.check_key(self.export("--export"))), 2)
 
-    def test_refuses_the_placeholder(self):
+    def test_refuses_a_file_without_a_key(self):
+        self.path.write_text("PLACEHOLDER, NOT A KEY.\n", encoding="utf-8")
         with self.assertRaisesRegex(packages.PackageError, "has not been added yet"):
-            packages.check_key(packages.KEY)
+            packages.check_key(self.path)
+
+    def test_takes_typewhispers_key(self):
+        """A changed key needs new repository packages and a new fingerprint on the website."""
+        self.assertEqual(packages.check_key(packages.KEY), ["0C5CDC55B4549053CDF952442BBD56B19A31ED05"])
 
     def test_refuses_a_private_key(self):
         self.key("one")

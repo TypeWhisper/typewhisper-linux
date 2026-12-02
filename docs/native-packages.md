@@ -152,9 +152,13 @@ sudo zypper install typewhisper
 ```
 
 The plugins are `typewhisper-plugin-parakeet`, `-whisper`, `-groq` and
-`-openai-compatible`; install them the same way. The key's fingerprint, which
-`packaging/native/packages.py check-key` prints, belongs on the website next
-to the commands, so that users can compare it with what dnf and zypper show.
+`-openai-compatible`; install them the same way. The key's fingerprint
+belongs on the website next to the commands, so that users can compare it
+with what dnf and zypper show:
+
+```
+0C5C DC55 B454 9053 CDF9  5244 2BBD 56B1 9A31 ED05
+```
 
 ## The repository packages
 
@@ -166,10 +170,10 @@ no scripts. They point at:
 | apt | `https://packages.typewhisper.com/apt/`, suite `stable`, component `main`, signed `InRelease` |
 | dnf, zypper | `https://packages.typewhisper.com/rpm/`, signed packages and signed `repomd.xml` |
 
-Until TypeWhisper's public key is in the repository,
-`packaging/repo/typewhisper-archive-keyring.asc` is a placeholder, and
-`build.sh repo` stops with a message. CI builds these two packages with a
-throwaway key instead, only for its tests. To add the key:
+`packaging/repo/typewhisper-archive-keyring.asc` is TypeWhisper's public key,
+"TypeWhisper Linux Packages", with the fingerprint above. CI builds these two
+packages with a throwaway key instead, only for its tests. To replace the key
+file:
 
 ```sh
 gpg --armor --export <fingerprint> > packaging/repo/typewhisper-archive-keyring.asc
