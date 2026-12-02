@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "com.typewhisper.groq",
+      "name": "Groq",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Whisper on Groq",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Whisper auf Groq",
+        "es": "Reconocimiento de voz en la nube con Whisper en Groq",
+        "ja": "Groq 上の Whisper によるクラウド音声認識",
+        "zh-Hans": "通过 Groq 上的 Whisper 进行云端语音识别"
+      },
+      "categories": [
+        "transcription"
+      ],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/groq/logo.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/groq/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-groq-v0.1.0/com.typewhisper.groq-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "574f2d0c21da8745c1d0c76f8643367e75e58a2fc42a1986e252238cf5e1d20a",
+            "size": 1514014
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-groq-v0.1.0/com.typewhisper.groq-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "c655a8b1fd51a579985054f78b62733c868b4a50a545d752de14315962928b7a",
+            "size": 1514007
+          }
+        }
+      }
+    }
+  ]
+}
