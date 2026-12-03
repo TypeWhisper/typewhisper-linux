@@ -851,6 +851,9 @@ impl Editor {
                 Self::chosen(&self.models, &self.model),
                 Self::chosen(&self.efforts, &self.effort),
             ),
+            // The default language model chosen again: as on macOS, a model
+            // and an effort of the workflow's own go.
+            Some(Some(_)) if provider_id.is_none() => (None, None),
             // At first and for another provider: the workflow's own choices,
             // if it chose that provider.
             _ => own(),
@@ -965,10 +968,13 @@ impl Editor {
             String::new()
         };
         let provider = Self::chosen(&self.providers, &self.provider);
-        w.behavior.cloud_model =
-            Self::chosen(&self.models, &self.model).filter(|_| uses_model && provider.is_some());
-        w.behavior.effort_id =
-            Self::chosen(&self.efforts, &self.effort).filter(|_| uses_model && provider.is_some());
+        // A model and an effort without a provider of their own go to the
+        // default language model. As on macOS, they stay while the user
+        // leaves the provider alone, though the rows cannot change them.
+        let keeps_model =
+            uses_model && (provider.is_some() || self.original.language_model().0.is_none());
+        w.behavior.cloud_model = Self::chosen(&self.models, &self.model).filter(|_| keeps_model);
+        w.behavior.effort_id = Self::chosen(&self.efforts, &self.effort).filter(|_| keeps_model);
         w.behavior.provider_id = provider.filter(|_| uses_model);
         if uses_model {
             w.behavior.set_temperature(self.temperature_setting());
