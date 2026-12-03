@@ -8,6 +8,7 @@
   "categories": ["transcription"],
   "locality": "cloud",
   "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"},
   "settings": [
     {
       "key": "transcriptionContext",

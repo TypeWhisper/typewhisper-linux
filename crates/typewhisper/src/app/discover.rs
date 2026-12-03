@@ -20,7 +20,9 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use tw_platform::i18n::{self, n_, tr, tr_with};
 use tw_platform::packagekit::{Failure, PackageKit, has_typewhisper_repository};
-use tw_plugin_catalog::{Catalog, Host, Installation, Route, SystemFacts, Version};
+use tw_plugin_catalog::{
+    Catalog, Entry, Host, Installation, Locality, Route, SystemFacts, Version,
+};
 use tw_plugin_host::Origin;
 
 use super::{App, Phase, installer, packages};
@@ -56,8 +58,8 @@ pub(super) struct Discover {
     new_addons: BTreeSet<String>,
     probing: bool,
     probed_at: Option<Instant>,
-    /// The page to open once the plugins' pages exist, after a restart.
-    pending_page: Option<String>,
+    /// The plugin's page to open once the plugins' pages exist.
+    pending_page: PendingPage,
     icons: Icons,
     /// A restart is starting the new sandbox.
     restarting: bool,
@@ -112,7 +114,7 @@ impl Discover {
             new_addons: BTreeSet::new(),
             probing: false,
             probed_at: None,
-            pending_page: None,
+            pending_page: PendingPage::default(),
             icons: Icons::default(),
             restarting: false,
             updates: HashMap::new(),
@@ -202,10 +204,16 @@ pub(super) fn start(app: &Rc<App>, restart_page: Option<&str>) {
     ));
     // The plugins' pages need to know how a package is removed.
     check_package_kit(app);
-    // A plugin's page is there once the plugins are found.
+    // A plugin's page is there once the plugins are found, unless the user
+    // picks another page meanwhile.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_some()) {
-        app.discover.borrow_mut().pending_page = Some(page.to_owned());
+        show_plugin_page(app, page);
     }
+    app.ui.window.connect_picked(glib::clone!(
+        #[weak]
+        app,
+        move |_| forget_pending_page(&app)
+    ));
     // The copy is enough for the sidebar's updates; the server is asked
     // when the page opens.
     let (url, cache) = {
@@ -329,13 +337,62 @@ async fn typewhisper_repository(kit: &PackageKit, reread: bool) -> Result<(bool,
 /// The plugins are found and have their pages.
 pub(super) fn plugins_found(app: &Rc<App>) {
     refresh(app);
-    let page = app.discover.borrow_mut().pending_page.take();
+    let page = app.discover.borrow_mut().pending_page.found();
     if let Some(page) = page {
-        if app.ui.window.has_page(&page) {
-            app.ui.window.show(&page);
+        show_plugin_page(app, &page);
+    }
+}
+
+/// Opens the plugin's page `page`, or Discover Plugins when there is no such
+/// plugin. Before the plugins are found, the page opens once they are.
+pub(super) fn show_plugin_page(app: &Rc<App>, page: &str) {
+    let exists = app.ui.window.has_page(page);
+    let shown = app.discover.borrow_mut().pending_page.request(page, exists);
+    if let Some(shown) = shown {
+        app.ui.window.show(&shown);
+    }
+}
+
+/// Another page was asked for, and a plugin's page no longer opens once the
+/// plugins are found.
+pub(super) fn forget_pending_page(app: &App) {
+    app.discover.borrow_mut().pending_page.forget();
+}
+
+/// A plugin's page asked for before the plugins were found, after a restart
+/// or with `--page`.
+#[derive(Debug, Default)]
+struct PendingPage {
+    page: Option<String>,
+    /// The plugins were found, and have their pages.
+    found: bool,
+}
+
+impl PendingPage {
+    /// The page that a request for the plugin's page `page` shows: the page
+    /// if it `exists`, Discover Plugins once the plugins are found without
+    /// it, and none before, when the page waits for the plugins. A request
+    /// takes the place of a page that waits.
+    fn request(&mut self, page: &str, exists: bool) -> Option<String> {
+        self.page = None;
+        if exists {
+            Some(page.to_owned())
+        } else if self.found {
+            Some(window::DISCOVER_PLUGINS.to_owned())
         } else {
-            app.ui.window.show(window::DISCOVER_PLUGINS);
+            self.page = Some(page.to_owned());
+            None
         }
+    }
+
+    /// The plugins are found: the page that waits for them, if any.
+    fn found(&mut self) -> Option<String> {
+        self.found = true;
+        self.page.take()
+    }
+
+    fn forget(&mut self) {
+        self.page = None;
     }
 }
 
@@ -465,7 +522,7 @@ pub(super) fn refresh(app: &Rc<App>) {
         user_installation: sandbox::user_installation(),
         package_kit: matches!(discover.package_kit, PackageKitState::Ready { .. }),
     };
-    let rows = catalog::rows(catalog, &context);
+    let rows = managed_rows(app, catalog::rows(catalog, &context));
     // A plugin of a development folder is the developer's to update.
     let updatable: HashMap<String, Option<Version>> = app
         .state
@@ -501,9 +558,41 @@ pub(super) fn refresh(app: &Rc<App>) {
     }
 }
 
+/// The rows as the managed settings allow them: a plugin they refuse, or
+/// any plugin while they refuse plugin downloads, says why in place of its
+/// offer.
+fn managed_rows(app: &App, rows: Vec<Row>) -> Vec<Row> {
+    rows.into_iter()
+        .map(|mut row| {
+            if row.offer.is_available()
+                && row.offer != Offer::Restart
+                && let Some(refusal) = refusal(app, &row.entry)
+            {
+                row.offer = Offer::Refused(refusal.text());
+            }
+            row
+        })
+        .collect()
+}
+
+/// Why the managed settings do not let the user install this plugin.
+fn refusal(app: &App, entry: &Entry) -> Option<crate::managed::Refusal> {
+    let restrictions = app.restrictions();
+    let locality = match entry.locality {
+        Locality::Local => "local",
+        Locality::Cloud => "cloud",
+        Locality::Configurable => "configurable",
+    };
+    restrictions
+        .plugin(&entry.id, locality, &entry.categories)
+        .or_else(|| restrictions.plugin_downloads())
+}
+
 /// How each newer version reaches its plugin, by where the plugin comes
 /// from: a plugin from the catalog downloads it, if this build downloads; an
 /// add-on gets it with the software updates, a package with the system's.
+/// While the managed settings refuse plugin downloads, only the updates
+/// that come with the system's remain.
 fn update_offers(
     app: &App,
     catalog: &Catalog,
@@ -511,12 +600,16 @@ fn update_offers(
     updates: &[(String, Version)],
 ) -> HashMap<String, Update> {
     let state = app.state.borrow();
+    let refused = app.restrictions().plugin_downloads().is_some();
     updates
         .iter()
         .filter_map(|(id, version)| {
             let plugin = state.plugins.iter().find(|p| &p.manifest.id == id)?;
             let route = catalog.get(id)?.route(host).ok()?;
             let offer = update_offer(plugin.origin, &route)?;
+            if refused && !matches!(offer, UpdateOffer::Software | UpdateOffer::System) {
+                return None;
+            }
             let update = Update {
                 version: catalog::short_version(version),
                 offer,
@@ -683,6 +776,18 @@ fn date(time: SystemTime) -> String {
 const DATE_FORMAT: &str = n_("%b %-d, %Y");
 
 fn act(app: &Rc<App>, action: Action) {
+    // The page offers none of these for a refused plugin; the managed
+    // settings may have changed since it showed.
+    if let Action::Install(row)
+    | Action::Download(row)
+    | Action::InstallPackage(row)
+    | Action::CopyCommand(row) = &action
+        && let Some(refusal) = refusal(app, &row.entry)
+    {
+        app.notice(&refusal.text());
+        refresh(app);
+        return;
+    }
     match action {
         Action::Install(row) => open_in_software(app, &row),
         Action::Download(row) => download(app, &row.entry),
@@ -800,6 +905,11 @@ pub(super) fn update(app: &Rc<App>, id: &str) {
     let Some(entry) = entry else {
         return;
     };
+    if let Some(refusal) = app.restrictions().plugin_downloads() {
+        app.notice(&refusal.text());
+        refresh(app);
+        return;
+    }
     let route = entry.route(&app.discover.borrow().host);
     match route {
         #[cfg(feature = "plugin-downloads")]
@@ -937,12 +1047,11 @@ fn open_addon(
             #[weak]
             app,
             move |opened| match opened {
-                Ok(()) if discover && purpose == Purpose::Install =>
-                    app.ui.window.toast_long(&tr_with(
-                        "In Discover, open Add-ons and install {plugin}.",
-                        &[("plugin", &name)],
-                    )),
-                Ok(()) if discover => app.ui.window.toast_long(&tr_with(
+                Ok(()) if discover && purpose == Purpose::Install => app.notice_long(&tr_with(
+                    "In Discover, open Add-ons and install {plugin}.",
+                    &[("plugin", &name)],
+                )),
+                Ok(()) if discover => app.notice_long(&tr_with(
                     "In Discover, open Add-ons to find {plugin}.",
                     &[("plugin", &name)],
                 )),
@@ -988,7 +1097,8 @@ fn show_command(app: &Rc<App>, heading: &str, command: &str, body: &str) {
         .margin_start(10)
         .margin_end(10)
         .build();
-    let frame = gtk::Box::builder().css_classes(["card"]).build();
+    let frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    frame.add_css_class("card");
     frame.append(&text);
     let dialog = adw::AlertDialog::builder()
         .heading(heading)
@@ -1007,7 +1117,7 @@ fn show_command(app: &Rc<App>, heading: &str, command: &str, body: &str) {
             app,
             move |_, _| {
                 app.ui.window.window.clipboard().set_text(&command);
-                app.toast(&tr("Command copied."));
+                app.notice(&tr("Command copied."));
             }
         ),
     );
@@ -1088,7 +1198,7 @@ fn restart_with_addon(app: &Rc<App>, row: &Row) {
         may_restart(state.phase, state.busy, state.recovering.is_some())
     };
     if !idle {
-        app.toast(&tr("Restart TypeWhisper once the dictation is done."));
+        app.notice(&tr("Restart TypeWhisper once the dictation is done."));
         return;
     }
     let Some(application) = app.ui.window.window.application() else {
@@ -1124,7 +1234,7 @@ fn restart_with_addon(app: &Rc<App>, row: &Row) {
                 Ok(()) => application.quit(),
                 Err(error) => {
                     app.discover.borrow_mut().restarting = false;
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "TypeWhisper could not restart: {error}",
                         &[("error", &error)],
                     ));
@@ -1232,6 +1342,34 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugins_page_waits_for_the_plugins_unless_another_page_is_asked_for() {
+        let groq = "plugin:com.typewhisper.groq";
+        let mut pending = PendingPage::default();
+        assert_eq!(pending.request(groq, false), None);
+        assert_eq!(pending.found(), Some(groq.to_owned()));
+
+        // Another page asked for meanwhile wins.
+        let mut pending = PendingPage::default();
+        assert_eq!(pending.request(groq, false), None);
+        pending.forget();
+        assert_eq!(pending.found(), None);
+
+        // So does a later plugin's page.
+        let mut pending = PendingPage::default();
+        assert_eq!(pending.request(groq, false), None);
+        assert_eq!(pending.request("plugin:other", false), None);
+        assert_eq!(pending.found(), Some("plugin:other".to_owned()));
+
+        // Once the plugins are found, a page opens at once.
+        assert_eq!(pending.request(groq, true), Some(groq.to_owned()));
+        assert_eq!(
+            pending.request("plugin:missing", false),
+            Some(window::DISCOVER_PLUGINS.to_owned())
+        );
+        assert_eq!(pending.found(), None);
+    }
 
     #[test]
     fn asks_for_each_icon_once_and_for_failed_ones_after_a_load() {

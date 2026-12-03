@@ -76,8 +76,8 @@ impl ServerProfiles {
             .icon_name("list-add-symbolic")
             .tooltip_text(tr("Add Profile"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        add.add_css_class("flat");
         group.set_header_suffix(Some(&add));
         let key_turn = async_channel::bounded(1);
         let _ = key_turn.0.try_send(());
@@ -410,9 +410,9 @@ impl ModelField {
             .icon_name("view-list-symbolic")
             .tooltip_text(tr("Models"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .popover(&popover)
             .build();
+        button.add_css_class("flat");
         row.add_suffix(&button);
         list.connect_row_activated(glib::clone!(
             #[weak]
@@ -516,8 +516,8 @@ impl Editor {
         let remove_key = gtk::Button::builder()
             .icon_name("user-trash-symbolic")
             .tooltip_text(tr("Remove API key"))
-            .css_classes(["flat"])
             .build();
+        remove_key.add_css_class("flat");
         key_saved.append(&remove_key);
         key_saved.set_visible(saved_key.is_some());
         key.add_suffix(&key_saved);
@@ -727,10 +727,12 @@ impl Editor {
         page.add(&connection);
         page.add(&transcription);
         page.add(&text);
+        // Added, as the builder's `css_classes` would take away the row's
+        // own `button` class, and with it the look of a button.
         let delete = adw::ButtonRow::builder()
             .title(tr("Delete Profile"))
-            .css_classes(["destructive-action"])
             .build();
+        delete.add_css_class("destructive-action");
         if !is_new && !p.is_default() {
             let danger = adw::PreferencesGroup::new();
             danger.add(&delete);
@@ -740,10 +742,8 @@ impl Editor {
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&page));
         let cancel = gtk::Button::with_label(&tr("Cancel"));
-        let save = gtk::Button::builder()
-            .label(tr("Save"))
-            .css_classes(["suggested-action"])
-            .build();
+        let save = gtk::Button::with_label(&tr("Save"));
+        save.add_css_class("suggested-action");
         let header = adw::HeaderBar::builder()
             .show_start_title_buttons(false)
             .show_end_title_buttons(false)

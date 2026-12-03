@@ -20,13 +20,13 @@ case "$format" in
     # appstream brings the ITS rules that msgfmt needs to translate the metadata.
     apt-get install -y -qq --no-install-recommends \
       build-essential ca-certificates curl pkg-config gettext appstream dpkg-dev python3 \
-      libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev libpulse-dev > /dev/null
+      libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev libpulse-dev libgstreamer1.0-dev > /dev/null
     ;;
   rpm)
     zypper --non-interactive --quiet refresh
     zypper --non-interactive --quiet install --no-recommends \
       gcc gcc-c++ curl tar gzip pkg-config gettext-tools AppStream python3 rpm-build \
-      gtk4-devel libadwaita-devel libpulse-devel meson ninja wayland-devel wayland-protocols-devel
+      gtk4-devel libadwaita-devel libpulse-devel gstreamer-devel meson ninja wayland-devel wayland-protocols-devel
     ;;
   *)
     echo "usage: app.sh deb|rpm" >&2
