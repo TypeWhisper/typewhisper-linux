@@ -52,6 +52,50 @@ struct Batch {
     current: Option<u64>,
 }
 
+impl Batch {
+    /// This is the batch of `generation`, and it was not stopped.
+    fn goes_on(&self, generation: u64) -> bool {
+        self.generation == generation && !self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+impl Files {
+    /// Starts a batch with every file that is not done, and returns its
+    /// generation.
+    fn begin(&mut self) -> u64 {
+        self.queue.retry_all();
+        self.generation += 1;
+        self.batch = Some(Batch {
+            generation: self.generation,
+            cancelled: Arc::default(),
+            stopper: None,
+            current: None,
+        });
+        self.generation
+    }
+
+    /// The batch of `generation` while it goes on.
+    fn running(&mut self, generation: u64) -> Option<&mut Batch> {
+        self.batch.as_mut().filter(|b| b.goes_on(generation))
+    }
+
+    /// Stop: the file that runs is cancelled, the others wait, as on macOS.
+    /// A plugin process that still starts has no stopper yet; the batch
+    /// refuses it when it is ready, see [`start_plugin`].
+    fn stop(&mut self) {
+        let Some(batch) = self.batch.as_mut() else {
+            return;
+        };
+        batch.cancelled.store(true, Ordering::SeqCst);
+        if let Some(stopper) = &batch.stopper {
+            stopper.stop();
+        }
+        if let Some(current) = batch.current {
+            self.queue.set_state(current, State::Cancelled);
+        }
+    }
+}
+
 /// The app's action that opens File Transcription, for `--files`.
 pub(super) const OPEN_PAGE: &str = "open-file-transcription";
 /// The app's action that adds files, by path, and opens the page.
@@ -111,7 +155,7 @@ fn handle(app: &Rc<App>, request: Request) {
         Request::ChooseFiles => choose_files(app),
         Request::Add(paths) => add(app, paths),
         Request::TranscribeAll => transcribe_all(app),
-        Request::Stop => stop(app),
+        Request::Stop => app.files.borrow_mut().stop(),
         Request::ClearAll => {
             if app.files.borrow().batch.is_none() {
                 app.files.borrow_mut().queue.clear();
@@ -249,18 +293,7 @@ fn transcribe_all(app: &Rc<App>) {
     let Some(model) = app.current_model() else {
         return;
     };
-    let generation = {
-        let mut files = app.files.borrow_mut();
-        files.queue.retry_all();
-        files.generation += 1;
-        files.batch = Some(Batch {
-            generation: files.generation,
-            cancelled: Arc::default(),
-            stopper: None,
-            current: None,
-        });
-        files.generation
-    };
+    let generation = app.files.borrow_mut().begin();
     let run = Run {
         source: app.source(),
         options: app.transcription_options(),
@@ -270,21 +303,6 @@ fn transcribe_all(app: &Rc<App>) {
         generation,
     };
     glib::spawn_future_local(run_batch(Rc::clone(app), run));
-}
-
-/// Stop: the file that runs is cancelled, the others wait, as on macOS.
-fn stop(app: &App) {
-    let mut files = app.files.borrow_mut();
-    let Some(batch) = files.batch.as_mut() else {
-        return;
-    };
-    batch.cancelled.store(true, Ordering::SeqCst);
-    if let Some(stopper) = &batch.stopper {
-        stopper.stop();
-    }
-    if let Some(current) = batch.current {
-        files.queue.set_state(current, State::Cancelled);
-    }
 }
 
 /// What a batch transcribes with, as it was when it started.
@@ -304,7 +322,7 @@ impl Run {
             .borrow()
             .batch
             .as_ref()
-            .is_some_and(|b| b.generation == self.generation && !b.cancelled.load(Ordering::SeqCst))
+            .is_some_and(|b| b.goes_on(self.generation))
     }
 
     fn cancelled(&self, app: &App) -> Arc<AtomicBool> {
@@ -358,6 +376,11 @@ async fn run_batch(app: Rc<App>, run: Run) {
             }
         };
         plugin = Some(Arc::clone(&started));
+        // Stop may come while the model loads; then nothing goes to the
+        // engine, which for a cloud engine means no upload.
+        if !run.goes_on(&app) {
+            break;
+        }
 
         set_current(&app, id, State::Transcribing);
         let began = Instant::now();
@@ -487,14 +510,18 @@ async fn start_plugin(app: &App, run: &Run) -> Result<Plugin, CallError> {
     .unwrap_or_else(|_| Err(tr("The plugin host crashed.")));
     let process = started.map_err(CallError::Failed)?;
     let takes_settings = process.takes_settings();
-    {
-        let mut files = app.files.borrow_mut();
-        match files.batch.as_mut() {
-            Some(batch) if batch.generation == run.generation => {
-                batch.stopper = Some(process.stopper());
-            }
-            _ => return Err(CallError::Lost),
+    let attached = match app.files.borrow_mut().running(run.generation) {
+        Some(batch) => {
+            batch.stopper = Some(process.stopper());
+            true
         }
+        None => false,
+    };
+    if !attached {
+        // Stop came while the process started, or the batch is over. The
+        // process ends off the main thread, as it waits for the plugin.
+        drop(gio::spawn_blocking(move || drop(process)));
+        return Err(CallError::Lost);
     }
     let plugin: Plugin = Arc::new(Mutex::new(process));
     if takes_settings {
@@ -768,4 +795,34 @@ fn export_failed(app: &App, names: &[String]) {
         .build();
     dialog.add_response("ok", &tr("OK"));
     dialog.present(Some(&app.ui.window.window));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_stopped_while_its_plugin_starts_goes_no_further() {
+        let mut files = Files::default();
+        files
+            .queue
+            .add([PathBuf::from("a.wav"), PathBuf::from("b.wav")]);
+        let ids: Vec<u64> = files.queue.items().iter().map(|i| i.id).collect();
+        let generation = files.begin();
+        // The first file was read, and its plugin process still starts, so
+        // the batch has no stopper yet.
+        let batch = files.running(generation).expect("the batch runs");
+        batch.current = Some(ids[0]);
+        files.queue.set_state(ids[0], State::Loading(Some(1.0)));
+
+        files.stop();
+
+        assert!(files.running(generation).is_none());
+        assert_eq!(files.queue.item(ids[0]).unwrap().state, State::Cancelled);
+        assert_eq!(files.queue.item(ids[1]).unwrap().state, State::Waiting);
+        // A newer batch goes on; the stopped one does not take its place.
+        let newer = files.begin();
+        assert!(files.running(newer).is_some());
+        assert!(files.running(generation).is_none());
+    }
 }
