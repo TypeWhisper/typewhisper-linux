@@ -200,6 +200,7 @@ impl Plugin {
             "text": transcript.text,
             "language": transcript.language,
             "noSpeechProbability": transcript.no_speech_probability(),
+            "segments": transcript.timed_segments(),
             "audioMs": audio.as_millis() as u64,
             "decodeMs": started.elapsed().as_millis() as u64
         }))

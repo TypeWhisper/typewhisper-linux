@@ -4,7 +4,9 @@
 pub mod advanced;
 pub mod dictation;
 pub mod discover;
+pub mod file_transcription;
 pub mod general;
+pub mod history;
 pub mod home;
 pub mod hotkeys;
 pub mod job;
@@ -13,6 +15,7 @@ pub mod plugin;
 pub mod recovery;
 pub mod sound;
 pub mod spoken_language;
+pub mod statistics;
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;

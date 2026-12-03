@@ -58,6 +58,17 @@ pub const TOGGLE_SILENCE_STOP_DURATION: &str = "toggleDictationSilenceStopDurati
 /// How many days recovery recordings stay: 1, 7, 30 (the default), 60, 90 or
 /// 180, 0 for ever, or -1 to write none. The macOS key and values.
 pub const DICTATION_RECOVERY_RETENTION_DAYS: &str = "dictationRecoveryRetentionDays";
+/// Save each file transcribed on File Transcription when it is done. Off by
+/// default. The macOS key.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE: &str = "fileTranscriptionAutoSave";
+/// The format Auto-Save writes: `txt`, `md` (the default), `srt` or `vtt`.
+/// The macOS key and values.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE_FORMAT: &str = "fileTranscriptionAutoSaveFormat";
+/// The folder Auto-Save writes to; missing means next to the original file.
+/// macOS keeps a security-scoped bookmark under
+/// `fileTranscriptionAutoSaveFolderBookmark` instead, which only a Mac can
+/// read.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE_FOLDER: &str = "fileTranscriptionAutoSaveFolder";
 /// When a local engine's model is unloaded after its last use, in seconds: 0
 /// for never, -1 right after each use, or 120, 300, 600 (the default), 1800
 /// or 3600. The macOS key and values.
@@ -122,6 +133,15 @@ pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
 /// what General shows; outside Flatpak, the file itself tells. The macOS key,
 /// where it holds the user's choice.
 pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
+
+/// Save each dictation in History. On by default, as on macOS.
+pub const HISTORY_ENABLED: &str = "historyEnabled";
+/// Keep each dictation's recording with its History entry. Off by default,
+/// as on macOS.
+pub const SAVE_AUDIO_WITH_HISTORY: &str = "saveAudioWithHistory";
+/// How many days History entries stay: 0 (the default) for ever, or 30, 60,
+/// 90 or 180. The macOS key and values.
+pub const HISTORY_RETENTION_DAYS: &str = "historyRetentionDays";
 
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
