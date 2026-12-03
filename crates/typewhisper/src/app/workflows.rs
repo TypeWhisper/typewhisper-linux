@@ -72,20 +72,39 @@ pub(super) fn load() -> Workflows {
     })
 }
 
-fn save(app: &App) -> Result<(), String> {
-    let json = app.workflows.borrow().to_json();
+fn write(workflows: &Workflows) -> Result<(), String> {
     let path = path().map_err(|e| e.to_string())?;
-    tw_platform::files::write_private(&path, json.as_bytes()).map_err(|e| e.to_string())
+    tw_platform::files::write_private(&path, workflows.to_json().as_bytes())
+        .map_err(|e| e.to_string())
+}
+
+fn save(app: &App) -> Result<(), String> {
+    write(&app.workflows.borrow())
+}
+
+/// Why the workflows could not be saved, in the app's language.
+fn not_saved(error: &str) -> String {
+    tr_with(
+        "The workflows could not be saved: {error}",
+        &[("error", error)],
+    )
 }
 
 /// Saves the workflows and shows them, or says why they could not be saved.
 pub(super) fn saved(app: &Rc<App>) -> Result<(), String> {
-    let result = save(app).map_err(|error| {
-        tr_with(
-            "The workflows could not be saved: {error}",
-            &[("error", &error)],
-        )
-    });
+    let result = save(app).map_err(|error| not_saved(&error));
+    refresh(app);
+    result
+}
+
+/// Changes the workflows with `edit`, saves and shows them. A change that
+/// cannot be saved is taken back, and the error says why.
+pub(super) fn change(app: &Rc<App>, edit: impl FnOnce(&mut Workflows)) -> Result<(), String> {
+    let result = app
+        .workflows
+        .borrow_mut()
+        .change(edit, write)
+        .map_err(|error| not_saved(&error));
     refresh(app);
     result
 }
@@ -284,10 +303,7 @@ fn handle(app: &Rc<App>, request: Request) {
         Request::Enable(id, enabled) => {
             let changed = app.workflows.borrow_mut().set_enabled(&id, enabled, &now());
             if changed && let Err(error) = save(app) {
-                app.toast(&tr_with(
-                    "The workflows could not be saved: {error}",
-                    &[("error", &error)],
-                ));
+                app.toast(&not_saved(&error));
             }
         }
         Request::Move(id, offset) => {

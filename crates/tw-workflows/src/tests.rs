@@ -159,6 +159,46 @@ fn lists_by_order_then_name_and_reorders_like_macos() {
 }
 
 #[test]
+fn keeps_a_change_only_when_it_is_saved() {
+    let mut workflows = Workflows::default();
+    workflows.add(workflow("A", "alpha", Template::Summary, Trigger::manual()));
+    let ids = |w: &Workflows| w.all().iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    let draft = workflow("B", "Beta", Template::Summary, Trigger::manual());
+
+    // A new workflow that could not be written is taken out again, so that
+    // saving once more adds it once and cancelling leaves nothing behind.
+    let failed = workflows.change(|list| list.add(draft.clone()), |_| Err("disk full"));
+    assert_eq!(failed, Err("disk full"));
+    assert_eq!(ids(&workflows), ["A"]);
+    let mut written = String::new();
+    let saved = workflows.change(
+        |list| list.add(draft.clone()),
+        |list| {
+            written = list.to_json();
+            Ok::<(), &str>(())
+        },
+    );
+    assert_eq!(saved, Ok(()));
+    assert_eq!(ids(&workflows), ["A", "B"]);
+    assert_eq!(
+        ids(&Workflows::from_json(written.as_bytes()).unwrap()),
+        ["A", "B"]
+    );
+
+    // An edit that could not be written is undone as well.
+    let mut edited = workflows.get("A").unwrap().clone();
+    edited.name = "renamed".to_owned();
+    let failed = workflows.change(
+        |list| {
+            list.replace(edited);
+        },
+        |_| Err("disk full"),
+    );
+    assert!(failed.is_err());
+    assert_eq!(workflows.get("A").unwrap().name, "alpha");
+}
+
+#[test]
 fn matches_app_workflows_before_always_and_honours_exclusions() {
     let mut workflows = Workflows::default();
     workflows.add(workflow(

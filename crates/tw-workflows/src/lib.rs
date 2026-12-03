@@ -462,7 +462,7 @@ struct Stored {
 }
 
 /// The workflows in the order the user gave them.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Workflows {
     workflows: Vec<Workflow>,
     /// Entries this version cannot read, written back as they are.
@@ -526,6 +526,23 @@ impl Workflows {
 
     pub fn all(&self) -> &[Workflow] {
         &self.workflows
+    }
+
+    /// Applies `edit` and keeps the result only when `write` stores it, so
+    /// that a change that could not be saved leaves the workflows as they
+    /// were.
+    pub fn change<E>(
+        &mut self,
+        edit: impl FnOnce(&mut Self),
+        write: impl FnOnce(&Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let before = self.clone();
+        edit(self);
+        let written = write(self);
+        if written.is_err() {
+            *self = before;
+        }
+        written
     }
 
     pub fn get(&self, id: &str) -> Option<&Workflow> {

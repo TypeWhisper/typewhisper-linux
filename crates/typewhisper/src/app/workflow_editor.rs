@@ -1202,13 +1202,14 @@ impl Editor {
             return;
         }
         draft.updated_at = workflows::now();
-        {
-            let mut list = app.workflows.borrow_mut();
+        // A workflow that could not be saved leaves the list as it was, so
+        // that saving again adds it once and discarding drops it.
+        let saved = workflows::change(&app, |list| {
             if self.is_new || !list.replace(draft.clone()) {
                 list.add(draft);
             }
-        }
-        match workflows::saved(&app) {
+        });
+        match saved {
             Ok(()) => self.dialog.force_close(),
             Err(error) => self.toast(&error),
         }
