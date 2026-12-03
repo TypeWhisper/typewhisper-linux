@@ -188,6 +188,16 @@ pub fn form(fields: &[(&str, &str)], wav: &[u8]) -> Body {
 /// A form like [`form`] with the file under `file_field`, for services that
 /// do not call it `file`, such as `audio`.
 pub fn form_named(file_field: &str, fields: &[(&str, &str)], wav: &[u8]) -> Body {
+    build_form(file_field, fields, wav, false)
+}
+
+/// A form like [`form`] with the file after the fields, for services such as
+/// xAI that may ignore fields that follow it.
+pub fn form_file_last(fields: &[(&str, &str)], wav: &[u8]) -> Body {
+    build_form("file", fields, wav, true)
+}
+
+fn build_form(file_field: &str, fields: &[(&str, &str)], wav: &[u8], file_last: bool) -> Body {
     let boundary = boundary(|candidate| {
         let needle = candidate.as_bytes();
         let contains = |haystack: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
@@ -195,23 +205,32 @@ pub fn form_named(file_field: &str, fields: &[(&str, &str)], wav: &[u8]) -> Body
     });
 
     let mut bytes = Vec::with_capacity(wav.len() + 512);
-    bytes.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"audio.wav\"\r\n\
-             Content-Type: audio/wav\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    bytes.extend_from_slice(wav);
+    let file = |bytes: &mut Vec<u8>| {
+        bytes.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"audio.wav\"\r\n\
+                 Content-Type: audio/wav\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        bytes.extend_from_slice(wav);
+        bytes.extend_from_slice(b"\r\n");
+    };
+    if !file_last {
+        file(&mut bytes);
+    }
     for (name, value) in fields {
         bytes.extend_from_slice(
             format!(
-                "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}"
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
             )
             .as_bytes(),
         );
     }
-    bytes.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    if file_last {
+        file(&mut bytes);
+    }
+    bytes.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     Body {
         content_type: format!("multipart/form-data; boundary={boundary}"),
         bytes,
@@ -708,6 +727,15 @@ mod tests {
         assert_eq!(values[1].1, "de");
         assert!(values[2].0.ends_with("name=\"languages[]\""));
         assert_eq!(values[2].1, "en");
+        let last = form_file_last(&fields, &wav);
+        let last_parts = self::parts(&last);
+        assert!(last_parts[0].0.ends_with("name=\"model\""));
+        assert!(
+            last_parts[3]
+                .0
+                .contains("name=\"file\"; filename=\"audio.wav\"")
+        );
+        assert_eq!(last_parts[3].1, wav);
         let named = form_named("audio", &fields, &wav);
         assert!(
             self::parts(&named)[0]
