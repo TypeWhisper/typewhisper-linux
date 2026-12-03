@@ -395,7 +395,7 @@ fn parse_sync(
             }
             (cleaned.unwrap_or(text).to_owned(), Vec::new())
         }
-        Endpoint::Sync => (text.to_owned(), sync_segments(&json)),
+        Endpoint::Sync => (text.to_owned(), sentences(&json)),
     };
     if let Some(end) = segments.iter().map(|s| s.end).reduce(f64::max) {
         duration = duration.max(end);
@@ -408,68 +408,138 @@ fn parse_sync(
     })
 }
 
-/// A segment per word, as from the async API. The Sync API leaves out the
-/// times of words it cannot align; such a word joins the segment before it
-/// (or after it, at the start), so no text is lost.
-fn sync_segments(json: &Value) -> Vec<Segment> {
-    let mut segments: Vec<Segment> = Vec::new();
-    let mut leading: Vec<&str> = Vec::new();
+/// The longest a segment gets, in seconds. Text AssemblyAI does not
+/// punctuate would otherwise be a single subtitle; a word that would take a
+/// segment past this starts the next one.
+const MAXIMUM_SEGMENT_SECONDS: f64 = 10.0;
+
+/// The marks that end a sentence: full stops, question and exclamation marks
+/// in Latin, CJK, Arabic, Urdu and Devanagari script.
+const SENTENCE_ENDS: &[char] = &['.', '!', '?', '。', '！', '？', '｡', '؟', '۔', '।'];
+
+/// Closing quotes and brackets, which may follow a sentence's last mark.
+const CLOSING_MARKS: &[char] = &['"', '\'', '”', '’', '»', ')', ']', '）', '」', '』'];
+
+/// The words of a Sync answer or a finished job as a segment per sentence,
+/// from the start of its first word to the end of its last, as the
+/// Speechmatics and Deepgram plugins hand them over. The Windows plugin sends
+/// a segment per word, a subtitle per word in a file's SRT or WebVTT export.
+/// A sentence ends after a word with a mark from [`SENTENCE_ENDS`], or before
+/// a word that would take it past [`MAXIMUM_SEGMENT_SECONDS`]. Words keep the
+/// spacing the text gives them, so Chinese and Japanese get no spaces.
+///
+/// The Sync API leaves out the times of words it cannot align, and a word
+/// that starts before the word before it keeps its text but not its times.
+/// A sentence without any times joins the segment before it (or the next
+/// one, at the start), so no text is lost.
+fn sentences(json: &Value) -> Vec<Segment> {
+    let text = json["text"].as_str().unwrap_or_default();
+    let mut segments = Vec::new();
+    let mut sentence = Sentence::default();
+    // Where the search for the next word in the text starts, and where the
+    // word before it ended when the text has it.
+    let mut search_from = 0;
+    let mut previous_end: Option<usize> = None;
+    let mut previous_start: Option<f64> = None;
     for word in json["words"].as_array().into_iter().flatten() {
-        let Some(text) = word["text"]
+        let Some(content) = word["text"]
             .as_str()
             .map(str::trim)
             .filter(|t| !t.is_empty())
         else {
             continue;
         };
-        let times = milliseconds(word, "start").zip(milliseconds(word, "end"));
-        match times {
-            Some((start, end))
-                if end >= start && segments.last().is_none_or(|last| start >= last.start) =>
+        let at = text[search_from..]
+            .find(content)
+            .map(|offset| search_from + offset);
+        let separator = if at.is_some() && at == previous_end {
+            ""
+        } else {
+            " "
+        };
+        previous_end = at.map(|at| at + content.len());
+        search_from = previous_end.unwrap_or(search_from);
+        let times = milliseconds(word, "start")
+            .zip(milliseconds(word, "end"))
+            .filter(|&(start, end)| end >= start && previous_start.is_none_or(|p| start >= p));
+        if let Some((start, end)) = times {
+            previous_start = Some(start);
+            if sentence
+                .start
+                .is_some_and(|first| end - first > MAXIMUM_SEGMENT_SECONDS)
             {
-                leading.push(text);
-                segments.push(Segment {
-                    text: leading.join(" "),
-                    start,
-                    end,
-                    no_speech_probability: None,
-                });
-                leading.clear();
+                sentence.finish(&mut segments);
             }
-            _ => match segments.last_mut() {
-                Some(last) => {
-                    last.text.push(' ');
-                    last.text.push_str(text);
-                }
-                None => leading.push(text),
-            },
+        }
+        sentence.add(content, separator, times);
+        if ends_sentence(content) {
+            sentence.finish(&mut segments);
         }
     }
+    sentence.finish(&mut segments);
     segments
 }
 
-/// A finished job: the text, the detected language or else the requested
-/// one, and a segment per word.
-fn parse_completed(json: &Value, requested: Option<&str>) -> Result<Transcript, Error> {
-    let text = text(json)?;
-    let segments: Vec<Segment> = json["words"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|word| {
-            let text = word["text"]
-                .as_str()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())?;
-            let (start, end) = milliseconds(word, "start").zip(milliseconds(word, "end"))?;
-            (end >= start).then(|| Segment {
-                text: text.to_owned(),
+/// Whether a word ends with a mark that ends a sentence, perhaps followed by
+/// closing quotes or brackets.
+fn ends_sentence(word: &str) -> bool {
+    word.trim_end_matches(CLOSING_MARKS)
+        .ends_with(SENTENCE_ENDS)
+}
+
+/// The sentence being read: its text, the spacing before its first word and
+/// the times of its words.
+#[derive(Default)]
+struct Sentence {
+    text: String,
+    separator: &'static str,
+    start: Option<f64>,
+    end: Option<f64>,
+}
+
+impl Sentence {
+    /// Adds a word after `separator`, which a sentence does not start with.
+    fn add(&mut self, word: &str, separator: &'static str, times: Option<(f64, f64)>) {
+        if self.text.is_empty() {
+            self.separator = separator;
+        } else {
+            self.text.push_str(separator);
+        }
+        self.text.push_str(word);
+        if let Some((start, end)) = times {
+            self.start = self.start.or(Some(start));
+            self.end = Some(self.end.map_or(end, |e| e.max(end)));
+        }
+    }
+
+    /// Hands the sentence over as a segment, or without times to the segment
+    /// before it, and starts the next sentence. Without a segment before it,
+    /// an untimed sentence stays to start the next one.
+    fn finish(&mut self, segments: &mut Vec<Segment>) {
+        let text = std::mem::take(&mut self.text);
+        if let (Some(start), Some(end)) = (self.start, self.end) {
+            segments.push(Segment {
+                text,
                 start,
                 end,
                 no_speech_probability: None,
-            })
-        })
-        .collect();
+            });
+        } else if let Some(last) = segments.last_mut().filter(|_| !text.is_empty()) {
+            last.text.push_str(self.separator);
+            last.text.push_str(&text);
+        } else {
+            self.text = text;
+            return;
+        }
+        *self = Self::default();
+    }
+}
+
+/// A finished job: the text, the detected language or else the requested
+/// one, and a segment per sentence.
+fn parse_completed(json: &Value, requested: Option<&str>) -> Result<Transcript, Error> {
+    let text = text(json)?;
+    let segments = sentences(json);
     let last_word = segments.iter().map(|s| s.end).reduce(f64::max);
     let duration = match (json["audio_duration"].as_f64(), last_word) {
         (Some(audio), Some(last)) => Some(audio.max(last)),
@@ -608,8 +678,7 @@ mod tests {
         assert_eq!(reply["result"]["language"], "de");
         assert_eq!(
             reply["result"]["segments"],
-            json!([{"text": "Hallo", "start": 0.12, "end": 0.48},
-                   {"text": "Welt.", "start": 0.52, "end": 0.9}])
+            json!([{"text": "Hallo Welt.", "start": 0.12, "end": 0.9}])
         );
         let request = received.recv().unwrap();
         assert!(request.head.starts_with("POST /sync "));
@@ -666,8 +735,7 @@ mod tests {
         assert_eq!(reply["result"]["language"], "en");
         assert_eq!(
             reply["result"]["segments"],
-            json!([{"text": "Hello", "start": 0.0, "end": 0.4},
-                   {"text": "there.", "start": 0.45, "end": 0.8}])
+            json!([{"text": "Hello there.", "start": 0.0, "end": 0.8}])
         );
         let upload = received.recv().unwrap();
         assert!(upload.head.starts_with("POST /v2/upload "));
@@ -833,11 +901,103 @@ mod tests {
         assert!(received.try_recv().is_err());
     }
 
+    /// The segments' texts and times in milliseconds.
+    fn segments_of(text: &str, words: Value) -> Vec<(String, u64, u64)> {
+        sentences(&json!({"text": text, "words": words}))
+            .into_iter()
+            .map(|s| {
+                let ms = |seconds: f64| (seconds * 1000.0).round() as u64;
+                (s.text, ms(s.start), ms(s.end))
+            })
+            .collect()
+    }
+
+    /// A word with its times in milliseconds.
+    fn word(text: &str, start: u64, end: u64) -> Value {
+        json!({"text": text, "start": start, "end": end})
+    }
+
+    fn segment(text: &str, start: u64, end: u64) -> (String, u64, u64) {
+        (text.to_owned(), start, end)
+    }
+
+    #[test]
+    fn each_sentence_is_a_segment_and_the_last_needs_no_mark() {
+        let words = json!([
+            word("Hello", 100, 400),
+            word("there.", 450, 800),
+            word("How", 1500, 1700),
+            word("are", 1750, 1900),
+            word("you?", 1950, 2300),
+            word("\"Fine!\"", 2600, 3000),
+            word("And", 3400, 3600),
+            word("then", 3650, 3900)
+        ]);
+        assert_eq!(
+            segments_of("Hello there. How are you? \"Fine!\" And then", words),
+            [
+                segment("Hello there.", 100, 800),
+                segment("How are you?", 1500, 2300),
+                segment("\"Fine!\"", 2600, 3000),
+                segment("And then", 3400, 3900),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_segment_without_a_mark_ends_before_it_gets_too_long() {
+        // A word a second, without punctuation.
+        let words: Vec<Value> = (0..25)
+            .map(|i| word("la", i * 1000, i * 1000 + 600))
+            .collect();
+        let text = ["la"; 25].join(" ");
+        let segments = segments_of(&text, json!(words));
+        let lengths: Vec<usize> = segments
+            .iter()
+            .map(|(text, ..)| text.split(' ').count())
+            .collect();
+        assert_eq!(lengths, [10, 10, 5]);
+        assert_eq!(segments[0], segment(&["la"; 10].join(" "), 0, 9600));
+        assert_eq!(segments[1].1, 10_000);
+        for (_, start, end) in &segments {
+            assert!(end - start <= 10_000);
+        }
+    }
+
+    #[test]
+    fn cjk_sentences_end_at_their_marks_without_spaces() {
+        let words = json!([
+            word("今日は", 0, 500),
+            word("晴れ", 500, 800),
+            word("です。", 800, 1200),
+            word("本当", 1500, 1800),
+            word("？", 1800, 1800),
+            word("你好", 2000, 2400),
+            word("！", 2400, 2400)
+        ]);
+        assert_eq!(
+            segments_of("今日は晴れです。本当？你好！", words),
+            [
+                segment("今日は晴れです。", 0, 1200),
+                segment("本当？", 1500, 1800),
+                segment("你好！", 2000, 2400),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_words_give_no_segments() {
+        assert!(segments_of("", json!([])).is_empty());
+        assert!(sentences(&json!({"text": "Hello."})).is_empty());
+    }
+
     #[test]
     fn words_without_times_join_their_neighbours() {
-        let body = json!({"text": "so Hello big world", "words": [
-            {"text": "so"}, {"text": "Hello", "start": 100, "end": 300},
-            {"text": "big"}, {"text": "world", "start": 400, "end": 1200}]});
+        let body = json!({"text": "so Hello. Okay. late big world.", "words": [
+            {"text": "so"}, {"text": "Hello.", "start": 100, "end": 300},
+            {"text": "Okay."},
+            {"text": "late", "start": 50, "end": 80}, {"text": "big"},
+            {"text": "world.", "start": 400, "end": 1200}]});
         let transcript = parse_sync(
             &body.to_string(),
             Endpoint::Sync,
@@ -845,12 +1005,15 @@ mod tests {
             Duration::ZERO,
         )
         .unwrap();
-        let texts: Vec<&str> = transcript
+        let segments: Vec<(&str, f64, f64)> = transcript
             .segments
             .iter()
-            .map(|s| s.text.as_str())
+            .map(|s| (s.text.as_str(), s.start, s.end))
             .collect();
-        assert_eq!(texts, ["so Hello big", "world"]);
+        assert_eq!(
+            segments,
+            [("so Hello. Okay.", 0.1, 0.3), ("late big world.", 0.4, 1.2)]
+        );
         assert_eq!(transcript.duration, Some(1.2));
     }
 
