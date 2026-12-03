@@ -189,7 +189,7 @@ msgstr "GNOME Software または Discover でアドオンを開けませんで�
 msgid "Close"
 msgstr "閉じる"
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/file_transcription.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
 msgid "Copy"
 msgstr "コピー"
 
@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr "TypeWhisper を再起動できませんでした: {error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
@@ -244,7 +244,7 @@ msgstr "音声ファイルと動画ファイル"
 msgid "Choose Files"
 msgstr "ファイルを選択"
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "クリップボードにコピーしました"
 
@@ -457,6 +457,61 @@ msgstr "システム標準"
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "{plugin} をアンインストールすると {packages} も削除されます。パッケージマネージャーで削除してください。"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "The transcription could not be saved to History: {error}"
+msgstr "文字起こしを履歴に保存できませんでした: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "History could not be saved: {error}"
+msgstr "履歴を保存できませんでした: {error}"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Delete All History?"
+msgstr "すべての履歴を削除しますか？"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "This deletes all history stored on this computer. This cannot be undone."
+msgstr "このコンピュータに保存されているすべての履歴を削除します。この操作は取り消せません。"
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "キャンセル"
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+msgid "Delete"
+msgstr "削除"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "History deleted."
+msgstr "履歴を削除しました。"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "History could not be deleted."
+msgstr "履歴を削除できませんでした。"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Clear Usage Statistics?"
+msgstr "利用統計を消去しますか？"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "This will permanently delete aggregate word, app, time-saved, and activity statistics. Transcription history entries are unchanged."
+msgstr "単語数、利用アプリ、短縮できた時間、利用状況の集計を完全に削除します。文字起こし履歴は変更されません。"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Clear Statistics"
+msgstr "統計を消去"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "The statistics could not be cleared: {error}"
+msgstr "統計を消去できませんでした: {error}"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Unknown"
+msgstr "不明"
+
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
 msgstr "APIキーなしでオフラインで動作します。"
@@ -613,10 +668,6 @@ msgstr "{plugin} はディクテーションのエンジンとして使用中で
 msgid "Disable {plugin}?"
 msgstr "{plugin} を無効にしますか？"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "キャンセル"
-
 #: crates/typewhisper/src/app.rs
 msgid "Disable"
 msgstr "無効にする"
@@ -736,7 +787,7 @@ msgid "A recording could not be deleted: {error}"
 msgstr "録音を削除できませんでした: {error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
 msgstr "録音を読み込めませんでした: {error}"
 
@@ -885,6 +936,143 @@ msgstr "1時間後"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "All installed speech engines are disabled. Enable one on its plugin page."
 msgstr "インストールされている音声エンジンはすべて無効です。プラグインのページでいずれかを有効にしてください。"
+
+#: crates/typewhisper/src/history.rs
+msgid "Unlimited"
+msgstr "無制限"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "30 days"
+msgstr "30 日"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "60 days"
+msgstr "60 日"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "90 days"
+msgstr "90 日"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "180 days"
+msgstr "180 日"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/transcript_export.rs
+msgid "Markdown (.md)"
+msgstr "Markdown (.md)"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/transcript_export.rs
+msgid "Plain Text (.txt)"
+msgstr "平文 (.txt)"
+
+#: crates/typewhisper/src/history.rs
+msgid "JSON (.json)"
+msgstr "JSON (.json)"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Search History"
+msgstr "履歴を検索"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Audio available"
+msgstr "音声あり"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/status_menu.rs
+msgid "History"
+msgstr "履歴"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No History Yet"
+msgstr "履歴はまだありません"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Your saved transcriptions will appear here."
+msgstr "保存した文字起こしがここに表示されます。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No Results"
+msgstr "結果なし"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No history entries match the current search and filters."
+msgstr "現在の検索条件とフィルタに一致する履歴項目はありません。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Export as…"
+msgstr "書き出す…"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Play"
+msgstr "再生"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+msgid "Transcription"
+msgstr "文字起こし"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard"
+msgstr "破棄"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+msgid "Save"
+msgstr "保存"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr "言語"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
+msgid "Engine"
+msgstr "エンジン"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
+msgid "Model"
+msgstr "モデル"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Words"
+msgstr "語"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "App"
+msgstr "アプリ"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Details"
+msgstr "詳細"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Select an Entry"
+msgstr "項目を選択"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Choose an entry to read and edit its text or inspect its details."
+msgstr "項目を選択してテキストを読んだり編集したり、詳細を確認したりできます。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Save Changes?"
+msgstr "変更を保存しますか？"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Save or discard your changes before leaving this entry."
+msgstr "この項目を離れる前に変更を保存または破棄してください。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Delete Entry?"
+msgstr "項目を削除しますか？"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "This cannot be undone."
+msgstr "この操作は取り消せません。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "The file could not be saved: {error}"
+msgstr "ファイルを保存できませんでした: {error}"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Stop"
+msgstr "停止"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
@@ -1540,6 +1728,14 @@ msgid "Cancellation behavior"
 msgstr "キャンセル方法"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Clear Usage Statistics"
+msgstr "利用統計を消去"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Statistics"
+msgstr "利用統計"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
 msgstr "2回：Escキーを2回押してキャンセルします。1回：Escキーを1回押します。どちらもキャンセル通知を1.5秒間表示します。即時：Escキーを1回押すと、通知を表示せずにキャンセルします。無効：Escを押してもキャンセルされず、アプリにそのまま渡されます。録音中と処理中の両方に適用されます。"
 
@@ -1559,10 +1755,6 @@ msgstr "デスクトップのキーボード設定で別のショートカット
 msgid "Default Engine"
 msgstr "デフォルトエンジン"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
-msgid "Model"
-msgstr "モデル"
-
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Download"
 msgstr "ダウンロード"
@@ -1574,10 +1766,6 @@ msgstr "読み込み中"
 #: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Ready"
 msgstr "準備完了"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Engine"
-msgstr "エンジン"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Stop recording after silence"
@@ -1662,10 +1850,6 @@ msgstr "再起動"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Try Again"
 msgstr "再試行"
-
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
-msgid "Transcription"
-msgstr "文字起こし"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "LLM"
@@ -1865,10 +2049,6 @@ msgid "Transcribe All"
 msgstr "すべて音声認識"
 
 #: crates/typewhisper/src/pages/file_transcription.rs
-msgid "Stop"
-msgstr "停止"
-
-#: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Clear All"
 msgstr "すべてクリア"
 
@@ -1988,10 +2168,6 @@ msgstr "{file} として保存済み"
 msgid "App Language"
 msgstr "アプリの言語"
 
-#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
-msgid "Language"
-msgstr "言語"
-
 #: crates/typewhisper/src/pages/general.rs
 msgid "Launch at Login"
 msgstr "ログイン時に起動"
@@ -2008,9 +2184,65 @@ msgstr "起動"
 msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
 msgstr "システムに翻訳を利用できるロケールがないため、テキストは英語のままです。en_US.UTF-8 などの UTF-8 ロケールをインストールしてから、TypeWhisper を再起動してください。"
 
+#: crates/typewhisper/src/pages/history.rs
+msgid "Open History"
+msgstr "履歴を開く"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Search, review, edit, export, and delete your transcriptions in a dedicated window."
+msgstr "専用のウインドウで文字起こしを検索、確認、編集、書き出し、削除できます。"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "History Workspace"
+msgstr "履歴ワークスペース"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Save history"
+msgstr "履歴を保存"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Save audio with transcriptions"
+msgstr "文字起こしと音声を保存"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Auto-delete after"
+msgstr "自動削除後"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Local History"
+msgstr "ローカル履歴"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Delete History"
+msgstr "履歴を削除"
+
 #: crates/typewhisper/src/pages/home.rs
-msgid "Last Transcription"
-msgstr "最後の文字起こし"
+msgid "View all statistics"
+msgstr "すべての統計を見る"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Avg. WPM"
+msgstr "平均WPM"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Apps Used"
+msgstr "使用中のアプリ"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Time Saved"
+msgstr "節約時間"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Your Activity"
+msgstr "あなたのアクティビティ"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "View all history"
+msgstr "すべての履歴を見る"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/hotkeys.rs
+msgid "Recent Transcriptions"
+msgstr "最後のテキスト履歴"
 
 #: crates/typewhisper/src/pages/hotkeys.rs
 msgid "Change…"
@@ -2023,10 +2255,6 @@ msgstr "ホットキー"
 #: crates/typewhisper/src/pages/hotkeys.rs
 msgid "The keys are assigned in the desktop's settings."
 msgstr "キーはデスクトップの設定で割り当てます。"
-
-#: crates/typewhisper/src/pages/hotkeys.rs
-msgid "Recent Transcriptions"
-msgstr "最後のテキスト履歴"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/pages/job.rs
@@ -2257,10 +2485,6 @@ msgid "It does not run."
 msgstr "動作しません。"
 
 #: crates/typewhisper/src/pages/plugin.rs
-msgid "Details"
-msgstr "詳細"
-
-#: crates/typewhisper/src/pages/plugin.rs
 msgid "Enabled"
 msgstr "有効"
 
@@ -2357,10 +2581,6 @@ msgstr "文字起こし"
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Transcribe the recording from {date}"
 msgstr "{date}の録音を文字起こし"
-
-#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
-msgid "Discard"
-msgstr "破棄"
 
 #. Leave {date} as it is.
 #: crates/typewhisper/src/pages/recovery.rs
@@ -2496,6 +2716,121 @@ msgstr "言語が見つかりません"
 msgid "Select Languages"
 msgstr "言語を選択"
 
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Mon"
+msgstr "月"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Tue"
+msgstr "火"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Wed"
+msgstr "水"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Thu"
+msgstr "木"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Fri"
+msgstr "金"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Sat"
+msgstr "土"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Sun"
+msgstr "日"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Recording Time"
+msgstr "録音時間"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Week"
+msgstr "週"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Month"
+msgstr "月"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "All Time"
+msgstr "全体の期間"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Period"
+msgstr "期間"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Your statistics will appear here after your first transcription."
+msgstr "最初の文字起こしの後、ここに統計が表示されます。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Days Active"
+msgstr "利用日数"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Current Streak"
+msgstr "現在の連続日数"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Longest Streak"
+msgstr "最長連続日数"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Transcriptions"
+msgstr "文字起こし数"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Activity"
+msgstr "アクティビティ"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No activity in this period."
+msgstr "この期間内に活動がありません。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Top Apps"
+msgstr "よく使うアプリ"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No activity for this period."
+msgstr "この期間のアクティビティはありません。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Usage by Time of Day"
+msgstr "時間帯別の利用状況"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Models Used"
+msgstr "使用したモデル"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Transcriptions: {count}"
+msgstr "文字起こし数: {count}"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No app usage data for this period."
+msgstr "この期間のアプリ利用データはありません。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No transcription data for this period."
+msgstr "この期間の文字起こしデータはありません。"
+
+#. Leave {day} and {metric} and {peak} and {total} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Activity chart, {metric}, {total} in total, peak {peak} on {day}."
+msgstr "アクティビティのグラフ、{metric}、合計 {total}、最大 {peak}（{day}）。"
+
+#. Leave {days} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "{days}d"
+msgstr "{days}日"
+
 #: crates/typewhisper/src/recovery.rs
 msgid "Immediately (disable recovery)"
 msgstr "すぐに（復元を無効化）"
@@ -2507,22 +2842,6 @@ msgstr "1 日"
 #: crates/typewhisper/src/recovery.rs
 msgid "7 days"
 msgstr "7 日"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "30 days"
-msgstr "30 日"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "60 days"
-msgstr "60 日"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "90 days"
-msgstr "90 日"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "180 days"
-msgstr "180 日"
 
 #: crates/typewhisper/src/review.rs
 msgid "Dictation result"
@@ -2738,10 +3057,6 @@ msgid "Delete Profile"
 msgstr "プロファイルを削除"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Save"
-msgstr "保存"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "New Profile"
 msgstr "新しいプロファイル"
 
@@ -2795,10 +3110,6 @@ msgstr "「{name}」を削除しますか？"
 #: crates/typewhisper/src/server_profiles.rs
 msgid "The profile and its saved API key are removed."
 msgstr "プロファイルと保存されたAPIキーが削除されます。"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Delete"
-msgstr "削除"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Enter a server URL that starts with http:// or https://."
@@ -2970,14 +3281,6 @@ msgstr "「{app_id}」をアプリ ID として追加"
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps"
 msgstr "アプリを選択"
-
-#: crates/typewhisper/src/transcript_export.rs
-msgid "Plain Text (.txt)"
-msgstr "平文 (.txt)"
-
-#: crates/typewhisper/src/transcript_export.rs
-msgid "Markdown (.md)"
-msgstr "Markdown (.md)"
 
 #: crates/typewhisper/src/transcript_export.rs
 msgid "Subtitles with timecodes (.srt)"

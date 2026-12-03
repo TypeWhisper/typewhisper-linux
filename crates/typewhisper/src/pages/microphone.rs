@@ -93,8 +93,8 @@ impl MicrophoneGroup {
             .tooltip_text(tr("Add Microphone"))
             .menu_model(&add_menu)
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        add_button.add_css_class("flat");
         add_button.update_property(&[gtk::accessible::Property::Label(&tr("Add Microphone"))]);
         let add = adw::ActionRow::builder()
             .title(tr("Add Microphone"))
@@ -493,9 +493,9 @@ impl MicrophoneGroup {
                 .icon_name(icon)
                 .tooltip_text(tooltip)
                 .valign(gtk::Align::Center)
-                .css_classes(["flat"])
                 .sensitive(edit.is_some())
                 .build();
+            button.add_css_class("flat");
             button.update_property(&[gtk::accessible::Property::Label(&label)]);
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {

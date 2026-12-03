@@ -201,7 +201,7 @@ mod tests {
             prop(&root, "children-display"),
             Some(&Prop::Str("submenu".into()))
         );
-        assert_eq!(root.children.len(), 16);
+        assert_eq!(root.children.len(), 17);
         assert_eq!(ids.key(root.children[0].id), Some("status"));
         assert_eq!(ids.key(0), None);
         assert_eq!(ids.key(-1), None);
@@ -221,7 +221,7 @@ mod tests {
         };
         let after = layout(&Menu::new(&recording), &mut ids);
         assert_eq!(by_key(&after, &ids, "quit").id, quit);
-        assert_eq!(after.children.len(), 15, "no model submenu");
+        assert_eq!(after.children.len(), 16, "no model submenu");
     }
 
     #[test]

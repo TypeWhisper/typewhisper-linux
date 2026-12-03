@@ -42,10 +42,8 @@ pub fn show(application: Option<&gtk::Application>, text: &str, reason: ReviewRe
         .visible(false)
         .build();
     let close = gtk::Button::with_label(&tr("Close"));
-    let copy = gtk::Button::builder()
-        .label(tr("Copy text"))
-        .css_classes(["suggested-action"])
-        .build();
+    let copy = gtk::Button::with_label(&tr("Copy text"));
+    copy.add_css_class("suggested-action");
     let buttons = gtk::Box::builder()
         .spacing(12)
         .halign(gtk::Align::End)

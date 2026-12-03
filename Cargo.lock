@@ -2737,6 +2737,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "regex",
+ "serde",
  "serde_json",
  "sha2",
  "tw-openai-compatible",

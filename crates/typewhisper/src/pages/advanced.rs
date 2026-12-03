@@ -1,6 +1,6 @@
-//! Advanced. For now only its Recording group, as on macOS: when a local
-//! model is unloaded, how short or quiet recordings are judged, and what Esc
-//! does while a dictation runs.
+//! Advanced. For now its Recording group, as on macOS: when a local model is
+//! unloaded, how short or quiet recordings are judged, and what Esc does
+//! while a dictation runs; and clearing the usage statistics.
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
@@ -27,6 +27,8 @@ pub struct AdvancedPage {
     pub auto_unload: adw::ComboRow,
     pub quiet_clips: adw::SwitchRow,
     pub cancellation: adw::ComboRow,
+    /// "Clear Usage Statistics", which asks first.
+    pub clear_statistics: adw::ButtonRow,
 }
 
 impl AdvancedPage {
@@ -63,13 +65,23 @@ impl AdvancedPage {
         recording.add(&auto_unload);
         recording.add(&quiet_clips);
         recording.add(&cancellation);
+        let clear_statistics = adw::ButtonRow::builder()
+            .title(tr("Clear Usage Statistics"))
+            .build();
+        clear_statistics.add_css_class("destructive-action");
+        let statistics = adw::PreferencesGroup::builder()
+            .title(tr("Usage Statistics"))
+            .build();
+        statistics.add(&clear_statistics);
         let page = adw::PreferencesPage::new();
         page.add(&recording);
+        page.add(&statistics);
         let page = Self {
             page,
             auto_unload,
             quiet_clips,
             cancellation,
+            clear_statistics,
         };
         page.show_escape(EscapeNote::None);
         page

@@ -194,10 +194,11 @@ class Feed(unittest.TestCase):
     def zip_for(self, slug):
         """Packs a stand-in of the plugin for both architectures."""
         build = self.tmp / f"build-{slug}"
-        fake_build(build, slug)
+        plugin = fake_build(build, slug)
         for arch in ("x86_64", "aarch64"):
             result = run("pack", slug, str(build), str(self.zips), "--arch", arch)
             self.assertEqual(result.returncode, 0, result.stderr)
+        return plugin
 
     def feed(self, slug, published=None):
         args = ["feed", slug, str(self.zips), str(self.tmp / "plugins-v1.json"), "--checker", CHECKER]
@@ -207,9 +208,11 @@ class Feed(unittest.TestCase):
             args += ["--published", str(path)]
         return run(*args)
 
-    def fixture(self, leave_out=()):
+    def fixture(self, leave_out=(), versions=None):
         feed = json.loads(FIXTURE.read_text())
         feed["plugins"] = [entry for entry in feed["plugins"] if entry["id"] not in leave_out]
+        for entry in feed["plugins"]:
+            entry["version"] = (versions or {}).get(entry["id"], entry["version"])
         return feed
 
     def test_the_first_release_of_every_plugin_makes_a_valid_feed(self):
@@ -242,16 +245,15 @@ class Feed(unittest.TestCase):
         self.assertEqual(len(ids), len(self.fixture()["plugins"]))
 
     def test_a_lower_version_is_refused(self):
-        # The fixture has Whisper 0.2.0, one above the manifest.
-        self.zip_for("whisper-cpp")
-        result = self.feed("whisper-cpp", self.fixture())
+        plugin = self.zip_for("whisper-cpp")
+        result = self.feed("whisper-cpp", self.fixture(versions={plugin.id: "99.0.0"}))
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("would go down from version 0.2.0", result.stderr)
+        self.assertIn("would go down from version 99.0.0", result.stderr)
 
     def test_a_published_version_cannot_change(self):
-        # The fixture has Groq at the manifest's version, with other checksums.
-        self.zip_for("groq")
-        result = self.feed("groq", self.fixture())
+        # The fixture's checksums are not those of the ZIP built here.
+        plugin = self.zip_for("groq")
+        result = self.feed("groq", self.fixture(versions={plugin.id: plugin.manifest["version"]}))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is published with other contents", result.stderr)
 

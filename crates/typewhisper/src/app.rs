@@ -9,6 +9,7 @@ mod installer;
 mod microphone;
 mod packages;
 mod preroll;
+mod usage;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -57,10 +58,12 @@ use crate::pages::dictation::DictationPage;
 use crate::pages::discover::DiscoverPage;
 use crate::pages::file_transcription::FileTranscriptionPage;
 use crate::pages::general::GeneralPage;
+use crate::pages::history::HistoryPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
+use crate::pages::statistics::StatisticsPage;
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
@@ -132,6 +135,8 @@ struct Ui {
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
     files: FileTranscriptionPage,
+    history: HistoryPage,
+    statistics: Rc<StatisticsPage>,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
 }
@@ -278,6 +283,8 @@ struct App {
     installer: RefCell<installer::Installer>,
     /// The files on File Transcription and the batch that transcribes them.
     files: RefCell<files::Files>,
+    /// History and the usage statistics.
+    usage: usage::Usage,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -302,6 +309,8 @@ struct Recording {
     microphone: Option<String>,
     /// When it began, which is when an unloaded model began to load again.
     began: Instant,
+    /// The app it is for and who transcribes it, for History.
+    origin: usage::Origin,
 }
 
 /// What a dictation's recording gave.
@@ -310,7 +319,8 @@ enum Heard {
     TooShort,
     /// No speech in it, so it did not go to the engine, as on macOS.
     Silent,
-    Text(String),
+    /// The text, and the language the engine found, if it says.
+    Text(String, Option<String>),
 }
 
 /// How a dictation's text left the app.
@@ -402,7 +412,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
          background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent); } \
          .tw-count { font-size: smaller; font-weight: bold; min-width: 12px; padding: 1px 5px; \
          border-radius: 999px; background-color: var(--accent-bg-color); \
-         color: var(--accent-fg-color); }",
+         color: var(--accent-fg-color); } \
+         .tw-stat { padding: 12px; } \
+         .tw-heat { background-color: var(--accent-bg-color); border-radius: 3px; }",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -425,9 +437,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         load_hotkeys(),
         settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
     );
-    let recovery = tw_platform::data_dir()
-        .map(|dir| dir.join(recovery::DIRECTORY))
-        .unwrap_or_else(|_| PathBuf::from(recovery::DIRECTORY));
+    let data_dir = tw_platform::data_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let recovery = data_dir.join(recovery::DIRECTORY);
     let app = Rc::new(App {
         ui,
         plugin_pages: RefCell::default(),
@@ -455,9 +466,11 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
         files: RefCell::default(),
+        usage: usage::Usage::new(&data_dir),
     });
     installer::start(&app);
     start_recovery(&app);
+    usage::start(&app);
     app.refresh_model();
     app.refresh_typing_row();
     app.refresh_hotkeys();
@@ -808,6 +821,8 @@ fn build_ui(application: &adw::Application) -> Ui {
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
     let files = FileTranscriptionPage::new();
+    let history = HistoryPage::new();
+    let statistics = StatisticsPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
     let window = SettingsWindow::new(
@@ -819,6 +834,8 @@ fn build_ui(application: &adw::Application) -> Ui {
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
             (window::FILE_TRANSCRIPTION, files.page.clone().upcast()),
+            (window::HISTORY, history.page.clone().upcast()),
+            (window::STATISTICS, statistics.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
         ],
@@ -831,6 +848,8 @@ fn build_ui(application: &adw::Application) -> Ui {
         recovery,
         hotkeys,
         files,
+        history,
+        statistics,
         advanced,
         discover,
     }
@@ -981,23 +1000,6 @@ impl App {
         };
         let added = self.settings.borrow().strings(settings::TERMINAL_APPS);
         terminals::is_terminal(&focused.app_id, &added)
-    }
-
-    /// The app the last text went to, when the GNOME Shell extension or the
-    /// KWin script reports it.
-    fn focused_target(&self) -> String {
-        let focused = self
-            .state
-            .borrow()
-            .bridge
-            .as_ref()
-            .map(|b| b.focused_app())
-            .unwrap_or_default();
-        if focused.title.is_empty() {
-            focused.app_id
-        } else {
-            focused.title
-        }
     }
 
     fn typing_approved(&self) -> bool {
@@ -1853,6 +1855,7 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
             app.present(Some(window::FILE_TRANSCRIPTION), token);
             files::choose_files(app);
         }
+        Action::History => usage::open_window(app, None, token),
         Action::Settings => app.present(Some(window::HOME), token),
         Action::About => {
             app.present(None, token);
@@ -2272,10 +2275,7 @@ async fn paste(
     };
     app.refresh_typing_row();
     match inserted {
-        Ok(Paste::Sent) => {
-            app.ui.home.show_last_target(&app.focused_target());
-            Ok(Paste::Sent)
-        }
+        Ok(Paste::Sent) => Ok(Paste::Sent),
         Ok(Paste::Withheld) => Ok(Paste::Withheld),
         Err(error) => Err(error.to_string()),
     }
@@ -3600,6 +3600,11 @@ fn start_recording(app: &Rc<App>) {
                 glib::spawn_future_local(async move { current_target(&app).await })
             });
             state.silence_watch = watched.then_some(run);
+            let focused = state
+                .bridge
+                .as_ref()
+                .map(|b| b.focused_app())
+                .unwrap_or_default();
             state.recorder = Some(Recording {
                 recorder,
                 source: app.source(),
@@ -3609,6 +3614,11 @@ fn start_recording(app: &Rc<App>) {
                 target,
                 microphone: microphone::recording_device(app),
                 began: Instant::now(),
+                origin: usage::Origin::new(
+                    &focused,
+                    app.engine().as_ref(),
+                    app.current_model().as_ref(),
+                ),
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
@@ -3753,8 +3763,10 @@ fn stop_recording(app: Rc<App>) {
         output,
         target,
         began,
+        origin,
         ..
     } = recording;
+    let chosen_language = options.language.clone();
     // As on macOS, the setting counts as it is when the recording stops.
     let aggressive = app
         .settings
@@ -3780,8 +3792,14 @@ fn stop_recording(app: Rc<App>) {
         }
         // As on macOS, right after the recorder stopped.
         feedback::recording_ended(&app, run);
+        // How long it was, and the recording itself while History keeps
+        // recordings.
+        let mut recorded = None;
         let (transcribed, plugin_id) = match heard {
             Ok(Ok(samples)) => {
+                let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
+                let audio = usage::keeps_audio(&app).then(|| samples.clone());
+                recorded = Some((seconds, audio));
                 let shown = Some((run, began));
                 transcribe_dictation(&app, samples, source, options, shown, loading).await
             }
@@ -3812,8 +3830,8 @@ fn stop_recording(app: Rc<App>) {
         let kept = app.finish_recovery(match &transcribed {
             Ok(Heard::TooShort) => End::TooShort,
             Ok(Heard::Silent) => End::Silent,
-            Ok(Heard::Text(text)) if text.is_empty() => End::Empty(&no_speech),
-            Ok(Heard::Text(_)) => End::Transcribed,
+            Ok(Heard::Text(text, _)) if text.is_empty() => End::Empty(&no_speech),
+            Ok(Heard::Text(..)) => End::Transcribed,
             Err(CallError::Failed(error)) => End::Failed(error),
             Err(CallError::NeedsKey) => End::Failed(&needs_key),
             Err(CallError::Lost) => End::Failed(&lost),
@@ -3823,9 +3841,21 @@ fn stop_recording(app: Rc<App>) {
         // reason it did not.
         let outcome = match transcribed {
             Ok(Heard::TooShort | Heard::Silent) => Err(no_speech),
-            Ok(Heard::Text(text)) if text.is_empty() => Err(no_speech),
-            Ok(Heard::Text(text)) => {
-                app.ui.home.show_last(&text);
+            Ok(Heard::Text(text, _)) if text.is_empty() => Err(no_speech),
+            Ok(Heard::Text(text, detected)) => {
+                let language =
+                    chosen_language.or_else(|| detected.as_deref().and_then(usage::language_code));
+                let (seconds, audio) = recorded.unwrap_or_default();
+                usage::record_dictation(
+                    &app,
+                    usage::Dictated {
+                        text: text.clone(),
+                        language,
+                        seconds,
+                        audio,
+                        origin,
+                    },
+                );
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
                 deliver(&app, &text, inserter, output, target)
@@ -3934,6 +3964,7 @@ async fn transcribe_dictation(
             .map_err(|e| CallError::from_plugin(e, &source))?;
         Ok(Heard::Text(
             result["text"].as_str().unwrap_or_default().to_owned(),
+            result["language"].as_str().map(str::to_owned),
         ))
     })
     .await
