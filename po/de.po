@@ -2851,6 +2851,10 @@ msgstr "Lokale Spracherkennung für 25 europäische Sprachen"
 msgid "Local speech recognition for 99 languages"
 msgstr "Lokale Spracherkennung für 99 Sprachen"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr "Cloud-Spracherkennung mit Deepgram"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
 msgstr "Cloud-Spracherkennung mit Whisper auf Groq"
@@ -2862,3 +2866,7 @@ msgstr "Cloud-Spracherkennung mit OpenAI"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "Spracherkennung und Sprachmodelle von OpenAI-kompatiblen Servern"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr "Cloud-Spracherkennung mit OpenRouter"

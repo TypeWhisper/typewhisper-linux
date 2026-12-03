@@ -42,9 +42,11 @@ PACKAGING = [
     "packaging/com.typewhisper.TypeWhisper.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in",
+    "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in",
+    "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in",
 ]
 
 

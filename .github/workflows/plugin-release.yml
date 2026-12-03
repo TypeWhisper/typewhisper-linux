@@ -17,7 +17,7 @@ on:
         description: Plugin, by its folder under plugins/
         required: true
         type: choice
-        options: [groq, openai, openai-compatible, parakeet, whisper-cpp]
+        options: [deepgram, groq, openai, openai-compatible, openrouter, parakeet, whisper-cpp]
       dry_run:
         description: Build, pack and check the feed, but publish nothing
         required: true
