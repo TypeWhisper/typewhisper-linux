@@ -128,6 +128,48 @@
           }
         }
       }
+    },
+    {
+      "id": "com.typewhisper.whisper-cpp",
+      "name": "Whisper",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Local speech recognition for 99 languages",
+      "descriptions": {
+        "de": "Lokale Spracherkennung für 99 Sprachen",
+        "es": "Reconocimiento de voz local para 99 idiomas",
+        "ja": "99 言語に対応したローカル音声認識",
+        "zh-Hans": "支持 99 种语言的本地语音识别"
+      },
+      "categories": [
+        "transcription"
+      ],
+      "locality": "local",
+      "detailsURL": "https://www.typewhisper.com/addons/whisper-cpp/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-whisper-cpp-v0.1.0/com.typewhisper.whisper-cpp-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "9d6485a59d7d31b6aa6b71bd91cb150cade620e276ebd8bb5e809db7f688f0c2",
+            "size": 4201460
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-whisper-cpp-v0.1.0/com.typewhisper.whisper-cpp-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "6f7c03d506117ec8ea57a3ff3b03d259c42693f41c2c3031d4b28e1b6ae376c9",
+            "size": 4116659
+          }
+        }
+      }
     }
   ]
 }
