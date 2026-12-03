@@ -320,9 +320,10 @@ fn layer_window(namespace: &str, child: &impl IsA<gtk::Widget>) -> gtk::Window {
     window
 }
 
-/// The screen the compositor last put `window` on, as it told GTK. Once that
-/// screen is gone, GTK no longer names it for the surface but guesses one
-/// from the surface's position, which a layer surface does not have.
+/// The screen the compositor put `window` on, as it told GTK, or `None` from
+/// a map until it names the screen, see [`map_window`]. Once that screen is
+/// gone, GTK no longer names it for the surface but guesses one from the
+/// surface's position, which a layer surface does not have.
 fn track_screen(window: &gtk::Window) -> Rc<RefCell<Option<gdk::Monitor>>> {
     let screen = Rc::new(RefCell::new(None));
     let tracked = Rc::clone(&screen);
@@ -362,7 +363,22 @@ fn follows_screens_itself(window: &gtk::Window) -> bool {
 fn lost_screen(window: &gtk::Window, screen: &RefCell<Option<gdk::Monitor>>) -> bool {
     window.is_visible()
         && !follows_screens_itself(window)
-        && !screen.borrow().as_ref().is_some_and(|m| m.is_valid())
+        && screen.borrow().as_ref().is_some_and(|m| !m.is_valid())
+}
+
+/// Maps `window` on `monitor`, or on the compositor's active screen without
+/// one; a visible window maps again, as the compositor places a layer
+/// surface only when it maps. Its screen is unknown until the compositor
+/// names it.
+fn map_window(
+    window: &gtk::Window,
+    screen: &RefCell<Option<gdk::Monitor>>,
+    monitor: Option<&gdk::Monitor>,
+) {
+    window.set_visible(false);
+    screen.replace(None);
+    window.set_monitor(monitor);
+    window.set_visible(true);
 }
 
 /// One side of the pill: a widget for each content, of which it shows one.
@@ -695,10 +711,12 @@ impl Overlay {
         if !has_screens() {
             return;
         }
-        for window in [&self.window, &self.notice.window] {
+        for (window, screen) in [
+            (&self.window, &self.screen),
+            (&self.notice.window, &self.notice.screen),
+        ] {
             if window.is_visible() {
-                window.set_visible(false);
-                window.set_visible(true);
+                map_window(window, screen, window.monitor().as_ref());
             }
         }
     }
@@ -776,21 +794,20 @@ impl Overlay {
             return;
         }
         let monitor = self.layout_monitor();
-        for (window, show) in [(&self.window, show), (&self.notice.window, false)] {
-            if !window.is_visible() {
-                if show {
-                    window.set_monitor(monitor.as_ref());
-                    window.set_visible(true);
-                }
-                continue;
+        for (window, screen, show) in [
+            (&self.window, &self.screen, show),
+            (&self.notice.window, &self.notice.screen, false),
+        ] {
+            let maps = if window.is_visible() {
+                // Already on the screen the layout names; the compositor
+                // keeps it.
+                monitor.is_none() || window.monitor() != monitor
+            } else {
+                show
+            };
+            if maps {
+                map_window(window, screen, monitor.as_ref());
             }
-            // Already on the screen the layout names; the compositor keeps it.
-            if monitor.is_some() && window.monitor() == monitor {
-                continue;
-            }
-            window.set_visible(false);
-            window.set_monitor(monitor.as_ref());
-            window.set_visible(true);
         }
     }
 
@@ -992,8 +1009,7 @@ impl Overlay {
                 .then(|| self.indicator_monitor())
                 .flatten()
                 .or_else(|| self.layout_monitor());
-            notice.window.set_monitor(monitor.as_ref());
-            notice.window.set_visible(true);
+            map_window(&notice.window, &notice.screen, monitor.as_ref());
         }
         let window = notice.window.clone();
         let countdown = notice.countdown.clone();
