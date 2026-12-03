@@ -1,6 +1,7 @@
 //! The app: the settings window, the hotkeys, and the flow from recording to
 //! transcription to insertion.
 
+mod appearance;
 mod discover;
 mod feedback;
 mod general;
@@ -52,6 +53,7 @@ use crate::languages::{self, LanguageSelection, Task};
 use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
+use crate::pages::appearance::AppearancePage;
 use crate::pages::dictation::DictationPage;
 use crate::pages::discover::DiscoverPage;
 use crate::pages::general::GeneralPage;
@@ -83,8 +85,6 @@ const CLOUD_MODEL_SUMMARY: &str = n_("Runs in the cloud with your API key.");
 const SERVER_SUMMARY: &str = n_("Runs on a server of your choice.");
 /// The macOS plugins' setting for the model a cloud engine uses.
 const SELECTED_PLUGIN_MODEL: &str = "selectedModel";
-/// How long the indicator keeps the result of a dictation on screen.
-const INSERTED_FEEDBACK: Duration = Duration::from_millis(900);
 /// Long enough to read "Copied to clipboard".
 const COPIED_FEEDBACK: Duration = Duration::from_secs(2);
 const ERROR_FEEDBACK: Duration = Duration::from_secs(3);
@@ -123,6 +123,7 @@ struct Ui {
     window: Rc<SettingsWindow>,
     home: HomePage,
     general: GeneralPage,
+    appearance: AppearancePage,
     dictation: DictationPage,
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
@@ -270,6 +271,8 @@ struct App {
     discover: RefCell<discover::Discover>,
     /// Downloads, updates and removals of the plugins from the catalog.
     installer: RefCell<installer::Installer>,
+    /// The indicator as the user set it on Appearance.
+    appearance: RefCell<appearance::Appearance>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -414,6 +417,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         feedback: RefCell::new(feedback::Feedback::new()),
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
+        appearance: RefCell::new(appearance::Appearance::new()),
     });
     installer::start(&app);
     start_recovery(&app);
@@ -649,6 +653,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     let defer_load = app.auto_unload() != AutoUnload::Never;
     app.request(Request::Start { defer_load });
     general::start(&app);
+    appearance::start(&app);
     discover::start(&app, restart_page);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
@@ -752,6 +757,7 @@ pub fn activate(application: &adw::Application) {
 fn build_ui(application: &adw::Application) -> Ui {
     let home = HomePage::new();
     let general = GeneralPage::new();
+    let appearance = AppearancePage::new();
     let dictation = DictationPage::new();
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
@@ -762,6 +768,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         &[
             (window::HOME, home.page.clone().upcast()),
             (window::GENERAL, general.page.clone().upcast()),
+            (window::APPEARANCE, appearance.page.clone().upcast()),
             (window::DICTATION, dictation.page.clone().upcast()),
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
@@ -773,6 +780,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         window,
         home,
         general,
+        appearance,
         dictation,
         recovery,
         hotkeys,
@@ -846,12 +854,16 @@ impl App {
         }
     }
 
+    /// A toast in the window, and the notice card while the window is not
+    /// in front.
     fn toast(&self, text: &str) {
         self.ui.window.toast(text);
+        appearance::notice(self, text, false);
     }
 
     fn toast_long(&self, text: &str) {
         self.ui.window.toast_long(text);
+        appearance::notice(self, text, true);
     }
 
     /// Dictation always shows the access row, Home while access is missing.
@@ -864,17 +876,12 @@ impl App {
         [&self.ui.hotkeys.notice, &self.ui.home.shortcut]
     }
 
-    /// Sends a state to the indicator; `idle` hides it. The GNOME Shell
-    /// extension draws it from the bus signal, the overlay on other desktops.
+    /// Sends a state to the indicator; `idle` hides it, unless it always
+    /// shows. The GNOME Shell extension draws it from the bus signal, the
+    /// overlay on other desktops, as Appearance sets it.
     fn indicator(&self, state: &str, text: &str) {
-        let mut app_state = self.state.borrow_mut();
-        app_state.indicator_generation += 1;
-        if let Some(bridge) = app_state.bridge.as_ref() {
-            bridge.set_state(state, text);
-        }
-        if let Some(overlay) = app_state.overlay.as_ref() {
-            overlay.set_state(state, text);
-        }
+        self.state.borrow_mut().indicator_generation += 1;
+        appearance::show_state(self, state, text);
     }
 
     /// Sends the input level, from 0 to 1, to the indicator's waveform.
@@ -891,6 +898,10 @@ impl App {
     /// Shows a result in the indicator and hides it after `duration`, unless
     /// another state has replaced it by then.
     fn indicator_feedback(self: &Rc<Self>, state: &str, text: &str, duration: Duration) {
+        if duration.is_zero() {
+            self.indicator("idle", "");
+            return;
+        }
         self.indicator(state, text);
         let generation = self.state.borrow().indicator_generation;
         let app = Rc::clone(self);
@@ -904,7 +915,8 @@ impl App {
     /// Reports a failed dictation where the user is looking: in the indicator
     /// and, for when the window is open, as a toast.
     fn dictation_failed(self: &Rc<Self>, text: &str) {
-        self.toast(text);
+        // The indicator shows it, so the notice card does not.
+        self.ui.window.toast(text);
         self.indicator_feedback("error", text, ERROR_FEEDBACK);
         feedback::play(self, SoundEvent::Error);
     }
@@ -1751,6 +1763,7 @@ fn show_status_menu(app: &Rc<App>) {
             app.show_tray(!shown);
             app.refresh_escape_note();
             app.refresh_cancel_key();
+            appearance::extension_changed(&app);
         }
     ));
 }
@@ -2037,7 +2050,11 @@ fn paste_last_transcription(app: &Rc<App>) {
             app.refresh_picker_sensitivity();
             app.refresh_status_menu();
             match inserted {
-                Ok(()) => app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK),
+                Ok(()) => app.indicator_feedback(
+                    "inserting",
+                    &tr("Inserted"),
+                    appearance::result_duration(&app),
+                ),
                 Err(error) => app.dictation_failed(&error),
             }
         }
@@ -3795,7 +3812,11 @@ fn stop_recording(app: Rc<App>) {
         }
         match outcome {
             Ok((Delivered::Inserted, _)) => {
-                app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK);
+                app.indicator_feedback(
+                    "inserting",
+                    &tr("Inserted"),
+                    appearance::result_duration(&app),
+                );
             }
             Ok((Delivered::Copied, _)) => {
                 app.indicator_feedback("copied", &tr("Copied to clipboard"), COPIED_FEEDBACK);

@@ -67,6 +67,23 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "設定を保存できませんでした: {error}"
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Recording"
+msgstr "録音"
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
+msgid "Ready"
+msgstr "準備完了"
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Polish Dictation"
+msgstr "ディクテーションを整える"
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
 msgstr "カタログのアドレスは https:// または file:// で始まる必要があります。"
@@ -205,11 +222,6 @@ msgstr "ディクテーションが終わってから TypeWhisper を再起動�
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
 msgstr "TypeWhisper を再起動できませんでした: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "設定を保存できませんでした: {error}"
 
 #: crates/typewhisper/src/app/feedback.rs
 msgid "Sound files"
@@ -425,10 +437,6 @@ msgstr "メモリを空けるためにアンロードしました。次の音声
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "デスクトップに接続できません"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
-msgid "Recording"
-msgstr "録音"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
@@ -777,7 +785,7 @@ msgstr "APIキーを削除"
 msgid "{model} (English)"
 msgstr "{model}（英語）"
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
 msgid "Never"
 msgstr "しない"
 
@@ -954,6 +962,98 @@ msgstr "Escを再度押して録音をキャンセル"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
 msgstr "Escを再度押して文字起こしをキャンセル"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Standard"
+msgstr "標準"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Compact"
+msgstr "コンパクト"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Minimal"
+msgstr "ミニマル"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A pill with the status, the time and the waveform."
+msgstr "ステータス、時間、波形を表示するカプセル。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A slimmer pill with the same content."
+msgstr "同じ内容を表示する細めのカプセル。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only the status and the right side, in a small capsule."
+msgstr "ステータスと右側だけを表示する小さなカプセル。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Active Screen"
+msgstr "アクティブな画面"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Primary Screen"
+msgstr "メイン画面"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Recording Indicator"
+msgstr "録音インジケータ"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Timer"
+msgstr "タイマー"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Waveform"
+msgstr "波形"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Workflow"
+msgstr "ワークフロー"
+
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
+msgid "Model"
+msgstr "モデル"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "App"
+msgstr "アプリ"
+
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "なし"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Always visible"
+msgstr "常に表示"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only during activity"
+msgstr "動作中のみ"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Left"
+msgstr "左上"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Center"
+msgstr "上中央"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Right"
+msgstr "右上"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Left"
+msgstr "左下"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Center"
+msgstr "下中央"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Right"
+msgstr "右下"
 
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
@@ -1474,13 +1574,141 @@ msgstr "デスクトップが Esc でのキャンセルにキーを割り当て�
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "デスクトップのキーボード設定で別のショートカットが Esc を使っています。そこで Esc を解除すると Esc でキャンセルできます。「キャンセル」のホットキーでは引き続きキャンセルできます。"
 
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Immediately"
+msgstr "すぐに"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "0.5 seconds"
+msgstr "0.5秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1 second"
+msgstr "1秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1.5 seconds"
+msgstr "1.5秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "2 seconds"
+msgstr "2秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "3 seconds"
+msgstr "3秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "5 seconds"
+msgstr "5秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Style"
+msgstr "スタイル"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Visibility"
+msgstr "可視性"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Result Preview Duration"
+msgstr "結果プレビューの表示時間"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "How long the indicator shows that the text was inserted."
+msgstr "テキストを挿入したことをインジケーターが表示する時間。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Indicator"
+msgstr "インジケーター"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "While this page is open, the indicator shows a preview."
+msgstr "このページを開いている間、インジケーターはプレビューを表示します。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Display"
+msgstr "ディスプレイ"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Left Side"
+msgstr "左側"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Right Side"
+msgstr "右側"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Swap Left and Right"
+msgstr "左右を入れ替える"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Reset Layout"
+msgstr "レイアウトをリセット"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Layout"
+msgstr "レイアウト"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show indicator in screen recordings and screen shares"
+msgstr "画面収録と画面共有にインジケーターを表示"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Turn this off to hide the indicator from supported capture apps while keeping it visible on your display."
+msgstr "オフにすると、対応するキャプチャアプリではインジケーターを非表示にし、ディスプレイ上では表示したままにします。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Screen Recording"
+msgstr "画面収録"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Also shows between dictations."
+msgstr "ディクテーションの合間にも表示します。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows while a dictation runs."
+msgstr "ディクテーション中に表示します。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows only errors and text copied to the clipboard."
+msgstr "エラーとクリップボードにコピーしたテキストだけを表示します。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Where you work, picked when the indicator appears."
+msgstr "作業中の画面。インジケーターが表示されるときに選ばれます。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The screen the desktop names as primary."
+msgstr "デスクトップがメインに指定している画面。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Minimal shows only the right side."
+msgstr "ミニマルでは右側だけを表示します。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The GNOME Shell extension needs an update"
+msgstr "GNOME Shell 拡張機能のアップデートが必要です"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Until then, the indicator keeps its old look and ignores these settings."
+msgstr "アップデートするまで、インジケーターは以前の見た目のままで、これらの設定は反映されません。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "No indicator on this desktop"
+msgstr "このデスクトップにはインジケーターがありません"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
+msgstr "GNOME では、TypeWhisper の GNOME Shell 拡張機能がインジケーターを表示します。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Position"
+msgstr "位置"
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "デフォルトエンジン"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
-msgid "Model"
-msgstr "モデル"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Download"
@@ -1489,10 +1717,6 @@ msgstr "ダウンロード"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
 msgstr "読み込み中"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Ready"
-msgstr "準備完了"
 
 #: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
@@ -2612,10 +2836,6 @@ msgstr "文字起こし成功"
 #: crates/typewhisper/src/sounds.rs
 msgid "Error"
 msgstr "エラー"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
-msgstr "なし"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Recording Start"

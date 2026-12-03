@@ -2661,6 +2661,9 @@ dependencies = [
  "tw-plugin-protocol",
  "unicode-segmentation",
  "ureq 3.5.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-scanner",
  "zip",
 ]
 

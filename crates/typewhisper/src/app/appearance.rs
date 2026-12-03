@@ -1,0 +1,593 @@
+//! Appearance: the indicator as the user sets it, when it shows, how long a
+//! result stays, the preview while the page is open, and the notice card.
+//!
+//! The app's code sends the states of a dictation as before; this module
+//! decides what the indicator shows of them: nothing with Never (apart from
+//! errors and copied text), and `ready` between dictations with Always.
+
+use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use tw_platform::i18n::{tr, tr_with};
+use tw_platform::settings;
+
+use super::{App, LEVEL_INTERVAL, Phase};
+use crate::APP_ID;
+use crate::indicator::{self, Content, Details, Layout, TargetApp, Visibility};
+use crate::kwin_capture;
+use crate::output_order;
+use crate::pages::appearance::Support;
+use crate::window;
+
+/// How long the notice card shows a notice, and a long one, as on Windows.
+const NOTICE: Duration = Duration::from_secs(6);
+const LONG_NOTICE: Duration = Duration::from_secs(12);
+/// How long the window may lose the focus before the preview stops.
+const PREVIEW_GRACE: Duration = Duration::from_millis(400);
+
+pub(super) struct Appearance {
+    app: Weak<App>,
+    layout: Layout,
+    visibility: Visibility,
+    result: Duration,
+    /// The state the app sent last and its text, before Visibility applies.
+    state: (String, String),
+    /// The app the running dictation's text goes to, for the App content.
+    target: Option<TargetApp>,
+    /// The timer of the preview's level, while the preview runs.
+    preview: Option<glib::SourceId>,
+    /// The wait before the preview stops, see [`refresh_preview`].
+    stopping: Option<glib::SourceId>,
+    /// KWin runs the script that leaves the indicator out of captures.
+    capture_script: bool,
+}
+
+impl Appearance {
+    pub(super) fn new() -> Self {
+        Self {
+            app: Weak::new(),
+            layout: Layout::default(),
+            visibility: Visibility::default(),
+            result: Duration::from_millis(1500),
+            state: ("idle".to_owned(), String::new()),
+            target: None,
+            preview: None,
+            stopping: None,
+            capture_script: false,
+        }
+    }
+}
+
+pub(super) fn start(app: &Rc<App>) {
+    {
+        let settings = app.settings.borrow();
+        let mut appearance = app.appearance.borrow_mut();
+        appearance.app = Rc::downgrade(app);
+        appearance.layout = Layout::load(&settings);
+        appearance.visibility = indicator::visibility(&settings);
+        appearance.result = indicator::result_duration(&settings);
+    }
+    show_page(app);
+    refresh_support(app);
+    connect_page(app);
+    send_layout(app);
+    show(app, true);
+
+    app.ui.window.connect_shown(glib::clone!(
+        #[weak]
+        app,
+        move |_| refresh_preview(&app)
+    ));
+    app.ui.window.window.connect_is_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| refresh_preview(&app)
+    ));
+    if let Some(connection) = app
+        .ui
+        .window
+        .window
+        .application()
+        .and_then(|a| a.dbus_connection())
+    {
+        glib::spawn_future_local(start_capture(Rc::clone(app), connection));
+    }
+    // KWin names the primary output; elsewhere the overlay takes the first.
+    if app.state.borrow().overlay.is_some() {
+        let outputs = output_order::watch();
+        glib::spawn_future_local(glib::clone!(
+            #[weak]
+            app,
+            async move {
+                while let Ok(primary) = outputs.recv().await {
+                    if let Some(overlay) = app.state.borrow().overlay.as_ref() {
+                        overlay.set_primary_output(primary);
+                    }
+                }
+            }
+        ));
+    }
+}
+
+fn show_page(app: &App) {
+    let appearance = app.appearance.borrow();
+    app.ui
+        .appearance
+        .show(&appearance.layout, appearance.visibility, appearance.result);
+}
+
+/// Saves a new layout, shows it on the page and in the indicator.
+fn change_layout(app: &App, change: impl FnOnce(Layout) -> Layout) {
+    let layout = {
+        let mut appearance = app.appearance.borrow_mut();
+        appearance.layout = change(appearance.layout);
+        appearance.layout
+    };
+    save(app, layout.values());
+    show_page(app);
+    send_layout(app);
+}
+
+fn save(app: &App, values: Vec<(&'static str, serde_json::Value)>) {
+    let saved = app.settings.borrow_mut().set_values(values);
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+}
+
+fn connect_page(app: &Rc<App>) {
+    let page = &app.ui.appearance;
+    page.style.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            if !app.ui.appearance.showing() {
+                let style = app.ui.appearance.chosen_style();
+                change_layout(&app, |layout| Layout { style, ..layout });
+            }
+        }
+    ));
+    page.visibility.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            if app.ui.appearance.showing() {
+                return;
+            }
+            let visibility = app.ui.appearance.chosen_visibility();
+            app.appearance.borrow_mut().visibility = visibility;
+            save(
+                &app,
+                vec![(
+                    settings::INDICATOR_VISIBILITY,
+                    indicator::visibility_value(visibility).into(),
+                )],
+            );
+            show_page(&app);
+            show(&app, true);
+        }
+    ));
+    page.result.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            if app.ui.appearance.showing() {
+                return;
+            }
+            let milliseconds = app.ui.appearance.chosen_result();
+            app.appearance.borrow_mut().result = Duration::from_millis(milliseconds as u64);
+            save(
+                &app,
+                vec![(settings::RESULT_PREVIEW_MILLISECONDS, milliseconds.into())],
+            );
+        }
+    ));
+    for (index, button) in page.positions.iter().enumerate() {
+        button.connect_toggled(glib::clone!(
+            #[weak]
+            app,
+            move |button| {
+                if button.is_active() && !app.ui.appearance.showing() {
+                    change_layout(&app, |layout| layout.with_position(index));
+                }
+            }
+        ));
+    }
+    page.screen.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            if !app.ui.appearance.showing() {
+                let screen = app.ui.appearance.chosen_screen();
+                change_layout(&app, |layout| Layout { screen, ..layout });
+            }
+        }
+    ));
+    for left in [true, false] {
+        let row = if left { &page.left } else { &page.right };
+        row.connect_selected_notify(glib::clone!(
+            #[weak]
+            app,
+            move |_| {
+                if !app.ui.appearance.showing() {
+                    let content = app.ui.appearance.chosen_content(left);
+                    change_layout(&app, |layout| layout.with_content(left, content));
+                }
+            }
+        ));
+    }
+    page.swap.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |_| change_layout(&app, Layout::swapped)
+    ));
+    page.reset.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |_| change_layout(&app, Layout::reset)
+    ));
+}
+
+/// Offers the switch for screen captures where KWin can leave the indicator
+/// out of them, and does so when the user turned it off.
+async fn start_capture(app: Rc<App>, connection: gio::DBusConnection) {
+    // Without the layer shell, as on X11, the indicator is no window of its own.
+    let layer_shell = app.state.borrow().overlay.is_some();
+    if !layer_shell || !kwin_capture::supported(&connection).await {
+        return;
+    }
+    let visible = app
+        .settings
+        .borrow()
+        .bool(settings::INDICATOR_VISIBLE_IN_SCREEN_CAPTURES, true);
+    app.ui.appearance.show_capture(visible);
+    app.ui
+        .appearance
+        .capture
+        .connect_active_notify(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            connection,
+            move |row| {
+                if app.ui.appearance.showing() {
+                    return;
+                }
+                let visible = row.is_active();
+                save(
+                    &app,
+                    vec![(
+                        settings::INDICATOR_VISIBLE_IN_SCREEN_CAPTURES,
+                        visible.into(),
+                    )],
+                );
+                glib::spawn_future_local(apply_capture(
+                    Rc::clone(&app),
+                    connection.clone(),
+                    !visible,
+                ));
+            }
+        ));
+    if let Some(application) = app.ui.window.window.application() {
+        application.connect_shutdown(glib::clone!(
+            #[weak]
+            app,
+            #[strong]
+            connection,
+            move |_| {
+                if app.appearance.borrow().capture_script {
+                    kwin_capture::unload(&connection);
+                }
+            }
+        ));
+    }
+    if visible {
+        kwin_capture::clear(&connection).await;
+    } else {
+        apply_capture(app, connection, true).await;
+    }
+}
+
+async fn apply_capture(app: Rc<App>, connection: gio::DBusConnection, hidden: bool) {
+    let applied = kwin_capture::apply(&connection, hidden).await;
+    app.appearance.borrow_mut().capture_script = hidden && applied.is_ok();
+    if let Err(error) = applied {
+        eprintln!("typewhisper: KWin does not hide the indicator in captures: {error}");
+    }
+}
+
+/// How long the indicator shows that a dictation was inserted.
+pub(super) fn result_duration(app: &App) -> Duration {
+    app.appearance.borrow().result
+}
+
+/// Takes the state the app's code sends, see [`App::indicator`], and shows
+/// what Visibility lets through. A dictation ends the preview.
+pub(super) fn show_state(app: &App, state: &str, text: &str) {
+    let recording = state == "recording";
+    {
+        let mut appearance = app.appearance.borrow_mut();
+        appearance.state = (state.to_owned(), text.to_owned());
+        if state != "idle"
+            && let Some(preview) = appearance.preview.take()
+        {
+            preview.remove();
+        }
+    }
+    if recording {
+        // The App content names where the text goes, as it was when the
+        // recording began, and the Model content the model that runs.
+        let target = target_app(app);
+        app.appearance.borrow_mut().target = target;
+        send_layout(app);
+    }
+    show(app, true);
+    if state == "idle"
+        && let Some(app) = app.appearance.borrow().app.upgrade()
+    {
+        // Back between dictations, the preview may go on; it runs from the
+        // main loop, as the app may hold its state now.
+        glib::idle_add_local_once(move || refresh_preview(&app));
+    }
+}
+
+/// The state the indicator shows, and its text: the preview's, the app's, or
+/// `idle` where Visibility hides it.
+fn shown_state(app: &App) -> (String, String) {
+    let appearance = app.appearance.borrow();
+    if appearance.preview.is_some() {
+        return ("recording".to_owned(), tr("Recording"));
+    }
+    let (state, text) = appearance.state.clone();
+    if state == "idle" {
+        if appearance.visibility == Visibility::Always {
+            return ("ready".to_owned(), tr("Ready"));
+        }
+        return (state, text);
+    }
+    if appearance.visibility.shows(&state) {
+        (state, text)
+    } else {
+        ("idle".to_owned(), String::new())
+    }
+}
+
+/// Sends the state to the extension and, with `overlay`, to the overlay. An
+/// extension that does not take the layout knows no `ready`.
+fn show(app: &App, overlay: bool) {
+    let (state, text) = shown_state(app);
+    let app_state = app.state.borrow();
+    if let Some(bridge) = app_state.bridge.as_ref() {
+        if state == "ready" && !bridge.takes_indicator_layout() {
+            bridge.set_state("idle", "");
+        } else {
+            bridge.set_state(&state, &text);
+        }
+    }
+    if overlay && let Some(shown) = app_state.overlay.as_ref() {
+        shown.set_state(&state, &text);
+    }
+}
+
+/// What the content of the sides names: the model, and the app the text goes
+/// to; in the preview, also a workflow and TypeWhisper as the app, as on
+/// macOS.
+fn details(app: &App) -> Details {
+    let appearance = app.appearance.borrow();
+    let preview = appearance.preview.is_some();
+    let model = {
+        let setup = app.setup.borrow();
+        setup
+            .current_model()
+            .map(|model| model.name.clone())
+            .or_else(|| setup.engine().map(|engine| engine.manifest.name.clone()))
+            .unwrap_or_default()
+    };
+    if preview {
+        return Details {
+            model,
+            workflow: tr("Polish Dictation"),
+            app: Some(TargetApp {
+                id: APP_ID.to_owned(),
+                name: "TypeWhisper".to_owned(),
+                icon: Some(APP_ID.to_owned()),
+            }),
+        };
+    }
+    Details {
+        model,
+        // Workflows come in a later version; until then none runs.
+        workflow: String::new(),
+        app: appearance.target.clone(),
+    }
+}
+
+/// Hands the layout and its details to the extension and the overlay.
+fn send_layout(app: &App) {
+    let layout = app.appearance.borrow().layout;
+    let details = details(app);
+    let state = app.state.borrow();
+    if let Some(bridge) = state.bridge.as_ref() {
+        bridge.set_indicator_layout(indicator::protocol_json(&layout, &details));
+    }
+    if let Some(overlay) = state.overlay.as_ref() {
+        overlay.set_layout(&layout, &details);
+    }
+}
+
+/// The app the focused window belongs to, with its name and icon where the
+/// desktop knows it.
+fn target_app(app: &App) -> Option<TargetApp> {
+    let layout = app.appearance.borrow().layout;
+    // Only the App content needs it.
+    if layout.shown_left() != Content::App && layout.right != Content::App {
+        return None;
+    }
+    let focused = app.focused_window();
+    let id = focused.app_id.trim_end_matches(".desktop").to_owned();
+    if id.is_empty() {
+        return None;
+    }
+    // The same app as last time needs no new look in the desktop files.
+    let known = app.appearance.borrow().target.clone();
+    if let Some(known) = known.filter(|known| known.id == id) {
+        return Some(known);
+    }
+    let desktop_id = format!("{id}.desktop").to_lowercase();
+    let info = gio::AppInfo::all()
+        .into_iter()
+        .find(|info| info.id().is_some_and(|i| i.to_lowercase() == desktop_id));
+    let name = info
+        .as_ref()
+        .map(|info| info.display_name().to_string())
+        .unwrap_or_else(|| id.clone());
+    let icon = info
+        .and_then(|info| info.icon())
+        .and_then(|icon| IconExt::to_string(&icon))
+        .map(|icon| icon.to_string());
+    Some(TargetApp { id, name, icon })
+}
+
+/// Whether the preview should run: Appearance is open in the active window
+/// and no dictation runs.
+fn preview_wanted(app: &App) -> bool {
+    app.ui.window.window.is_active()
+        && app.ui.window.showing(window::APPEARANCE)
+        && app.appearance.borrow().state.0 == "idle"
+        && {
+            let state = app.state.borrow();
+            state.phase == Phase::Idle && !state.busy
+        }
+}
+
+/// Runs the preview while Appearance is open in the active window and no
+/// dictation runs, as on macOS: the indicator records with a level that
+/// sounds like speech. Opening a menu on the page takes the focus from the
+/// window for a moment, so the preview stops only once it stays away.
+pub(super) fn refresh_preview(app: &Rc<App>) {
+    let wanted = preview_wanted(app);
+    let running = app.appearance.borrow().preview.is_some();
+    if wanted == running {
+        return;
+    }
+    if !wanted {
+        if app.appearance.borrow().stopping.is_some() {
+            return;
+        }
+        let source = glib::timeout_add_local_once(
+            PREVIEW_GRACE,
+            glib::clone!(
+                #[weak]
+                app,
+                move || {
+                    app.appearance.borrow_mut().stopping = None;
+                    if preview_wanted(&app) {
+                        return;
+                    }
+                    let preview = app.appearance.borrow_mut().preview.take();
+                    if let Some(source) = preview {
+                        source.remove();
+                        send_layout(&app);
+                        show(&app, true);
+                    }
+                }
+            ),
+        );
+        app.appearance.borrow_mut().stopping = Some(source);
+        return;
+    }
+    let began = Instant::now();
+    let source = glib::timeout_add_local(
+        LEVEL_INTERVAL,
+        glib::clone!(
+            #[weak]
+            app,
+            #[upgrade_or]
+            glib::ControlFlow::Break,
+            move || {
+                app.level(preview_level(began.elapsed().as_secs_f64()));
+                glib::ControlFlow::Continue
+            }
+        ),
+    );
+    app.appearance.borrow_mut().preview = Some(source);
+    send_layout(app);
+    show(app, true);
+}
+
+/// A level like speech: phrases of about two seconds with short pauses, as
+/// the macOS app's preview has.
+fn preview_level(time: f64) -> f32 {
+    let phrase = time % 2.6;
+    if phrase >= 2.0 {
+        return 0.02;
+    }
+    let syllables = 0.55 + 0.45 * (time * 9.1).sin() * (time * 3.7).sin();
+    (0.3 + 0.45 * syllables).clamp(0.05, 1.0) as f32
+}
+
+/// The extension came, went or named its features: it gets the layout from
+/// the bridge, and the state here.
+pub(super) fn extension_changed(app: &App) {
+    refresh_support(app);
+    show(app, false);
+}
+
+/// Tells the page whether its settings apply on this desktop.
+fn refresh_support(app: &App) {
+    let support = {
+        let state = app.state.borrow();
+        if state.overlay.is_some() {
+            Support::Full
+        } else {
+            match state.bridge.as_ref() {
+                Some(bridge) if bridge.takes_indicator_layout() => Support::Full,
+                Some(bridge) if bridge.extension_shows_menu() => Support::OldExtension,
+                _ => Support::None,
+            }
+        }
+    };
+    app.ui.appearance.show_support(support);
+}
+
+/// Shows `text` in the notice card while the window is not in front, where
+/// its toast would go unseen.
+pub(super) fn notice(app: &App, text: &str, long: bool) {
+    if app.ui.window.window.is_active() {
+        return;
+    }
+    let duration = if long { LONG_NOTICE } else { NOTICE };
+    // A toast may come while the app changes its state; the card then waits
+    // for the next one.
+    let Ok(state) = app.state.try_borrow() else {
+        return;
+    };
+    if let Some(bridge) = state.bridge.as_ref()
+        && bridge.takes_indicator_layout()
+    {
+        bridge.show_notice("TypeWhisper", text, duration);
+    }
+    if let Some(overlay) = state.overlay.as_ref() {
+        overlay.show_notice("TypeWhisper", text, duration);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_preview_level_pauses_between_phrases() {
+        assert_eq!(preview_level(2.3), 0.02);
+        for step in 0..200 {
+            let time = f64::from(step) * 0.01;
+            let level = preview_level(time);
+            assert!((0.05..=1.0).contains(&level), "{time}: {level}");
+        }
+    }
+}

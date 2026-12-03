@@ -4,30 +4,42 @@
 //! GNOME has no layer shell; there the GNOME Shell extension draws the
 //! indicator from the `StateChanged` signal. This window draws the same dark
 //! pill with the same states, as a layer surface above all windows that takes
-//! neither the keyboard focus nor clicks.
+//! neither the keyboard focus nor clicks. Its style, place and content follow
+//! the [`Layout`] the user set on Appearance; a second surface shows the
+//! notice card beside it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
-use gtk::{cairo, gdk, glib};
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk::{cairo, gdk, gio, glib};
+use gtk4_layer_shell::{Edge as Anchor, KeyboardMode, Layer, LayerShell};
 
+use crate::indicator::{Alignment, Content, Details, Edge, Layout, Screen, Style};
 use crate::waveform::{self, BarModel};
 
-/// Distance from the bottom of the area that panels leave free.
+/// Distance from the edge of the area that panels leave free.
 const EDGE_INSET: i32 = 20;
+/// Minimal sits closer to the edge, as on Windows.
+const MINIMAL_EDGE_INSET: i32 = 8;
+/// Distance from the left or right edge when aligned there.
+const SIDE_INSET: i32 = 24;
 /// Transparent room around the pill for its shadow.
 const SHADOW_ROOM: i32 = 16;
+/// Room between the indicator and the notice card.
+const NOTICE_GAP: i32 = 8;
 /// How long a message may grow before it is cut off, in characters.
 const MESSAGE_CHARS: i32 = 60;
+/// How long a workflow or model name may grow, in characters.
+const CHIP_CHARS: i32 = 24;
+const APP_NAME_CHARS: i32 = 18;
 
 /// The look of the GNOME Shell extension's `stylesheet.css`, in GTK's terms.
 const CSS: &str = "
 window.tw-overlay { background: none; }
 
-/* A dark pill at the bottom of the screen, the same in the light and dark style. */
+/* A dark pill, the same in the light and dark style. */
 .tw-indicator {
   background-color: rgba(0, 0, 0, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.15);
@@ -44,6 +56,31 @@ window.tw-overlay { background: none; }
   border-color: rgba(255, 69, 58, 0.55);
 }
 
+/* Compact: a slimmer pill with the same content. */
+.tw-indicator.tw-style-compact {
+  min-width: 170px;
+  min-height: 34px;
+  border-radius: 18px;
+  padding: 0 14px;
+}
+
+.tw-indicator.tw-style-compact.tw-state-error { min-width: 220px; }
+
+/* Minimal: a small capsule that grows only for a message. */
+.tw-indicator.tw-style-minimal {
+  min-width: 0;
+  min-height: 28px;
+  border-radius: 14px;
+  padding: 0 10px;
+}
+
+.tw-indicator.tw-style-minimal.tw-state-ready,
+.tw-indicator.tw-style-minimal.tw-state-recording,
+.tw-indicator.tw-style-minimal.tw-state-processing,
+.tw-indicator.tw-style-minimal.tw-state-inserting { min-width: 8px; }
+
+.tw-indicator.tw-style-minimal.tw-state-error { min-width: 0; }
+
 @keyframes tw-pulse {
   from { opacity: 1; }
   to { opacity: 0.55; }
@@ -56,6 +93,19 @@ window.tw-overlay { background: none; }
   background-color: #ff453a;
   box-shadow: 0 0 6px rgba(255, 214, 10, 0.8);
   animation: tw-pulse 1s ease-in-out infinite alternate;
+}
+
+.tw-style-minimal .tw-dot {
+  min-width: 6px;
+  min-height: 6px;
+  border-radius: 3px;
+}
+
+/* Between dictations, when the indicator always shows. */
+.tw-dot.tw-ready {
+  background-color: rgba(255, 255, 255, 0.4);
+  box-shadow: none;
+  animation: none;
 }
 
 .tw-icon.tw-inserting, .tw-icon.tw-copied { color: #32d74b; }
@@ -79,10 +129,65 @@ window.tw-overlay { background: none; }
   font-size: 13px;
   color: rgba(255, 255, 255, 0.7);
 }
+
+/* The workflow or the model, as a chip. */
+.tw-chip {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.tw-app-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.tw-style-compact .tw-timer, .tw-style-compact .tw-message, .tw-style-compact .tw-phase,
+.tw-style-minimal .tw-timer, .tw-style-minimal .tw-message, .tw-style-minimal .tw-phase {
+  font-size: 12px;
+}
+
+/* The notice card, at the indicator's place, as on Windows. */
+.tw-notice {
+  background-color: rgba(0, 0, 0, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 12px 16px 10px 16px;
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+}
+
+.tw-notice-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff9f0a;
+}
+
+.tw-notice-text {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.tw-notice progressbar trough {
+  min-height: 2px;
+  background-color: rgba(255, 255, 255, 0.12);
+  border-radius: 1px;
+}
+
+.tw-notice progressbar progress {
+  min-height: 2px;
+  background-color: #ff9f0a;
+  border-radius: 1px;
+}
 ";
 
 /// The states the app sends; see `ShellBridge::set_state`.
-const STATES: [&str; 6] = [
+const STATES: [&str; 7] = [
+    "ready",
     "recording",
     "processing",
     "inserting",
@@ -92,17 +197,19 @@ const STATES: [&str; 6] = [
 ];
 
 /// What the pill shows in a state, as in the GNOME Shell extension. Left:
-/// what is happening (dot, spinner or icon) and, while recording, the elapsed
-/// time. Right: the step the app names while it works, or the waveform of the
-/// input level while recording.
+/// what is happening (dot, spinner or icon), then while recording the left
+/// side's content. Right: the step the app names while it works, or the
+/// right side's content while recording.
 #[derive(Debug, PartialEq)]
 struct Parts {
     /// Style class of the pill.
     class: &'static str,
-    /// The pulsing dot, the elapsed time and the waveform.
+    /// The pulsing dot and the sides' content.
     recording: bool,
     /// The spinner and, on the right, the step.
     working: bool,
+    /// The dimmed dot between dictations.
+    ready: bool,
     /// The result icon and its style class.
     icon: Option<(&'static str, &'static str)>,
     /// The error message, which takes the room of the step.
@@ -119,6 +226,7 @@ impl Parts {
         };
         Self {
             class: match state {
+                "ready" => "tw-state-ready",
                 "recording" => "tw-state-recording",
                 "inserting" => "tw-state-inserting",
                 "copied" => "tw-state-copied",
@@ -128,6 +236,7 @@ impl Parts {
             },
             recording: state == "recording",
             working: state == "processing",
+            ready: state == "ready",
             icon: match state {
                 "inserting" => Some(("object-select-symbolic", "tw-inserting")),
                 "copied" => Some(("edit-copy-symbolic", "tw-copied")),
@@ -146,19 +255,254 @@ fn elapsed_label(elapsed: Duration) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// The gap between the parts of the pill in a style.
+fn spacing(style: Style) -> i32 {
+    match style {
+        Style::Standard => 12,
+        Style::Compact | Style::Minimal => 8,
+    }
+}
+
+fn edge_inset(style: Style) -> i32 {
+    match style {
+        Style::Minimal => MINIMAL_EDGE_INSET,
+        _ => EDGE_INSET,
+    }
+}
+
+/// Anchors a layer surface at the layout's edge and alignment, `offset`
+/// further from the edge.
+fn anchor(window: &gtk::Window, layout: &Layout, offset: i32) {
+    let top = layout.edge == Edge::Top;
+    window.set_anchor(Anchor::Top, top);
+    window.set_anchor(Anchor::Bottom, !top);
+    window.set_anchor(Anchor::Left, layout.alignment == Alignment::Left);
+    window.set_anchor(Anchor::Right, layout.alignment == Alignment::Right);
+    let edge = edge_inset(layout.style) - SHADOW_ROOM + offset;
+    window.set_margin(Anchor::Top, if top { edge } else { 0 });
+    window.set_margin(Anchor::Bottom, if top { 0 } else { edge });
+    window.set_margin(Anchor::Left, SIDE_INSET - SHADOW_ROOM);
+    window.set_margin(Anchor::Right, SIDE_INSET - SHADOW_ROOM);
+}
+
+/// A layer surface above all windows that takes neither the keyboard focus
+/// nor clicks, which go to the windows below, as with the Mac app's
+/// indicator.
+fn layer_window(namespace: &str, child: &impl IsA<gtk::Widget>) -> gtk::Window {
+    // Not part of the application: GtkApplication would list it among its
+    // windows, and activating the app presents the first of them.
+    let window = gtk::Window::builder()
+        .css_classes(["tw-overlay"])
+        .decorated(false)
+        .resizable(false)
+        .child(child)
+        .build();
+    window.init_layer_shell();
+    window.set_namespace(Some(namespace));
+    window.set_layer(Layer::Overlay);
+    window.set_keyboard_mode(KeyboardMode::None);
+    window.connect_realize(|window| {
+        if let Some(surface) = window.surface() {
+            surface.set_input_region(Some(&cairo::Region::create()));
+        }
+    });
+    window
+}
+
+/// One side of the pill: a widget for each content, of which it shows one.
+struct Slot {
+    container: gtk::Box,
+    dot: gtk::Box,
+    timer: gtk::Label,
+    waveform: gtk::DrawingArea,
+    chip: gtk::Label,
+    app: gtk::Box,
+    app_icon: gtk::Image,
+    app_name: gtk::Label,
+}
+
+impl Slot {
+    fn new(heights: &Rc<Cell<[f64; waveform::BAR_COUNT]>>) -> Self {
+        let dot = gtk::Box::builder()
+            .css_classes(["tw-dot"])
+            .valign(gtk::Align::Center)
+            .build();
+        let timer = gtk::Label::builder()
+            .css_classes(["tw-timer"])
+            .valign(gtk::Align::Center)
+            .build();
+        // Decoration: the pill's name already says that it records.
+        let waveform = gtk::DrawingArea::builder()
+            .content_width(waveform::WIDTH as i32)
+            .content_height(waveform::MAX_HEIGHT as i32)
+            .valign(gtk::Align::Center)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        let drawn = Rc::clone(heights);
+        waveform.set_draw_func(move |_, cr, _, height| {
+            // White, as in the macOS app.
+            let white = gdk::RGBA::new(1.0, 1.0, 1.0, 0.9);
+            waveform::draw_bars(cr, f64::from(height), &drawn.get(), &white);
+        });
+        let chip = gtk::Label::builder()
+            .css_classes(["tw-chip"])
+            .valign(gtk::Align::Center)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(CHIP_CHARS)
+            .build();
+        let app_icon = gtk::Image::builder()
+            .pixel_size(16)
+            .valign(gtk::Align::Center)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        let app_name = gtk::Label::builder()
+            .css_classes(["tw-app-name"])
+            .valign(gtk::Align::Center)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(APP_NAME_CHARS)
+            .build();
+        let app = gtk::Box::builder()
+            .spacing(6)
+            .valign(gtk::Align::Center)
+            .build();
+        app.append(&app_icon);
+        app.append(&app_name);
+        let container = gtk::Box::builder().valign(gtk::Align::Center).build();
+        for child in [
+            dot.upcast_ref::<gtk::Widget>(),
+            timer.upcast_ref(),
+            waveform.upcast_ref(),
+            chip.upcast_ref(),
+            app.upcast_ref(),
+        ] {
+            container.append(child);
+        }
+        Self {
+            container,
+            dot,
+            timer,
+            waveform,
+            chip,
+            app,
+            app_icon,
+            app_name,
+        }
+    }
+
+    /// Shows `content`; the side stays empty when there is nothing to name,
+    /// such as a workflow while none runs.
+    fn show(&self, content: Content, details: &Details) {
+        let text = match content {
+            Content::Workflow => details.workflow.as_str(),
+            Content::Model => details.model.as_str(),
+            _ => "",
+        };
+        let chip = matches!(content, Content::Workflow | Content::Model) && !text.is_empty();
+        let app = details.app.as_ref().filter(|_| content == Content::App);
+        self.dot.set_visible(content == Content::Indicator);
+        self.timer.set_visible(content == Content::Timer);
+        self.waveform.set_visible(content == Content::Waveform);
+        self.chip.set_visible(chip);
+        self.chip.set_label(text);
+        self.app.set_visible(app.is_some());
+        if let Some(app) = app {
+            self.app_name.set_label(&app.name);
+            let icon = app
+                .icon
+                .as_deref()
+                .and_then(|icon| gio::Icon::for_string(icon).ok());
+            match icon {
+                Some(icon) => self.app_icon.set_from_gicon(&icon),
+                None => self
+                    .app_icon
+                    .set_icon_name(Some("application-x-executable-symbolic")),
+            }
+        }
+        let shown = match content {
+            Content::None => false,
+            Content::Workflow | Content::Model => chip,
+            Content::App => app.is_some(),
+            _ => true,
+        };
+        self.container.set_visible(shown);
+    }
+
+    fn hide(&self) {
+        self.container.set_visible(false);
+    }
+}
+
+/// The card for notices, beside the indicator.
+struct NoticeCard {
+    window: gtk::Window,
+    card: gtk::Box,
+    title: gtk::Label,
+    text: gtk::Label,
+    countdown: gtk::ProgressBar,
+    /// Counts the notices, so that a timer only ends its own.
+    generation: Rc<Cell<u64>>,
+}
+
+impl NoticeCard {
+    fn new() -> Self {
+        let title = gtk::Label::builder()
+            .css_classes(["tw-notice-title"])
+            .xalign(0.0)
+            .build();
+        let text = gtk::Label::builder()
+            .css_classes(["tw-notice-text"])
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .max_width_chars(48)
+            .width_chars(36)
+            .build();
+        let countdown = gtk::ProgressBar::builder()
+            .fraction(1.0)
+            .margin_top(8)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .accessible_role(gtk::AccessibleRole::Alert)
+            .css_classes(["tw-notice"])
+            .margin_top(SHADOW_ROOM)
+            .margin_bottom(SHADOW_ROOM)
+            .margin_start(SHADOW_ROOM)
+            .margin_end(SHADOW_ROOM)
+            .build();
+        card.append(&title);
+        card.append(&text);
+        card.append(&countdown);
+        let window = layer_window("typewhisper-notice", &card);
+        Self {
+            window,
+            card,
+            title,
+            text,
+            countdown,
+            generation: Rc::default(),
+        }
+    }
+}
+
 pub struct Overlay {
     window: gtk::Window,
     pill: gtk::Box,
     dot: gtk::Box,
+    ready: gtk::Box,
     spinner: adw::Spinner,
     icon: gtk::Image,
-    timer: gtk::Label,
+    left: Slot,
     message: gtk::Label,
     spacer: gtk::Box,
     phase: gtk::Label,
-    waveform: gtk::DrawingArea,
+    right: Slot,
     /// The latest input level, from 0 to 1.
     level: Rc<Cell<f64>>,
+    /// The waveform's bar heights, which both sides draw.
+    heights: Rc<Cell<[f64; waveform::BAR_COUNT]>>,
     /// Updates the elapsed time while recording.
     ticker: RefCell<Option<glib::SourceId>>,
     /// Moves the waveform's bars on every frame while recording.
@@ -166,6 +510,12 @@ pub struct Overlay {
     /// The state and text shown, for a warning that comes and goes.
     shown: RefCell<(String, String)>,
     warning: RefCell<String>,
+    layout: Cell<Layout>,
+    details: RefCell<Details>,
+    /// The connector name of the primary output, where the compositor names
+    /// one, see `crate::output_order`.
+    primary: RefCell<Option<String>>,
+    notice: NoticeCard,
 }
 
 impl Overlay {
@@ -187,6 +537,10 @@ impl Overlay {
             .css_classes(["tw-dot"])
             .valign(gtk::Align::Center)
             .build();
+        let ready = gtk::Box::builder()
+            .css_classes(["tw-dot", "tw-ready"])
+            .valign(gtk::Align::Center)
+            .build();
         let spinner = adw::Spinner::builder()
             .width_request(16)
             .height_request(16)
@@ -196,13 +550,9 @@ impl Overlay {
             .pixel_size(16)
             .valign(gtk::Align::Center)
             .build();
-        let label = |class: &str| {
-            gtk::Label::builder()
-                .css_classes([class])
-                .valign(gtk::Align::Center)
-                .build()
-        };
-        let timer = label("tw-timer");
+        let heights = Rc::new(Cell::new([0.0; waveform::BAR_COUNT]));
+        let left = Slot::new(&heights);
+        let right = Slot::new(&heights);
         let message = gtk::Label::builder()
             .css_classes(["tw-message"])
             .valign(gtk::Align::Center)
@@ -212,13 +562,9 @@ impl Overlay {
             .max_width_chars(MESSAGE_CHARS)
             .build();
         let spacer = gtk::Box::builder().hexpand(true).build();
-        let phase = label("tw-phase");
-        // Decoration: the pill's name already says that it records.
-        let waveform = gtk::DrawingArea::builder()
-            .content_width(waveform::WIDTH as i32)
-            .content_height(waveform::MAX_HEIGHT as i32)
+        let phase = gtk::Label::builder()
+            .css_classes(["tw-phase"])
             .valign(gtk::Align::Center)
-            .accessible_role(gtk::AccessibleRole::Presentation)
             .build();
 
         // The role and the name tell screen readers what the pill shows, as the
@@ -226,7 +572,7 @@ impl Overlay {
         let pill = gtk::Box::builder()
             .accessible_role(gtk::AccessibleRole::Alert)
             .css_classes(["tw-indicator"])
-            .spacing(12)
+            .spacing(spacing(Style::Standard))
             .margin_top(SHADOW_ROOM)
             .margin_bottom(SHADOW_ROOM)
             .margin_start(SHADOW_ROOM)
@@ -234,60 +580,118 @@ impl Overlay {
             .build();
         for child in [
             dot.upcast_ref::<gtk::Widget>(),
+            ready.upcast_ref(),
             spinner.upcast_ref(),
             icon.upcast_ref(),
-            timer.upcast_ref(),
+            left.container.upcast_ref(),
             message.upcast_ref(),
             spacer.upcast_ref(),
             phase.upcast_ref(),
-            waveform.upcast_ref(),
+            right.container.upcast_ref(),
         ] {
             pill.append(child);
         }
 
-        // Not part of the application: GtkApplication would list it among its
-        // windows, and activating the app presents the first of them.
-        let window = gtk::Window::builder()
-            .css_classes(["tw-overlay"])
-            .decorated(false)
-            .resizable(false)
-            .child(&pill)
-            .build();
-        window.init_layer_shell();
-        window.set_namespace(Some("typewhisper-indicator"));
-        window.set_layer(Layer::Overlay);
-        window.set_anchor(Edge::Bottom, true);
-        window.set_margin(Edge::Bottom, EDGE_INSET - SHADOW_ROOM);
-        window.set_keyboard_mode(KeyboardMode::None);
-        // Clicks go to the windows below, as with the Mac app's indicator.
-        window.connect_realize(|window| {
-            if let Some(surface) = window.surface() {
-                surface.set_input_region(Some(&cairo::Region::create()));
-            }
-        });
-
-        Some(Self {
+        let window = layer_window("typewhisper-indicator", &pill);
+        let overlay = Self {
             window,
             pill,
             dot,
+            ready,
             spinner,
             icon,
-            timer,
+            left,
             message,
             spacer,
             phase,
-            waveform,
+            right,
             level: Rc::default(),
+            heights,
             ticker: RefCell::default(),
             bars: RefCell::default(),
             shown: RefCell::default(),
             warning: RefCell::default(),
-        })
+            layout: Cell::new(Layout::default()),
+            details: RefCell::default(),
+            primary: RefCell::default(),
+            notice: NoticeCard::new(),
+        };
+        anchor(&overlay.window, &Layout::default(), 0);
+        anchor(&overlay.notice.window, &Layout::default(), 0);
+        Some(overlay)
     }
 
     /// The input level while recording, from 0 to 1.
     pub fn set_level(&self, level: f32) {
         self.level.set(f64::from(level));
+    }
+
+    /// Takes a new layout, or new details for its content, and shows them
+    /// at once. A new screen takes effect at once too; otherwise a visible
+    /// indicator stays on its screen.
+    pub fn set_layout(&self, layout: &Layout, details: &Details) {
+        let screen_changed = self.layout.get().screen != layout.screen;
+        self.layout.set(*layout);
+        *self.details.borrow_mut() = details.clone();
+        anchor(&self.window, layout, 0);
+        if screen_changed {
+            self.move_to_screen();
+        }
+        self.pill.set_spacing(spacing(layout.style));
+        if self.window.is_visible() {
+            self.show_parts();
+        }
+        self.place_notice();
+    }
+
+    /// The output the compositor counts as primary, by its connector name.
+    /// A visible indicator on the primary screen follows it: the user picked
+    /// another primary screen, or the indicator showed at startup before the
+    /// compositor named it.
+    pub fn set_primary_output(&self, name: Option<String>) {
+        if *self.primary.borrow() == name {
+            return;
+        }
+        *self.primary.borrow_mut() = name;
+        if self.layout.get().screen == Screen::Primary {
+            self.move_to_screen();
+        }
+    }
+
+    /// Shows a visible indicator again on the screen its layout names. The
+    /// compositor places a surface again only when it maps.
+    fn move_to_screen(&self) {
+        if self.window.is_visible() {
+            self.window.set_visible(false);
+            self.pick_screen(&self.window);
+            self.window.set_visible(true);
+        }
+    }
+
+    /// Picks the screen before a surface maps: the primary one, or none for
+    /// the compositor's active screen.
+    fn pick_screen(&self, window: &gtk::Window) {
+        let monitor = match self.layout.get().screen {
+            Screen::Active => None,
+            Screen::Primary => self.primary_monitor(),
+        };
+        window.set_monitor(monitor.as_ref());
+    }
+
+    /// The output named primary, or the first one GTK knows where the
+    /// compositor names none, as wlroots compositors do.
+    fn primary_monitor(&self) -> Option<gdk::Monitor> {
+        let monitors = gdk::Display::default()?.monitors();
+        let all = (0..monitors.n_items())
+            .filter_map(|i| monitors.item(i).and_downcast::<gdk::Monitor>())
+            .collect::<Vec<_>>();
+        let primary = self.primary.borrow();
+        all.iter()
+            .find(|monitor| {
+                primary.is_some() && monitor.connector().as_deref() == primary.as_deref()
+            })
+            .or(all.first())
+            .cloned()
     }
 
     /// Shows `state` with `text`, the same arguments as the bus signal;
@@ -298,19 +702,26 @@ impl Overlay {
         self.warning.borrow_mut().clear();
         if state == "idle" {
             self.window.set_visible(false);
+            self.place_notice();
             return;
         }
         *self.shown.borrow_mut() = (state.to_owned(), text.to_owned());
-        self.timer.set_label(&elapsed_label(Duration::ZERO));
+        for slot in [&self.left, &self.right] {
+            slot.timer.set_label(&elapsed_label(Duration::ZERO));
+        }
         self.show_parts();
         // The compositor picks the screen when the window is shown. A visible
         // window stays where it is, so the indicator does not jump between
         // screens in the middle of a dictation.
-        self.window.set_visible(true);
+        if !self.window.is_visible() {
+            self.pick_screen(&self.window);
+            self.window.set_visible(true);
+        }
         if Parts::for_state(state).recording {
             self.start_timer();
             self.start_waveform();
         }
+        self.place_notice();
     }
 
     /// Shows `text` in place of the waveform or the step while recording or
@@ -326,17 +737,25 @@ impl Overlay {
     fn show_parts(&self) {
         let (state, text) = self.shown.borrow().clone();
         let warning = self.warning.borrow().clone();
+        let layout = self.layout.get();
+        let minimal = layout.style == Style::Minimal;
         let parts = Parts::for_state(&state);
         let warned = !warning.is_empty() && (parts.recording || parts.working);
         let text = if warned { &warning } else { &text };
         let message = parts.message || (warned && parts.recording);
-        self.pill.set_css_classes(&["tw-indicator", parts.class]);
+        self.pill.set_css_classes(&[
+            "tw-indicator",
+            parts.class,
+            &format!("tw-style-{}", layout.style.name()),
+        ]);
         self.pill
             .update_property(&[gtk::accessible::Property::Label(text)]);
         self.dot.set_visible(parts.recording);
-        self.timer.set_visible(parts.recording);
+        self.ready.set_visible(parts.ready);
         self.spinner.set_visible(parts.working);
-        self.phase.set_visible(parts.working);
+        // Minimal shows the step only as a warning, as on macOS.
+        self.phase
+            .set_visible(parts.working && (!minimal || warned));
         self.phase.set_label(text);
         self.icon.set_visible(parts.icon.is_some());
         if let Some((name, class)) = parts.icon {
@@ -345,32 +764,41 @@ impl Overlay {
         }
         self.message.set_visible(message);
         self.message.set_label(text);
-        self.spacer.set_visible(!message);
-        self.waveform.set_visible(parts.recording && !warned);
+        // Minimal keeps to its content; the pills spread theirs to the ends.
+        self.spacer.set_visible(!message && !minimal);
+        let details = self.details.borrow();
+        if parts.recording {
+            self.left.show(layout.shown_left(), &details);
+        } else {
+            self.left.hide();
+        }
+        if parts.recording && !warned {
+            self.right.show(layout.right, &details);
+        } else {
+            self.right.hide();
+        }
     }
 
-    /// Draws the bars from a fresh model; the tick callback runs once per
-    /// frame while the pill is on screen.
+    /// Moves the bars from a fresh model on every frame while the pill is
+    /// on screen; each side that shows the waveform draws them.
     fn start_waveform(&self) {
         self.level.set(0.0);
-        let heights = Rc::new(Cell::new([0.0; waveform::BAR_COUNT]));
-        let drawn = Rc::clone(&heights);
-        self.waveform.set_draw_func(move |_, cr, _, height| {
-            // White, as in the macOS app.
-            let white = gdk::RGBA::new(1.0, 1.0, 1.0, 0.9);
-            waveform::draw_bars(cr, f64::from(height), &drawn.get(), &white);
-        });
+        self.heights.set([0.0; waveform::BAR_COUNT]);
         let model = RefCell::new(BarModel::new());
         let level = Rc::clone(&self.level);
+        let heights = Rc::clone(&self.heights);
+        let areas = [self.left.waveform.clone(), self.right.waveform.clone()];
         let since = Instant::now();
-        let tick = self.waveform.add_tick_callback(move |area, clock| {
+        let tick = self.pill.add_tick_callback(move |pill, clock| {
             let now = clock.frame_time() as f64 / 1_000_000.0;
             let level = level.get();
             let bounce = since.elapsed().as_secs_f64() < waveform::BOUNCE_SECONDS
                 && level < waveform::BOUNCE_LEVEL;
-            let animate = area.settings().is_gtk_enable_animations();
+            let animate = pill.settings().is_gtk_enable_animations();
             heights.set(model.borrow_mut().advance(now, level, bounce, animate));
-            area.queue_draw();
+            for area in areas.iter().filter(|area| area.is_visible()) {
+                area.queue_draw();
+            }
             glib::ControlFlow::Continue
         });
         self.bars.replace(Some(tick));
@@ -378,11 +806,13 @@ impl Overlay {
 
     fn start_timer(&self) {
         let since = Instant::now();
-        let timer = self.timer.clone();
+        let timers = [self.left.timer.clone(), self.right.timer.clone()];
         let source = glib::timeout_add_local(Duration::from_millis(250), move || {
             let text = elapsed_label(since.elapsed());
-            if timer.label() != text {
-                timer.set_label(&text);
+            for timer in &timers {
+                if timer.label() != text {
+                    timer.set_label(&text);
+                }
             }
             glib::ControlFlow::Continue
         });
@@ -396,6 +826,69 @@ impl Overlay {
         if let Some(tick) = self.bars.take() {
             tick.remove();
         }
+    }
+
+    /// Shows the notice card for `duration`, or hides it for empty text. It
+    /// sits beside a visible indicator, on the same screen.
+    pub fn show_notice(&self, title: &str, text: &str, duration: Duration) {
+        let notice = &self.notice;
+        let generation = notice.generation.get() + 1;
+        notice.generation.set(generation);
+        if text.is_empty() {
+            notice.window.set_visible(false);
+            return;
+        }
+        notice.title.set_label(title);
+        notice.text.set_label(text);
+        notice
+            .card
+            .update_property(&[gtk::accessible::Property::Label(&format!(
+                "{title}: {text}"
+            ))]);
+        notice.countdown.set_fraction(1.0);
+        self.place_notice();
+        if !notice.window.is_visible() {
+            if self.window.is_visible() {
+                // The indicator's screen; the compositor keeps it as chosen.
+                notice.window.set_monitor(self.window.monitor().as_ref());
+            } else {
+                self.pick_screen(&notice.window);
+            }
+            notice.window.set_visible(true);
+        }
+        let window = notice.window.clone();
+        let countdown = notice.countdown.clone();
+        let current = Rc::clone(&notice.generation);
+        let started = Instant::now();
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            if current.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            let left = 1.0 - started.elapsed().as_secs_f64() / duration.as_secs_f64().max(0.001);
+            if left <= 0.0 {
+                window.set_visible(false);
+                return glib::ControlFlow::Break;
+            }
+            countdown.set_fraction(left);
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// Keeps the notice card beside the indicator while it shows, without
+    /// covering it.
+    fn place_notice(&self) {
+        let offset = if self.window.is_visible() {
+            let height = self.pill.height();
+            let height = if height > 0 {
+                height
+            } else {
+                self.pill.measure(gtk::Orientation::Vertical, -1).1
+            };
+            height + NOTICE_GAP
+        } else {
+            0
+        };
+        anchor(&self.notice.window, &self.layout.get(), offset);
     }
 }
 
@@ -411,6 +904,7 @@ mod tests {
                 class: "tw-state-recording",
                 recording: true,
                 working: false,
+                ready: false,
                 icon: None,
                 message: false,
             }
@@ -421,6 +915,7 @@ mod tests {
                 class: "tw-state-processing",
                 recording: false,
                 working: true,
+                ready: false,
                 icon: None,
                 message: false,
             }
@@ -431,6 +926,7 @@ mod tests {
                 class: "tw-state-inserting",
                 recording: false,
                 working: false,
+                ready: false,
                 icon: Some(("object-select-symbolic", "tw-inserting")),
                 message: false,
             }
@@ -441,8 +937,24 @@ mod tests {
                 class: "tw-state-error",
                 recording: false,
                 working: false,
+                ready: false,
                 icon: Some(("dialog-error-symbolic", "tw-error")),
                 message: true,
+            }
+        );
+    }
+
+    #[test]
+    fn between_dictations_it_shows_a_dimmed_dot() {
+        assert_eq!(
+            Parts::for_state("ready"),
+            Parts {
+                class: "tw-state-ready",
+                recording: false,
+                working: false,
+                ready: true,
+                icon: None,
+                message: false,
             }
         );
     }
@@ -455,6 +967,7 @@ mod tests {
                 class: "tw-state-cancelled",
                 recording: false,
                 working: false,
+                ready: false,
                 icon: Some(("window-close-symbolic", "tw-cancelled")),
                 message: true,
             }
@@ -469,6 +982,7 @@ mod tests {
                 class: "tw-state-copied",
                 recording: false,
                 working: false,
+                ready: false,
                 icon: Some(("edit-copy-symbolic", "tw-copied")),
                 message: true,
             }

@@ -67,6 +67,23 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "无法保存设置：{error}"
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Recording"
+msgstr "录音"
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
+msgid "Ready"
+msgstr "已就绪"
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Polish Dictation"
+msgstr "润色听写"
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
 msgstr "目录地址必须以 https:// 或 file:// 开头。"
@@ -205,11 +222,6 @@ msgstr "请在听写完成后重启 TypeWhisper。"
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
 msgstr "无法重启 TypeWhisper：{error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "无法保存设置：{error}"
 
 #: crates/typewhisper/src/app/feedback.rs
 msgid "Sound files"
@@ -425,10 +437,6 @@ msgstr "已卸载以释放内存。下次听写时会重新加载。"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "未连接到桌面"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
-msgid "Recording"
-msgstr "录音"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
@@ -777,7 +785,7 @@ msgstr "移除 API 密钥"
 msgid "{model} (English)"
 msgstr "{model}（英语）"
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
 msgid "Never"
 msgstr "从不"
 
@@ -954,6 +962,98 @@ msgstr "再次按 Esc 取消录音"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
 msgstr "再次按 Esc 取消转录"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Standard"
+msgstr "标准"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Compact"
+msgstr "紧凑"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Minimal"
+msgstr "极简"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A pill with the status, the time and the waveform."
+msgstr "显示状态、时间和波形的胶囊。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A slimmer pill with the same content."
+msgstr "内容相同、更窄的胶囊。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only the status and the right side, in a small capsule."
+msgstr "仅在小胶囊中显示状态和右侧内容。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Active Screen"
+msgstr "当前屏幕"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Primary Screen"
+msgstr "主屏幕"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Recording Indicator"
+msgstr "录音指示器"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Timer"
+msgstr "计时器"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Waveform"
+msgstr "波形"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Workflow"
+msgstr "工作流"
+
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
+msgid "Model"
+msgstr "模型"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "App"
+msgstr "App"
+
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "无"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Always visible"
+msgstr "始终显示"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only during activity"
+msgstr "仅在活动时"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Left"
+msgstr "左上"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Center"
+msgstr "顶部居中"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Right"
+msgstr "右上"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Left"
+msgstr "左下"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Center"
+msgstr "底部居中"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Right"
+msgstr "右下"
 
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
@@ -1474,13 +1574,141 @@ msgstr "桌面没有为用 Esc 取消分配按键。请在其键盘设置中分�
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "桌面键盘设置中的另一个快捷键占用了 Esc。请在那里释放 Esc 以用它取消；“取消”快捷键仍可取消。"
 
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Immediately"
+msgstr "立即"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "0.5 seconds"
+msgstr "0.5 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1 second"
+msgstr "1 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1.5 seconds"
+msgstr "1.5 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "2 seconds"
+msgstr "2 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "3 seconds"
+msgstr "3 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "5 seconds"
+msgstr "5 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Style"
+msgstr "风格"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Visibility"
+msgstr "可见性"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Result Preview Duration"
+msgstr "结果预览时长"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "How long the indicator shows that the text was inserted."
+msgstr "指示器显示文本已插入的时长。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Indicator"
+msgstr "指示器"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "While this page is open, the indicator shows a preview."
+msgstr "此页面打开时，指示器会显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Display"
+msgstr "显示"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Left Side"
+msgstr "左侧"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Right Side"
+msgstr "右侧"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Swap Left and Right"
+msgstr "交换左右"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Reset Layout"
+msgstr "重置布局"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Layout"
+msgstr "布局"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show indicator in screen recordings and screen shares"
+msgstr "在屏幕录制和屏幕共享中显示指示器"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Turn this off to hide the indicator from supported capture apps while keeping it visible on your display."
+msgstr "关闭后，指示器不会出现在受支持的屏幕录制应用中，但仍会显示在你的屏幕上。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Screen Recording"
+msgstr "屏幕录制"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Also shows between dictations."
+msgstr "在两次听写之间也会显示。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows while a dictation runs."
+msgstr "在听写进行时显示。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows only errors and text copied to the clipboard."
+msgstr "仅显示错误和已复制到剪贴板的文本。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Where you work, picked when the indicator appears."
+msgstr "你正在使用的屏幕，在指示器出现时选定。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The screen the desktop names as primary."
+msgstr "桌面指定的主屏幕。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Minimal shows only the right side."
+msgstr "极简样式仅显示右侧。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The GNOME Shell extension needs an update"
+msgstr "GNOME Shell 扩展需要更新"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Until then, the indicator keeps its old look and ignores these settings."
+msgstr "在此之前，指示器保持原来的外观，并忽略这些设置。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "No indicator on this desktop"
+msgstr "此桌面上没有指示器"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
+msgstr "在 GNOME 上，由 TypeWhisper 的 GNOME Shell 扩展显示指示器。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Position"
+msgstr "位置"
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "默认引擎"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
-msgid "Model"
-msgstr "模型"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Download"
@@ -1489,10 +1717,6 @@ msgstr "下载"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
 msgstr "加载中"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Ready"
-msgstr "已就绪"
 
 #: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Engine"
@@ -2612,10 +2836,6 @@ msgstr "转录成功"
 #: crates/typewhisper/src/sounds.rs
 msgid "Error"
 msgstr "错误"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
-msgstr "无"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Recording Start"
