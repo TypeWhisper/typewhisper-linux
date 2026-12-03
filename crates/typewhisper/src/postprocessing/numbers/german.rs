@@ -177,6 +177,21 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             }
             break;
         }
+        // "zweitausend drei tausend" is 2000 and 3000, as "zwei tausend drei
+        // tausend" is. The macOS app adds the words and writes 2003000.
+        if word.contains("tausend") {
+            let Some(group) = scales.push_thousands_word(current, value) else {
+                break;
+            };
+            current = group;
+            index += 1;
+            after_scale = Some(index);
+            consumed = true;
+            last_was_plain_small_number = false;
+            unit_before_und = false;
+            count = None;
+            continue;
+        }
         if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
             break;
         }
@@ -204,9 +219,10 @@ fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
 }
 
 /// A number in one word, such as "zweitausenddreihundertvierundzwanzig". It
-/// has one "tausend" at most, so "tausendtausend" is no number. The macOS
-/// app reads the rest after each "tausend" as a number of its own, one call
-/// deeper each time, and a long enough word overflows the stack.
+/// has one "tausend" at most, so "tausendtausend" is no number, and less
+/// than a thousand after it. The macOS app reads the rest after each
+/// "tausend" as a number of its own, one call deeper each time, and a long
+/// enough word overflows the stack.
 fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
     if let Some((prefix, suffix)) = word.split_once("tausend") {
         let prefix = if prefix.is_empty() {
@@ -217,7 +233,7 @@ fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
         let suffix = if suffix.is_empty() {
             0
         } else {
-            parse_hundreds(suffix, true)?
+            parse_hundreds(suffix, true).filter(|suffix| *suffix < 1_000)?
         };
         return Some(prefix * 1_000 + suffix);
     }

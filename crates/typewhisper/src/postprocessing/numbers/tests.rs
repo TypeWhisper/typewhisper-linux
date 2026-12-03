@@ -638,6 +638,31 @@ fn german_article_one_is_preserved_outside_clear_number_constructs() {
     assert_eq!(n("ein hundert Euro", "de"), "100 Euro");
 }
 
+// Linux addition: a word with a thousand in it counts that scale, so a
+// thousand after it starts a new number, as after "zwei tausend". The macOS
+// app adds the words and writes 2003000 and 2000000.
+#[test]
+fn a_word_with_a_thousand_counts_that_scale() {
+    for (spoken, language, expected) in [
+        ("zweitausend drei tausend", "de", "2000 3000"),
+        ("zweitausend tausend", "de", "2000 1000"),
+        ("zweitausend dreitausend", "de", "2000 3000"),
+        ("drei zweitausend", "de", "3 2000"),
+        ("zweitausend drei hundert", "de", "2300"),
+        ("zweitausend dreihundert vier", "de", "2304"),
+        ("zweitausend Millionen", "de", "2000000000"),
+        ("drei Millionen zweitausend", "de", "3002000"),
+        ("tausendneunzehnhundert", "de", "tausendneunzehnhundert"),
+        ("tweeduizend drie duizend", "nl", "2000 3000"),
+        ("tweeduizend duizend", "nl", "2000 1000"),
+        ("tweeduizend en een", "nl", "2001"),
+        ("tweeduizend drie honderd", "nl", "2300"),
+        ("drie miljoen tweeduizend", "nl", "3002000"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
 // Linux addition: a run of words without punctuation is read once, not once
 // per word. Building each candidate from the whole rest of the run took
 // minutes for this text. The parsers now see a bounded number of words for

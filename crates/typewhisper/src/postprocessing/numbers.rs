@@ -768,6 +768,15 @@ impl Scales {
         true
     }
 
+    /// A word that holds a thousand, as German "zweitausenddrei" or Dutch
+    /// "tweeduizenddrie" with its `value`, applied as "zwei tausend drei":
+    /// the thousand counts as a scale, so a "tausend" after it starts a new
+    /// number. Returns the group after the thousand, or `None` where the
+    /// number ends before the word, as after a group or another thousand.
+    fn push_thousands_word(&mut self, current: i64, value: i64) -> Option<i64> {
+        (current == 0 && self.push(value / 1_000, 1_000, true)).then_some(value % 1_000)
+    }
+
     /// Whether `value`, said after the group `current`, fills a lower place
     /// of the same number, as "drei" after "zwanzig" or "zwanzig" after
     /// "hundert". In "zehn zwanzig" or "vingt trente" each word is a number

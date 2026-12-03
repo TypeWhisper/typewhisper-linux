@@ -177,6 +177,20 @@ fn parse_integer(
             }
             break;
         }
+        // "tweeduizend drie duizend" is 2000 and 3000, as "twee duizend drie
+        // duizend" is. The macOS app adds the words and writes 2003000.
+        if next == index + 1 && words[index].contains("duizend") {
+            let Some(group) = scales.push_thousands_word(current, value) else {
+                break;
+            };
+            current = group;
+            index = next;
+            after_scale = Some(index);
+            consumed = true;
+            last_was_plain_small_number = false;
+            count = None;
+            continue;
+        }
         if last_was_plain_small_number || !scales.continues(current, value) {
             break;
         }
@@ -226,9 +240,9 @@ fn parse_under_hundred_words(
 
 /// A number in one word, such as "tweeduizenddriehonderdvierentwintig". It
 /// has one "duizend" and one "honderd" at most, so "duizendduizend" is no
-/// number. The macOS app reads the rest after each scale as a number of its
-/// own, one call deeper each time, and a long enough word overflows the
-/// stack.
+/// number, and less than a thousand after "duizend". The macOS app reads the
+/// rest after each scale as a number of its own, one call deeper each time,
+/// and a long enough word overflows the stack.
 fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
     if let Some((prefix, suffix)) = word.split_once("duizend") {
         let prefix = if prefix.is_empty() {
@@ -236,7 +250,9 @@ fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
         } else {
             parse_hundreds(prefix, true)?
         };
-        return Some(prefix * 1_000 + compound_suffix_value(suffix, parse_hundreds)?);
+        let suffix =
+            compound_suffix_value(suffix, parse_hundreds).filter(|suffix| *suffix < 1_000)?;
+        return Some(prefix * 1_000 + suffix);
     }
     parse_hundreds(word, allow_article_one)
 }
