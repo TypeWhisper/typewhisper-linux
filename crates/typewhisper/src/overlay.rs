@@ -689,6 +689,20 @@ impl Overlay {
         Some(overlay)
     }
 
+    /// Maps the visible surfaces again, so that the compositor takes them as
+    /// new windows, which none of its scripts marked yet.
+    pub fn map_again(&self) {
+        if !has_screens() {
+            return;
+        }
+        for window in [&self.window, &self.notice.window] {
+            if window.is_visible() {
+                window.set_visible(false);
+                window.set_visible(true);
+            }
+        }
+    }
+
     /// The input level while recording, from 0 to 1.
     pub fn set_level(&self, level: f32) {
         self.level.set(f64::from(level));

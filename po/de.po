@@ -72,6 +72,11 @@ msgstr "Umschalt"
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr "Der Indikator konnte in Bildschirmaufnahmen und Bildschirmfreigaben nicht ausgeblendet werden: {error}"
+
 #: crates/typewhisper/src/app/appearance.rs
 msgid "Indicator preview"
 msgstr "Indikator-Vorschau"

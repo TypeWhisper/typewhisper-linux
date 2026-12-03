@@ -72,6 +72,11 @@ msgstr "Mayús"
 msgid "The setting could not be saved: {error}"
 msgstr "No se pudo guardar el ajuste: {error}"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr "No se pudo ocultar el indicador en las grabaciones de pantalla y al compartir pantalla: {error}"
+
 #: crates/typewhisper/src/app/appearance.rs
 msgid "Indicator preview"
 msgstr "Vista previa del indicador"

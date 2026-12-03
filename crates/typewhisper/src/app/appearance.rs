@@ -42,7 +42,9 @@ pub(super) struct Appearance {
     stopping: Option<glib::SourceId>,
     /// The changes of the switch for screen captures, one at a time.
     capture: CaptureQueue,
-    /// KWin has the script that shows or hides the indicator in captures.
+    /// KWin may have the script that shows or hides the indicator in
+    /// captures: from the first change on, also when it failed, see
+    /// [`run_capture`].
     capture_loaded: bool,
 }
 
@@ -53,15 +55,26 @@ pub(super) struct Appearance {
 struct CaptureQueue {
     /// Whether the switch asks to hide the indicator in captures.
     hidden: bool,
+    /// The user changed the switch, rather than the app applying the
+    /// setting at its start.
+    asked: bool,
     /// A change runs.
     running: bool,
 }
 
 impl CaptureQueue {
     /// Takes the switch's new state; true when a run has to start for it.
-    fn request(&mut self, hidden: bool) -> bool {
+    fn request(&mut self, hidden: bool, asked: bool) -> bool {
         self.hidden = hidden;
+        self.asked = asked;
         !std::mem::replace(&mut self.running, true)
+    }
+
+    /// A run could not apply its change and ends: the indicator shows in
+    /// captures again, whatever the switch asked for meanwhile.
+    fn failed(&mut self) {
+        self.hidden = false;
+        self.running = false;
     }
 
     /// A run has applied `hidden`. Returns what to apply next when the
@@ -336,7 +349,7 @@ async fn start_capture(app: Rc<App>, connection: gio::DBusConnection) {
                         visible.into(),
                     )],
                 );
-                request_capture(&app, &connection, !visible);
+                request_capture(&app, &connection, !visible, true);
             }
         ));
     if let Some(application) = app.ui.window.window.application() {
@@ -353,29 +366,72 @@ async fn start_capture(app: Rc<App>, connection: gio::DBusConnection) {
         ));
     }
     if !visible {
-        request_capture(&app, &connection, true);
+        request_capture(&app, &connection, true, false);
     }
 }
 
 /// Hides the indicator in captures, or shows it again, after a change that
-/// still runs, see [`CaptureQueue`].
-fn request_capture(app: &Rc<App>, connection: &gio::DBusConnection, hidden: bool) {
-    if app.appearance.borrow_mut().capture.request(hidden) {
+/// still runs, see [`CaptureQueue`]. `asked` when the user changed the
+/// switch.
+fn request_capture(app: &Rc<App>, connection: &gio::DBusConnection, hidden: bool, asked: bool) {
+    if app.appearance.borrow_mut().capture.request(hidden, asked) {
         glib::spawn_future_local(run_capture(Rc::clone(app), connection.clone(), hidden));
     }
 }
 
 async fn run_capture(app: Rc<App>, connection: gio::DBusConnection, mut hidden: bool) {
     loop {
-        let applied = kwin_capture::apply(&connection, hidden).await;
-        if let Err(error) = &applied {
-            eprintln!("typewhisper: KWin does not hide the indicator in captures: {error}");
+        // KWin may have a script from here on, also when the change fails: a
+        // file that cannot be written leaves the script before it, and a
+        // start that timed out may still run the new one.
+        app.appearance.borrow_mut().capture_loaded = true;
+        if let Err(error) = kwin_capture::apply(&connection, hidden).await {
+            capture_failed(&app, &connection, hidden, &error).await;
+            return;
         }
         let mut appearance = app.appearance.borrow_mut();
-        appearance.capture_loaded = applied.is_ok();
         match appearance.capture.applied(hidden) {
             Some(next) => hidden = next,
             None => return,
+        }
+    }
+}
+
+/// A change of the switch for screen captures failed, so it is unclear which
+/// surfaces KWin leaves out. The indicator shows in captures again, as
+/// without a script, and the switch and the setting say so: the script goes,
+/// and the surfaces map again as new windows, which no script marked.
+async fn capture_failed(
+    app: &App,
+    connection: &gio::DBusConnection,
+    hidden: bool,
+    error: &glib::Error,
+) {
+    eprintln!("typewhisper: KWin does not apply the switch for screen captures: {error}");
+    kwin_capture::clear(connection).await;
+    if let Some(overlay) = app.state.borrow().overlay.as_ref() {
+        overlay.map_again();
+    }
+    let asked = {
+        let mut appearance = app.appearance.borrow_mut();
+        appearance.capture.failed();
+        appearance.capture.asked
+    };
+    app.ui.appearance.show_capture(true);
+    save(
+        app,
+        vec![(settings::INDICATOR_VISIBLE_IN_SCREEN_CAPTURES, true.into())],
+    );
+    // Showing it again is what the user asked for, or what the app did.
+    if hidden {
+        let text = tr_with(
+            "The indicator could not be hidden in screen recordings and screen shares: {error}",
+            &[("error", error.message())],
+        );
+        if asked {
+            app.notice(&text);
+        } else {
+            app.toast(&text);
         }
     }
 }
@@ -722,18 +778,35 @@ mod tests {
         let mut queue = CaptureQueue::default();
         // Off, on and off again while the first change runs: one run, which
         // applies the last state after the first.
-        assert!(queue.request(true));
-        assert!(!queue.request(false));
-        assert!(!queue.request(true));
-        assert!(!queue.request(false));
+        assert!(queue.request(true, true));
+        assert!(!queue.request(false, true));
+        assert!(!queue.request(true, true));
+        assert!(!queue.request(false, true));
         assert_eq!(queue.applied(true), Some(false));
         assert_eq!(queue.applied(false), None);
         // Back to the state the run applies: nothing more to do.
-        assert!(queue.request(true));
-        assert!(!queue.request(false));
-        assert!(!queue.request(true));
+        assert!(queue.request(true, true));
+        assert!(!queue.request(false, true));
+        assert!(!queue.request(true, true));
         assert_eq!(queue.applied(true), None);
-        assert!(queue.request(false));
+        assert!(queue.request(false, true));
+    }
+
+    #[test]
+    fn a_failed_capture_change_ends_the_run_with_the_indicator_shown() {
+        let mut queue = CaptureQueue::default();
+        // The setting applied at the start, then the user turns the switch
+        // on and off while it fails.
+        assert!(queue.request(true, false));
+        assert!(!queue.asked);
+        assert!(!queue.request(false, true));
+        assert!(!queue.request(true, true));
+        assert!(queue.asked);
+        queue.failed();
+        assert!(!queue.hidden);
+        // The next change starts a run of its own.
+        assert!(queue.request(true, true));
+        assert_eq!(queue.applied(true), None);
     }
 
     #[test]

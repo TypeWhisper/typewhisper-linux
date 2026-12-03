@@ -72,6 +72,11 @@ msgstr ""
 msgid "The setting could not be saved: {error}"
 msgstr ""
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr ""
+
 #: crates/typewhisper/src/app/appearance.rs
 msgid "Indicator preview"
 msgstr ""

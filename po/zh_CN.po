@@ -72,6 +72,11 @@ msgstr "Shift"
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr "无法在屏幕录制和屏幕共享中隐藏指示器：{error}"
+
 #: crates/typewhisper/src/app/appearance.rs
 msgid "Indicator preview"
 msgstr "指示器预览"
