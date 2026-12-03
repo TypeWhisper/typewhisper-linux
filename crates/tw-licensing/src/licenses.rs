@@ -229,6 +229,16 @@ impl Licenses {
             .is_some_and(|due| due <= now || due > now + RETIREMENT_RETRY + CLOCK_SKEW)
     }
 
+    /// How long until the next pass over replaced activations is due, for
+    /// a timer: `None` while none waits, zero once it is due.
+    pub fn retirements_wait(&self, now: SystemTime) -> Option<Duration> {
+        let due = self.retirements_due?;
+        if self.retirements_due(now) {
+            return Some(Duration::ZERO);
+        }
+        Some(due.duration_since(now).unwrap_or_default())
+    }
+
     /// Notes after a pass what it left to end: those Polar did not end wait
     /// a day, those the pass had no room for an hour.
     pub fn retirements_left(&mut self, left: Left, now: SystemTime) {
@@ -416,6 +426,30 @@ mod tests {
         licenses.retirements_left(Left::Untried, now());
         assert!(!licenses.retirements_due(now() + hour / 2));
         assert!(licenses.retirements_due(now() + hour));
+    }
+
+    #[test]
+    fn tells_a_timer_how_long_until_the_next_pass() {
+        let hour = Duration::from_secs(60 * 60);
+        let mut licenses = Licenses::default();
+        assert_eq!(licenses.retirements_wait(now()), None);
+        licenses.retirements_left(Left::Untried, now());
+        assert_eq!(licenses.retirements_wait(now()), Some(hour));
+        assert_eq!(
+            licenses.retirements_wait(now() + hour / 4),
+            Some(hour * 3 / 4)
+        );
+        assert_eq!(
+            licenses.retirements_wait(now() + 2 * hour),
+            Some(Duration::ZERO)
+        );
+        licenses.retirements_left(Left::Failed, now());
+        assert_eq!(licenses.retirements_wait(now()), Some(DAY));
+        // A time from a clock that ran ahead is due now.
+        licenses.retirements_due = Some(now() + 10 * DAY);
+        assert_eq!(licenses.retirements_wait(now()), Some(Duration::ZERO));
+        licenses.retirements_left(Left::Nothing, now());
+        assert_eq!(licenses.retirements_wait(now()), None);
     }
 
     #[test]

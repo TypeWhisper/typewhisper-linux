@@ -7,9 +7,9 @@
 //! as it was. Requests to Polar run on a worker thread. An activation that a
 //! new key replaced, or that a failed activation left, stays in the keyring
 //! until Polar has ended it. A pass asks Polar to end up to three of them
-//! whenever the user acts, and on its own once one is due: a day after Polar
-//! did not end one, an hour after a pass had no room for all. One flow asks
-//! Polar at most once for each.
+//! whenever the user acts, and on its own when a timer finds one due: a day
+//! after Polar did not end one, an hour after a pass had no room for all.
+//! One flow asks Polar at most once for each.
 
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -42,6 +42,7 @@ const WORK_USAGE_PROMPT_DISMISSED: &str = "workUsagePromptDismissed";
 const USAGE_INTENT: &str = "usageIntent";
 const PERSONAL_USE: &str = "personalOSS";
 /// The app runs for weeks; this often it looks whether a check is due.
+/// Passes over the activations to end have a timer of their own.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// Points a debug build at a test server instead of Polar, such as
 /// `http://127.0.0.1:8765/v1/customer-portal/license-keys`. Release builds
@@ -67,6 +68,8 @@ pub(super) struct License {
     hints: [Option<String>; 2],
     /// Opening License read the keyring for the hints.
     hints_read: bool,
+    /// Runs the next pass over the activations to end once it is due.
+    retire_timer: Option<glib::SourceId>,
 }
 
 impl License {
@@ -151,6 +154,10 @@ pub(super) fn start(app: &Rc<App>) {
         ));
     show(app);
     glib::spawn_future_local(check_due(Rc::clone(app)));
+    // A pass that is due now is `check_due`'s; a later one gets its timer.
+    if !retirements_due(app) {
+        arm(app);
+    }
     glib::timeout_add_local(
         CHECK_EVERY,
         glib::clone!(
@@ -856,7 +863,8 @@ async fn settle(
     true
 }
 
-/// Sets when the next pass is due, and saves it if that changed.
+/// Sets when the next pass is due, and saves it and sets its timer if that
+/// changed.
 fn schedule(app: &Rc<App>, next: impl FnOnce(&mut Licenses, SystemTime)) {
     let changed = {
         let mut license = app.license.borrow_mut();
@@ -866,6 +874,53 @@ fn schedule(app: &Rc<App>, next: impl FnOnce(&mut Licenses, SystemTime)) {
     };
     if changed {
         save(app);
+        arm(app);
+    }
+}
+
+/// Sets the timer for the next pass over the activations to end, so that it
+/// comes when it is due rather than at the next look every few hours.
+fn arm(app: &Rc<App>) {
+    let wait = app
+        .license
+        .borrow()
+        .licenses
+        .retirements_wait(SystemTime::now());
+    if let Some(timer) = app.license.borrow_mut().retire_timer.take() {
+        timer.remove();
+    }
+    let Some(wait) = wait else {
+        return;
+    };
+    // Whole seconds, rounded up, so that it never comes early.
+    let seconds = u32::try_from(wait.as_secs())
+        .unwrap_or(u32::MAX)
+        .saturating_add(1);
+    let timer = glib::timeout_add_seconds_local_once(
+        seconds,
+        glib::clone!(
+            #[weak]
+            app,
+            move || {
+                app.license.borrow_mut().retire_timer = None;
+                glib::spawn_future_local(retire_due(app));
+            }
+        ),
+    );
+    app.license.borrow_mut().retire_timer = Some(timer);
+}
+
+/// The timer's pass. While another request runs, that one makes it, or the
+/// next look.
+async fn retire_due(app: Rc<App>) {
+    if !retirements_due(&app) {
+        // The clock changed: the timer waits for the time again.
+        arm(&app);
+        return;
+    }
+    if begin(&app, Busy::Retiring) {
+        retire(&app, Vec::new(), None, &mut Asked::new()).await;
+        finish(&app);
     }
 }
 
