@@ -2815,6 +2815,42 @@ msgstr ""
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr ""
 
+#: plugins/elevenlabs/manifest.json
+msgid "Clean transcript"
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Remove filler words and false starts."
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Audio events"
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Include events such as laughter in the transcript."
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Speaker count"
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Expected speakers in the recording."
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Automatic"
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Dictionary terms"
+msgstr ""
+
+#: plugins/elevenlabs/manifest.json
+msgid "Use the dictionary terms to improve recognition."
+msgstr ""
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr ""
@@ -2851,8 +2887,16 @@ msgstr ""
 msgid "Local speech recognition for 99 languages"
 msgstr ""
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
+msgid "Cloud speech recognition with ElevenLabs"
+msgstr ""
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Mistral.metainfo.xml.in
+msgid "Cloud speech recognition with Mistral"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
@@ -2861,4 +2905,8 @@ msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
+msgid "Cloud speech recognition with xAI"
 msgstr ""

@@ -2815,6 +2815,42 @@ msgstr "ソースコード"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "{license} でライセンスされています。TypeWhisper は sherpa-onnx による int8 の ONNX 変換版を使用します。"
 
+#: plugins/elevenlabs/manifest.json
+msgid "Clean transcript"
+msgstr "クリーンな文字起こし"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Remove filler words and false starts."
+msgstr "フィラーワードと言い直しを除去します。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Audio events"
+msgstr "音声イベント"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Include events such as laughter in the transcript."
+msgstr "笑い声などのイベントを文字起こしに含めます。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Speaker count"
+msgstr "話者数"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Expected speakers in the recording."
+msgstr "録音に含まれると想定される話者の数。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Automatic"
+msgstr "自動"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Dictionary terms"
+msgstr "辞書の用語"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Use the dictionary terms to improve recognition."
+msgstr "辞書の用語を使って認識精度を高めます。"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "文字起こしコンテキスト"
@@ -2851,9 +2887,17 @@ msgstr "ヨーロッパの 25 言語に対応したローカル音声認識"
 msgid "Local speech recognition for 99 languages"
 msgstr "99 言語に対応したローカル音声認識"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
+msgid "Cloud speech recognition with ElevenLabs"
+msgstr "ElevenLabs によるクラウド音声認識"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
 msgstr "Groq 上の Whisper によるクラウド音声認識"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Mistral.metainfo.xml.in
+msgid "Cloud speech recognition with Mistral"
+msgstr "Mistral によるクラウド音声認識"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
 msgid "Cloud speech recognition with OpenAI"
@@ -2862,3 +2906,7 @@ msgstr "OpenAI によるクラウド音声認識"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "OpenAI互換サーバーによる音声認識と言語モデル"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
+msgid "Cloud speech recognition with xAI"
+msgstr "xAI によるクラウド音声認識"

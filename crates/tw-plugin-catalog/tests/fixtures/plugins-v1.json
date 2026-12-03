@@ -225,6 +225,117 @@
       }
     },
     {
+      "id": "com.typewhisper.elevenlabs",
+      "name": "ElevenLabs",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with ElevenLabs",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit ElevenLabs"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/elevenlabs/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.ElevenLabs",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-elevenlabs-v0.1.0/com.typewhisper.elevenlabs-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "918bb7db69bca8dfade18a8a17a7c88dbeee895bbf68998d88ab6e68159eb281",
+            "size": 3410130
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-elevenlabs-v0.1.0/com.typewhisper.elevenlabs-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "403a9f51d6c515e1323df54abc792141b32b352b6b8f20a4f19a446c222b23e4",
+            "size": 3310130
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-elevenlabs",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.voxtral",
+      "name": "Mistral",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Mistral",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Mistral"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/mistral/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Mistral",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-mistral-v0.1.0/com.typewhisper.voxtral-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "448701be4775321b0dece539fdbf932434d78211391424b63a7ebf813e023c6c",
+            "size": 3407091
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-mistral-v0.1.0/com.typewhisper.voxtral-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "e15325317a36987e09ffca2f08d4a417a1728cb374a7c15a93f3b4f139cf8773",
+            "size": 3307091
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-mistral",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.xai",
+      "name": "xAI / Grok",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with xAI",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit xAI"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/xai-grok/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.XAI",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-xai-v0.1.0/com.typewhisper.xai-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "e722cd9c00c680ba99a4354230013f392fd360e505d0296d2885768c0d59f030",
+            "size": 3403039
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-xai-v0.1.0/com.typewhisper.xai-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "63e23e18f423ae376d872f16afd4a4a7596eb5cefbdbf514c2386503b9c266bf",
+            "size": 3303039
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-xai",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
       "id": "com.typewhisper.claude",
       "name": "Claude",
       "version": "0.1.0",

@@ -307,14 +307,17 @@ mod tests {
             [
                 "Claude: restart",
                 "Deepgram: DownloadsDisabled",
+                "ElevenLabs: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.ElevenLabs",
                 "File Memory: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FileMemory",
                 "Filler Words: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FillerWords",
                 "Gemini: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Gemini",
+                "Mistral: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Mistral",
                 "NVIDIA Canary: NeedsNewerApp { min_host_version: Some(Version([1, 0, 0])) }",
                 "OpenAI: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.OpenAI",
                 "Qwen3 ASR: Architecture",
                 "Supertonic: PackageForm",
                 "Webhook: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Webhook",
+                "xAI / Grok: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.XAI",
             ]
         );
         assert_eq!(
@@ -322,7 +325,7 @@ mod tests {
             Counts {
                 installed: 4,
                 updates: 1,
-                available: 6
+                available: 9
             }
         );
     }
@@ -343,14 +346,15 @@ mod tests {
         let rows = rows(&catalog, &context);
         let offers: Vec<_> = rows.iter().map(|r| r.offer.clone()).collect();
         assert_eq!(
-            offers[..3],
+            offers[..4],
             [
                 Offer::Command("sudo dnf install typewhisper-plugin-claude".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-deepgram".into()),
+                Offer::Command("sudo dnf install typewhisper-plugin-elevenlabs".into()),
                 Offer::Unavailable(Unavailable::PackageForm),
             ]
         );
-        assert_eq!(rows[2].entry.name, "File Memory");
+        assert_eq!(rows[3].entry.name, "File Memory");
         let arch = host(Installation::ArchLinux);
         let context = Context {
             host: &arch,
@@ -488,7 +492,7 @@ mod tests {
         // Functions in the app's words and the catalog's; the author.
         assert_eq!(shown(&search("nachbearb"), "de"), ["Filler Words"]);
         assert_eq!(shown(&search("post-proc"), "de"), ["Filler Words"]);
-        assert_eq!(shown(&search("typewhisper"), "en").len(), 14);
+        assert_eq!(shown(&search("typewhisper"), "en").len(), 17);
         assert_eq!(shown(&search("anthropic"), "en"), ["Claude"]);
     }
 

@@ -1,4 +1,10 @@
 {
+  "elevenlabs": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.ElevenLabs",
+    "detailsURL": "https://www.typewhisper.com/addons/elevenlabs/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/elevenlabs/logo.svg",
+    "packageName": "typewhisper-plugin-elevenlabs"
+  },
   "groq": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Groq",
     "detailsURL": "https://www.typewhisper.com/addons/groq/",
@@ -8,6 +14,12 @@
       "name": "typewhisper-plugin-groq",
       "formats": ["deb", "rpm"]
     }
+  },
+  "mistral": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Mistral",
+    "detailsURL": "https://www.typewhisper.com/addons/mistral/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/mistral/logo.svg",
+    "packageName": "typewhisper-plugin-mistral"
   },
   "openai": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.OpenAI",
@@ -40,5 +52,10 @@
       "name": "typewhisper-plugin-whisper",
       "formats": ["deb", "rpm"]
     }
+  },
+  "xai": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.XAI",
+    "detailsURL": "https://www.typewhisper.com/addons/xai-grok/",
+    "packageName": "typewhisper-plugin-xai"
   }
 }

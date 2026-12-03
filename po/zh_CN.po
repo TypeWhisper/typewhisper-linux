@@ -2815,6 +2815,42 @@ msgstr "源代码"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "依据 {license} 授权。TypeWhisper 使用 sherpa-onnx 提供的 int8 ONNX 转换版本。"
 
+#: plugins/elevenlabs/manifest.json
+msgid "Clean transcript"
+msgstr "清理转录"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Remove filler words and false starts."
+msgstr "移除填充词和错误开头。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Audio events"
+msgstr "音频事件"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Include events such as laughter in the transcript."
+msgstr "在转录中包含笑声等事件。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Speaker count"
+msgstr "说话人数"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Expected speakers in the recording."
+msgstr "录音中预计的说话人数。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Automatic"
+msgstr "自动"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Dictionary terms"
+msgstr "词典术语"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Use the dictionary terms to improve recognition."
+msgstr "使用词典术语提高识别准确度。"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "转录上下文"
@@ -2851,9 +2887,17 @@ msgstr "支持 25 种欧洲语言的本地语音识别"
 msgid "Local speech recognition for 99 languages"
 msgstr "支持 99 种语言的本地语音识别"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
+msgid "Cloud speech recognition with ElevenLabs"
+msgstr "通过 ElevenLabs 进行云端语音识别"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
 msgstr "通过 Groq 上的 Whisper 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Mistral.metainfo.xml.in
+msgid "Cloud speech recognition with Mistral"
+msgstr "通过 Mistral 进行云端语音识别"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
 msgid "Cloud speech recognition with OpenAI"
@@ -2862,3 +2906,7 @@ msgstr "通过 OpenAI 进行云端语音识别"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "来自 OpenAI 兼容服务器的语音识别和语言模型"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
+msgid "Cloud speech recognition with xAI"
+msgstr "通过 xAI 进行云端语音识别"
