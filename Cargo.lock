@@ -2654,6 +2654,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-plugin-assemblyai"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
 name = "tw-plugin-catalog"
 version = "0.1.0"
 dependencies = [
@@ -2681,6 +2690,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-plugin-elevenlabs"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
+name = "tw-plugin-gemini"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
+name = "tw-plugin-gladia"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
 name = "tw-plugin-groq"
 version = "0.1.0"
 dependencies = [
@@ -2695,6 +2731,15 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tw-plugin-protocol",
+]
+
+[[package]]
+name = "tw-plugin-mistral"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
 ]
 
 [[package]]
@@ -2751,6 +2796,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-plugin-speechmatics"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
 name = "tw-plugin-whisper-cpp"
 version = "0.1.0"
 dependencies = [
@@ -2761,6 +2815,15 @@ dependencies = [
  "tw-plugin-protocol",
  "ureq 3.5.2",
  "whisper-rs",
+]
+
+[[package]]
+name = "tw-plugin-xai"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
 ]
 
 [[package]]

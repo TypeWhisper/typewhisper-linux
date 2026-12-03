@@ -629,7 +629,7 @@ msgstr "Muy alto"
 msgid "Max"
 msgstr "Máximo"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/workflows.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/workflows.rs plugins/elevenlabs/manifest.json
 msgid "Automatic"
 msgstr "Automático"
 
@@ -1538,7 +1538,7 @@ msgstr "Exportar como…"
 msgid "Play"
 msgstr "Reproducir"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
 msgid "Transcription"
 msgstr "Transcripción"
 
@@ -4683,6 +4683,22 @@ msgstr "Código fuente"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "Con licencia {license}. TypeWhisper usa la conversión a ONNX int8 de sherpa-onnx."
 
+#: plugins/assemblyai/manifest.json
+msgid "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026."
+msgstr "Sync devuelve el texto justo después de detener la grabación. Dictation además elimina las muletillas y corrige la puntuación y las mayúsculas. Async es lo más barato, pero tarda unos segundos. Universal-2, los dictados de más de 20 minutos o con más de 100 términos del diccionario y las solicitudes fallidas usan Async. Precios de lista de AssemblyAI en noviembre de 2026."
+
+#: plugins/assemblyai/manifest.json
+msgid "Sync ($0.30/h)"
+msgstr "Sync (0,30 $/h)"
+
+#: plugins/assemblyai/manifest.json
+msgid "Dictation ($0.62/h)"
+msgstr "Dictation (0,62 $/h)"
+
+#: plugins/assemblyai/manifest.json
+msgid "Async ($0.21/h)"
+msgstr "Async (0,21 $/h)"
+
 #: plugins/cohere/manifest.json
 msgid "Default language"
 msgstr "Idioma predeterminado"
@@ -4691,6 +4707,54 @@ msgstr "Idioma predeterminado"
 msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
 msgstr "Cohere Transcribe no puede detectar el idioma hablado. Los dictados sin un idioma elegido usan este."
 
+#: plugins/elevenlabs/manifest.json
+msgid "Clean transcript"
+msgstr "Transcripción limpia"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Remove filler words and false starts."
+msgstr "Elimina muletillas y falsos comienzos."
+
+#: plugins/elevenlabs/manifest.json
+msgid "Audio events"
+msgstr "Eventos de audio"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Include events such as laughter in the transcript."
+msgstr "Incluye eventos como risas en la transcripción."
+
+#: plugins/elevenlabs/manifest.json
+msgid "Speaker count"
+msgstr "Número de hablantes"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Expected speakers in the recording."
+msgstr "Número de hablantes que se esperan en la grabación."
+
+#: plugins/elevenlabs/manifest.json
+msgid "Dictionary terms"
+msgstr "Términos del diccionario"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Use the dictionary terms to improve recognition."
+msgstr "Usa los términos del diccionario para mejorar el reconocimiento."
+
+#: plugins/gemini/manifest.json
+msgid "Transcription mode"
+msgstr "Modo de transcripción"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text."
+msgstr "Literal conserva las muletillas, las repeticiones y las autocorrecciones. Inteligente limpia el texto y le da formato."
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim"
+msgstr "Literal"
+
+#: plugins/gemini/manifest.json
+msgid "Smart"
+msgstr "Inteligente"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "Contexto de la transcripción"
@@ -4698,6 +4762,22 @@ msgstr "Contexto de la transcripción"
 #: plugins/openai/manifest.json
 msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
 msgstr "Para GPT Transcribe: el tema, el entorno u otro contexto de tus grabaciones. Las sugerencias de idioma y los términos del diccionario se agregan automáticamente."
+
+#: plugins/speechmatics/manifest.json
+msgid "Region"
+msgstr "Región"
+
+#: plugins/speechmatics/manifest.json
+msgid "Where Speechmatics processes your recordings."
+msgstr "Dónde procesa Speechmatics tus grabaciones."
+
+#: plugins/speechmatics/manifest.json
+msgid "Europe"
+msgstr "Europa"
+
+#: plugins/speechmatics/manifest.json
+msgid "United States"
+msgstr "Estados Unidos"
 
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
@@ -4727,6 +4807,10 @@ msgstr "Reconocimiento de voz local para 25 idiomas europeos"
 msgid "Local speech recognition for 99 languages"
 msgstr "Reconocimiento de voz local para 99 idiomas"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.AssemblyAI.metainfo.xml.in
+msgid "Cloud speech recognition with AssemblyAI"
+msgstr "Reconocimiento de voz en la nube con AssemblyAI"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
 msgid "Cloud speech recognition with Cohere"
 msgstr "Reconocimiento de voz en la nube con Cohere"
@@ -4735,9 +4819,25 @@ msgstr "Reconocimiento de voz en la nube con Cohere"
 msgid "Cloud speech recognition with Deepgram"
 msgstr "Reconocimiento de voz en la nube con Deepgram"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
+msgid "Cloud speech recognition with ElevenLabs"
+msgstr "Reconocimiento de voz en la nube con ElevenLabs"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
+msgid "Cloud speech recognition with Gemini"
+msgstr "Reconocimiento de voz en la nube con Gemini"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
+msgid "Cloud speech recognition with Gladia"
+msgstr "Reconocimiento de voz en la nube con Gladia"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
 msgstr "Reconocimiento de voz en la nube con Whisper en Groq"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Mistral.metainfo.xml.in
+msgid "Cloud speech recognition with Mistral"
+msgstr "Reconocimiento de voz en la nube con Mistral"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
 msgid "Cloud speech recognition with OpenAI"
@@ -4750,3 +4850,11 @@ msgstr "Reconocimiento de voz y modelos de lenguaje de servidores compatibles co
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
 msgid "Cloud speech recognition with OpenRouter"
 msgstr "Reconocimiento de voz en la nube con OpenRouter"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
+msgid "Cloud speech recognition with Speechmatics"
+msgstr "Reconocimiento de voz en la nube con Speechmatics"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
+msgid "Cloud speech recognition with xAI"
+msgstr "Reconocimiento de voz en la nube con xAI"

@@ -626,7 +626,7 @@ msgstr "超高"
 msgid "Max"
 msgstr "最大"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/workflows.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/workflows.rs plugins/elevenlabs/manifest.json
 msgid "Automatic"
 msgstr "自动"
 
@@ -1535,7 +1535,7 @@ msgstr "导出为…"
 msgid "Play"
 msgstr "播放"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
 msgid "Transcription"
 msgstr "转录"
 
@@ -4680,6 +4680,22 @@ msgstr "源代码"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "依据 {license} 授权。TypeWhisper 使用 sherpa-onnx 提供的 int8 ONNX 转换版本。"
 
+#: plugins/assemblyai/manifest.json
+msgid "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026."
+msgstr "Sync 在你停止后立即返回文本。Dictation 还会去除填充词，并修正标点和大小写。Async 费用最低，但需要几秒钟。Universal-2、超过 20 分钟或包含超过 100 个词典术语的听写，以及失败的请求都使用 Async。AssemblyAI 2026 年 11 月的标价。"
+
+#: plugins/assemblyai/manifest.json
+msgid "Sync ($0.30/h)"
+msgstr "Sync（$0.30/小时）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Dictation ($0.62/h)"
+msgstr "Dictation（$0.62/小时）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Async ($0.21/h)"
+msgstr "Async（$0.21/小时）"
+
 #: plugins/cohere/manifest.json
 msgid "Default language"
 msgstr "默认语言"
@@ -4688,6 +4704,54 @@ msgstr "默认语言"
 msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
 msgstr "Cohere Transcribe 无法识别所说的语言。未选择语言的听写会使用此语言。"
 
+#: plugins/elevenlabs/manifest.json
+msgid "Clean transcript"
+msgstr "清理转录"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Remove filler words and false starts."
+msgstr "移除填充词和错误开头。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Audio events"
+msgstr "音频事件"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Include events such as laughter in the transcript."
+msgstr "在转录中包含笑声等事件。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Speaker count"
+msgstr "说话人数"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Expected speakers in the recording."
+msgstr "录音中预计的说话人数。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Dictionary terms"
+msgstr "词典术语"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Use the dictionary terms to improve recognition."
+msgstr "使用词典术语提高识别准确度。"
+
+#: plugins/gemini/manifest.json
+msgid "Transcription mode"
+msgstr "转录模式"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text."
+msgstr "逐字模式保留语气词、重复内容和说话时的改口。智能模式会整理文本并调整格式。"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim"
+msgstr "逐字"
+
+#: plugins/gemini/manifest.json
+msgid "Smart"
+msgstr "智能"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "转录上下文"
@@ -4695,6 +4759,22 @@ msgstr "转录上下文"
 #: plugins/openai/manifest.json
 msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
 msgstr "用于 GPT Transcribe：录音的主题、环境或其他上下文。语言提示和词典术语会自动添加。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Region"
+msgstr "区域"
+
+#: plugins/speechmatics/manifest.json
+msgid "Where Speechmatics processes your recordings."
+msgstr "Speechmatics 处理你的录音的位置。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Europe"
+msgstr "欧洲"
+
+#: plugins/speechmatics/manifest.json
+msgid "United States"
+msgstr "美国"
 
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
@@ -4724,6 +4804,10 @@ msgstr "支持 25 种欧洲语言的本地语音识别"
 msgid "Local speech recognition for 99 languages"
 msgstr "支持 99 种语言的本地语音识别"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.AssemblyAI.metainfo.xml.in
+msgid "Cloud speech recognition with AssemblyAI"
+msgstr "通过 AssemblyAI 进行云端语音识别"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
 msgid "Cloud speech recognition with Cohere"
 msgstr "通过 Cohere 进行云端语音识别"
@@ -4732,9 +4816,25 @@ msgstr "通过 Cohere 进行云端语音识别"
 msgid "Cloud speech recognition with Deepgram"
 msgstr "通过 Deepgram 进行云端语音识别"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
+msgid "Cloud speech recognition with ElevenLabs"
+msgstr "通过 ElevenLabs 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
+msgid "Cloud speech recognition with Gemini"
+msgstr "通过 Gemini 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
+msgid "Cloud speech recognition with Gladia"
+msgstr "通过 Gladia 进行云端语音识别"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
 msgstr "通过 Groq 上的 Whisper 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Mistral.metainfo.xml.in
+msgid "Cloud speech recognition with Mistral"
+msgstr "通过 Mistral 进行云端语音识别"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
 msgid "Cloud speech recognition with OpenAI"
@@ -4747,3 +4847,11 @@ msgstr "来自 OpenAI 兼容服务器的语音识别和语言模型"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
 msgid "Cloud speech recognition with OpenRouter"
 msgstr "通过 OpenRouter 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
+msgid "Cloud speech recognition with Speechmatics"
+msgstr "通过 Speechmatics 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
+msgid "Cloud speech recognition with xAI"
+msgstr "通过 xAI 进行云端语音识别"
