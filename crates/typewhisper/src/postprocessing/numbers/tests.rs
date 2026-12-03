@@ -1288,3 +1288,35 @@ fn decimal_parts_said_as_a_number() {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
 }
+
+// Linux addition: English reads a decimal part said as a number below a
+// hundred too, and "oh" before a digit as a zero. The macOS app reads only
+// "zero" to "nine" and writes "2 point 25" and "1 point oh 5".
+#[test]
+fn english_decimal_parts_said_as_a_number() {
+    for (spoken, expected) in [
+        ("two point twenty five", "2.25"),
+        ("three point fourteen", "3.14"),
+        ("one point twenty one", "1.21"),
+        ("nine point ninety nine percent", "9.99 percent"),
+        ("minus four point seventy five", "-4.75"),
+        ("one hundred point twenty five", "100.25"),
+        ("one point zero five", "1.05"),
+        ("zero point zero twenty five", "0.025"),
+        ("one point oh five", "1.05"),
+        ("one point oh oh five", "1.005"),
+        ("two point oh twenty five", "2.025"),
+        // Digits said one by one still read as before.
+        ("two point two five", "2.25"),
+        ("three point one four one five nine", "3.14159"),
+        ("two point five thousand", "2.5 thousand"),
+        // Without a number before it or a digit after it, "point" stays.
+        ("the point is twenty five", "the point is 25"),
+        ("a point twenty five times", "a point 25 times"),
+        ("two points", "2 points"),
+        ("version two point oh", "version 2 point oh"),
+        ("two point five oh", "2.5 oh"),
+    ] {
+        assert_eq!(n(spoken, "en"), expected, "{spoken}");
+    }
+}
