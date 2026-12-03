@@ -2794,7 +2794,7 @@ fn save_plugin_setting(app: &App, plugin: &str, key: &str, value: Value) {
         .set_plugin_value(plugin, key, value);
     match saved {
         Ok(()) => app.request(Request::SettingsChanged(plugin.to_owned())),
-        Err(error) => app.toast(&tr_with(
+        Err(error) => app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         )),
