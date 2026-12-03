@@ -233,6 +233,12 @@ fn report_long(app: &App, change: Change, text: &str) {
 }
 
 fn show_launch_at_login(app: &App) {
+    // The switch keeps the state asked for until the portal answered every
+    // request, see `ask_portal`.
+    if app.state.borrow().launch_requests.waiting() {
+        app.ui.general.launch_at_login.set_sensitive(false);
+        return;
+    }
     let locked = launch_locked(app);
     app.ui
         .general
@@ -342,8 +348,9 @@ fn forget_retained(app: &App) {
 }
 
 fn change_launch_at_login(app: &Rc<App>, enable: bool) {
-    if launch_locked(app) {
-        // The switch is locked; this only guards against a late change.
+    if launch_locked(app) || app.state.borrow().launch_requests.waiting() {
+        // The switch is locked or waits; this only guards against a late
+        // change.
         show_launch_at_login(app);
         return;
     }
@@ -420,11 +427,53 @@ fn portal_outcome(
     (enabled, notice)
 }
 
+/// The requests to the Background portal that wait for an answer. Answers
+/// may come in another order, so only the latest request's counts, and the
+/// switch waits until every one is in.
+#[derive(Debug, Default)]
+pub(super) struct PortalRequests {
+    /// The number of the latest request.
+    latest: u64,
+    /// How many wait for an answer.
+    pending: usize,
+}
+
+/// What an answer of the portal means.
+#[derive(Debug, PartialEq, Eq)]
+struct Answered {
+    /// It answers the latest request, so it counts.
+    latest: bool,
+    /// No other request waits.
+    last: bool,
+}
+
+impl PortalRequests {
+    /// Numbers a new request.
+    fn begin(&mut self) -> u64 {
+        self.latest += 1;
+        self.pending += 1;
+        self.latest
+    }
+
+    /// The answer to the request `id` came.
+    fn end(&mut self, id: u64) -> Answered {
+        self.pending = self.pending.saturating_sub(1);
+        Answered {
+            latest: id == self.latest,
+            last: self.pending == 0,
+        }
+    }
+
+    fn waiting(&self) -> bool {
+        self.pending > 0
+    }
+}
+
 /// Asks the Background portal for the Flatpak, and remembers what it
 /// confirms. The switch waits for it.
 async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
-    let row = app.ui.general.launch_at_login.clone();
-    row.set_sensitive(false);
+    let request = app.state.borrow_mut().launch_requests.begin();
+    app.ui.general.launch_at_login.set_sensitive(false);
     let connection = app.state.borrow().connection.clone();
     let connection = match connection {
         Some(connection) => Ok(connection),
@@ -442,8 +491,19 @@ async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
         }
         Err(error) => Err(BackgroundError::Failed(error.to_string())),
     };
-    row.set_sensitive(!launch_locked(&app));
-    let confirmed = starts_at_login(&app);
+    let answered = app.state.borrow_mut().launch_requests.end(request);
+    // A later request supersedes this one, and its answer counts.
+    if answered.latest {
+        remember_answer(&app, enable, change, answer);
+    }
+    if answered.last {
+        show_launch_at_login(&app);
+    }
+}
+
+/// Tells what the portal answered to the latest request, and saves it.
+fn remember_answer(app: &App, enable: bool, change: Change, answer: Result<bool, BackgroundError>) {
+    let confirmed = starts_at_login(app);
     let answered = match &answer {
         Ok(enabled) => Answer::Confirmed(*enabled),
         Err(BackgroundError::Declined) => Answer::Declined,
@@ -464,10 +524,9 @@ async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
         )),
     };
     if let Some(text) = text {
-        report_long(&app, change, &text);
+        report_long(app, change, &text);
     }
-    save(&app, change, saves(change, answered, true));
-    show_launch_at_login(&app);
+    save(app, change, saves(change, answered, true));
 }
 
 /// Saves `values` after a `change`; a failure is reported as the change is.
@@ -529,6 +588,40 @@ mod tests {
     use tw_platform::policy::{Reading, Snapshot, validate};
 
     const KEPT: &str = settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE;
+
+    #[test]
+    fn only_the_latest_portal_request_counts() {
+        let mut requests = PortalRequests::default();
+        assert!(!requests.waiting());
+        let first = requests.begin();
+        let second = requests.begin();
+        // The answer to the second comes first: it counts, and the switch
+        // still waits for the first.
+        assert_eq!(
+            requests.end(second),
+            Answered {
+                latest: true,
+                last: false
+            }
+        );
+        assert!(requests.waiting());
+        assert_eq!(
+            requests.end(first),
+            Answered {
+                latest: false,
+                last: true
+            }
+        );
+        assert!(!requests.waiting());
+        let third = requests.begin();
+        assert_eq!(
+            requests.end(third),
+            Answered {
+                latest: true,
+                last: true
+            }
+        );
+    }
 
     #[test]
     fn saves_the_users_choice_only_for_the_user() {

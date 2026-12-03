@@ -245,6 +245,8 @@ struct State {
     recovering: Option<PathBuf>,
     /// Why the last try of a recovery recording failed, by recording.
     recovery_errors: HashMap<PathBuf, String>,
+    /// The Flatpak's requests to turn Launch at Login on or off.
+    launch_requests: general::PortalRequests,
 }
 
 struct App {
