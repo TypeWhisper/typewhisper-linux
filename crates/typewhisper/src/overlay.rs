@@ -313,18 +313,13 @@ impl Overlay {
         }
     }
 
-    /// Says `message` to a screen reader while the indicator shows, and
-    /// tells whether it could. It goes through the window, not the pill:
-    /// GTK 4.24 sent nothing for the pill, which never has the focus, but
-    /// does for the window.
-    pub fn announce(&self, message: &str, priority: gtk::AccessibleAnnouncementPriority) -> bool {
-        if !self.window.is_visible() {
-            return false;
-        }
+    /// What says an announcement to a screen reader while the indicator
+    /// shows: the window, not the pill. GTK 4.24 sent nothing for the pill,
+    /// which never has the focus, but does for the window.
+    pub fn speaker(&self) -> Option<gtk::Widget> {
         self.window
-            .upcast_ref::<gtk::Widget>()
-            .announce(message, priority);
-        true
+            .is_visible()
+            .then(|| self.window.clone().upcast())
     }
 
     /// Shows `text` in place of the waveform or the step while recording or

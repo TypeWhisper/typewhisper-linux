@@ -1,12 +1,16 @@
 //! Announcements for screen readers, as on macOS: a dictation's start and
 //! stop, its result and its errors, said while the user works in another app.
 //!
-//! GTK hands an announcement to the screen reader through a window on
-//! screen: the indicator on desktops with a layer shell, such as KDE Plasma,
-//! else the settings window while it shows. Without either, the app has
-//! nothing a screen reader sees, and nothing is said. GNOME has no layer
+//! GTK hands an announcement to the screen reader through a window: the
+//! indicator while it shows, on desktops with a layer shell such as KDE
+//! Plasma, else a window of the app on screen, such as the settings window
+//! or a review window. A closed settings window still says it through a
+//! widget inside, see `SettingsWindow::speaker`; before it first shows, as
+//! after a start with `--background`, nothing is said. GNOME has no layer
 //! shell; its indicator belongs to the Shell extension, not to this app.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tw_platform::i18n::{tr, tr_plural, tr_with};
@@ -16,10 +20,18 @@ use unicode_segmentation::UnicodeSegmentation;
 /// paths report the same failure twice in a row.
 const DUPLICATE_WINDOW: Duration = Duration::from_secs(1);
 
+/// Announcements that a widget other than a window says within this time
+/// go out as one. Orca 49 ignores such an announcement that comes within
+/// 0.1 s of the last, so the end of a batch on File Transcription was lost
+/// right after the error of its last file when the closed settings window
+/// said them. Spacing them out did not help: a busy Orca took both in at
+/// once.
+pub const BURST: Duration = Duration::from_millis(150);
+
 /// How urgent an announcement is, as on macOS: errors are urgent. GTK hands
-/// it on as AT-SPI's politeness, assertive or polite. Orca 51 does not use
-/// it: it says each announcement after what it is saying, so two in a row
-/// are both said, in order.
+/// it on as AT-SPI's politeness, assertive or polite. Orca 51 says each
+/// announcement after what it is saying, whatever its priority; Orca 49
+/// takes an urgent one before a polite one that came first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Urgency {
     Normal,
@@ -60,6 +72,28 @@ impl Recent {
     }
 }
 
+/// The announcements of a widget other than a window, collected for
+/// [`BURST`] and said as one.
+#[derive(Clone, Default)]
+pub struct Burst(Rc<RefCell<Vec<(String, Urgency)>>>);
+
+impl Burst {
+    /// Adds `message`, and tells whether it begins the burst, which is then
+    /// to be taken after [`BURST`].
+    pub fn add(&self, message: String, urgency: Urgency) -> bool {
+        let mut messages = self.0.borrow_mut();
+        messages.push((message, urgency));
+        messages.len() == 1
+    }
+
+    /// The burst as one announcement, each message a sentence of its own,
+    /// urgent if one of them is; the burst is empty again.
+    pub fn take(&self) -> Option<(String, Urgency)> {
+        let messages = std::mem::take(&mut *self.0.borrow_mut());
+        (!messages.is_empty()).then(|| joined(&messages))
+    }
+}
+
 pub fn recording_started() -> String {
     tr("Recording started")
 }
@@ -90,21 +124,37 @@ pub fn error(reason: &str) -> String {
 /// What a screen reader hears for a result the indicator shows in `state`
 /// with `text`, as on macOS: an error as urgent, anything else as it is
 /// shown. `transcript` is the text a dictation delivered; its word count is
-/// said first, and in place of "Inserted", which it already tells.
-pub fn feedback(state: &str, text: &str, transcript: Option<&str>) -> Vec<(String, Urgency)> {
-    if state == "error" {
-        return vec![(error(text), Urgency::Error)];
-    }
-    let shown = (one_line(text), Urgency::Normal);
+/// said first, also before an error such as a paste that was blocked, and in
+/// place of "Inserted", which it already tells. Both go out as one
+/// announcement: Orca 49 says an urgent one first, and drops the second of
+/// two from a widget, see [`BURST`].
+pub fn feedback(state: &str, text: &str, transcript: Option<&str>) -> (String, Urgency) {
+    let shown = if state == "error" {
+        (error(text), Urgency::Error)
+    } else {
+        (one_line(text), Urgency::Normal)
+    };
     let Some(transcript) = transcript else {
-        return vec![shown];
+        return shown;
     };
     let complete = (transcription_complete(transcript), Urgency::Normal);
     if state == "inserting" {
-        vec![complete]
+        complete
     } else {
-        vec![complete, shown]
+        joined(&[complete, shown])
     }
+}
+
+/// `messages` as one announcement, each a sentence of its own, urgent if
+/// one of them is.
+fn joined(messages: &[(String, Urgency)]) -> (String, Urgency) {
+    let urgency = messages
+        .iter()
+        .map(|(_, urgency)| *urgency)
+        .find(|urgency| *urgency == Urgency::Error)
+        .unwrap_or(Urgency::Normal);
+    let lines: Vec<&str> = messages.iter().map(|(text, _)| text.as_str()).collect();
+    (one_line(&lines.join("\n")), urgency)
 }
 
 /// What a batch on File Transcription says when it went through every
@@ -182,6 +232,31 @@ mod tests {
     }
 
     #[test]
+    fn says_messages_that_come_together_as_one() {
+        let burst = Burst::default();
+        assert_eq!(burst.take(), None);
+        assert!(burst.add("Transcription complete, 17 words".into(), Urgency::Normal));
+        assert!(!burst.add(
+            "Error: Not inserted. Copy the text from the review window.".into(),
+            Urgency::Error
+        ));
+        assert_eq!(
+            burst.take(),
+            Some((
+                "Transcription complete, 17 words. Error: Not inserted. Copy the text from the review window."
+                    .to_owned(),
+                Urgency::Error
+            ))
+        );
+        // The next message begins a new burst.
+        assert!(burst.add("Recording started".into(), Urgency::Normal));
+        assert_eq!(
+            burst.take(),
+            Some(("Recording started".to_owned(), Urgency::Normal))
+        );
+    }
+
+    #[test]
     fn counts_words_also_without_spaces() {
         assert_eq!(words("Hello, world. It's 3.5 degrees."), 5);
         assert_eq!(words(""), 0);
@@ -211,27 +286,21 @@ mod tests {
         // Paste Last, which delivers no new dictation.
         assert_eq!(
             feedback("error", "No recent transcriptions", None),
-            [("Error: No recent transcriptions".to_owned(), Urgency::Error)]
+            ("Error: No recent transcriptions".to_owned(), Urgency::Error)
         );
-        assert_eq!(
-            feedback("inserting", "Inserted", None),
-            [normal("Inserted")]
-        );
+        assert_eq!(feedback("inserting", "Inserted", None), normal("Inserted"));
         assert_eq!(
             feedback("cancelled", "Cancelled", None),
-            [normal("Cancelled")]
+            normal("Cancelled")
         );
         // A dictation says its words, and how they went out unless inserted.
         assert_eq!(
             feedback("inserting", "Inserted", Some("Hello world")),
-            [normal("Transcription complete, 2 words")]
+            normal("Transcription complete, 2 words")
         );
         assert_eq!(
             feedback("copied", "Copied to clipboard", Some("Hello world")),
-            [
-                normal("Transcription complete, 2 words"),
-                normal("Copied to clipboard")
-            ]
+            normal("Transcription complete, 2 words. Copied to clipboard")
         );
         assert_eq!(
             feedback(
@@ -239,10 +308,23 @@ mod tests {
                 "No speech detected\nThe recording was saved.",
                 None
             ),
-            [(
+            (
                 "Error: No speech detected. The recording was saved.".to_owned(),
                 Urgency::Error
-            )]
+            )
+        );
+        // A paste that was blocked: the words first, then where they are.
+        assert_eq!(
+            feedback(
+                "error",
+                "Not inserted. Copy the text from the review window.",
+                Some("Hello world")
+            ),
+            (
+                "Transcription complete, 2 words. Error: Not inserted. Copy the text from the review window."
+                    .to_owned(),
+                Urgency::Error
+            )
         );
     }
 

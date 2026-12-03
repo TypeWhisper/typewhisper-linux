@@ -80,9 +80,11 @@ impl Files {
         self.batch.as_mut().filter(|b| b.goes_on(generation))
     }
 
-    /// Ends the batch of `generation` unless a newer one replaced it, and
-    /// returns what screen readers hear, as on macOS: that it was stopped, or
-    /// how many files are done, as the user may work elsewhere meanwhile.
+    /// Ends the batch of `generation`, and returns what screen readers hear,
+    /// as on macOS: that it was stopped, or how many files are done. They hear
+    /// it with the window closed too, as the user may work elsewhere
+    /// meanwhile. The next batch starts only once this one ended, see
+    /// [`transcribe_all`].
     fn end(&mut self, generation: u64) -> Option<String> {
         let batch = self.batch.take_if(|b| b.generation == generation)?;
         if batch.cancelled.load(Ordering::SeqCst) {
@@ -864,12 +866,10 @@ mod tests {
         );
         assert!(files.batch.is_none());
 
+        // A batch that was stopped ends once its file gave up.
         let stopped = files.begin();
         files.stop();
-        let newer = files.begin();
-        // The stopped batch ends after a newer one began: it says nothing.
-        assert_eq!(files.end(stopped), None);
-        files.stop();
-        assert_eq!(files.end(newer).as_deref(), Some("Cancelled"));
+        assert_eq!(files.end(stopped).as_deref(), Some("Cancelled"));
+        assert!(files.batch.is_none());
     }
 }

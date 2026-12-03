@@ -213,6 +213,9 @@ struct State {
     overlay: Option<Overlay>,
     /// The last announcement for screen readers, which is not said twice.
     announcements: announce::Recent,
+    /// What the closed settings window is about to say, see
+    /// [`announce::BURST`].
+    announcement_burst: announce::Burst,
     terminal_apps: Option<Rc<TerminalApps>>,
     /// The profiles of the OpenAI-compatible engine, when its plugin is installed.
     server_profiles: Option<Rc<ServerProfiles>>,
@@ -961,9 +964,8 @@ impl App {
         duration: Duration,
     ) {
         self.indicator(state, text);
-        for (message, urgency) in announce::feedback(state, text, transcript) {
-            self.announce(&message, urgency);
-        }
+        let (message, urgency) = announce::feedback(state, text, transcript);
+        self.announce(&message, urgency);
         let generation = self.state.borrow().indicator_generation;
         let app = Rc::clone(self);
         glib::timeout_add_local_once(duration, move || {
@@ -976,59 +978,79 @@ impl App {
     /// Reports a failed dictation where the user is looking: in the indicator
     /// and to screen readers, and as a toast while the window shows.
     fn dictation_failed(self: &Rc<Self>, text: &str) {
+        self.failure_feedback(text, None);
+    }
+
+    /// Reports a failure as [`Self::dictation_failed`] does. `transcript` is
+    /// the text of a dictation that went to the review window instead;
+    /// screen readers hear its word count first, as on macOS.
+    fn failure_feedback(self: &Rc<Self>, text: &str, transcript: Option<&str>) {
+        self.result_feedback("error", text, transcript, ERROR_FEEDBACK);
+        // After the announcement, as libadwaita says the toast too.
         if self.window_shows() {
             self.toast(text);
         }
-        self.indicator_feedback("error", text, ERROR_FEEDBACK);
         feedback::play(self, SoundEvent::Error);
     }
 
-    /// Whether the settings window shows, so that a dictation's error can go
-    /// there as a toast too. A toast in the hidden window would only be said
-    /// a second time by screen readers, which hear the error anyway.
+    /// Whether the settings window shows, so that an error can show there as
+    /// a toast too. Screen readers hear the error without it, see
+    /// [`Self::announce`]; libadwaita would say a toast in the closed window
+    /// a second time.
     fn window_shows(&self) -> bool {
         self.ui.window.window.is_visible()
     }
 
     /// Says `message` to a screen reader, through the indicator while it
-    /// shows, else through the settings window while that shows; see
-    /// `crate::announce`.
+    /// shows, else through a window of the app on screen, such as the
+    /// settings window or a review window, else through the closed settings
+    /// window; see `crate::announce`.
     fn announce(&self, message: &str, urgency: Urgency) {
-        let Some(message) = self.admit_announcement(message) else {
-            return;
-        };
-        let priority = urgency.priority();
-        let said = self
+        let indicator = self
             .state
             .borrow()
             .overlay
             .as_ref()
-            .is_some_and(|overlay| overlay.announce(&message, priority));
-        let window = &self.ui.window.window;
-        if !said && window.is_visible() {
-            window
-                .upcast_ref::<gtk::Widget>()
-                .announce(&message, priority);
-        }
+            .and_then(Overlay::speaker);
+        let speaker = indicator
+            .or_else(|| {
+                let application = self.ui.window.window.application()?;
+                let shown = application.windows().into_iter().find(|w| w.is_visible());
+                shown.map(Cast::upcast)
+            })
+            .unwrap_or_else(|| self.ui.window.speaker());
+        self.announce_in(&speaker, message, urgency);
     }
 
-    /// Says `message` through `window`, which stays on screen. Orca drops
-    /// what a window said once that window hides, as the indicator may
-    /// right after.
-    fn announce_in(&self, window: &impl IsA<gtk::Widget>, message: &str, urgency: Urgency) {
-        if let Some(message) = self.admit_announcement(message) {
-            window
-                .upcast_ref::<gtk::Widget>()
-                .announce(&message, urgency.priority());
-        }
-    }
-
-    /// The message to say, unless it was said within the last second.
-    fn admit_announcement(&self, message: &str) -> Option<String> {
-        self.state
+    /// Says `message` through `speaker`, a window that stays on screen or a
+    /// widget in one. Orca drops what a window said once that window hides,
+    /// as the indicator may right after. What a widget says goes out a
+    /// moment later, together with what follows it, see
+    /// [`announce::BURST`].
+    fn announce_in(&self, speaker: &impl IsA<gtk::Widget>, message: &str, urgency: Urgency) {
+        let admitted = self
+            .state
             .borrow_mut()
             .announcements
-            .admit(message, Instant::now())
+            .admit(message, Instant::now());
+        let Some(message) = admitted else {
+            return;
+        };
+        if speaker.is::<gtk::Window>() {
+            speaker
+                .upcast_ref::<gtk::Widget>()
+                .announce(&message, urgency.priority());
+            return;
+        }
+        let burst = self.state.borrow().announcement_burst.clone();
+        if burst.add(message, urgency) {
+            let speaker = speaker.clone().upcast::<gtk::Widget>();
+            glib::timeout_add_local_once(announce::BURST, move || {
+                if let Some((message, urgency)) = burst.take() {
+                    speaker.announce(&message, urgency.priority());
+                }
+            });
+        }
     }
 
     /// The window the desktop reports as focused, if it reports one.
@@ -3933,19 +3955,19 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 app.dictation_feedback("copied", &copied, &text, COPIED_FEEDBACK);
             }
             Ok((Delivered::Review(reason), text)) => {
-                // The window may open behind the app in front, so the
-                // indicator says where the text is when it was not pasted.
-                if reason == ReviewReason::PasteBlocked {
-                    app.dictation_failed(&tr(
-                        "Not inserted. Copy the text from the review window.",
-                    ));
-                } else {
-                    app.indicator("idle", "");
-                }
                 let window =
                     review::show(app.ui.window.window.application().as_ref(), &text, reason);
-                // The indicator hides at once, so the review window says it.
-                if reason != ReviewReason::PasteBlocked {
+                if reason == ReviewReason::PasteBlocked {
+                    // The window may open behind the app in front, so the
+                    // indicator says where the text is. Without the
+                    // indicator, the window that shows by now says it.
+                    app.failure_feedback(
+                        &tr("Not inserted. Copy the text from the review window."),
+                        Some(&text),
+                    );
+                } else {
+                    // The indicator hides at once, so the window says it.
+                    app.indicator("idle", "");
                     app.announce_in(
                         &window,
                         &announce::transcription_complete(&text),
