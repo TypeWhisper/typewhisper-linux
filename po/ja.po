@@ -67,6 +67,28 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Shift"
 
+#: crates/typewhisper/src/announce.rs crates/typewhisper/src/sounds.rs
+msgid "Recording started"
+msgstr "録音を開始しました"
+
+#: crates/typewhisper/src/announce.rs
+msgid "Recording stopped after silence, transcribing"
+msgstr "無音のため録音を停止しました。文字起こし中"
+
+#: crates/typewhisper/src/announce.rs
+msgid "Recording stopped, transcribing"
+msgstr "録音を停止しました。文字起こし中"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete, {count} words"
+msgstr "文字起こし完了、{count}語"
+
+#. Leave {reason} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Error: {reason}"
+msgstr "エラー: {reason}"
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
 msgstr "カタログのアドレスは https:// または file:// で始まる必要があります。"
@@ -2841,10 +2863,6 @@ msgstr "1秒後に停止します。続けるには話し続けてください�
 #: crates/typewhisper/src/silence.rs
 msgid "Stopping in {seconds} seconds. Keep talking to continue."
 msgstr "{seconds}秒後に停止します。続けるには話し続けてください。"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "Recording started"
-msgstr "録音を開始しました"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"

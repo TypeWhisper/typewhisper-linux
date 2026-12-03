@@ -27,6 +27,7 @@ use super::{
     App, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
     load_model, save_choice,
 };
+use crate::announce::{self, Urgency};
 use crate::engine_setup::ModelInfo;
 use crate::file_queue::{Finished, Item, Queue, State};
 use crate::pages::file_transcription::{Request, View};
@@ -464,11 +465,22 @@ fn set_current(app: &App, id: u64, state: State) {
 }
 
 fn fail(app: &App, id: u64, error: &str) {
-    app.files
-        .borrow_mut()
-        .queue
-        .set_state(id, State::Failed(error.to_owned()));
+    let name = {
+        let mut files = app.files.borrow_mut();
+        files.queue.set_state(id, State::Failed(error.to_owned()));
+        files
+            .queue
+            .item(id)
+            .and_then(|item| item.path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+    };
     refresh(app);
+    // As on macOS, with the file's name, as the user may be elsewhere.
+    let reason = match name {
+        Some(name) => format!("{name}: {error}"),
+        None => error.to_owned(),
+    };
+    app.announce(&announce::error(&reason), Urgency::Error);
 }
 
 /// Reads the audio of a file, showing how far it got.

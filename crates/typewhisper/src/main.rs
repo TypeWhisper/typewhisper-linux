@@ -1,3 +1,4 @@
+mod announce;
 mod app;
 mod catalog;
 mod cloud;
