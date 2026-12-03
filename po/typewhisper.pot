@@ -401,6 +401,10 @@ msgstr ""
 msgid "Restart Now"
 msgstr ""
 
+#: crates/typewhisper/src/app/general.rs
+msgid "the desktop did not answer in time"
+msgstr ""
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/general.rs
 msgid "Launch at Login could not be changed: {error}"

@@ -372,6 +372,26 @@ fn set_launch_at_login(app: &Rc<App>, enable: bool, change: Change) {
         // managed settings wait for it before its future first runs.
         let request = app.state.borrow_mut().launch_requests.begin();
         app.ui.general.launch_at_login.set_sensitive(false);
+        glib::timeout_add_local_once(
+            PORTAL_TIMEOUT,
+            glib::clone!(
+                #[weak]
+                app,
+                move || {
+                    let ended = app.state.borrow_mut().launch_requests.time_out(request);
+                    if let Some(ended) = ended {
+                        let error = tr("the desktop did not answer in time");
+                        finish(
+                            &app,
+                            ended,
+                            enable,
+                            change,
+                            Err(BackgroundError::Failed(error)),
+                        );
+                    }
+                }
+            ),
+        );
         glib::spawn_future_local(ask_portal(Rc::clone(app), request, enable, change));
         return;
     }
@@ -437,28 +457,35 @@ fn portal_outcome(
     (enabled, notice)
 }
 
+/// How long a request to the Background portal may wait for its answer.
+/// The desktop may ask the user first; a portal that stopped meanwhile
+/// never answers.
+const PORTAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// The requests to the Background portal that wait for an answer. Answers
 /// may come in another order, so only the latest request's counts, and the
-/// switch waits until every one is in.
+/// switch waits until every one is in or its time ran out.
 #[derive(Debug, Default)]
 pub(super) struct PortalRequests {
     /// The number of the latest request.
     latest: u64,
-    /// How many wait for an answer.
-    pending: usize,
+    /// The requests that wait for an answer.
+    pending: std::collections::BTreeSet<u64>,
     /// The managed settings changed while a request waited, so they apply
     /// once every answer is in.
     policy_waits: bool,
 }
 
-/// What an answer of the portal means.
+/// What the end of a request to the portal means.
 #[derive(Debug, PartialEq, Eq)]
 struct Answered {
     /// It answers the latest request, so it counts.
     latest: bool,
     /// No other request waits.
     last: bool,
-    /// The managed settings apply now, as they changed meanwhile.
+    /// The managed settings apply now, as they changed meanwhile, or the
+    /// portal changed the state after the request had ended without an
+    /// answer.
     apply_policy: bool,
 }
 
@@ -466,23 +493,40 @@ impl PortalRequests {
     /// Numbers a new request, which waits from now on.
     fn begin(&mut self) -> u64 {
         self.latest += 1;
-        self.pending += 1;
+        self.pending.insert(self.latest);
         self.latest
     }
 
-    /// The answer to the request `id` came.
+    /// The answer to the request `id` came, maybe after its time ran out.
+    /// The portal then still did what it answers, so the answer to the
+    /// latest request counts all the same.
     fn end(&mut self, id: u64) -> Answered {
-        self.pending = self.pending.saturating_sub(1);
-        let last = self.pending == 0;
+        let late = !self.pending.remove(&id);
+        let latest = id == self.latest;
+        let last = self.pending.is_empty();
         Answered {
-            latest: id == self.latest,
+            latest,
             last,
-            apply_policy: last && std::mem::take(&mut self.policy_waits),
+            apply_policy: last && (std::mem::take(&mut self.policy_waits) || (late && latest)),
         }
     }
 
+    /// The time of the request `id` ran out, so it ends without an answer;
+    /// nothing when its answer came first.
+    fn time_out(&mut self, id: u64) -> Option<Answered> {
+        if !self.pending.remove(&id) {
+            return None;
+        }
+        let last = self.pending.is_empty();
+        Some(Answered {
+            latest: id == self.latest,
+            last,
+            apply_policy: last && std::mem::take(&mut self.policy_waits),
+        })
+    }
+
     fn waiting(&self) -> bool {
-        self.pending > 0
+        !self.pending.is_empty()
     }
 
     /// Whether the managed settings wait for a request, which they then
@@ -514,18 +558,29 @@ async fn ask_portal(app: Rc<App>, request: u64, enable: bool, change: Change) {
         Err(error) => Err(BackgroundError::Failed(error.to_string())),
     };
     let answered = app.state.borrow_mut().launch_requests.end(request);
+    finish(&app, answered, enable, change, answer);
+}
+
+/// Ends a request to the portal with its `answer`.
+fn finish(
+    app: &Rc<App>,
+    answered: Answered,
+    enable: bool,
+    change: Change,
+    answer: Result<bool, BackgroundError>,
+) {
     // A later request supersedes this one, and its answer counts.
     if answered.latest {
-        remember_answer(&app, enable, change, answer);
+        remember_answer(app, enable, change, answer);
     }
     if answered.apply_policy {
         // The answer is saved first, so the plan starts from the state the
         // portal confirmed: a state kept before enforcement comes back,
         // also after a request that turned Launch at Login on while the
         // managed settings let go of it.
-        apply_policy(&app);
+        apply_policy(app);
     } else if answered.last {
-        show_launch_at_login(&app);
+        show_launch_at_login(app);
     }
 }
 
@@ -668,6 +723,80 @@ mod tests {
         assert!(!requests.defer_policy());
         let third = requests.begin();
         assert!(!requests.end(third).apply_policy);
+    }
+
+    #[test]
+    fn a_request_without_an_answer_ends_in_time() {
+        let mut requests = PortalRequests::default();
+        let first = requests.begin();
+        // The portal stopped, and the managed settings changed meanwhile.
+        assert!(requests.defer_policy());
+        assert_eq!(
+            requests.time_out(first),
+            Some(Answered {
+                latest: true,
+                last: true,
+                apply_policy: true
+            })
+        );
+        assert!(!requests.waiting());
+        assert!(!requests.defer_policy());
+        // An answered request has no time to run out.
+        let second = requests.begin();
+        assert!(requests.end(second).last);
+        assert_eq!(requests.time_out(second), None);
+        assert!(!requests.waiting());
+        // Only the request whose time ran out ends.
+        let third = requests.begin();
+        let fourth = requests.begin();
+        assert_eq!(
+            requests.time_out(third),
+            Some(Answered {
+                latest: false,
+                last: false,
+                apply_policy: false
+            })
+        );
+        assert!(requests.waiting());
+        assert!(requests.end(fourth).last);
+    }
+
+    #[test]
+    fn a_late_answer_counts_only_for_the_latest_request() {
+        let mut requests = PortalRequests::default();
+        let first = requests.begin();
+        requests.time_out(first);
+        // The portal did what it answers after all, so the managed settings
+        // apply again to the state it confirmed.
+        assert_eq!(
+            requests.end(first),
+            Answered {
+                latest: true,
+                last: true,
+                apply_policy: true
+            }
+        );
+        let second = requests.begin();
+        requests.time_out(second);
+        let third = requests.begin();
+        // A later request supersedes the late one, and still waits.
+        assert_eq!(
+            requests.end(second),
+            Answered {
+                latest: false,
+                last: false,
+                apply_policy: false
+            }
+        );
+        assert!(requests.waiting());
+        assert_eq!(
+            requests.end(third),
+            Answered {
+                latest: true,
+                last: true,
+                apply_policy: false
+            }
+        );
     }
 
     #[test]

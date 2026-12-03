@@ -398,6 +398,10 @@ msgstr "後で"
 msgid "Restart Now"
 msgstr "今すぐ再起動"
 
+#: crates/typewhisper/src/app/general.rs
+msgid "the desktop did not answer in time"
+msgstr "デスクトップが時間内に応答しませんでした"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/general.rs
 msgid "Launch at Login could not be changed: {error}"

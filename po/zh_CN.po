@@ -398,6 +398,10 @@ msgstr "稍后"
 msgid "Restart Now"
 msgstr "立即重启"
 
+#: crates/typewhisper/src/app/general.rs
+msgid "the desktop did not answer in time"
+msgstr "桌面未及时响应"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/general.rs
 msgid "Launch at Login could not be changed: {error}"
