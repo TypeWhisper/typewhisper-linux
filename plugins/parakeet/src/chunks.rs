@@ -10,6 +10,10 @@
 
 use std::ops::Range;
 
+use tw_plugin_protocol::Segment;
+
+use crate::segments::{self, Token};
+
 pub const SAMPLE_RATE: usize = 16_000;
 const MAXIMUM_CHUNK_SECONDS: usize = 300;
 const OVERLAP_SECONDS: usize = 5;
@@ -18,8 +22,21 @@ const OVERLAP_SECONDS: usize = 5;
 const MINIMUM_OVERLAP_WORDS: usize = 2;
 const MAXIMUM_OVERLAP_WORDS: usize = 40;
 
-/// Transcribes `samples` with `recognize`, in chunks when the recording is long.
-pub fn transcribe(samples: &[f32], mut recognize: impl FnMut(&[f32]) -> String) -> String {
+/// What the model heard in one chunk: the text, and the tokens it is made
+/// of with their times in the chunk.
+#[derive(Debug, Default)]
+pub struct Recognized {
+    pub text: String,
+    pub tokens: Vec<Token>,
+}
+
+/// Transcribes `samples` with `recognize`, in chunks when the recording is
+/// long. Returns the text and its segments, with their times in the whole
+/// recording.
+pub fn transcribe(
+    samples: &[f32],
+    mut recognize: impl FnMut(&[f32]) -> Recognized,
+) -> (String, Vec<Segment>) {
     let ranges = chunks(samples.len());
     if ranges.len() > 1 {
         eprintln!(
@@ -29,20 +46,33 @@ pub fn transcribe(samples: &[f32], mut recognize: impl FnMut(&[f32]) -> String) 
         );
     }
     let mut transcript = String::new();
+    let mut timed: Vec<Segment> = Vec::new();
     // Only neighbouring chunks share audio. After a chunk without text, the
     // transcript ends with an earlier one, so nothing of it may count as overlap.
     let mut previous_had_text = false;
     for range in ranges {
-        let text = recognize(&samples[range]);
+        let offset = range.start as f64 / SAMPLE_RATE as f64;
+        let heard = recognize(&samples[range]);
         transcript = if previous_had_text {
-            merge(&transcript, &text)
+            merge(&transcript, &heard.text)
         } else {
-            join(&transcript, &text)
+            join(&transcript, &heard.text)
         };
-        previous_had_text = !text.trim().is_empty();
+        previous_had_text = !heard.text.trim().is_empty();
+        // The overlap's words are in the segments of the chunk before.
+        let covered = timed.last().map_or(0.0, |s| s.end);
+        timed.extend(
+            segments::group(&heard.tokens, offset)
+                .into_iter()
+                .filter(|s| s.start + OVERLAP_TOLERANCE >= covered),
+        );
     }
-    transcript
+    (transcript, timed)
 }
+
+/// A segment of the next chunk may start this much before the last one of
+/// the chunk before ends, as token times are not exact.
+const OVERLAP_TOLERANCE: f64 = 0.1;
 
 /// Sample ranges of at most 300 s that overlap by 5 s and share the length
 /// evenly, so that the last chunk is not much shorter than the others.
@@ -270,16 +300,38 @@ mod tests {
         assert_eq!(chunks(360 * SECOND), [0..2_920_000, 2_840_000..5_760_000]);
     }
 
+    fn text(text: &str) -> Recognized {
+        Recognized {
+            text: text.into(),
+            tokens: Vec::new(),
+        }
+    }
+
+    /// Tokens of whole words, one per `(word, start)`, each 0.4 s long.
+    fn timed(words: &[(&str, f32)]) -> Recognized {
+        Recognized {
+            text: words.iter().map(|(w, _)| *w).collect::<Vec<_>>().join(" "),
+            tokens: words
+                .iter()
+                .map(|(word, start)| Token {
+                    text: format!(" {word}"),
+                    start: *start,
+                    duration: Some(0.4),
+                })
+                .collect(),
+        }
+    }
+
     #[test]
     fn transcribe_hands_each_chunk_to_the_recognizer() {
         let samples = vec![0.0; 360 * SECOND];
         let mut lengths = Vec::new();
-        let text = transcribe(&samples, |chunk| {
+        let (text, _) = transcribe(&samples, |chunk| {
             lengths.push(chunk.len());
             if lengths.len() == 1 {
-                "We went to the market on Monday".into()
+                self::text("We went to the market on Monday")
             } else {
-                "on Monday and bought apples.".into()
+                self::text("on Monday and bought apples.")
             }
         });
         assert_eq!(lengths, [2_920_000, 2_920_000]);
@@ -291,8 +343,45 @@ mod tests {
         // 600 s: three chunks; the first and the third share no audio.
         let samples = vec![0.0; 600 * SECOND];
         let mut results = ["thank you", "", "thank you for listening"].into_iter();
-        let text = transcribe(&samples, |_| results.next().unwrap().to_owned());
+        let (text, _) = transcribe(&samples, |_| self::text(results.next().unwrap()));
         assert_eq!(text, "thank you thank you for listening");
+    }
+
+    #[test]
+    fn segments_of_later_chunks_move_to_their_place_and_skip_the_overlap() {
+        // 360 s: the second chunk starts at 177.5 s and repeats its first 5 s.
+        let samples = vec![0.0; 360 * SECOND];
+        let mut calls = 0;
+        let (_, segments) = transcribe(&samples, |_| {
+            calls += 1;
+            if calls == 1 {
+                timed(&[
+                    ("We", 170.0),
+                    ("went.", 170.5),
+                    ("Then", 178.0),
+                    ("home.", 178.5),
+                ])
+            } else {
+                timed(&[
+                    ("Then", 0.5),
+                    ("home.", 1.0),
+                    ("Later", 10.0),
+                    ("on.", 10.5),
+                ])
+            }
+        });
+        let found: Vec<(&str, f64)> = segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("We went.", 170.0),
+                ("Then home.", 178.0),
+                ("Later on.", 187.5)
+            ]
+        );
     }
 
     #[test]

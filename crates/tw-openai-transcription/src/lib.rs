@@ -311,6 +311,20 @@ impl Transcript {
             .filter_map(|s| s.no_speech_probability)
             .reduce(f64::min)
     }
+
+    /// The segments with text and sensible times, as plugins hand them to
+    /// the app for subtitles.
+    pub fn timed_segments(&self) -> Vec<tw_plugin_protocol::Segment> {
+        self.segments
+            .iter()
+            .filter(|s| !s.text.trim().is_empty() && s.start >= 0.0 && s.end >= s.start)
+            .map(|s| tw_plugin_protocol::Segment {
+                text: s.text.trim().to_owned(),
+                start: s.start,
+                end: s.end,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -609,6 +623,15 @@ mod tests {
         assert_eq!(transcript.segments[1].start, 1.2);
         assert_eq!(transcript.segments[1].end, 2.49);
         assert_eq!(transcript.no_speech_probability(), Some(0.02));
+        let timed: Vec<_> = transcript
+            .timed_segments()
+            .into_iter()
+            .map(|s| (s.text, s.start, s.end))
+            .collect();
+        assert_eq!(
+            timed,
+            [("Hallo".into(), 0.0, 1.2), ("Welt.".into(), 1.2, 2.49)]
+        );
 
         let plain = parse_response(r#"{"text": "Hi"}"#).unwrap();
         assert_eq!((plain.text.as_str(), plain.segments.len()), ("Hi", 0));
