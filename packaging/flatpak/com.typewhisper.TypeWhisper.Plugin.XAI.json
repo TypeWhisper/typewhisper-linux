@@ -1,0 +1,37 @@
+{
+  "id": "com.typewhisper.TypeWhisper.Plugin.XAI",
+  "runtime": "com.typewhisper.TypeWhisper",
+  "runtime-version": "master",
+  "sdk": "org.gnome.Sdk//51",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "build-extension": true,
+  "separate-locales": false,
+  "build-options": {
+    "prefix": "/app/plugins/XAI",
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "modules": [
+    {
+      "name": "xai",
+      "license-files": ["LICENSE", "packaging/licenses/xai-crates.txt"],
+      "buildsystem": "simple",
+      "build-options": {
+        "env": {
+          "CARGO_HOME": "/run/build/xai/cargo",
+          "CARGO_NET_OFFLINE": "true"
+        }
+      },
+      "build-commands": [
+        "cargo build --release --locked --offline -p tw-plugin-xai",
+        "install -Dm755 target/release/tw-plugin-xai ${FLATPAK_DEST}/com.typewhisper.xai/bin/tw-plugin-xai",
+        "install -Dm644 plugins/xai/manifest.json ${FLATPAK_DEST}/com.typewhisper.xai/manifest.json",
+        "tools/i18n/translate-packaging.sh translated",
+        "install -Dm644 translated/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml ${FLATPAK_DEST}/share/metainfo/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml"
+      ],
+      "sources": [
+        { "type": "dir", "path": "../..", "skip": ["target", ".flatpak-builder", "build-dir", "repo", ".git"] },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

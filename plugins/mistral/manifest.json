@@ -1,0 +1,12 @@
+{
+  "id": "com.typewhisper.voxtral",
+  "name": "Mistral",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-mistral",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"}
+}

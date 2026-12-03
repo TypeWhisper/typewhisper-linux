@@ -27,7 +27,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stale=0
 for entry in crates/typewhisper:typewhisper plugins/parakeet:parakeet plugins/whisper-cpp:whisper-cpp \
-  plugins/groq:groq plugins/openai-compatible:openai-compatible; do
+  plugins/assemblyai:assemblyai plugins/cohere:cohere plugins/deepgram:deepgram plugins/elevenlabs:elevenlabs \
+  plugins/gemini:gemini plugins/gladia:gladia plugins/groq:groq plugins/mistral:mistral plugins/openai:openai \
+  plugins/openai-compatible:openai-compatible plugins/openrouter:openrouter plugins/speechmatics:speechmatics \
+  plugins/xai:xai; do
   crate=${entry%%:*}
   out="packaging/licenses/${entry##*:}-crates.txt"
   cargo about generate --frozen --manifest-path "$crate/Cargo.toml" \

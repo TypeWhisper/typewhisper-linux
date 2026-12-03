@@ -69,8 +69,8 @@ impl HotkeysPage {
         let change = gtk::Button::builder()
             .label(tr("Change…"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        change.add_css_class("flat");
         let hotkeys = adw::PreferencesGroup::builder()
             .title(tr("Hotkeys"))
             .description(tr("The keys are assigned in the desktop's settings."))

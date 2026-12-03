@@ -30,7 +30,9 @@ const LANGUAGE_SELECTION: &str = "language-selection";
 const MORE_LANGUAGES: &str = "more-languages";
 const DICTATION_SETTINGS: &str = "dictation-settings";
 const PAUSE: &str = "pause-hotkeys";
+const TRANSCRIBE_FILE: &str = "transcribe-file";
 const COPY_LAST: &str = "copy-last-transcription";
+const HISTORY: &str = "history";
 const SETTINGS: &str = "settings";
 const ERROR_LOG: &str = "error-log";
 const ABOUT: &str = "about";
@@ -190,7 +192,11 @@ pub enum Action {
     DictationSettings,
     /// Pauses the dictation hotkeys, or resumes them.
     TogglePause,
+    /// Opens File Transcription and its file dialog.
+    TranscribeFile,
     CopyLastTranscription,
+    /// Opens the History window.
+    History,
     Settings,
     /// Opens the Error Log window, as on macOS.
     ErrorLog,
@@ -223,7 +229,9 @@ impl Action {
             DEFAULT_MICROPHONE => Action::ChooseMicrophone(None),
             DICTATION_SETTINGS | MICROPHONE_SETTINGS => Action::DictationSettings,
             PAUSE => Action::TogglePause,
+            TRANSCRIBE_FILE => Action::TranscribeFile,
             COPY_LAST => Action::CopyLastTranscription,
+            HISTORY => Action::History,
             SETTINGS => Action::Settings,
             ERROR_LOG => Action::ErrorLog,
             ABOUT => Action::About,
@@ -354,7 +362,7 @@ pub struct Menu {
 
 impl Menu {
     /// The entries from top to bottom. Later blocks of the app add theirs here:
-    /// the history, file transcription, the recorder and reading back.
+    /// the history, the recorder and reading back.
     pub fn new(state: &MenuState) -> Self {
         let status = state.status.label();
         let hotkey = if state.hotkey.is_empty() {
@@ -417,12 +425,14 @@ impl Menu {
                 },
                 state.can_pause,
             ),
+            Item::window(TRANSCRIBE_FILE, tr("Transcribe File…")),
             Item::action(
                 COPY_LAST,
                 tr("Copy Last Transcription"),
                 state.has_last_transcription,
             ),
             Item::separator("separator-app"),
+            Item::window(HISTORY, tr("History")),
             Item::window(SETTINGS, tr("Settings…")),
             Item::window(ERROR_LOG, tr("Error Log")),
             Item::window(ABOUT, tr("About TypeWhisper")),
@@ -658,8 +668,10 @@ mod tests {
                 DICTATION_SETTINGS,
                 "separator-transcription",
                 PAUSE,
+                TRANSCRIBE_FILE,
                 COPY_LAST,
                 "separator-app",
+                HISTORY,
                 SETTINGS,
                 ERROR_LOG,
                 ABOUT,
@@ -1058,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_the_window_from_three_entries() {
+    fn opens_a_window_from_five_entries() {
         let menu = Menu::new(&ready());
         let windows: Vec<&str> = menu
             .items
@@ -1067,11 +1079,23 @@ mod tests {
             .map(|i| i.id.as_str())
             .collect();
         // "More Languages…" opens it from the language submenu.
-        assert_eq!(windows, [DICTATION_SETTINGS, SETTINGS, ERROR_LOG, ABOUT]);
+        assert_eq!(
+            windows,
+            [
+                DICTATION_SETTINGS,
+                TRANSCRIBE_FILE,
+                HISTORY,
+                SETTINGS,
+                ERROR_LOG,
+                ABOUT
+            ]
+        );
         assert_eq!(
             menu.action(DICTATION_SETTINGS),
             Some(Action::DictationSettings)
         );
+        assert_eq!(menu.action(TRANSCRIBE_FILE), Some(Action::TranscribeFile));
+        assert_eq!(menu.action(HISTORY), Some(Action::History));
         assert_eq!(menu.action(SETTINGS), Some(Action::Settings));
         assert_eq!(menu.action(ABOUT), Some(Action::About));
         assert_eq!(menu.action(QUIT), Some(Action::Quit));
