@@ -490,6 +490,10 @@ msgstr "{plugin} ist installiert."
 msgid "Open"
 msgstr "Öffnen"
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The plugin of the language model is turned off or no longer installed."
+msgstr "Das Plugin des Sprachmodells ist ausgeschaltet oder nicht mehr installiert."
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
@@ -498,10 +502,6 @@ msgstr "Das Sprachmodell „{provider}“ ist nicht verfügbar. Wähle für den 
 #: crates/typewhisper/src/app/language_model.rs
 msgid "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page."
 msgstr "Es ist kein Sprachmodell eingerichtet. Richte auf der Seite „OpenAI Compatible“ ein Serverprofil mit einem Sprachmodell ein."
-
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The plugin of the language model is no longer installed."
-msgstr "Das Plugin des Sprachmodells ist nicht mehr installiert."
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
@@ -871,6 +871,11 @@ msgstr "{name} läuft immer als {template}, außer in {apps}."
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} only on websites, which Linux does not support yet."
+msgstr "{name} läuft als {template} nur auf Websites, was Linux noch nicht unterstützt."
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "{name} runs as {template} once you select apps."
 msgstr "{name} läuft als {template}, sobald du Apps auswählst."
 
@@ -892,8 +897,12 @@ msgid "Runs when no workflow for the app in front matches."
 msgstr "Läuft, wenn kein Workflow für die App im Vordergrund passt."
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "The websites and hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
-msgstr "Die Websites und Tastenkürzel, die dieser Workflow von macOS mitbringt, bleiben erhalten. Linux nutzt sie aber noch nicht."
+msgid "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here."
+msgstr "Er läuft nur auf seinen Websites von macOS, auch in den ausgewählten Apps. Linux unterstützt Websites noch nicht, daher läuft er hier nicht."
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
+msgstr "Die Tastenkürzel, die dieser Workflow von macOS mitbringt, bleiben erhalten. Linux nutzt sie aber noch nicht."
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Hide Prompt"
@@ -1271,12 +1280,12 @@ msgid "The speech model stopped. Starting it again…"
 msgstr "Das Sprachmodell wurde beendet. Es wird neu gestartet …"
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription inserted."
-msgstr "KI-Nachbearbeitung fehlgeschlagen. Rohtext eingefügt."
+msgid "Inserted without AI processing."
+msgstr "Ohne KI-Verarbeitung eingefügt."
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription copied to the clipboard."
-msgstr "KI-Nachbearbeitung fehlgeschlagen. Rohtext in die Zwischenablage kopiert."
+msgid "Copied to the clipboard without AI processing."
+msgstr "Ohne KI-Verarbeitung in die Zwischenablage kopiert."
 
 #: crates/typewhisper/src/app.rs
 msgid "AI post-processing failed."

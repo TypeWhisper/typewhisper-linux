@@ -487,6 +487,10 @@ msgstr "{plugin} 已安装。"
 msgid "Open"
 msgstr "打开"
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The plugin of the language model is turned off or no longer installed."
+msgstr "该语言模型的插件已关闭或已不再安装。"
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
@@ -495,10 +499,6 @@ msgstr "语言模型“{provider}”不可用。请为该工作流选择其他�
 #: crates/typewhisper/src/app/language_model.rs
 msgid "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page."
 msgstr "尚未设置语言模型。请在“OpenAI Compatible”页面设置一个包含语言模型的服务器配置文件。"
-
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The plugin of the language model is no longer installed."
-msgstr "该语言模型的插件已不再安装。"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
@@ -868,6 +868,11 @@ msgstr "{name} 始终作为 {template} 运行，{apps} 除外。"
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} only on websites, which Linux does not support yet."
+msgstr "{name} 仅在网站上作为 {template} 运行，Linux 暂不支持网站。"
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "{name} runs as {template} once you select apps."
 msgstr "选择应用后，{name} 将作为 {template} 运行。"
 
@@ -889,8 +894,12 @@ msgid "Runs when no workflow for the app in front matches."
 msgstr "当没有与前台应用匹配的工作流时运行。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "The websites and hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
-msgstr "此工作流来自 macOS 的网站和快捷键会被保留，但 Linux 暂不使用它们。"
+msgid "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here."
+msgstr "它仅在来自 macOS 的网站上运行，在你选择的应用中也是如此。Linux 暂不支持网站，因此它不会在此运行。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
+msgstr "此工作流来自 macOS 的快捷键会被保留，但 Linux 暂不使用它们。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Hide Prompt"
@@ -1268,12 +1277,12 @@ msgid "The speech model stopped. Starting it again…"
 msgstr "语音模型已停止，正在重新启动…"
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription inserted."
-msgstr "AI 后处理失败。已插入原始转录。"
+msgid "Inserted without AI processing."
+msgstr "已插入，未经 AI 处理。"
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription copied to the clipboard."
-msgstr "AI 后处理失败。已将原始转录复制到剪贴板。"
+msgid "Copied to the clipboard without AI processing."
+msgstr "已复制到剪贴板，未经 AI 处理。"
 
 #: crates/typewhisper/src/app.rs
 msgid "AI post-processing failed."

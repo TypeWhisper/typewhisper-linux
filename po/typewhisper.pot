@@ -490,6 +490,10 @@ msgstr ""
 msgid "Open"
 msgstr ""
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The plugin of the language model is turned off or no longer installed."
+msgstr ""
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
@@ -497,10 +501,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app/language_model.rs
 msgid "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page."
-msgstr ""
-
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The plugin of the language model is no longer installed."
 msgstr ""
 
 #. Leave {engine} as it is.
@@ -871,6 +871,11 @@ msgstr ""
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} only on websites, which Linux does not support yet."
+msgstr ""
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "{name} runs as {template} once you select apps."
 msgstr ""
 
@@ -892,7 +897,11 @@ msgid "Runs when no workflow for the app in front matches."
 msgstr ""
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "The websites and hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
+msgid "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here."
+msgstr ""
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
 msgstr ""
 
 #: crates/typewhisper/src/app/workflow_editor.rs
@@ -1271,11 +1280,11 @@ msgid "The speech model stopped. Starting it again…"
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription inserted."
+msgid "Inserted without AI processing."
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription copied to the clipboard."
+msgid "Copied to the clipboard without AI processing."
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
