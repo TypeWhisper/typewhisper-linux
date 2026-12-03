@@ -522,6 +522,8 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hallo Welt.");
         assert_eq!(reply["result"]["language"], "de");
+        // Gemini's answer has no times, so there are no segments, as on macOS.
+        assert_eq!(reply["result"]["segments"], json!([]));
 
         let start = received.recv().unwrap();
         assert!(start.head.starts_with("POST /upload/v1beta/files "));
@@ -738,6 +740,9 @@ mod tests {
         let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["executable"], "bin/tw-plugin-gemini");
+        // The host sends the dictionary terms only to a plugin that asks
+        // for them; they become the custom vocabulary.
+        assert_eq!(manifest["dictionaryTerms"], json!({"support": "supported"}));
         let mode = &manifest["settings"][0];
         assert_eq!(mode["key"], MODE);
         assert_eq!(mode["default"], "verbatim");
