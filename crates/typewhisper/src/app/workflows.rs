@@ -549,6 +549,14 @@ fn short_dictation_words(app: &App) -> u32 {
     wf::short_dictation_words(app.settings.borrow().integer(wf::SHORT_DICTATION_WORDS))
 }
 
+/// Whether a dictation's text, as the dictionary corrected it, skips the
+/// language model: it is short, as on macOS, or the corrections left nothing
+/// of it. macOS sends such empty text to the model, which can then write
+/// something from nothing; here the dictation counts as no speech.
+fn skips_model(corrected: &str, short_words: u32) -> bool {
+    corrected.trim().is_empty() || wf::is_short_dictation(corrected, short_words)
+}
+
 /// A workflow's temperature as the plugin takes it; `None` leaves it to the
 /// provider's setting.
 pub(super) fn temperature(workflow: &Workflow) -> Option<Temperature> {
@@ -593,10 +601,11 @@ pub(super) fn configured_language<'a>(
 /// macOS does after its steps before the language model: the first enabled
 /// workflow for the app, else the first that runs always. A workflow with a
 /// language model first corrects the text with the dictionary, without its
-/// regular expressions (250). Dictation Only and short dictations then keep
-/// the text. When the language model fails or the managed settings refuse
-/// it, the text stays as it was before both steps, as on macOS. `run` is
-/// the dictation, which may be cancelled meanwhile.
+/// regular expressions (250). Dictation Only, short dictations and text that
+/// the corrections left empty then keep the text. When the language model
+/// fails or the managed settings refuse it, the text stays as it was before
+/// both steps, as on macOS. `run` is the dictation, which may be cancelled
+/// meanwhile: then no text goes to the language model.
 pub(super) async fn process(
     app: &Rc<App>,
     text: String,
@@ -643,7 +652,7 @@ pub(super) async fn process(
     let Some(prompt) = workflow.system_prompt(&context) else {
         return unchanged(text);
     };
-    if wf::is_short_dictation(&corrected, short_dictation_words(app)) {
+    if skips_model(&corrected, short_dictation_words(app)) {
         return Processed {
             text: corrected,
             failed: false,
@@ -682,6 +691,15 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn text_the_dictionary_left_empty_skips_the_model() {
+        assert!(skips_model("", 0));
+        assert!(skips_model(" \n", 3));
+        assert!(skips_model("Thanks", 3));
+        assert!(!skips_model("Thanks", 0));
+        assert!(!skips_model("Thanks for the files", 3));
+    }
 
     #[test]
     fn a_damaged_file_is_kept_beside_earlier_ones() {
