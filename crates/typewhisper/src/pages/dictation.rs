@@ -9,11 +9,11 @@ use std::rc::Rc;
 use adw::prelude::*;
 use tw_platform::i18n::tr;
 
+use super::engine::EngineGroup;
 use super::microphone::MicrophoneGroup;
 use super::sound::{DuckingGroup, SoundGroup, media_pause_group};
 use super::spoken_language::SpokenLanguageGroup;
-use super::{AccessRow, button, granted, row, switch_row};
-use crate::engine_setup::{ModelAction, ModelState};
+use super::{AccessRow, switch_row};
 use crate::output::Mode;
 use crate::postprocessing::{DEFAULT_MINIMUM_NUMBER, MINIMUM_NUMBERS};
 use crate::silence;
@@ -22,20 +22,7 @@ use crate::terminals;
 pub struct DictationPage {
     pub page: adw::PreferencesPage,
     pub spoken_language: Rc<SpokenLanguageGroup>,
-    pub engine_picker: adw::ComboRow,
-    engine_names: gtk::StringList,
-    pub model_picker: adw::ComboRow,
-    model_names: gtk::StringList,
-    /// The model in use: its download, loading and errors.
-    model_row: adw::ActionRow,
-    pub model_button: gtk::Button,
-    /// Opens the engine's page, when its API key or server is missing.
-    pub set_up_button: gtk::Button,
-    model_progress: gtk::Box,
-    model_progress_bar: gtk::ProgressBar,
-    model_progress_label: gtk::Label,
-    model_spinner: adw::Spinner,
-    model_ready: gtk::Box,
+    pub engine: EngineGroup,
     pub microphone: Rc<MicrophoneGroup>,
     pub silence_stop: adw::SwitchRow,
     /// The seconds of silence, shown only while the stop is on.
@@ -61,56 +48,7 @@ pub struct DictationPage {
 
 impl DictationPage {
     pub fn new() -> Self {
-        // Filled once the plugins are found; the model picker shows only for
-        // an engine with a choice of models, as on macOS and Windows.
-        let engine_names = gtk::StringList::new(&[]);
-        let engine_picker = adw::ComboRow::builder()
-            .title(tr("Default Engine"))
-            .model(&engine_names)
-            .visible(false)
-            .build();
-        engine_picker.add_prefix(&gtk::Image::from_icon_name(
-            "audio-input-microphone-symbolic",
-        ));
-        let model_names = gtk::StringList::new(&[]);
-        let model_picker = adw::ComboRow::builder()
-            .title(tr("Model"))
-            .model(&model_names)
-            .visible(false)
-            .build();
-        model_picker.add_prefix(&gtk::Image::from_icon_name("view-list-symbolic"));
-        let model_row = row("", "", "package-x-generic-symbolic");
-        let model_button = button(&tr("Download"));
-        let set_up_button = button(&tr("Set Up"));
-        let model_progress_bar = gtk::ProgressBar::builder()
-            .valign(gtk::Align::Center)
-            .width_request(96)
-            .build();
-        let model_progress_label = gtk::Label::builder()
-            .css_classes(["numeric", "dim-label"])
-            .width_chars(4)
-            .xalign(1.0)
-            .build();
-        let model_progress = gtk::Box::builder()
-            .spacing(8)
-            .valign(gtk::Align::Center)
-            .build();
-        model_progress.append(&model_progress_bar);
-        model_progress.append(&model_progress_label);
-        let model_spinner = adw::Spinner::builder()
-            .valign(gtk::Align::Center)
-            .tooltip_text(tr("Loading"))
-            .build();
-        let model_ready = granted(&tr("Ready"));
-        model_row.add_suffix(&model_button);
-        model_row.add_suffix(&set_up_button);
-        model_row.add_suffix(&model_progress);
-        model_row.add_suffix(&model_spinner);
-        model_row.add_suffix(&model_ready);
-        let engine = adw::PreferencesGroup::builder().title(tr("Engine")).build();
-        engine.add(&engine_picker);
-        engine.add(&model_picker);
-        engine.add(&model_row);
+        let engine = EngineGroup::new();
 
         let silence_stop = switch_row(
             &tr("Stop recording after silence"),
@@ -263,7 +201,7 @@ impl DictationPage {
 
         let page = adw::PreferencesPage::new();
         page.add(&spoken_language.group);
-        page.add(&engine);
+        page.add(&engine.group);
         page.add(&microphone.group);
         page.add(&toggle_mode);
         page.add(&sound.group);
@@ -277,18 +215,7 @@ impl DictationPage {
         Self {
             page,
             spoken_language,
-            engine_picker,
-            engine_names,
-            model_picker,
-            model_names,
-            model_row,
-            model_button,
-            set_up_button,
-            model_progress,
-            model_progress_bar,
-            model_progress_label,
-            model_spinner,
-            model_ready,
+            engine,
             microphone,
             silence_stop,
             silence_duration,
@@ -343,71 +270,5 @@ impl DictationPage {
             .get(self.output_mode.selected() as usize)
             .copied()
             .unwrap_or(Mode::Insert)
-    }
-
-    /// Fills the pickers and selects the engine and the model in use. The
-    /// model picker shows only when there is a choice.
-    pub fn show_pickers(
-        &self,
-        engines: &[&str],
-        engine: Option<usize>,
-        models: &[&str],
-        model: Option<usize>,
-    ) {
-        let position =
-            |index: Option<usize>| index.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32);
-        self.engine_names
-            .splice(0, self.engine_names.n_items(), engines);
-        self.engine_picker.set_selected(position(engine));
-        self.engine_picker.set_visible(!engines.is_empty());
-        self.model_names
-            .splice(0, self.model_names.n_items(), models);
-        self.model_picker.set_selected(position(model));
-        self.model_picker.set_visible(models.len() > 1);
-    }
-
-    /// `locked` while the managed settings enforce the engine and model:
-    /// the pickers then stay as they are and say so.
-    pub fn set_pickers_sensitive(&self, sensitive: bool, locked: bool) {
-        self.engine_picker.set_sensitive(sensitive && !locked);
-        self.model_picker.set_sensitive(sensitive && !locked);
-        let subtitle = locked.then(crate::managed::managed_text);
-        self.engine_picker
-            .set_subtitle(subtitle.as_deref().unwrap_or_default());
-    }
-
-    /// Shows the model in use. `button` is what the model button offers;
-    /// `set_up` shows the button to the engine's page instead.
-    pub fn show_model(
-        &self,
-        title: &str,
-        subtitle: &str,
-        state: &ModelState,
-        button: Option<ModelAction>,
-        set_up: bool,
-    ) {
-        self.model_row.set_title(title);
-        self.model_row.set_subtitle(subtitle);
-        self.model_button.set_visible(button.is_some());
-        self.model_button.set_label(&match button {
-            Some(ModelAction::Restart) => tr("Restart"),
-            Some(ModelAction::TryAgain) => tr("Try Again"),
-            Some(ModelAction::Download) | None => tr("Download"),
-        });
-        self.set_up_button.set_visible(set_up);
-        if let ModelState::Downloading(Some(fraction)) = state {
-            self.model_progress_bar.set_fraction(*fraction);
-            self.model_progress_label
-                .set_label(&format!("{:.0}%", 100.0 * fraction));
-        }
-        self.model_progress
-            .set_visible(matches!(state, ModelState::Downloading(Some(_))));
-        self.model_spinner.set_visible(matches!(
-            state,
-            ModelState::Searching | ModelState::Downloading(None) | ModelState::Loading
-        ));
-        // An unloaded model is ready too: it loads again for the dictation.
-        self.model_ready
-            .set_visible(matches!(state, ModelState::Ready | ModelState::Unloaded));
     }
 }

@@ -18,8 +18,7 @@ pub const SETUP_OPTION: &str = "setup";
 
 /// The app's action that opens a page, by the name [`resolve`] gives.
 pub const SHOW_PAGE: &str = "show-page";
-/// What `--setup` opens: the setup wizard once the app has one, and Home
-/// with the open setup steps until then.
+/// What `--setup` opens: the setup wizard.
 pub const SETUP: &str = "setup";
 /// History & Sync.
 const HISTORY: &str = "history";

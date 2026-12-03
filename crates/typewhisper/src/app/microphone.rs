@@ -16,6 +16,7 @@ use tw_platform::microphones::{self, Microphones};
 use tw_platform::settings::{self, Settings};
 
 use super::{App, Phase, discard_dictation, preroll};
+use crate::diagnostics::error_log::Category;
 use crate::microphone_priority::{Edit, Priority};
 use crate::pages::microphone::Notice;
 use crate::status_menu::MicrophoneChoice;
@@ -424,7 +425,7 @@ fn confirm_disconnect(app: &Rc<App>, id: String, selected: bool) {
         // As on macOS, the recording is dropped rather than transcribed with
         // a gap.
         if records && discard_dictation(&app) {
-            app.dictation_failed(&tr("Microphone disconnected"));
+            app.dictation_failed(&tr("Microphone disconnected"), Category::Recording);
         }
         if selected {
             let text = match app.microphone.borrow().priority.active() {

@@ -12,6 +12,8 @@ mod managed;
 mod microphone;
 mod packages;
 mod preroll;
+mod setup;
+mod support;
 mod text_processing;
 mod usage;
 mod vocabulary;
@@ -21,7 +23,7 @@ mod workflows;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -46,10 +48,12 @@ use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, 
 use crate::APP_ID;
 use crate::announce::{self, Urgency};
 use crate::cloud::{self, ApiKeyGroup};
+use crate::diagnostics::error_log::Category;
 use crate::engine_setup::{
     AutoUnload, CallError, Configured, Effect, Ending, EngineSetup, ForDictation, Found, Idle,
     Input, ModelAction, ModelInfo, ModelState, Outcome, Request, Started, Step,
 };
+use crate::error_log_window::ErrorLogWindow;
 use crate::formatting;
 use crate::hotkeys::{
     self, Action as Hotkey, CancelTarget, CancellationBehavior, EscapeConfirmation, EscapeGrab,
@@ -67,6 +71,7 @@ use crate::pages::appearance::AppearancePage;
 use crate::pages::dictation::DictationPage;
 use crate::pages::dictionary::DictionaryPage;
 use crate::pages::discover::DiscoverPage;
+use crate::pages::engine::EngineGroup;
 use crate::pages::file_transcription::FileTranscriptionPage;
 use crate::pages::general::GeneralPage;
 use crate::pages::history::HistoryPage;
@@ -84,6 +89,7 @@ use crate::postprocessing;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
 use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
+use crate::setup_wizard::SetupWizard;
 use crate::shell_bridge::{FocusedApp, ShellBridge};
 use crate::silence::{self, Detector};
 use crate::sounds::Event as SoundEvent;
@@ -140,6 +146,9 @@ thread_local! {
     /// Set by `--background` until the first activation, which then opens
     /// no window.
     static IN_BACKGROUND: Cell<bool> = const { Cell::new(false) };
+    /// Set at a first start until the first activation, which then opens
+    /// the setup wizard instead of the settings.
+    static SETUP_DUE: RefCell<Option<Weak<App>>> = const { RefCell::new(None) };
 }
 
 /// The window and the pages whose content the app keeps up to date.
@@ -159,6 +168,8 @@ struct Ui {
     dictionary: Rc<DictionaryPage>,
     snippets: Rc<SnippetsPage>,
     workflows: WorkflowsPage,
+    setup: SetupWizard,
+    error_log: ErrorLogWindow,
 }
 
 /// Transcription plugins that can run here, NVIDIA Parakeet first as the
@@ -327,6 +338,10 @@ struct App {
     language_models: RefCell<language_model::LanguageModels>,
     /// The open workflow editor.
     workflow_editor: RefCell<Option<Rc<workflow_editor::Editor>>>,
+    /// The setup wizard's state.
+    wizard: RefCell<setup::Wizard>,
+    /// The Error Log and the diagnostic log.
+    support: RefCell<support::Support>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -501,6 +516,10 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
          .tw-count { font-size: smaller; font-weight: bold; min-width: 12px; padding: 1px 5px; \
          border-radius: 999px; background-color: var(--accent-bg-color); \
          color: var(--accent-fg-color); } \
+         .tw-step { min-width: 28px; min-height: 28px; border-radius: 999px; font-weight: bold; \
+         background-color: color-mix(in srgb, currentColor 10%, transparent); } \
+         .tw-step-active { background-color: var(--accent-bg-color); \
+         color: var(--accent-fg-color); } \
          .tw-stat { padding: 12px; } \
          .tw-heat { background-color: var(--accent-bg-color); border-radius: 3px; }",
     );
@@ -524,6 +543,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     // Before any setting is used, as the managed settings take precedence.
     let managed = managed::Managed::load();
     let settings = Settings::load();
+    let wizard = setup::Wizard::new(&settings, restart_page, IN_BACKGROUND.get());
+    let support = support::Support::new(&settings);
     let hotkeys = Hotkeys::new(
         load_hotkeys(),
         settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
@@ -566,7 +587,11 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         workflows_file: RefCell::default(),
         language_models: RefCell::default(),
         workflow_editor: RefCell::default(),
+        wizard: RefCell::new(wizard),
+        support: RefCell::new(support),
     });
+    support::start(&app, application);
+    setup::start(&app, application);
     vocabulary::start(&app);
     installer::start(&app);
     start_recovery(&app);
@@ -650,34 +675,40 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             }
         ));
     }
-    let dictation = &app.ui.dictation;
-    dictation.model_button.connect_clicked(glib::clone!(
-        #[weak]
-        app,
-        move |_| {
-            let request = app.setup.borrow().press_button();
-            if let Some(request) = request {
-                app.request(request);
+    for engine in app.engine_groups() {
+        engine.model_button.connect_clicked(glib::clone!(
+            #[weak]
+            app,
+            move |_| {
+                let request = app.setup.borrow().press_button();
+                if let Some(request) = request {
+                    app.request(request);
+                }
             }
-        }
-    ));
-    dictation.set_up_button.connect_clicked(glib::clone!(
-        #[weak]
-        app,
-        move |_| app.open_engine_page()
-    ));
-    dictation
-        .engine_picker
-        .connect_selected_notify(glib::clone!(
+        ));
+        engine.engine_picker.connect_selected_notify(glib::clone!(
             #[weak]
             app,
             move |picker| choose_engine(&app, picker.selected())
         ));
-    dictation.model_picker.connect_selected_notify(glib::clone!(
-        #[weak]
-        app,
-        move |picker| choose_model(&app, picker.selected())
-    ));
+        engine.model_picker.connect_selected_notify(glib::clone!(
+            #[weak]
+            app,
+            move |picker| choose_model(&app, picker.selected())
+        ));
+    }
+    // Dictation's "Set Up" opens the engine's page; the wizard's brings the
+    // window to the front too, see `setup::start`.
+    app.ui
+        .dictation
+        .engine
+        .set_up_button
+        .connect_clicked(glib::clone!(
+            #[weak]
+            app,
+            move |_| app.open_engine_page()
+        ));
+    let dictation = &app.ui.dictation;
     app.ui.window.connect_shown(glib::clone!(
         #[weak]
         app,
@@ -749,7 +780,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         app,
         move |selection| {
             save_choice(&app, settings::SELECTED_LANGUAGE, &selection.stored());
-            app.refresh_status_menu();
+            // The wizard shows the language too.
+            app.refresh_hero();
             text_processing::refresh(&app);
         }
     ));
@@ -841,6 +873,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             application.dbus_connection(),
         ));
     }
+    if app.wizard.borrow().due {
+        SETUP_DUE.set(Some(Rc::downgrade(&app)));
+    }
     let bus = application.dbus_connection();
     glib::spawn_future_local(initialize(app, bus));
 }
@@ -870,14 +905,8 @@ fn show_page(app: &Rc<App>, name: &str) {
         return;
     };
     if page == launch::SETUP {
-        let application = app.ui.window.window.application();
-        match application.filter(|a| a.lookup_action(launch::SETUP).is_some()) {
-            Some(application) => {
-                discover::forget_pending_page(app);
-                application.activate_action(launch::SETUP, None);
-            }
-            None => app.present(Some(window::HOME), None),
-        }
+        discover::forget_pending_page(app);
+        setup::open(app, crate::setup_wizard::Step::Welcome);
     } else if window::plugin_of(&page).is_some() {
         app.present(None, None);
         discover::show_plugin_page(app, &page);
@@ -959,6 +988,11 @@ pub fn activate(application: &adw::Application) {
     if IN_BACKGROUND.replace(false) {
         return;
     }
+    // At the first start the wizard opens first, as on macOS.
+    if let Some(app) = SETUP_DUE.take().and_then(|app| app.upgrade()) {
+        setup::resume(&app);
+        return;
+    }
     // Review windows belong to the app as well; activating it opens the settings.
     let settings = application
         .windows()
@@ -1021,6 +1055,8 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
         dictionary,
         snippets,
         workflows,
+        setup: SetupWizard::new(application),
+        error_log: ErrorLogWindow::new(application),
     }
 }
 
@@ -1122,14 +1158,28 @@ impl App {
         appearance::notice(self, text, true);
     }
 
-    /// Dictation always shows the access row, Home while access is missing.
-    fn access_rows(&self) -> [&AccessRow; 2] {
-        [&self.ui.dictation.access, &self.ui.home.access]
+    /// Dictation always shows the access row, Home while access is missing,
+    /// and the wizard on its permissions step.
+    fn access_rows(&self) -> [&AccessRow; 3] {
+        [
+            &self.ui.dictation.access,
+            &self.ui.home.access,
+            &self.ui.setup.access,
+        ]
     }
 
-    /// The hotkeys' notice, on Hotkeys and on Home.
-    fn shortcut_rows(&self) -> [&ShortcutRow; 2] {
-        [&self.ui.hotkeys.notice, &self.ui.home.shortcut]
+    /// The hotkeys' notice, on Hotkeys, on Home and in the wizard.
+    fn shortcut_rows(&self) -> [&ShortcutRow; 3] {
+        [
+            &self.ui.hotkeys.notice,
+            &self.ui.home.shortcut,
+            &self.ui.setup.shortcut,
+        ]
+    }
+
+    /// The engine and its model, on Dictation and in the wizard.
+    fn engine_groups(&self) -> [&EngineGroup; 2] {
+        [&self.ui.dictation.engine, &self.ui.setup.engine]
     }
 
     /// Sends a state to the indicator; `idle` hides it, unless it always
@@ -1195,15 +1245,24 @@ impl App {
     }
 
     /// Reports a failed dictation where the user is looking: in the indicator
-    /// and to screen readers, and as a toast while the window shows.
-    fn dictation_failed(self: &Rc<Self>, text: &str) {
-        self.failure_feedback(text, None);
+    /// and to screen readers, and as a toast while the window shows. As on
+    /// macOS, the Error Log keeps it.
+    fn dictation_failed(self: &Rc<Self>, text: &str, category: Category) {
+        self.failure_feedback(text, None, category);
     }
 
     /// Reports a failure as [`Self::dictation_failed`] does. `transcript` is
     /// the text of a dictation that went to the review window instead;
     /// screen readers hear its word count first, as on macOS.
-    fn failure_feedback(self: &Rc<Self>, text: &str, transcript: Option<&str>) {
+    fn failure_feedback(self: &Rc<Self>, text: &str, transcript: Option<&str>, category: Category) {
+        support::record_error(self, text, category);
+        support::event(self, "dictation.failed", &[("category", category.value())]);
+        self.show_failure(text, transcript);
+    }
+
+    /// Shows a failure as [`Self::failure_feedback`] does, without keeping
+    /// it in the Error Log: for a dictation that gave nothing.
+    fn show_failure(self: &Rc<Self>, text: &str, transcript: Option<&str>) {
         self.result_feedback("error", text, transcript, ERROR_FEEDBACK);
         // After the announcement, as libadwaita says the toast too. The
         // indicator shows it, so the notice card does not.
@@ -1680,12 +1739,14 @@ impl App {
         let models: Vec<String> = setup.models().iter().map(ModelInfo::label).collect();
         let models: Vec<&str> = models.iter().map(String::as_str).collect();
         self.filling_pickers.set(true);
-        self.ui.dictation.show_pickers(
-            &engines,
-            setup.offered_index(),
-            &models,
-            setup.model_index(),
-        );
+        for group in self.engine_groups() {
+            group.show_pickers(
+                &engines,
+                setup.offered_index(),
+                &models,
+                setup.model_index(),
+            );
+        }
         self.filling_pickers.set(false);
     }
 
@@ -1699,7 +1760,9 @@ impl App {
         drop(state);
         // The engine and model the managed settings enforce stay.
         let locked = self.restrictions().locks_engine();
-        self.ui.dictation.set_pickers_sensitive(sensitive, locked);
+        for group in self.engine_groups() {
+            group.set_pickers_sensitive(sensitive, locked);
+        }
         for page in self.plugin_pages.borrow().iter() {
             page.set_use_sensitive(sensitive);
         }
@@ -1793,9 +1856,10 @@ impl App {
             Some(_) => (subtitle, None),
             None => (subtitle, button),
         };
-        self.ui
-            .dictation
-            .show_model(&title, &subtitle, &model, button, set_up);
+        for group in self.engine_groups() {
+            group.show_model(&title, &subtitle, &model, button, set_up);
+        }
+        support::model_changed(self, &model);
         self.ui.dictation.spoken_language.show_engine(
             self.spoken_languages().as_ref(),
             &engine_name(engine.as_ref()),
@@ -2071,6 +2135,7 @@ impl App {
             .home
             .show_steps(open && !approved, open && notice.is_step());
         drop((state, setup, hotkeys));
+        setup::refresh(self, &hero);
         self.refresh_status_menu();
     }
 
@@ -2213,6 +2278,7 @@ fn show_status_menu(app: &Rc<App>) {
             app.show_tray(!shown);
             app.refresh_escape_note();
             app.refresh_cancel_key();
+            setup::refresh_extension(&app);
             appearance::extension_changed(&app);
         }
     ));
@@ -2263,6 +2329,7 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
         }
         Action::History => usage::open_window(app, None, token),
         Action::Settings => app.present(Some(window::HOME), token),
+        Action::ErrorLog => support::show_error_log(app, token),
         Action::About => {
             app.present(None, token);
             if let Some(application) = app.ui.window.window.application() {
@@ -2290,7 +2357,8 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
         .dictation
         .spoken_language
         .show(&selection, app.task());
-    app.refresh_status_menu();
+    // The wizard shows the language too.
+    app.refresh_hero();
     text_processing::refresh(app);
 }
 
@@ -2460,7 +2528,10 @@ fn copy_last_transcription(app: &Rc<App>) {
         return;
     };
     let Some(inserter) = inserter else {
-        app.dictation_failed(&tr("No connection to the desktop portals."));
+        app.dictation_failed(
+            &tr("No connection to the desktop portals."),
+            Category::Insertion,
+        );
         return;
     };
     glib::spawn_future_local(glib::clone!(
@@ -2471,7 +2542,7 @@ fn copy_last_transcription(app: &Rc<App>) {
             // The portal may have asked for access.
             app.refresh_typing_row();
             if let Err(error) = copied {
-                app.dictation_failed(&error.to_string());
+                app.dictation_failed(&error.to_string(), Category::Insertion);
             }
         }
     ));
@@ -2513,7 +2584,7 @@ fn paste_last_transcription(app: &Rc<App>) {
                     &tr("Inserted"),
                     appearance::result_duration(&app),
                 ),
-                Err(error) => app.dictation_failed(&error),
+                Err(error) => app.dictation_failed(&error, Category::Insertion),
             }
         }
     ));
@@ -2574,6 +2645,11 @@ async fn deliver(
     at_start: Preferences,
     original: Option<glib::JoinHandle<Target>>,
 ) -> Result<Delivered, String> {
+    // The wizard's test field takes the text, without the desktop's paste.
+    if app.ui.setup.takes_trial() {
+        setup::trial(app, text);
+        return Ok(Delivered::Inserted);
+    }
     let current = Preferences::load(&app.settings.borrow());
     match at_start.restricted_by(current).delivery() {
         Delivery::Insert { locked } => {
@@ -3244,6 +3320,15 @@ async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
                 state.starting = false;
                 state.portal_error = Some(error.to_string());
             }
+            support::record_error(
+                &app,
+                &tr_with(
+                    "No connection to the desktop: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                Category::General,
+            );
+            support::event(&app, "portals.failed", &[]);
             for access in app.access_rows() {
                 access.button.set_sensitive(false);
             }
@@ -3254,6 +3339,7 @@ async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
             return;
         }
     }
+    support::event(&app, "portals.connected", &[]);
     app.refresh_typing_row();
     app.refresh_escape_note();
     let list = app.hotkeys.borrow().startup_list();
@@ -4211,12 +4297,15 @@ async fn download_model(
 
 fn start_recording(app: &Rc<App>) {
     if app.state.borrow().recovering.is_some() {
-        app.dictation_failed(&tr("Still transcribing a recording from Recovery."));
+        app.dictation_failed(
+            &tr("Still transcribing a recording from Recovery."),
+            Category::Recording,
+        );
         return;
     }
     // The app quits as soon as the new one has started.
     if discover::restarting(app) {
-        app.dictation_failed(&tr("TypeWhisper is restarting."));
+        app.dictation_failed(&tr("TypeWhisper is restarting."), Category::General);
         return;
     }
     // Before the recording, so that the app in front chooses the workflow.
@@ -4245,7 +4334,7 @@ fn start_recording(app: &Rc<App>) {
             // would replace it and hide it before the text is inserted.
             app.notice(&text);
         } else {
-            app.dictation_failed(&text);
+            app.dictation_failed(&text, Category::Transcription);
         }
         return;
     }
@@ -4302,6 +4391,12 @@ fn start_recording(app: &Rc<App>) {
             app.set_phase(Phase::Recording);
             app.indicator("recording", &tr("Recording"));
             app.announce(&announce::recording_started(), Urgency::Normal);
+            let engine = app.engine().map(|e| e.manifest.id);
+            support::event(
+                app,
+                "dictation.recording",
+                &[("engine", engine.as_deref().unwrap_or_default())],
+            );
             feedback::recording_began(app, run);
             apply_setup(app, effects);
             report_levels(app, meter);
@@ -4310,7 +4405,7 @@ fn start_recording(app: &Rc<App>) {
         Err(error) => {
             drop(state);
             app.recovery.borrow_mut().discard_active();
-            app.dictation_failed(&error);
+            app.dictation_failed(&error, Category::Recording);
         }
     }
 }
@@ -4525,11 +4620,20 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         let kept = app.finish_recovery(recording_end(&transcribed, &no_speech, &needs_key, &lost));
 
         // What the indicator ends on: how the text left, or `Err` with the
-        // reason it did not.
+        // reason it did not. As on macOS, the Error Log keeps errors, but not
+        // a dictation without speech.
+        let mut category = Some(Category::Transcription);
         let outcome = match transcribed {
-            Ok(Heard::TooShort | Heard::Silent) => Err(no_speech),
-            Ok(Heard::Text(text, _)) if text.trim().is_empty() => Err(no_speech),
+            Ok(Heard::TooShort | Heard::Silent) => {
+                category = None;
+                Err(no_speech)
+            }
+            Ok(Heard::Text(text, _)) if text.trim().is_empty() => {
+                category = None;
+                Err(no_speech)
+            }
             Ok(Heard::Text(text, detected)) => {
+                category = Some(Category::Insertion);
                 let language =
                     chosen_language.or_else(|| detected.as_deref().and_then(usage::language_code));
                 let (seconds, audio) = recorded.unwrap_or_default();
@@ -4569,6 +4673,19 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             ))
         ) {
             feedback::play(&app, SoundEvent::TranscriptionSuccess);
+        }
+        if let Ok((delivered, _)) = &outcome {
+            let delivery = match delivered {
+                Delivered::Inserted => "inserted",
+                Delivered::Copied => "copied",
+                Delivered::Review(_) => "review",
+            };
+            support::timed(
+                &app,
+                "dictation.finished",
+                began.elapsed(),
+                &[("delivery", delivery)],
+            );
         }
         match outcome {
             // As on macOS, the text went in, and the indicator says that the
@@ -4610,7 +4727,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                         Some(failed) => format!("{failed} {blocked}"),
                         None => blocked,
                     };
-                    app.failure_feedback(&message, Some(&text));
+                    app.failure_feedback(&message, Some(&text), Category::Insertion);
                 } else {
                     // The indicator hides at once, so the window says it.
                     app.indicator("idle", "");
@@ -4627,6 +4744,9 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             // As on macOS, the indicator says below the error where the
             // recording went, and stays longer; the window offers to open it.
             Err(error) if kept.is_some() => {
+                if let Some(category) = category {
+                    support::record_error(&app, &error, category);
+                }
                 let saved = tr("The recording was saved to Dictation Recovery.");
                 let text = format!("{error}\n{saved}");
                 app.indicator_feedback("error", &text, RECOVERY_FEEDBACK);
@@ -4639,7 +4759,13 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                     );
                 }
             }
-            Err(error) => app.dictation_failed(&error),
+            Err(error) => match category {
+                Some(category) => app.dictation_failed(&error, category),
+                None => {
+                    support::event(&app, "dictation.empty", &[]);
+                    app.show_failure(&error, None);
+                }
+            },
         }
     });
 }

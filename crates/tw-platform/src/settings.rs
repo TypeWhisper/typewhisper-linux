@@ -159,10 +159,6 @@ pub const MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED: &str =
 /// saved as the user's choice, which happens once. The macOS key.
 pub const MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED: &str =
     "managedTranscriptionRecommendationApplied";
-/// The macOS setup assistant finished. Linux has none, so only settings
-/// brought from a Mac have it.
-pub const SETUP_WIZARD_COMPLETED: &str = "setupWizardCompleted";
-
 /// The look of the dictation indicator: `overlay` (the default, a pill),
 /// `compact` (a slimmer pill) or `minimal` (a small capsule). The macOS key,
 /// where `notch` is a fourth style; it shows as `overlay` here.
@@ -200,6 +196,19 @@ pub const SAVE_AUDIO_WITH_HISTORY: &str = "saveAudioWithHistory";
 /// How many days History entries stay: 0 (the default) for ever, or 30, 60,
 /// 90 or 180. The macOS key and values.
 pub const HISTORY_RETENTION_DAYS: &str = "historyRetentionDays";
+
+/// Whether the setup wizard was completed, as on macOS. False while it was
+/// shown and closed before the app was ready to dictate, so it shows again
+/// at the next start; missing until it was first shown.
+pub const SETUP_WIZARD_COMPLETED: &str = "setupWizardCompleted";
+/// The wizard's step, from 0, where it opens again after it was closed
+/// unfinished, as on macOS.
+pub const SETUP_WIZARD_CURRENT_STEP: &str = "setupWizardCurrentStep";
+/// Whether the local diagnostic log is kept. On by default, as on Windows.
+pub const DIAGNOSTIC_LOG_ENABLED: &str = "diagnosticLogEnabled";
+/// How many days the diagnostic log keeps its entries: 1, 3, 7, 14 or 30,
+/// as on Windows. 7 by default.
+pub const DIAGNOSTIC_LOG_RETENTION_DAYS: &str = "diagnosticLogRetentionDays";
 
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.

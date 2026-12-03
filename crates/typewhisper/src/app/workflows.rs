@@ -17,7 +17,8 @@ use tw_workflows::{
 };
 
 use super::language_model::{self, Provider};
-use super::{App, workflow_editor};
+use super::{App, support, workflow_editor};
+use crate::diagnostics::error_log::Category;
 use crate::dictionary::{self, Storage};
 use crate::pages::workflows::{Request, RowView};
 use crate::terminals;
@@ -604,8 +605,9 @@ pub(super) fn configured_language<'a>(
 /// regular expressions (250). Dictation Only, short dictations and text that
 /// the corrections left empty then keep the text. When the language model
 /// fails or the managed settings refuse it, the text stays as it was before
-/// both steps, as on macOS. `run` is the dictation, which may be cancelled
-/// meanwhile: then no text goes to the language model.
+/// both steps and the Error Log keeps the reason, as on macOS. `run` is the
+/// dictation, which may be cancelled meanwhile: then no text goes to the
+/// language model.
 pub(super) async fn process(
     app: &Rc<App>,
     text: String,
@@ -683,6 +685,16 @@ pub(super) async fn process(
             eprintln!(
                 "typewhisper: the workflow “{}” failed: {error}",
                 workflow.name
+            );
+            // As on macOS, the Error Log keeps the failure with its reason,
+            // while the dictation goes on.
+            support::record_error(
+                app,
+                &tr_with(
+                    "Workflow post-processing failed. The text was used without AI processing. {reason}",
+                    &[("reason", &error)],
+                ),
+                Category::Prompt,
             );
             Processed {
                 text,

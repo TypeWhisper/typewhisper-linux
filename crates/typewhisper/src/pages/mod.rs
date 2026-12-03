@@ -6,6 +6,7 @@ pub mod appearance;
 pub mod dictation;
 pub mod dictionary;
 pub mod discover;
+pub mod engine;
 pub mod file_transcription;
 pub mod general;
 pub mod history;
