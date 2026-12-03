@@ -5,9 +5,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::gdk::prelude::DisplayExt;
-use gtk::glib;
+use gtk::gio::prelude::InputStreamExt;
+use gtk::{gdk, gio, glib};
 use serde_json::Value;
 use tw_platform::i18n::tr_with;
+use tw_platform::insert::{MIME_TYPES, TEXT_LIMIT};
 use tw_plugin_host::InstalledPlugin;
 use tw_plugin_protocol::TermsSupport;
 
@@ -159,13 +161,69 @@ async fn read_clipboard(app: &Rc<App>) -> Option<String> {
     {
         return Some(text);
     }
-    let display = gtk::gdk::Display::default()?;
-    let read = display.clipboard().read_text_future();
+    let display = gdk::Display::default()?;
+    let read = read_gtk_text(display.clipboard());
     match glib::future_with_timeout(std::time::Duration::from_millis(500), read).await {
-        Ok(Ok(Some(text))) => Some(text.to_string()),
+        Ok(Some(text)) => Some(text),
         _ => {
             eprintln!("typewhisper: the clipboard could not be read for a snippet");
             None
         }
+    }
+}
+
+/// The clipboard's text as GTK reads it. `None` above `TEXT_LIMIT`, as
+/// `TextInserter::read_text` decides, so a large clipboard is not read whole.
+async fn read_gtk_text(clipboard: gdk::Clipboard) -> Option<String> {
+    let (stream, _) = clipboard
+        .read_future(MIME_TYPES, glib::Priority::DEFAULT)
+        .await
+        .ok()?;
+    let limit = usize::try_from(TEXT_LIMIT).unwrap_or(usize::MAX);
+    String::from_utf8(read_limited(&stream, limit).await?).ok()
+}
+
+/// All of `stream`, or `None` when it holds more than `limit` bytes.
+async fn read_limited(stream: &gio::InputStream, limit: usize) -> Option<Vec<u8>> {
+    const CHUNK: usize = 64 * 1024;
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = stream
+            .read_bytes_future(CHUNK, glib::Priority::DEFAULT)
+            .await
+            .ok()?;
+        if chunk.is_empty() {
+            return Some(bytes);
+        }
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > limit {
+            return None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::glib::prelude::Cast;
+
+    use super::*;
+
+    #[test]
+    fn clipboard_reads_stop_above_the_limit() {
+        let context = glib::MainContext::new();
+        let read = |size: usize, limit: usize| {
+            let bytes = glib::Bytes::from_owned(vec![b'a'; size]);
+            let stream = gio::MemoryInputStream::from_bytes(&bytes);
+            context.block_on(read_limited(stream.upcast_ref(), limit))
+        };
+        assert_eq!(read(0, 4).as_deref(), Some(&b""[..]));
+        assert_eq!(read(4, 4).as_deref(), Some(&b"aaaa"[..]));
+        assert_eq!(read(5, 4), None);
+        // Above one chunk.
+        assert_eq!(
+            read(200_000, 200_000).map(|bytes| bytes.len()),
+            Some(200_000)
+        );
+        assert_eq!(read(200_001, 200_000), None);
     }
 }

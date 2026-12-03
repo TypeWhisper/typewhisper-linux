@@ -50,7 +50,8 @@ use futures_util::{AsyncReadExt, FutureExt, Stream, StreamExt, future, pin_mut};
 const KEYSYM_CONTROL_L: i32 = 0xffe3;
 const KEYSYM_SHIFT_L: i32 = 0xffe1;
 const KEYSYM_V: i32 = 0x76;
-const MIME_TYPES: &[&str] = &[
+/// The clipboard types of text, in the order they are read.
+pub const MIME_TYPES: &[&str] = &[
     "text/plain;charset=utf-8",
     "text/plain",
     "UTF8_STRING",
@@ -66,7 +67,7 @@ const OWNER_WAIT: Duration = Duration::from_millis(300);
 /// Longest wait for one clipboard type to be read.
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
 /// Clipboard text larger than this does not go into a snippet.
-const TEXT_LIMIT: u64 = 1024 * 1024;
+pub const TEXT_LIMIT: u64 = 1024 * 1024;
 /// Clipboard content larger than this in total is not preserved.
 const SNAPSHOT_LIMIT: u64 = 32 * 1024 * 1024;
 /// How long a late owner report may take once a read showed the clipboard has content.
