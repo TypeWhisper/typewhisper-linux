@@ -865,5 +865,7 @@ mod tests {
             .map(|o| o["value"].as_str().unwrap())
             .collect();
         assert_eq!(options, ["sync", "dictation", "async"]);
+        // The host sends the dictionary terms only to a plugin that asks.
+        assert_eq!(manifest["dictionaryTerms"]["support"], "supported");
     }
 }

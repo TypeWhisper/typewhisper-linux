@@ -382,5 +382,7 @@ mod tests {
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["executable"], "bin/tw-plugin-speechmatics");
         assert_eq!(manifest["settings"][0]["key"], REGION);
+        // The host sends the dictionary terms only to a plugin that asks.
+        assert_eq!(manifest["dictionaryTerms"]["support"], "supported");
     }
 }
