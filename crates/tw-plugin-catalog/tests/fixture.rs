@@ -130,7 +130,7 @@ fn the_plugins_of_this_repository_match_their_manifests() {
         assert_eq!(manifest["protocolVersion"], entry.protocol_version, "{id}");
         checked += 1;
     }
-    assert_eq!(checked, 4);
+    assert_eq!(checked, 5);
 }
 
 #[test]

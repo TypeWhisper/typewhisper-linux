@@ -1,6 +1,7 @@
 //! Advanced. For now its Recording group, as on macOS: when a local model is
 //! unloaded, how short or quiet recordings are judged, and what Esc does while
-//! a dictation runs. Then Spoken Punctuation, as on macOS.
+//! a dictation runs. Then Spoken Punctuation and clearing the usage
+//! statistics, as on macOS.
 
 use adw::prelude::*;
 use tw_platform::i18n::{tr, tr_with};
@@ -54,6 +55,8 @@ pub struct AdvancedPage {
     punctuation_status: adw::ActionRow,
     /// Opens the phrases to test the engine with.
     pub punctuation_test: gtk::Button,
+    /// "Clear Usage Statistics", which asks first.
+    pub clear_statistics: adw::ButtonRow,
 }
 
 impl AdvancedPage {
@@ -112,6 +115,15 @@ impl AdvancedPage {
         let page = adw::PreferencesPage::new();
         page.add(&recording);
         page.add(&punctuation);
+        let clear_statistics = adw::ButtonRow::builder()
+            .title(tr("Clear Usage Statistics"))
+            .build();
+        clear_statistics.add_css_class("destructive-action");
+        let statistics = adw::PreferencesGroup::builder()
+            .title(tr("Usage Statistics"))
+            .build();
+        statistics.add(&clear_statistics);
+        page.add(&statistics);
         let page = Self {
             page,
             auto_unload,
@@ -121,6 +133,7 @@ impl AdvancedPage {
             punctuation_strategy,
             punctuation_status,
             punctuation_test,
+            clear_statistics,
         };
         page.show_escape(EscapeNote::None);
         page.show_punctuation(Err(PunctuationMissing::Language));

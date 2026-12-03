@@ -382,6 +382,9 @@ pub enum Effect<P> {
     EngineStarting(InstalledPlugin),
     /// The user chose this engine; it is saved for the next start.
     SaveEngine(String),
+    /// The chosen engine was gone after a search again, and this one took
+    /// its place; it is saved for the next start. The user did not ask.
+    ReplaceEngine(String),
     /// The user chose this model. A cloud engine, `plugin_engine`, also keeps
     /// it in its own settings, as its macOS plugin does.
     SaveModel {
@@ -715,6 +718,17 @@ impl<P: Clone> EngineSetup<P> {
                 .step
                 .as_ref()
                 .is_none_or(|s| matches!(s.kind, Kind::SaveKey(..)))
+    }
+
+    /// The chosen engine and model are set up, loaded or unloaded to load
+    /// again, whether a dictation runs or not. File Transcription starts a
+    /// plugin of its own with them.
+    pub fn is_set_up(&self) -> bool {
+        match self.model {
+            ModelState::Ready => self.choice_ready(),
+            ModelState::Unloaded => self.parked(),
+            _ => false,
+        }
     }
 
     /// The model that the last dictation began to load again is still
@@ -1160,7 +1174,7 @@ impl<P: Clone> EngineSetup<P> {
                 .is_some_and(|id| !self.engines.iter().any(|e| &e.manifest.id == id));
             if gone && let Some(id) = &now {
                 self.saved = Some(id.clone());
-                effects.push(Effect::SaveEngine(id.clone()));
+                effects.push(Effect::ReplaceEngine(id.clone()));
             }
             // Another engine, or new files of the same one: a failure or an
             // unloaded model of the old one holds no longer.
@@ -1630,6 +1644,7 @@ mod tests {
                     }
                     Effect::Stop(plugin) => log.push(format!("stop {plugin}")),
                     Effect::SaveEngine(id) => log.push(format!("save engine {id}")),
+                    Effect::ReplaceEngine(id) => log.push(format!("replace engine {id}")),
                     Effect::SaveModel { model, .. } => {
                         log.push(format!("save model {model}"));
                         self.saved_model = Some(model);
@@ -3160,11 +3175,12 @@ mod tests {
         let log = search_again(&mut test, WHISPER, |engines| {
             engines.retain(|e| e.manifest.id != WHISPER);
         });
+        // The user did not choose it, see `Effect::ReplaceEngine`.
         assert_eq!(
             log,
             [
                 "stop 1".to_owned(),
-                format!("save engine {PARAKEET}"),
+                format!("replace engine {PARAKEET}"),
                 format!("start {PARAKEET}")
             ]
         );

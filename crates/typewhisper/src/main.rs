@@ -2,18 +2,27 @@ mod app;
 mod catalog;
 mod cloud;
 mod dbusmenu;
+mod dictionary;
 mod engine_setup;
+mod file_queue;
 mod formatting;
+mod history;
+mod history_window;
 mod hotkeys;
+mod indicator;
 mod kglobalaccel;
+mod kwin_capture;
 mod kwin_script;
 mod languages;
+mod launch;
 mod login1;
 mod microphone_priority;
 mod output;
+mod output_order;
 mod overlay;
 mod pages;
 mod paste_key;
+mod plugin_settings;
 mod postprocessing;
 mod recovery;
 mod restart;
@@ -21,10 +30,14 @@ mod review;
 mod sandbox;
 mod server_profiles;
 mod shell_bridge;
+mod signals;
 mod silence;
+mod snippets;
 mod sounds;
+mod statistics;
 mod status_menu;
 mod terminals;
+mod transcript_export;
 mod tray;
 mod waveform;
 mod window;
@@ -50,7 +63,12 @@ fn main() -> gtk::glib::ExitCode {
         restart::collect_previous_children();
     }
     tw_platform::i18n::init();
-    let application = adw::Application::builder().application_id(APP_ID).build();
+    // Files given to the app, as Open With in the file manager passes them,
+    // go to File Transcription.
+    let application = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
     // GLib 2.80 and later answer --version with it.
     if application.find_property("version").is_some() {
         application.set_property("version", env!("CARGO_PKG_VERSION"));
@@ -63,7 +81,17 @@ fn main() -> gtk::glib::ExitCode {
         &tw_platform::i18n::tr("Start without opening the window, as at login"),
         None,
     );
+    application.add_main_option(
+        app::FILES_OPTION,
+        gtk::glib::Char::from(0),
+        gtk::glib::OptionFlags::NONE,
+        gtk::glib::OptionArg::None,
+        &tw_platform::i18n::tr("Open File Transcription"),
+        None,
+    );
+    launch::add_options(&application);
     application.connect_handle_local_options(app::handle_local_options);
+    application.connect_open(app::open);
     application.connect_startup(move |application| {
         app::startup(application, restart_page.as_deref());
     });

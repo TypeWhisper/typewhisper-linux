@@ -227,9 +227,22 @@ pub fn normalize_transcription(text: &str, source: &Source, options: &Options) -
     normalization::normalize_text(text, &source.languages(), options.numbers)
 }
 
+/// The user's snippets and dictionary corrections, which the app keeps.
+pub trait Vocabulary {
+    /// Expands the snippets. Reading the clipboard for one can take a while.
+    async fn snippets(&mut self, text: &str) -> String;
+    /// Applies the dictionary corrections.
+    fn corrections(&mut self, text: &str) -> String;
+}
+
 /// A dictation's text after the steps the Linux app has, in the order of the
 /// macOS pipeline.
-pub fn process(text: &str, source: &Source, options: &Options) -> String {
+pub async fn process(
+    text: &str,
+    source: &Source<'_>,
+    options: &Options,
+    vocabulary: &mut impl Vocabulary,
+) -> String {
     let languages = source.languages();
     // 50: Windows only.
     let text = short_phrases::normalize(text, options.keep_short_phrase_punctuation);
@@ -238,10 +251,17 @@ pub fn process(text: &str, source: &Source, options: &Options) -> String {
     // 200
     let text = spoken_punctuation(&text, source, options);
     // The dictionary before the language model (250), the language model
-    // (300), plugins, snippets (500) and dictionary corrections (600) come
-    // here once the app has them.
+    // (300) and plugins come here once the app has them.
+    let text = apply_vocabulary(&text, vocabulary).await;
     // 700: times that the steps above wrote.
     normalization::normalize_time_notation(&text, &languages)
+}
+
+/// The snippets (500) and then the dictionary corrections (600), as in
+/// `process`.
+pub async fn apply_vocabulary(text: &str, vocabulary: &mut impl Vocabulary) -> String {
+    let text = vocabulary.snippets(text).await;
+    vocabulary.corrections(&text)
 }
 
 fn spoken_punctuation(text: &str, source: &Source, options: &Options) -> String {
@@ -276,8 +296,29 @@ fn spoken_punctuation(text: &str, source: &Source, options: &Options) -> String 
 mod tests {
     use serde_json::json;
 
+    use gtk::glib;
+
     use super::punctuation::profiles::{Strategy, Verification};
     use super::*;
+    use crate::dictionary::{self, Dictionary, Kind};
+    use crate::snippets::{self, Snippets};
+
+    /// No snippets and no corrections.
+    struct NoVocabulary;
+
+    impl Vocabulary for NoVocabulary {
+        async fn snippets(&mut self, text: &str) -> String {
+            text.to_owned()
+        }
+
+        fn corrections(&mut self, text: &str) -> String {
+            text.to_owned()
+        }
+    }
+
+    fn processed(text: &str, source: &Source, options: &Options) -> String {
+        glib::MainContext::new().block_on(process(text, source, options, &mut NoVocabulary))
+    }
 
     fn options() -> Options {
         Options {
@@ -315,7 +356,7 @@ mod tests {
     #[test]
     fn numbers_become_digits_before_later_steps() {
         assert_eq!(
-            process("twenty three", &source(Some("en")), &options()),
+            processed("twenty three", &source(Some("en")), &options()),
             "23"
         );
     }
@@ -327,12 +368,12 @@ mod tests {
             ..options()
         };
         assert_eq!(
-            process("twenty three", &source(Some("en")), &options),
+            processed("twenty three", &source(Some("en")), &options),
             "twenty three"
         );
         // The time rewrite does not depend on the setting.
         assert_eq!(
-            process("um 20.45 Uhr", &source(Some("de")), &options),
+            processed("um 20.45 Uhr", &source(Some("de")), &options),
             "um 20:45 Uhr"
         );
     }
@@ -341,7 +382,10 @@ mod tests {
     fn spoken_punctuation_follows_the_strategy() {
         let mut options = options();
         let text = "hallo komma welt";
-        assert_eq!(process(text, &source(Some("de")), &options), "hallo, welt");
+        assert_eq!(
+            processed(text, &source(Some("de")), &options),
+            "hallo, welt"
+        );
         for (strategy, expected) in [
             (Strategy::NativeOnly, "hallo komma welt"),
             (Strategy::FallbackOnly, "hallo, welt"),
@@ -356,7 +400,7 @@ mod tests {
                 false,
                 0.0,
             );
-            assert_eq!(process(text, &source(Some("de")), &options), expected);
+            assert_eq!(processed(text, &source(Some("de")), &options), expected);
         }
     }
 
@@ -367,7 +411,7 @@ mod tests {
             ..options()
         };
         let text = "hello comma world";
-        assert_eq!(process(text, &source(Some("en")), &options), text);
+        assert_eq!(processed(text, &source(Some("en")), &options), text);
         options.punctuation.save_user_override(
             "com.typewhisper.whisper-cpp",
             Some("base"),
@@ -378,10 +422,10 @@ mod tests {
             false,
             0.0,
         );
-        assert_eq!(process(text, &source(Some("en")), &options), text);
+        assert_eq!(processed(text, &source(Some("en")), &options), text);
         // As with Native only, the spaces before full-width punctuation go.
         assert_eq!(
-            process("明日は晴れますか ？", &source(Some("ja")), &options),
+            processed("明日は晴れますか ？", &source(Some("ja")), &options),
             "明日は晴れますか？"
         );
     }
@@ -389,7 +433,7 @@ mod tests {
     #[test]
     fn automatic_punctuation_leaves_text_without_commands_alone() {
         assert_eq!(
-            process("Hallo ,  Welt", &source(Some("de")), &options()),
+            processed("Hallo ,  Welt", &source(Some("de")), &options()),
             "Hallo ,  Welt"
         );
     }
@@ -401,7 +445,7 @@ mod tests {
             ..source(None)
         };
         assert_eq!(
-            process("come stai punto interrogativo", &source, &options()),
+            processed("come stai punto interrogativo", &source, &options()),
             "come stai?"
         );
     }
@@ -411,11 +455,14 @@ mod tests {
         let mut options = options();
         let text = "明日は晴れますか ？";
         assert_eq!(
-            process(text, &source(Some("ja")), &options),
+            processed(text, &source(Some("ja")), &options),
             "明日は晴れますか？"
         );
         // Automatic detection can leave no language to pick a strategy for.
-        assert_eq!(process(text, &source(None), &options), "明日は晴れますか？");
+        assert_eq!(
+            processed(text, &source(None), &options),
+            "明日は晴れますか？"
+        );
         options.punctuation.save_user_override(
             "com.typewhisper.whisper-cpp",
             Some("base"),
@@ -427,7 +474,7 @@ mod tests {
             0.0,
         );
         assert_eq!(
-            process(text, &source(Some("ja")), &options),
+            processed(text, &source(Some("ja")), &options),
             "明日は晴れますか？"
         );
     }
@@ -439,7 +486,7 @@ mod tests {
             ..source(Some("en"))
         };
         assert_eq!(
-            process("hello comma world", &source, &options()),
+            processed("hello comma world", &source, &options()),
             "hello comma world"
         );
     }
@@ -451,16 +498,16 @@ mod tests {
             ..options()
         };
         assert_eq!(
-            process("Hallo, Marco.", &source(Some("de")), &options),
+            processed("Hallo, Marco.", &source(Some("de")), &options),
             "Hallo Marco"
         );
         assert_eq!(
-            process("Hallo, Marco.", &source(Some("de")), &self::options()),
+            processed("Hallo, Marco.", &source(Some("de")), &self::options()),
             "Hallo, Marco."
         );
         // Before the rules, so a spoken period stays.
         assert_eq!(
-            process("fertig punkt", &source(Some("de")), &options),
+            processed("fertig punkt", &source(Some("de")), &options),
             "fertig."
         );
     }
@@ -470,13 +517,74 @@ mod tests {
         // "komma" is the German decimal separator and a spoken comma; the
         // macOS order reads it as part of the number first.
         assert_eq!(
-            process(
+            processed(
                 "drei komma fünf Liter komma bitte",
                 &source(Some("de")),
                 &options()
             ),
             "3,5 Liter, bitte"
         );
+    }
+
+    #[test]
+    fn snippets_and_corrections_run_once_between_the_rules_and_the_times() {
+        /// The app's snippets and dictionary, and the steps as they ran.
+        struct Kept {
+            snippets: Snippets,
+            dictionary: Dictionary,
+            ran: Vec<&'static str>,
+        }
+
+        impl Vocabulary for Kept {
+            async fn snippets(&mut self, text: &str) -> String {
+                self.ran.push("snippets");
+                let now = glib::DateTime::now_local().unwrap();
+                self.snippets.apply(text, &now, "").0
+            }
+
+            fn corrections(&mut self, text: &str) -> String {
+                self.ran.push("corrections");
+                self.dictionary.apply_corrections(text).0
+            }
+        }
+
+        let mut kept = Kept {
+            snippets: Snippets::default(),
+            dictionary: Dictionary::default(),
+            ran: Vec::new(),
+        };
+        kept.snippets
+            .add(&snippets::Draft {
+                trigger: "Feierabend".into(),
+                replacement: "20.45 Uhr, Gruß Marko".into(),
+                case_sensitive: false,
+            })
+            .unwrap();
+        for (original, replacement) in [("23", "23 Euro"), ("Marko", "Marco")] {
+            kept.dictionary
+                .add(
+                    Kind::Correction,
+                    &dictionary::Draft {
+                        original: original.into(),
+                        replacement: replacement.into(),
+                        ..dictionary::Draft::default()
+                    },
+                )
+                .unwrap();
+        }
+        let text = glib::MainContext::new().block_on(process(
+            "das kostet dreiundzwanzig komma bis feierabend",
+            &source(Some("de")),
+            &options(),
+            &mut kept,
+        ));
+        // The correction finds the digits of the number step (100) and the
+        // name the snippet (500) put in; the time the snippet wrote gets its
+        // colon at the end (700). A second run would add "Euro" again.
+        assert_eq!(text, "das kostet 23 Euro, bis 20:45 Uhr, Gruß Marco");
+        assert_eq!(kept.ran, ["snippets", "corrections"]);
+        assert_eq!(kept.snippets.all()[0].usage_count, 1);
+        assert!(kept.dictionary.entries().iter().all(|e| e.usage_count == 1));
     }
 
     #[test]
@@ -500,13 +608,13 @@ mod tests {
                 ..source(Some(language))
             };
             assert_eq!(
-                process("hello comma world", &source, &options()),
+                processed("hello comma world", &source, &options()),
                 "hello, world",
                 "{language}"
             );
             // The German word stays, as it is no English command.
             assert_eq!(
-                process("hallo komma welt", &source, &options()),
+                processed("hallo komma welt", &source, &options()),
                 "hallo komma welt",
                 "{language}"
             );

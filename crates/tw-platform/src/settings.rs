@@ -69,6 +69,17 @@ pub const TOGGLE_SILENCE_STOP_DURATION: &str = "toggleDictationSilenceStopDurati
 /// How many days recovery recordings stay: 1, 7, 30 (the default), 60, 90 or
 /// 180, 0 for ever, or -1 to write none. The macOS key and values.
 pub const DICTATION_RECOVERY_RETENTION_DAYS: &str = "dictationRecoveryRetentionDays";
+/// Save each file transcribed on File Transcription when it is done. Off by
+/// default. The macOS key.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE: &str = "fileTranscriptionAutoSave";
+/// The format Auto-Save writes: `txt`, `md` (the default), `srt` or `vtt`.
+/// The macOS key and values.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE_FORMAT: &str = "fileTranscriptionAutoSaveFormat";
+/// The folder Auto-Save writes to; missing means next to the original file.
+/// macOS keeps a security-scoped bookmark under
+/// `fileTranscriptionAutoSaveFolderBookmark` instead, which only a Mac can
+/// read.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE_FOLDER: &str = "fileTranscriptionAutoSaveFolder";
 /// When a local engine's model is unloaded after its last use, in seconds: 0
 /// for never, -1 right after each use, or 120, 300, 600 (the default), 1800
 /// or 3600. The macOS key and values.
@@ -133,6 +144,44 @@ pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
 /// what General shows; outside Flatpak, the file itself tells. The macOS key,
 /// where it holds the user's choice.
 pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
+
+/// The look of the dictation indicator: `overlay` (the default, a pill),
+/// `compact` (a slimmer pill) or `minimal` (a small capsule). The macOS key,
+/// where `notch` is a fourth style; it shows as `overlay` here.
+pub const INDICATOR_STYLE: &str = "indicatorStyle";
+/// The screen edge of the indicator, `top` or `bottom` (the default). The
+/// macOS key and values.
+pub const OVERLAY_POSITION: &str = "overlayPosition";
+/// Where along that edge the indicator sits: `left`, `center` (the default)
+/// or `right`, the six positions of the Windows app's overlay.
+pub const OVERLAY_ALIGNMENT: &str = "overlayAlignment";
+/// The screen the indicator shows on, `activeScreen` (the default) or
+/// `primaryScreen`. The macOS key and values; its `builtInScreen` counts as
+/// the active one.
+pub const INDICATOR_DISPLAY: &str = "notchIndicatorDisplay";
+/// What the indicator shows on its left and right while recording:
+/// `indicator`, `timer`, `waveform`, `profile` (the workflow), `model`, `app`
+/// or `none`. Timer and waveform by default. The macOS keys and values, apart
+/// from `app`.
+pub const INDICATOR_LEFT_CONTENT: &str = "notchIndicatorLeftContent";
+pub const INDICATOR_RIGHT_CONTENT: &str = "notchIndicatorRightContent";
+/// When the indicator shows: `always`, `duringActivity` (the default) or
+/// `never`. The macOS key and values.
+pub const INDICATOR_VISIBILITY: &str = "notchIndicatorVisibility";
+/// How long the indicator shows that a dictation was inserted, in
+/// milliseconds from 0 to 5000; 1500 by default. The Windows app's setting.
+pub const RESULT_PREVIEW_MILLISECONDS: &str = "previewBubbleAutoHideMilliseconds";
+/// Whether screen recordings and screen shares show the indicator, where the
+/// desktop lets the app hide it from them. On by default, as on macOS.
+pub const INDICATOR_VISIBLE_IN_SCREEN_CAPTURES: &str = "indicatorVisibleInScreenCaptures";
+/// Save each dictation in History. On by default, as on macOS.
+pub const HISTORY_ENABLED: &str = "historyEnabled";
+/// Keep each dictation's recording with its History entry. Off by default,
+/// as on macOS.
+pub const SAVE_AUDIO_WITH_HISTORY: &str = "saveAudioWithHistory";
+/// How many days History entries stay: 0 (the default) for ever, or 30, 60,
+/// 90 or 180. The macOS key and values.
+pub const HISTORY_RETENTION_DAYS: &str = "historyRetentionDays";
 
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.

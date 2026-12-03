@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The part of KWin's kde_output_order_v1 that TypeWhisper uses: the outputs
+  in the order of their priority, the first being the primary one.
+-->
+<protocol name="kde_output_order_v1">
+  <interface name="kde_output_order_v1" version="1">
+    <description summary="the outputs in the order of their priority">
+      Sends the connector names of the outputs, the primary one first, once
+      when bound and again whenever the order changes. Each round ends with
+      done.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <event name="output">
+      <arg name="output_name" type="string"/>
+    </event>
+    <event name="done"/>
+  </interface>
+</protocol>
