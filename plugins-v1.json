@@ -42,6 +42,13 @@
             "size": 1514007
           }
         }
+      },
+      "package": {
+        "name": "typewhisper-plugin-groq",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
       }
     },
     {
@@ -85,6 +92,13 @@
             "size": 1898673
           }
         }
+      },
+      "package": {
+        "name": "typewhisper-plugin-openai-compatible",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
       }
     },
     {
@@ -127,6 +141,13 @@
             "size": 15811954
           }
         }
+      },
+      "package": {
+        "name": "typewhisper-plugin-parakeet",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
       }
     },
     {
@@ -169,6 +190,13 @@
             "size": 4116659
           }
         }
+      },
+      "package": {
+        "name": "typewhisper-plugin-whisper",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
       }
     }
   ]
