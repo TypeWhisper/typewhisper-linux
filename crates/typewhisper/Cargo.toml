@@ -13,6 +13,7 @@ gtk.workspace = true
 adw.workspace = true
 serde_json.workspace = true
 tw-platform.workspace = true
+tw-licensing.workspace = true
 tw-plugin-host.workspace = true
 tw-plugin-protocol.workspace = true
 tw-openai-compatible.workspace = true

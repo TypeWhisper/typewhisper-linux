@@ -7,8 +7,9 @@
 //!
 //! Each secret belongs to a plugin ID and an entry name, as on macOS, where
 //! the Keychain service is `<plugin ID>.<entry>`: `com.typewhisper.groq` and
-//! `api-key`, or one entry per server for a plugin with several. Secrets never
-//! go into `settings.json`.
+//! `api-key`, or one entry per server for a plugin with several. The app's own
+//! license keys take the owner `com.typewhisper.license`, which no plugin has.
+//! Secrets never go into `settings.json`.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;

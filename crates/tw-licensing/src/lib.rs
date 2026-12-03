@@ -1,0 +1,89 @@
+//! TypeWhisper's licenses on Linux: commercial licenses and supporter keys,
+//! sold through Polar, as in the macOS and Windows apps.
+//!
+//! A key is activated once per device and user, and validated again now and
+//! then. [`polar`] talks to Polar, [`licenses`] keeps the status between
+//! checks, [`model`] knows the plans. The crate does no I/O of its own beyond
+//! the requests; the app keeps the key in the keyring and the status in its
+//! settings.
+
+pub mod clock;
+pub mod licenses;
+pub mod model;
+pub mod polar;
+
+pub use licenses::{Checked, Licenses, Record};
+pub use model::{CommercialTier, Entitlement, Kind, Status, SupporterTier, masked_key};
+pub use polar::{Client, Credential, Device, Error, Transport, Validation};
+
+/// Why a key could not be activated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivationError {
+    Polar(Error),
+    /// The key is valid, but for nothing TypeWhisper sells.
+    Unrecognized,
+    /// Polar does not grant the key.
+    NotGranted,
+}
+
+impl std::fmt::Display for ActivationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ActivationError::Polar(error) => error.fmt(f),
+            ActivationError::Unrecognized => f.write_str("not a TypeWhisper license"),
+            ActivationError::NotGranted => f.write_str("the license is not granted"),
+        }
+    }
+}
+
+impl std::error::Error for ActivationError {}
+
+/// A key activated on this device: what to store in the keyring and what it
+/// gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activated {
+    pub credential: Credential,
+    pub entitlement: Entitlement,
+}
+
+/// Activates `key` on this device and validates the new activation to learn
+/// what it gives. When the validation fails or the key gives nothing
+/// TypeWhisper knows, the activation is ended again, so it does not hold one
+/// of the key's devices. Blocks until Polar answered.
+pub fn activate<T: Transport>(
+    client: &Client<T>,
+    key: &str,
+    device: &Device,
+) -> Result<Activated, ActivationError> {
+    let key = key.trim();
+    let activation_id = client
+        .activate(key, device)
+        .map_err(ActivationError::Polar)?;
+    let credential = Credential {
+        key: key.to_owned(),
+        activation_id,
+    };
+    let result = client
+        .validate(&credential)
+        .map_err(ActivationError::Polar)
+        .and_then(|validation| {
+            if !validation.granted() {
+                return Err(ActivationError::NotGranted);
+            }
+            validation
+                .entitlement()
+                .ok_or(ActivationError::Unrecognized)
+        });
+    match result {
+        Ok(entitlement) => Ok(Activated {
+            credential,
+            entitlement,
+        }),
+        Err(error) => {
+            if let Err(rollback) = client.deactivate(&credential) {
+                eprintln!("typewhisper: license: the new activation stays in Polar: {rollback}");
+            }
+            Err(error)
+        }
+    }
+}

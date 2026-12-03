@@ -1,5 +1,5 @@
-//! Home: what the app is doing, the setup steps that are still open, and the
-//! last transcription.
+//! Home: what the app is doing, the setup steps that are still open, the
+//! hint on commercial licenses as on macOS, and the last transcription.
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
@@ -48,6 +48,12 @@ pub struct HomePage {
     steps: adw::PreferencesGroup,
     pub access: AccessRow,
     pub shortcut: ShortcutRow,
+    /// "Need commercial license terms?", until a license is active or the
+    /// user dismisses it.
+    pub license_hint: adw::PreferencesGroup,
+    /// Opens the plans on the website.
+    pub see_licensing: gtk::Button,
+    pub dismiss_license_hint: gtk::Button,
     last_group: adw::PreferencesGroup,
     last_row: adw::ActionRow,
 }
@@ -111,6 +117,34 @@ impl HomePage {
         steps.add(&access.row);
         steps.add(&shortcut.row);
 
+        let see_licensing = gtk::Button::builder()
+            .label(tr("See Licensing"))
+            .tooltip_text(tr("See licensing on the website"))
+            .valign(gtk::Align::Center)
+            .build();
+        let dismiss_license_hint = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(tr("Not Now"))
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        dismiss_license_hint.update_property(&[gtk::accessible::Property::Label(&tr("Not Now"))]);
+        let license_row = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(tr("Need commercial license terms?"))
+            .subtitle(tr(
+                "Pricing, lifetime options, procurement, and support are clearer on the website.",
+            ))
+            .subtitle_lines(0)
+            .build();
+        license_row.add_prefix(&gtk::Image::from_icon_name(
+            "application-certificate-symbolic",
+        ));
+        license_row.add_suffix(&see_licensing);
+        license_row.add_suffix(&dismiss_license_hint);
+        let license_hint = adw::PreferencesGroup::builder().visible(false).build();
+        license_hint.add(&license_row);
+
         let last_row = adw::ActionRow::builder()
             .use_markup(false)
             .title_lines(0)
@@ -125,6 +159,7 @@ impl HomePage {
         let page = adw::PreferencesPage::new();
         page.add(&status);
         page.add(&steps);
+        page.add(&license_hint);
         page.add(&last_group);
         Self {
             page,
@@ -137,6 +172,9 @@ impl HomePage {
             steps,
             access,
             shortcut,
+            license_hint,
+            see_licensing,
+            dismiss_license_hint,
             last_group,
             last_row,
         }

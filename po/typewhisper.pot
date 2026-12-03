@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr ""
 
@@ -335,6 +335,196 @@ msgstr ""
 
 #: crates/typewhisper/src/app/installer.rs
 msgid "Open"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license is active."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer knows this activation, so the license was removed from this device."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "The license could not be saved in the keyring: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Commercial License"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Supporter"
+msgstr ""
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate {license}?"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This releases this device's activation, so the key can be used on another device. Your subscription or purchase is not cancelled."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Keep Active"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license was deactivated on this device."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer grants this license. Renew it in Polar's customer portal or enter another key."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This key is valid, but not for a TypeWhisper license."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "TypeWhisper could not check this license with the licensing service for too long. Connect to the internet and select Refresh Status to use it again."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar does not know this key. Check it against your purchase email."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar cannot activate this key: it is revoked or expired, or it is active on as many devices as its plan allows. Deactivate it on another device first."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This version of TypeWhisper can no longer reach the licensing service. Update TypeWhisper to activate or check licenses."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service could not be reached. Check your internet connection and try again."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service answered with an error. Try again later."
+msgstr ""
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "{license} activated on this device."
+msgstr ""
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier} activated. Thank you for supporting TypeWhisper!"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual License"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team License"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise License"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Bronze"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Silver"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Gold"
+msgstr ""
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Up to {count} devices"
+msgstr ""
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Checked {date}"
+msgstr ""
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work on up to {count} devices, with non-GPL terms, invoices and support."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work, with non-GPL terms, invoices and support."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "A lifetime license: it does not expire."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "License Expired"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Open source under GPLv3"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Dictation stays free and open source. Using TypeWhisper for work with non-GPL terms, invoices and support takes a commercial license, which also unlocks Premium."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Active"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Expired"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Lifetime"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Subscription"
+msgstr ""
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier}"
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter status alone does not unlock Premium features."
+msgstr ""
+
+#. Leave {device} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Activated on this device as “{device}”."
 msgstr ""
 
 #: crates/typewhisper/src/app/microphone.rs
@@ -559,11 +749,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
-msgstr ""
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
 msgstr ""
 
 #. Leave {add_on} as it is.
@@ -1760,6 +1945,26 @@ msgid "The texts stay in English: the system has no locale that allows translati
 msgstr ""
 
 #: crates/typewhisper/src/pages/home.rs
+msgid "See Licensing"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "See licensing on the website"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Not Now"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Need commercial license terms?"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Pricing, lifetime options, procurement, and support are clearer on the website."
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs
 msgid "Last Transcription"
 msgstr ""
 
@@ -1795,6 +2000,51 @@ msgstr ""
 #. Leave {percent} as it is.
 #: crates/typewhisper/src/pages/job.rs
 msgid "{percent}%"
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Refresh Status"
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Deactivate on This Device…"
+msgstr ""
+
+#. Leave {suffix} as it is.
+#: crates/typewhisper/src/pages/license.rs
+msgid "Key ending in {suffix}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "License Key"
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Activate"
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Enter a commercial or supporter key from your purchase email. TypeWhisper detects which kind it is."
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "See Plans"
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Prices, lifetime licenses and what each plan includes, on the TypeWhisper website."
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Manage Purchases"
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Subscriptions, invoices and your keys, in Polar's customer portal."
+msgstr ""
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Plans and Purchases"
 msgstr ""
 
 #: crates/typewhisper/src/pages/microphone.rs
@@ -2062,6 +2312,70 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Sync Dictionary & Snippets"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Keeps your personal terms and text snippets available across your devices."
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Learn from Corrections"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Remembers confident edits after insertion and improves future text."
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Speaker Detection"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "See who said what in recordings and transcribed files."
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Meeting Automation"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Reminds you before a scheduled meeting or starts recording automatically when you join."
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium access"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Manage License…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features come to Linux one at a time. An active commercial license unlocks each one as it arrives."
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Coming later"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Not unlocked"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Supporter active · Premium not unlocked"
+msgstr ""
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Commercial license active"
 msgstr ""
 
 #: crates/typewhisper/src/pages/recovery.rs

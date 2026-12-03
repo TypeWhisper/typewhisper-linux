@@ -5,6 +5,7 @@ mod discover;
 mod feedback;
 mod general;
 mod installer;
+mod license;
 mod microphone;
 mod packages;
 mod preroll;
@@ -57,7 +58,9 @@ use crate::pages::discover::DiscoverPage;
 use crate::pages::general::GeneralPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
+use crate::pages::license::LicensePage;
 use crate::pages::plugin::{self, PluginPage};
+use crate::pages::premium::PremiumPage;
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
@@ -128,6 +131,8 @@ struct Ui {
     hotkeys: HotkeysPage,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
+    premium: PremiumPage,
+    license: LicensePage,
 }
 
 /// Transcription plugins that can run here, NVIDIA Parakeet first as the
@@ -270,6 +275,8 @@ struct App {
     discover: RefCell<discover::Discover>,
     /// Downloads, updates and removals of the plugins from the catalog.
     installer: RefCell<installer::Installer>,
+    /// The commercial and supporter licenses.
+    license: RefCell<license::License>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -385,6 +392,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         load_hotkeys(),
         settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
     );
+    let license = license::License::load(&settings);
     let recovery = tw_platform::data_dir()
         .map(|dir| dir.join(recovery::DIRECTORY))
         .unwrap_or_else(|_| PathBuf::from(recovery::DIRECTORY));
@@ -414,6 +422,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         feedback: RefCell::new(feedback::Feedback::new()),
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
+        license: RefCell::new(license),
     });
     installer::start(&app);
     start_recovery(&app);
@@ -541,6 +550,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if page == window::DISCOVER_PLUGINS {
                 discover::shown(&app);
             }
+            if page == window::LICENSE {
+                license::shown(&app);
+            }
         }
     ));
     for (row, key, default) in [
@@ -650,6 +662,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     app.request(Request::Start { defer_load });
     general::start(&app);
     discover::start(&app, restart_page);
+    license::start(&app);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
         app.ui.window.show(page);
@@ -757,6 +770,8 @@ fn build_ui(application: &adw::Application) -> Ui {
     let hotkeys = HotkeysPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
+    let premium = PremiumPage::new();
+    let license = LicensePage::new();
     let window = SettingsWindow::new(
         application,
         &[
@@ -767,6 +782,8 @@ fn build_ui(application: &adw::Application) -> Ui {
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
+            (window::PREMIUM, premium.page.clone().upcast()),
+            (window::LICENSE, license.page.clone().upcast()),
         ],
     );
     Ui {
@@ -778,6 +795,8 @@ fn build_ui(application: &adw::Application) -> Ui {
         hotkeys,
         advanced,
         discover,
+        premium,
+        license,
     }
 }
 
