@@ -2,13 +2,14 @@
 """Update the gettext catalogs in po/ from the Rust sources.
 
 As in the macOS app's string catalog, the English text is the message ID. The
-script collects every text passed to tr(), tr_with() and n_() in crates/*/src,
-the titles and descriptions of the settings in plugins/*/manifest.json, and
-with xgettext the translatable texts of the desktop file and AppStream
-templates in packaging/, writes them to po/typewhisper.pot and to every
-po/<language>.po listed in po/LINGUAS. Translations already in a catalog are
-kept, texts no longer used are dropped. xgettext needs the AppStream ITS rules,
-which Linux distributions install with AppStream.
+script collects every text passed to tr(), tr_with(), tr_plural() and n_() in
+crates/*/src, the titles and descriptions of the settings in
+plugins/*/manifest.json, and with xgettext the translatable texts of the
+desktop file and AppStream templates in packaging/, writes them to
+po/typewhisper.pot and to every po/<language>.po listed in po/LINGUAS.
+Translations already in a catalog are kept, texts no longer used are dropped.
+xgettext needs the AppStream ITS rules, which Linux distributions install with
+AppStream.
 
 With the path to the macOS app's Localizable.xcstrings, it also fills empty
 translations from the Mac's when the English texts match and neither side has
@@ -32,7 +33,18 @@ PO_DIR = ROOT / "po"
 DOMAIN = "typewhisper"
 # gettext language code -> macOS string catalog language.
 MAC_LANGUAGES = {"de": "de", "es": "es", "ja": "ja", "zh_CN": "zh-Hans"}
-CALL = re.compile(r'\b(?:tr|tr_with|n_)\(\s*"')
+CALL = re.compile(r'\b(tr|tr_with|tr_plural|n_)\(\s*"')
+# tr_plural()'s second text, its English plural, after the first.
+NEXT_TEXT = re.compile(r'"\s*,\s*"')
+# The plural forms of each language, as gettext's documentation lists them.
+# Each plural text has as many translations as the language has forms.
+PLURAL_FORMS = {
+    "de": "nplurals=2; plural=(n != 1);",
+    "es": "nplurals=2; plural=(n != 1);",
+    "ja": "nplurals=1; plural=0;",
+    "zh_CN": "nplurals=1; plural=0;",
+}
+TEMPLATE_PLURAL_FORMS = "nplurals=INTEGER; plural=EXPRESSION;"
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
 MAC_SPECIFIER = re.compile(r"%")
 LINUX_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
@@ -50,12 +62,18 @@ PACKAGING = [
 
 def rust_string(source, start):
     """Reads a Rust string literal whose opening quote is just before `start`."""
+    return rust_literal(source, start)[0]
+
+
+def rust_literal(source, start):
+    """The text of the Rust string literal whose opening quote is just before
+    `start`, and the index of its closing quote."""
     text = []
     index = start
     while True:
         char = source[index]
         if char == '"':
-            return "".join(text)
+            return "".join(text), index
         if char != "\\":
             text.append(char)
             index += 1
@@ -76,19 +94,31 @@ def rust_string(source, start):
 
 
 def source_texts():
-    """Returns {text: [files]} in the order the texts first appear."""
+    """Returns {text: [files]} in the order the texts first appear, and
+    {text: plural} for the texts of tr_plural(), keyed by their singular."""
     texts = {}
+    plurals = {}
     for path in sorted(ROOT.glob("crates/*/src/**/*.rs")):
         source = path.read_text(encoding="utf-8")
         # Tests sit at the end of a file and need no translations.
         source = source.split("#[cfg(test)]\nmod tests")[0]
-        relative = path.relative_to(ROOT).as_posix()
-        for match in CALL.finditer(source):
-            text = rust_string(source, match.end())
-            files = texts.setdefault(text, [])
-            if relative not in files:
-                files.append(relative)
-    return texts
+        texts_in(source, path.relative_to(ROOT).as_posix(), texts, plurals)
+    return texts, plurals
+
+
+def texts_in(source, relative, texts, plurals):
+    """Adds the texts of the Rust `source` to `texts`, and those of
+    tr_plural() to `plurals` too."""
+    for match in CALL.finditer(source):
+        text, end = rust_literal(source, match.end())
+        if match.group(1) == "tr_plural":
+            following = NEXT_TEXT.match(source, end)
+            if not following:
+                sys.exit(f"{relative}: tr_plural() needs two texts: {text!r}")
+            plurals[text] = rust_string(source, following.end())
+        files = texts.setdefault(text, [])
+        if relative not in files:
+            files.append(relative)
 
 
 def manifest_texts():
@@ -136,36 +166,45 @@ def packaging_texts():
 
 
 def read_po(path):
-    """Returns {msgid: msgstr} of a catalog, without the header and fuzzy entries."""
+    """Returns {msgid: msgstr} of a catalog, without the header and fuzzy
+    entries. A plural text's msgstr is the list of its forms, and only a
+    plural text with every form translated is there."""
     entries = {}
     if not path.exists():
         return entries
-    msgid = msgstr = None
+    fields = {}
     field = None
     fuzzy = False
 
     def finish():
-        if msgid and msgstr and not fuzzy:
-            entries[msgid] = msgstr
+        msgid = fields.get("msgid")
+        if not msgid or fuzzy:
+            return
+        if "msgid_plural" in fields:
+            count = sum(key.startswith("msgstr[") for key in fields)
+            forms = [fields.get(f"msgstr[{index}]", "") for index in range(count)]
+            if forms and all(forms):
+                entries[msgid] = forms
+        elif fields.get("msgstr"):
+            entries[msgid] = fields["msgstr"]
 
     for raw in path.read_text(encoding="utf-8").splitlines() + [""]:
         line = raw.strip()
+        keyword = re.fullmatch(r'(msgid|msgid_plural|msgstr(?:\[[0-9]+\])?)\s+(".*")', line)
         if not line:
             finish()
-            msgid = msgstr = field = None
+            fields = {}
+            field = None
             fuzzy = False
         elif line.startswith("#,"):
             fuzzy = "fuzzy" in line
         elif line.startswith("#"):
             continue
-        elif line.startswith("msgid "):
-            msgid, field = po_string(line[6:]), "msgid"
-        elif line.startswith("msgstr "):
-            msgstr, field = po_string(line[7:]), "msgstr"
-        elif line.startswith('"') and field == "msgid":
-            msgid += po_string(line)
-        elif line.startswith('"') and field == "msgstr":
-            msgstr += po_string(line)
+        elif keyword:
+            field = keyword.group(1)
+            fields[field] = po_string(keyword.group(2))
+        elif line.startswith('"') and field:
+            fields[field] += po_string(line)
     return entries
 
 
@@ -180,6 +219,21 @@ def po_quote(text):
     return f'"{escaped}"'
 
 
+def plural_forms(language):
+    """The Plural-Forms header of `language`; the template's for none."""
+    if not language:
+        return TEMPLATE_PLURAL_FORMS
+    if language not in PLURAL_FORMS:
+        sys.exit(f"Add the plural forms of {language} to PLURAL_FORMS in {Path(__file__).name}.")
+    return PLURAL_FORMS[language]
+
+
+def form_count(language):
+    """How many forms a plural text has in `language`; 2 in the template."""
+    match = re.match(r"nplurals=([0-9]+);", plural_forms(language))
+    return int(match.group(1)) if match else 2
+
+
 def header(language):
     lines = [
         "Project-Id-Version: typewhisper",
@@ -188,11 +242,13 @@ def header(language):
         "MIME-Version: 1.0",
         "Content-Type: text/plain; charset=UTF-8",
         "Content-Transfer-Encoding: 8bit",
+        "Plural-Forms: " + plural_forms(language),
     ]
     return 'msgid ""\nmsgstr ""\n' + "".join(po_quote(line + "\n") + "\n" for line in lines)
 
 
-def render(texts, translations, language):
+def render(texts, translations, language, plurals=None):
+    plurals = plurals or {}
     title = f"translations into {language}" if language else "message template"
     parts = [
         f"# TypeWhisper for Linux: {title}.\n"
@@ -201,15 +257,25 @@ def render(texts, translations, language):
         + header(language)
     ]
     for text, files in texts.items():
-        placeholders = sorted(set(LINUX_PLACEHOLDER.findall(text)))
+        placeholders = sorted(set(LINUX_PLACEHOLDER.findall(text + plurals.get(text, ""))))
         comment = f"#. Leave {' and '.join(placeholders)} as it is.\n" if placeholders else ""
-        parts.append(
-            comment
-            + f"#: {' '.join(files)}\n"
-            + f"msgid {po_quote(text)}\n"
-            + f"msgstr {po_quote(translations.get(text, ''))}\n"
-        )
+        entry = comment + f"#: {' '.join(files)}\n" + f"msgid {po_quote(text)}\n"
+        if text in plurals:
+            forms = translations.get(text) or [""] * form_count(language)
+            entry += f"msgid_plural {po_quote(plurals[text])}\n"
+            entry += "".join(f"msgstr[{index}] {po_quote(form)}\n" for index, form in enumerate(forms))
+        else:
+            entry += f"msgstr {po_quote(translations.get(text, ''))}\n"
+        parts.append(entry)
     return "\n".join(parts)
+
+
+def fits(text, translation, plurals, language):
+    """Whether `translation` has the shape `text` needs in `language`: one
+    text, or for a plural text one for each of the language's forms."""
+    if text not in plurals:
+        return isinstance(translation, str)
+    return isinstance(translation, list) and len(translation) == form_count(language)
 
 
 def mac_translations(path, mac_language):
@@ -230,7 +296,13 @@ def mac_translations(path, mac_language):
 
 
 def placeholder_problems(text, translation):
-    """What is wrong with the placeholders of `translation`; empty when it keeps those of `text`."""
+    """What is wrong with the placeholders of `translation`; empty when it keeps those of `text`.
+    A plural text's translation is the list of its forms, each checked on its own."""
+    if isinstance(translation, list):
+        problems = []
+        for form in translation:
+            problems += [problem for problem in placeholder_problems(text, form) if problem not in problems]
+        return problems
     expected = sorted(LINUX_PLACEHOLDER.findall(text))
     found = sorted(LINUX_PLACEHOLDER.findall(translation))
     problems = [f"missing {name}" for name in expected if name not in found]
@@ -249,7 +321,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="change nothing; fail if a catalog is out of date or incomplete")
     arguments = parser.parse_args()
 
-    texts = source_texts()
+    texts, plurals = source_texts()
     for text, files in [*manifest_texts().items(), *packaging_texts().items()]:
         entry = texts.setdefault(text, [])
         entry += [file for file in files if file not in entry]
@@ -257,11 +329,15 @@ def main():
     stale = []
     missing = 0
     broken = 0
-    outputs = {PO_DIR / f"{DOMAIN}.pot": render(texts, {}, "")}
+    outputs = {PO_DIR / f"{DOMAIN}.pot": render(texts, {}, "", plurals)}
     for language in languages:
         path = PO_DIR / f"{language}.po"
         existing = read_po(path)
-        translations = {text: existing[text] for text in texts if text in existing}
+        translations = {
+            text: existing[text]
+            for text in texts
+            if text in existing and fits(text, existing[text], plurals, language)
+        }
         imported = 0
         if arguments.catalog:
             mac = mac_translations(arguments.catalog, MAC_LANGUAGES.get(language, language))
@@ -269,7 +345,7 @@ def main():
                 if text not in translations and text in mac and not LINUX_PLACEHOLDER.search(text):
                     translations[text] = mac[text]
                     imported += 1
-        outputs[path] = render(texts, translations, language)
+        outputs[path] = render(texts, translations, language, plurals)
         todo = [text for text in texts if text not in translations]
         dropped = sorted(existing.keys() - texts.keys())
         missing += len(todo)
@@ -277,7 +353,7 @@ def main():
         for text in todo:
             print("  missing: " + json.dumps(text, ensure_ascii=False))
         for text, translation in translations.items():
-            problems = placeholder_problems(text, translation)
+            problems = placeholder_problems(plurals.get(text, text), translation)
             broken += bool(problems)
             if problems:
                 print(f"  {', '.join(problems)}: " + json.dumps(text, ensure_ascii=False))
