@@ -17,7 +17,7 @@ pub mod retirements;
 pub use licenses::{Checked, Licenses, Record};
 pub use model::{CommercialTier, Entitlement, Kind, Status, SupporterTier, masked_key};
 pub use polar::{Client, Credential, Device, Error, Transport, Validation};
-pub use retirements::Retirements;
+pub use retirements::{Left, Pass, Retirements};
 
 /// Why a key could not be activated.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +40,16 @@ impl std::fmt::Display for ActivationError {
 }
 
 impl std::error::Error for ActivationError {}
+
+impl ActivationError {
+    /// Whether the key may activate after a pass over this device's
+    /// activations that wait to be ended: Polar refused it, as it does for a
+    /// key on as many devices as its plan allows, and one of them may be an
+    /// activation this device left behind.
+    pub fn retry_after_retiring(&self) -> bool {
+        matches!(self, ActivationError::Polar(Error::NotPermitted))
+    }
+}
 
 /// A key activated on this device: what to store in the keyring and what it
 /// gives.

@@ -12,6 +12,9 @@ use crate::{Client, Credential, Error, Transport};
 /// given up, as on macOS.
 pub const MAX_REJECTIONS: u32 = 3;
 
+/// A pass asks Polar to end at most this many activations, as on macOS.
+pub const PER_PASS: usize = 3;
+
 /// The keyring entry of the activations to end, of both kinds, named like
 /// the macOS app's Keychain account for them.
 pub const ENTRY: &str = "polar-license-retirements";
@@ -21,6 +24,29 @@ pub const ENTRY: &str = "polar-license-retirements";
 pub struct Retirements {
     version: u32,
     entries: Vec<Retirement>,
+}
+
+/// What a pass over the activations to end did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pass {
+    /// Activations that Polar ended or no longer knows.
+    pub ended: usize,
+    /// The errors of those Polar did not end, kept or given up.
+    pub errors: Vec<Error>,
+    /// What the list holds now.
+    pub left: Left,
+}
+
+/// What a pass left in the list, which decides when the next one is due.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Left {
+    /// Nothing; no pass is due.
+    #[default]
+    Nothing,
+    /// Activations that Polar did not end.
+    Failed,
+    /// Activations the pass had no room for.
+    Untried,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,33 +104,48 @@ impl Retirements {
         }
     }
 
-    /// Asks Polar to end each activation, except `current`, the one in use,
-    /// which only leaves the list. Keeps those Polar did not end for the
-    /// next try, and gives one up after [`MAX_REJECTIONS`] refusals that a
-    /// retry does not change. Returns the errors of those it kept or gave
-    /// up. Blocks until Polar answered.
-    pub fn retire<T: Transport>(
-        &mut self,
-        client: &Client<T>,
-        current: Option<&str>,
-    ) -> Vec<Error> {
-        let mut errors = Vec::new();
-        self.entries.retain_mut(|entry| {
+    /// Asks Polar to end up to [`PER_PASS`] activations, except `current`,
+    /// the one in use, which only leaves the list. Keeps those Polar did not
+    /// end for the next pass, after those it had no room for, and gives one
+    /// up after [`MAX_REJECTIONS`] refusals that a retry does not change.
+    /// Blocks until Polar answered.
+    pub fn retire<T: Transport>(&mut self, client: &Client<T>, current: Option<&str>) -> Pass {
+        let mut pass = Pass::default();
+        let mut asked = 0;
+        let mut untried = Vec::new();
+        let mut kept = Vec::new();
+        for mut entry in std::mem::take(&mut self.entries) {
             if Some(entry.credential.activation_id.as_str()) == current {
-                return false;
+                continue;
             }
+            if asked == PER_PASS {
+                untried.push(entry);
+                continue;
+            }
+            asked += 1;
             match client.deactivate(&entry.credential) {
-                Ok(()) | Err(Error::NotFound) => false,
+                Ok(()) | Err(Error::NotFound) => pass.ended += 1,
                 Err(error) => {
                     if final_refusal(&error) {
                         entry.rejected += 1;
                     }
-                    errors.push(error);
-                    entry.rejected < MAX_REJECTIONS
+                    pass.errors.push(error);
+                    if entry.rejected < MAX_REJECTIONS {
+                        kept.push(entry);
+                    }
                 }
             }
-        });
-        errors
+        }
+        pass.left = if !untried.is_empty() {
+            Left::Untried
+        } else if !kept.is_empty() {
+            Left::Failed
+        } else {
+            Left::Nothing
+        };
+        untried.extend(kept);
+        self.entries = untried;
+        pass
     }
 }
 
@@ -204,16 +245,51 @@ mod tests {
                 )),
             ),
         ]);
-        let errors = retirements.retire(&polar, None);
-        assert_eq!(errors, [Error::Network("connection refused".to_owned())]);
+        let pass = retirements.retire(&polar, None);
+        assert_eq!(
+            pass.errors,
+            [Error::Network("connection refused".to_owned())]
+        );
+        assert_eq!(pass.ended, 2);
+        assert_eq!(pass.left, Left::Failed);
         let kept = Retirements::from_json(&retirements.to_json()).unwrap();
         assert_eq!(kept.entries.len(), 1);
         assert_eq!(kept.entries[0].credential, credential("offline"));
 
         // Polar answers again.
         let mut retirements = kept;
-        assert!(retirements.retire(&client(Vec::new()), None).is_empty());
+        let pass = retirements.retire(&client(Vec::new()), None);
+        assert_eq!((pass.ended, pass.left), (1, Left::Nothing));
+        assert!(pass.errors.is_empty());
         assert!(retirements.is_empty());
+    }
+
+    #[test]
+    fn asks_polar_to_end_three_at_a_time() {
+        let mut retirements = Retirements::default();
+        for id in ["a", "b", "c", "d", "e"] {
+            retirements.add(credential(id));
+        }
+        let (polar, asked) = polar(vec![(
+            "a",
+            Err(Error::Network("connection refused".to_owned())),
+        )]);
+        let pass = retirements.retire(&polar, None);
+        assert_eq!(*asked.lock().unwrap(), ["a", "b", "c"]);
+        assert_eq!((pass.ended, pass.left), (2, Left::Untried));
+        // Those the pass had no room for come first next time.
+        let ids: Vec<_> = retirements
+            .entries
+            .iter()
+            .map(|e| e.credential.activation_id.as_str())
+            .collect();
+        assert_eq!(ids, ["d", "e", "a"]);
+
+        asked.lock().unwrap().clear();
+        let pass = retirements.retire(&polar, None);
+        assert_eq!(*asked.lock().unwrap(), ["d", "e", "a"]);
+        assert_eq!((pass.ended, pass.left), (2, Left::Failed));
+        assert_eq!(retirements.into_credentials(), [credential("a")]);
     }
 
     #[test]
@@ -222,9 +298,10 @@ mod tests {
         retirements.add(credential("current"));
         retirements.add(credential("old"));
         let (polar, asked) = polar(Vec::new());
-        retirements.retire(&polar, Some("current"));
+        let pass = retirements.retire(&polar, Some("current"));
         assert!(retirements.is_empty());
         assert_eq!(*asked.lock().unwrap(), ["old"]);
+        assert_eq!((pass.ended, pass.left), (1, Left::Nothing));
     }
 
     #[test]

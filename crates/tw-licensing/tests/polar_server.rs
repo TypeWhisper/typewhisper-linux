@@ -13,7 +13,7 @@ use serde_json::Value;
 use tw_licensing::polar::{API_VERSION, Http, ORGANIZATION_ID};
 use tw_licensing::{
     ActivationError, Checked, Client, CommercialTier, Credential, Device, Entitlement, Error, Kind,
-    Licenses, Retirements, Status, SupporterTier, activate,
+    Left, Licenses, Retirements, Status, SupporterTier, activate,
 };
 
 const KEY: &str = "TYPEWHISPER-TEST-0000-1A2B";
@@ -282,6 +282,91 @@ fn keeps_an_activation_it_could_not_give_back() {
     assert_eq!(result, Err(ActivationError::Polar(Error::Status(500))));
     assert_eq!(server.paths(), ["activate", "validate", "deactivate"]);
     assert_eq!(left.into_credentials(), [credential()]);
+}
+
+#[test]
+fn frees_a_key_held_by_an_activation_this_device_left() {
+    // A first try's activation, whose validation and rollback both failed,
+    // holds the key's last device.
+    let mut waiting = Retirements::default();
+    waiting.add(Credential {
+        key: KEY.to_owned(),
+        activation_id: "left-behind".to_owned(),
+    });
+    let server = Server::start(vec![
+        reply(403, "not-permitted.json"),
+        Reply {
+            body: String::new(),
+            ..reply(204, "not-found.json")
+        },
+        reply(200, "activate-individual.json"),
+        reply(200, "validate-individual.json"),
+    ]);
+    let client = server.client();
+    let mut left = Retirements::default();
+    let error = activate(&client, KEY, &device(), &mut left).unwrap_err();
+    assert!(error.retry_after_retiring());
+    let pass = waiting.retire(&client, None);
+    assert_eq!((pass.ended, pass.left), (1, Left::Nothing));
+    let activated = activate(&client, KEY, &device(), &mut left).unwrap();
+    assert_eq!(activated.credential, credential());
+    assert_eq!(
+        server.paths(),
+        ["activate", "deactivate", "activate", "validate"]
+    );
+    assert_eq!(
+        server.requests.lock().unwrap()[1].body["activation_id"],
+        "left-behind"
+    );
+    assert!(left.is_empty());
+    assert!(waiting.is_empty());
+}
+
+#[test]
+fn tries_again_only_when_polar_refused_the_key() {
+    assert!(ActivationError::Polar(Error::NotPermitted).retry_after_retiring());
+    for error in [
+        ActivationError::Polar(Error::NotFound),
+        ActivationError::Polar(Error::Network("offline".to_owned())),
+        ActivationError::Polar(Error::Unsupported),
+        ActivationError::Polar(Error::Status(500)),
+        ActivationError::Unrecognized,
+        ActivationError::NotGranted,
+    ] {
+        assert!(!error.retry_after_retiring(), "{error:?}");
+    }
+}
+
+#[test]
+fn counts_only_a_confirmed_404_as_an_ended_activation() {
+    let server = Server::start(vec![
+        reply(404, "not-found.json"),
+        // A version Polar no longer serves.
+        Reply {
+            version: None,
+            ..reply(404, "version-not-served.json")
+        },
+        // The pinned version, but without Polar's error code.
+        reply(404, "version-not-served.json"),
+    ]);
+    let mut retirements = Retirements::default();
+    for id in ["gone", "unserved", "uncoded"] {
+        retirements.add(Credential {
+            key: KEY.to_owned(),
+            activation_id: id.to_owned(),
+        });
+    }
+    let pass = retirements.retire(&server.client(), None);
+    assert_eq!(server.paths(), ["deactivate", "deactivate", "deactivate"]);
+    assert_eq!(pass.ended, 1);
+    assert_eq!(pass.errors, [Error::Unsupported, Error::Unsupported]);
+    assert_eq!(pass.left, Left::Failed);
+    let kept: Vec<_> = retirements
+        .into_credentials()
+        .into_iter()
+        .map(|c| c.activation_id)
+        .collect();
+    assert_eq!(kept, ["unserved", "uncoded"]);
 }
 
 #[test]

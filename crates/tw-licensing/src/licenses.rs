@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::clock;
 use crate::model::{CommercialTier, Entitlement, Kind, Status, SupporterTier};
 use crate::polar::{Error, Validation};
+use crate::retirements::Left;
 
 /// The settings keys, the macOS app's.
 pub mod keys {
@@ -43,6 +44,9 @@ pub const CLOCK_SKEW: Duration = Duration::from_secs(5 * 60);
 /// How long replaced activations that Polar did not end wait for the next
 /// try, the longest wait of the macOS app.
 pub const RETIREMENT_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long activations that a pass had no room for wait for the next one,
+/// the shortest wait of the macOS app.
+pub const RETIREMENT_NEXT_PASS: Duration = Duration::from_secs(60 * 60);
 
 /// One kind of key on this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -225,9 +229,21 @@ impl Licenses {
             .is_some_and(|due| due <= now || due > now + RETIREMENT_RETRY + CLOCK_SKEW)
     }
 
-    /// Notes after a try whether replaced activations are left to end.
-    pub fn retirements_left(&mut self, left: bool, now: SystemTime) {
-        self.retirements_due = left.then(|| now + RETIREMENT_RETRY);
+    /// Notes after a pass what it left to end: those Polar did not end wait
+    /// a day, those the pass had no room for an hour.
+    pub fn retirements_left(&mut self, left: Left, now: SystemTime) {
+        self.retirements_due = match left {
+            Left::Nothing => None,
+            Left::Failed => Some(now + RETIREMENT_RETRY),
+            Left::Untried => Some(now + RETIREMENT_NEXT_PASS),
+        };
+    }
+
+    /// Notes activations added to end later, without a pass now: the next
+    /// pass stays when it was, but comes a day later at the latest.
+    pub fn retirements_added(&mut self, now: SystemTime) {
+        let latest = now + RETIREMENT_RETRY;
+        self.retirements_due = Some(self.retirements_due.map_or(latest, |due| due.min(latest)));
     }
 
     /// Records a key that was just activated and validated.
@@ -378,7 +394,7 @@ mod tests {
     fn tries_replaced_activations_again_a_day_later() {
         let mut licenses = Licenses::default();
         assert!(!licenses.retirements_due(now()));
-        licenses.retirements_left(true, now());
+        licenses.retirements_left(Left::Failed, now());
         assert_eq!(round_trip(&licenses), licenses);
         assert!(!licenses.retirements_due(now() + DAY / 2));
         assert!(licenses.retirements_due(now() + DAY));
@@ -387,10 +403,38 @@ mod tests {
         // It outlasts the key it came with.
         licenses.forget(Kind::Commercial);
         assert!(licenses.retirements_due(now() + DAY));
-        licenses.retirements_left(false, now());
+        licenses.retirements_left(Left::Nothing, now());
         assert!(!licenses.retirements_due(now() + DAY));
         let settings: HashMap<&str, Value> = licenses.to_settings().into_iter().collect();
         assert!(settings[keys::RETIREMENTS_DUE].is_null());
+    }
+
+    #[test]
+    fn tries_activations_a_pass_had_no_room_for_an_hour_later() {
+        let hour = Duration::from_secs(60 * 60);
+        let mut licenses = Licenses::default();
+        licenses.retirements_left(Left::Untried, now());
+        assert!(!licenses.retirements_due(now() + hour / 2));
+        assert!(licenses.retirements_due(now() + hour));
+    }
+
+    #[test]
+    fn keeps_the_next_pass_when_activations_are_added() {
+        let hour = Duration::from_secs(60 * 60);
+        let mut licenses = Licenses::default();
+        // Added to an empty list: a day later.
+        licenses.retirements_added(now());
+        assert_eq!(licenses.retirements_due, Some(now() + DAY));
+        // An earlier pass stays, also one that is due already.
+        licenses.retirements_left(Left::Untried, now());
+        licenses.retirements_added(now());
+        assert_eq!(licenses.retirements_due, Some(now() + hour));
+        licenses.retirements_added(now() + 2 * hour);
+        assert_eq!(licenses.retirements_due, Some(now() + hour));
+        // A time set by a clock that ran ahead does not hold it off.
+        licenses.retirements_due = Some(now() + 10 * DAY);
+        licenses.retirements_added(now());
+        assert_eq!(licenses.retirements_due, Some(now() + DAY));
     }
 
     #[test]
