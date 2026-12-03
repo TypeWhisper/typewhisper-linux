@@ -648,9 +648,11 @@ async fn save_activation(
 
 /// Stores the new activation of `kind` in place of the key it replaces. The
 /// replaced activations go into the list first, so that one Polar did not
-/// end is never stored nowhere, as on macOS: when the list cannot take them,
-/// the old key stays. A new activation that is not stored goes back to
-/// Polar, see [`release`]. The error to show, if it was not stored.
+/// end is never stored nowhere. When the list cannot take them, they wait in
+/// memory once the new key is stored, where macOS keeps the old key, so that
+/// a list that cannot be read or saved does not stop every new key of the
+/// kind. A new activation that is not stored goes back to Polar, see
+/// [`release`]. The keyring's error, if it was not stored.
 async fn store_activation(
     ledger: &impl Ledger,
     kind: Kind,
@@ -658,19 +660,18 @@ async fn store_activation(
     replaced: Retirements,
     asked: &mut Asked,
 ) -> Result<(), String> {
-    let added = match keep(ledger, replaced).await {
-        Ok(added) => added,
-        Err(error) => {
-            release(ledger, new.clone(), asked).await;
-            return Err(error);
-        }
-    };
+    let kept = keep(ledger, replaced.clone()).await;
     if let Err(error) = ledger.store_credential(kind, new).await {
         // The replaced activation stays in use. Without the key in the
         // keyring, the new one could never be checked or ended here.
-        withdraw(ledger, &added).await;
+        if let Ok(added) = &kept {
+            withdraw(ledger, added).await;
+        }
         release(ledger, new.clone(), asked).await;
         return Err(error);
+    }
+    if kept.is_err() {
+        ledger.hold(replaced);
     }
     Ok(())
 }
@@ -2111,17 +2112,27 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_old_key_when_the_list_cannot_take_it() {
-        for (answers, held) in [
-            (vec![("new", offline())], vec!["new"]),
-            (Vec::new(), vec![]),
-        ] {
-            let saved = Saved {
+    fn stores_the_new_key_and_holds_the_old_one_when_the_list_cannot_take_it() {
+        // The keyring does not save the list, cannot read it, or the
+        // settings do not save its time.
+        let failures = [
+            Saved {
                 fails: Cell::new(true),
-                keys: RefCell::new(vec![(Kind::Commercial, credential("old"))]),
-                answers,
                 ..Saved::default()
-            };
+            },
+            Saved {
+                unreadable: true,
+                ..Saved::default()
+            },
+            Saved {
+                deadline_fails: true,
+                ..Saved::default()
+            },
+        ];
+        for saved in failures {
+            saved
+                .keys
+                .replace(vec![(Kind::Commercial, credential("old"))]);
             let stored = ready(store_activation(
                 &saved,
                 Kind::Commercial,
@@ -2129,19 +2140,13 @@ mod tests {
                 list(&["old"]),
                 &mut Asked::new(),
             ));
-            assert_eq!(stored, Err("locked".to_owned()));
-            // The old key stays, and Polar is asked once to end the new one.
-            assert_eq!(saved.keys(), [(Kind::Commercial, "old".to_owned())]);
-            assert!(
-                !steps(&saved)
-                    .iter()
-                    .any(|step| step.starts_with("store key"))
-            );
-            assert_eq!(saved.sent(), ["new"]);
-            // One that Polar did not end waits in memory, as the list
-            // cannot take it.
-            assert_eq!(saved.held(), held);
+            assert_eq!(stored, Ok(()));
+            assert_eq!(saved.keys(), [(Kind::Commercial, "new".to_owned())]);
+            // The old activation waits in memory for the next pass, and
+            // Polar is not asked to end the new one.
+            assert_eq!(saved.held(), ["old"]);
             assert!(saved.listed().is_empty());
+            assert!(saved.sent().is_empty());
         }
     }
 
@@ -2165,10 +2170,12 @@ mod tests {
         assert_eq!(saved.listed(), ["new"]);
         assert!(saved.held().is_empty());
 
-        // When the list cannot take it either, it waits in memory.
+        // When the list cannot take it either, it waits in memory. The old
+        // key, which stays in use, does not.
         let saved = Saved {
             key_fails: true,
             fails: Cell::new(true),
+            keys: RefCell::new(vec![(Kind::Commercial, credential("old"))]),
             answers: vec![("new", offline())],
             ..Saved::default()
         };
@@ -2176,10 +2183,11 @@ mod tests {
             &saved,
             Kind::Commercial,
             &credential("new"),
-            Retirements::default(),
+            list(&["old"]),
             &mut Asked::new(),
         ));
         assert_eq!(stored, Err("locked".to_owned()));
+        assert_eq!(saved.keys(), [(Kind::Commercial, "old".to_owned())]);
         assert_eq!(saved.held(), ["new"]);
     }
 
