@@ -535,7 +535,9 @@ impl Answer {
 
     /// Applies the dictionary corrections to the text and its segments, as
     /// on macOS, through `correct`, which gets the text first and then each
-    /// segment. Snippets are for dictations only.
+    /// segment. Snippets are for dictations only. A segment that a
+    /// correction leaves blank goes, as blank ones from the engine do, so
+    /// that subtitles get no empty cue.
     fn correct(&mut self, correct: impl FnOnce(&mut [String])) {
         let mut texts: Vec<String> = std::iter::once(std::mem::take(&mut self.text))
             .chain(
@@ -550,6 +552,8 @@ impl Answer {
         for (segment, text) in self.segments.iter_mut().zip(texts) {
             segment.text = text;
         }
+        self.segments
+            .retain(|segment| !segment.text.trim().is_empty());
     }
 }
 
@@ -974,6 +978,17 @@ mod tests {
         // The correction counts once for the text and its segment.
         let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
         assert_eq!(counts, [1, 0]);
+
+        // A segment that a correction leaves blank goes; the others keep
+        // their times.
+        answer.correct(|texts| texts[1] = " ".to_owned());
+        let segments: Vec<(&str, f64, f64)> = answer
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(segments, [("the rest", 1.6, 2.0)]);
+        assert_eq!(answer.text, "23 apples, the rest");
     }
 
     #[test]
