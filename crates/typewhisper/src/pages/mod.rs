@@ -3,6 +3,7 @@
 
 pub mod advanced;
 pub mod dictation;
+pub mod dictionary;
 pub mod discover;
 pub mod general;
 pub mod home;
@@ -11,10 +12,12 @@ pub mod job;
 pub mod microphone;
 pub mod plugin;
 pub mod recovery;
+pub mod snippets;
 pub mod sound;
 pub mod spoken_language;
 
 use adw::prelude::*;
+use gtk::{gio, glib};
 use tw_platform::i18n::tr;
 
 /// A row with an icon. Titles and subtitles show text from the desktop, from
@@ -43,6 +46,125 @@ pub fn button(label: &str) -> gtk::Button {
         .label(label)
         .valign(gtk::Align::Center)
         .build()
+}
+
+/// A flat button with an icon, a tooltip and a label for screen readers.
+pub fn icon_button(icon: &str, tooltip: &str, label: &str) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
+}
+
+/// Names `widget` for screen readers. GTK and libadwaita name a row or a
+/// button after the text it shows, which beats a label set without this.
+pub fn name_for_screen_readers(widget: &impl IsA<gtk::Widget>, name: &str) {
+    let widget = widget.upcast_ref::<gtk::Widget>();
+    widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    widget.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
+/// The content of an editor dialog: its groups without a scrolled page, so
+/// that the dialog grows when an [`error_label`] appears.
+pub fn editor_content(groups: &[&adw::PreferencesGroup]) -> gtk::Box {
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(24)
+        .margin_top(12)
+        .margin_bottom(24)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    for group in groups {
+        content.append(*group);
+    }
+    content
+}
+
+/// A line under an editor's fields that says why it cannot save yet.
+pub fn error_label() -> gtk::Label {
+    gtk::Label::builder()
+        .wrap(true)
+        .xalign(0.0)
+        .margin_top(12)
+        .css_classes(["error"])
+        .visible(false)
+        .build()
+}
+
+/// Shows `text` in an [`error_label`] and reads it out, or hides the label.
+pub fn show_error(label: &gtk::Label, text: Option<&str>) {
+    label.set_visible(text.is_some());
+    if let Some(text) = text {
+        label.set_label(text);
+        label.announce(text, gtk::AccessibleAnnouncementPriority::High);
+    }
+}
+
+fn json_filters() -> gio::ListStore {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(&tr("JSON files")));
+    filter.add_mime_type("application/json");
+    filter.add_suffix("json");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    filters
+}
+
+/// Asks where to save `text`, offering `name`, and writes it there. Closing
+/// the dialog is no error.
+pub async fn save_json(
+    parent: &impl IsA<gtk::Widget>,
+    name: &str,
+    text: String,
+) -> Result<(), String> {
+    let window = parent.root().and_downcast::<gtk::Window>();
+    let dialog = gtk::FileDialog::builder()
+        .modal(true)
+        .initial_name(name)
+        .filters(&json_filters())
+        .build();
+    let Ok(file) = dialog.save_future(window.as_ref()).await else {
+        return Ok(());
+    };
+    file.replace_contents_future(
+        text.into_bytes(),
+        None,
+        false,
+        gio::FileCreateFlags::REPLACE_DESTINATION,
+    )
+    .await
+    .map(drop)
+    .map_err(|(_, error)| error.message().to_owned())
+}
+
+/// Asks for a JSON file and reads it, or `None` when the dialog was closed.
+pub async fn open_json(
+    parent: &impl IsA<gtk::Widget>,
+    title: &str,
+) -> Option<Result<Vec<u8>, String>> {
+    let window = parent.root().and_downcast::<gtk::Window>();
+    let dialog = gtk::FileDialog::builder()
+        .title(title)
+        .modal(true)
+        .filters(&json_filters())
+        .build();
+    let file = dialog.open_future(window.as_ref()).await.ok()?;
+    Some(
+        file.load_contents_future()
+            .await
+            .map(|(bytes, _)| bytes.to_vec())
+            .map_err(|error| error.message().to_owned()),
+    )
+}
+
+/// Runs `future` on the main loop; the window's pages do their file work so.
+pub fn spawn(future: impl std::future::Future<Output = ()> + 'static) {
+    glib::spawn_future_local(future);
 }
 
 /// Shows a combo row's choices in full, in the row and in its list, where

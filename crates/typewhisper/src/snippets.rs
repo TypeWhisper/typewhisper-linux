@@ -1,0 +1,810 @@
+//! Snippets, as on macOS: a spoken trigger that stands as a word becomes its
+//! replacement, with placeholders for the date, the time and the clipboard.
+//!
+//! Each snippet keeps exactly what the macOS app syncs for it, the `snippet`
+//! object of a `typewhisper-sync` operation in `tw-formats`, plus its local
+//! ID and usage count.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use gtk::glib;
+use regex::{Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+
+use crate::dictionary::{IMPORT_MAX_BYTES, new_id, now};
+
+pub const FILE: &str = "snippets.json";
+const SCHEMA_VERSION: u32 = 1;
+pub const EXPORT_NAME: &str = "snippets-export.json";
+
+/// The placeholders the editor offers, as on macOS.
+pub const DATE: &str = "{{DATE}}";
+pub const TIME: &str = "{{TIME}}";
+pub const CLIPBOARD: &str = "{{CLIPBOARD}}";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snippet {
+    pub id: String,
+    #[serde(default)]
+    pub usage_count: u64,
+    #[serde(flatten)]
+    pub synced: tw_formats::Snippet,
+}
+
+impl Snippet {
+    pub fn trigger(&self) -> &str {
+        &self.synced.trigger
+    }
+
+    pub fn replacement(&self) -> &str {
+        &self.synced.replacement
+    }
+
+    pub fn case_sensitive(&self) -> bool {
+        self.synced.case_sensitive
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.synced.is_enabled
+    }
+}
+
+/// What the editor fills in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    pub trigger: String,
+    pub replacement: String,
+    pub case_sensitive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Invalid {
+    Empty,
+    Duplicate,
+}
+
+/// Triggers that differ only in case or accents are one snippet, as for
+/// sync between the apps.
+fn identity(trigger: &str) -> String {
+    tw_formats::normalized_key(trigger)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored {
+    schema_version: u32,
+    #[serde(default)]
+    snippets: Vec<Snippet>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+#[derive(Default)]
+pub struct Snippets {
+    path: Option<PathBuf>,
+    /// By trigger, the order in which they apply on macOS.
+    snippets: Vec<Snippet>,
+    extra: Map<String, Value>,
+}
+
+impl Snippets {
+    /// Reads the file in `dir`; one that cannot be read is moved aside.
+    pub fn load(dir: &Path) -> Self {
+        let path = dir.join(FILE);
+        let mut snippets = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<Stored>(&bytes) {
+                Ok(stored) => Self {
+                    snippets: stored.snippets,
+                    extra: stored.extra,
+                    ..Self::default()
+                },
+                Err(error) => {
+                    eprintln!("typewhisper: {} is damaged: {error}", path.display());
+                    let _ = std::fs::rename(&path, path.with_extension("json.damaged"));
+                    Self::default()
+                }
+            },
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    eprintln!("typewhisper: {} cannot be read: {error}", path.display());
+                }
+                Self::default()
+            }
+        };
+        snippets.path = Some(path);
+        snippets.sort();
+        snippets
+    }
+
+    #[cfg(test)]
+    pub fn with(snippets: Vec<Snippet>) -> Self {
+        let mut this = Self {
+            snippets,
+            ..Self::default()
+        };
+        this.sort();
+        this
+    }
+
+    fn sort(&mut self) {
+        self.snippets.sort_by(|a, b| a.trigger().cmp(b.trigger()));
+    }
+
+    pub fn all(&self) -> &[Snippet] {
+        &self.snippets
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Snippet> {
+        self.snippets.iter().find(|s| s.id == id)
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let stored = Stored {
+            schema_version: SCHEMA_VERSION,
+            snippets: self.snippets.clone(),
+            extra: self.extra.clone(),
+        };
+        let text = serde_json::to_string_pretty(&stored)?;
+        tw_platform::files::write_private(path, text.as_bytes())
+    }
+
+    pub fn check(&self, draft: &Draft, editing: Option<&str>) -> Result<(), Invalid> {
+        if draft.trigger.is_empty() || draft.replacement.is_empty() {
+            return Err(Invalid::Empty);
+        }
+        let key = identity(&draft.trigger);
+        if self
+            .snippets
+            .iter()
+            .any(|s| Some(s.id.as_str()) != editing && identity(s.trigger()) == key)
+        {
+            return Err(Invalid::Duplicate);
+        }
+        Ok(())
+    }
+
+    pub fn add(&mut self, draft: &Draft) -> Result<String, Invalid> {
+        self.check(draft, None)?;
+        let time = now();
+        let snippet = Snippet {
+            id: new_id(),
+            usage_count: 0,
+            synced: tw_formats::Snippet {
+                trigger: draft.trigger.clone(),
+                replacement: draft.replacement.clone(),
+                case_sensitive: draft.case_sensitive,
+                is_enabled: true,
+                tags: Some(Vec::new()),
+                created_at: time.clone(),
+                updated_at: time,
+                extra: Map::new(),
+            },
+        };
+        let id = snippet.id.clone();
+        self.snippets.push(snippet);
+        self.sort();
+        Ok(id)
+    }
+
+    pub fn update(&mut self, id: &str, draft: &Draft) -> Result<(), Invalid> {
+        self.check(draft, Some(id))?;
+        if let Some(snippet) = self.snippets.iter_mut().find(|s| s.id == id) {
+            let synced = &mut snippet.synced;
+            synced.trigger = draft.trigger.clone();
+            synced.replacement = draft.replacement.clone();
+            synced.case_sensitive = draft.case_sensitive;
+            synced.updated_at = now();
+        }
+        self.sort();
+        Ok(())
+    }
+
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) {
+        if let Some(snippet) = self.snippets.iter_mut().find(|s| s.id == id)
+            && snippet.synced.is_enabled != enabled
+        {
+            snippet.synced.is_enabled = enabled;
+            snippet.synced.updated_at = now();
+        }
+    }
+
+    pub fn delete(&mut self, id: &str) {
+        self.snippets.retain(|s| s.id != id);
+    }
+
+    /// Whether expanding `text` reads the clipboard, so that it is read only
+    /// then.
+    pub fn need_clipboard(&self, text: &str) -> bool {
+        self.snippets.iter().any(|s| {
+            s.enabled()
+                && (s.replacement().contains(CLIPBOARD) || s.replacement().contains("{clipboard}"))
+                && !matches(s, text).is_empty()
+        })
+    }
+
+    /// Expands every enabled snippet in `text`, as `SnippetService.applySnippets`
+    /// on macOS, and counts each one that matched. Returns the text and
+    /// whether a count changed.
+    pub fn apply(&mut self, text: &str, now: &glib::DateTime, clipboard: &str) -> (String, bool) {
+        let mut result = text.to_owned();
+        let mut counted = false;
+        for snippet in &mut self.snippets {
+            if !snippet.enabled() || snippet.trigger().is_empty() {
+                continue;
+            }
+            let ranges = matches(snippet, &result);
+            if ranges.is_empty() {
+                continue;
+            }
+            let replacement = expand(snippet.replacement(), now, clipboard);
+            for range in ranges.into_iter().rev() {
+                result.replace_range(range, &replacement);
+            }
+            snippet.usage_count += 1;
+            counted = true;
+        }
+        (result, counted)
+    }
+
+    /// All snippets as a JSON array with the fields the macOS app syncs.
+    pub fn export_json(&self) -> String {
+        let snippets: Vec<Value> = self
+            .snippets
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "trigger": s.trigger(),
+                    "replacement": s.replacement(),
+                    "caseSensitive": s.case_sensitive(),
+                    "isEnabled": s.enabled(),
+                    "tags": s.synced.tags.clone().unwrap_or_default(),
+                })
+            })
+            .collect();
+        serde_json::to_string_pretty(&snippets).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Adds the snippets of an export from this app or from Windows, whose
+    /// field names start in upper case. Triggers that are there already
+    /// are skipped.
+    pub fn import_json(&mut self, bytes: &[u8]) -> Result<Imported, ImportError> {
+        if bytes.len() > IMPORT_MAX_BYTES {
+            return Err(ImportError::TooLarge);
+        }
+        let value: Value = serde_json::from_slice(bytes).map_err(|_| ImportError::Format)?;
+        let Value::Array(items) = value else {
+            return Err(ImportError::Format);
+        };
+        let parsed = items
+            .iter()
+            .map(parse_item)
+            .collect::<Result<Vec<_>, _>>()?;
+        if parsed.is_empty() {
+            return Err(ImportError::Empty);
+        }
+        let mut known: HashSet<String> = self
+            .snippets
+            .iter()
+            .map(|s| identity(s.trigger()))
+            .collect();
+        let time = now();
+        let mut imported = 0;
+        for item in &parsed {
+            if !known.insert(identity(&item.trigger)) {
+                continue;
+            }
+            self.snippets.push(Snippet {
+                id: new_id(),
+                usage_count: 0,
+                synced: tw_formats::Snippet {
+                    trigger: item.trigger.clone(),
+                    replacement: item.replacement.clone(),
+                    case_sensitive: item.case_sensitive,
+                    is_enabled: item.is_enabled,
+                    tags: Some(item.tags.clone()),
+                    created_at: time.clone(),
+                    updated_at: time.clone(),
+                    extra: Map::new(),
+                },
+            });
+            imported += 1;
+        }
+        self.sort();
+        Ok(Imported {
+            imported,
+            skipped: parsed.len() - imported,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Imported {
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportError {
+    Format,
+    Missing(&'static str),
+    Empty,
+    TooLarge,
+}
+
+struct ImportItem {
+    trigger: String,
+    replacement: String,
+    case_sensitive: bool,
+    is_enabled: bool,
+    tags: Vec<String>,
+}
+
+fn parse_item(item: &Value) -> Result<ImportItem, ImportError> {
+    let Value::Object(fields) = item else {
+        return Err(ImportError::Format);
+    };
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    };
+    let text = |name: &'static str| {
+        field(name)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or(ImportError::Missing(name))
+    };
+    let flag = |name: &str, default: bool| field(name).and_then(Value::as_bool).unwrap_or(default);
+    let tags = match field("tags") {
+        Some(Value::Array(tags)) => tags
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        // Windows keeps its tags in one text, separated by commas.
+        Some(Value::String(tags)) => tags
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(ImportItem {
+        trigger: text("trigger")?,
+        replacement: text("replacement")?,
+        case_sensitive: flag("caseSensitive", false),
+        is_enabled: flag("isEnabled", true),
+        tags,
+    })
+}
+
+/// Where the snippet's trigger stands as a word in `text`, as
+/// `snippetMatchRanges` on macOS: next to neither a letter, a digit, `_`
+/// nor a mark.
+fn matches(snippet: &Snippet, text: &str) -> Vec<std::ops::Range<usize>> {
+    let Ok(search) = RegexBuilder::new(&regex::escape(snippet.trigger()))
+        .case_insensitive(!snippet.case_sensitive())
+        .build()
+    else {
+        return Vec::new();
+    };
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let Some(found) = search.find_at(text, start) else {
+            break;
+        };
+        if found.is_empty() {
+            break;
+        }
+        let range = found.range();
+        if !is_boundary(text, range.start) || !is_boundary(text, range.end) {
+            start = range.end;
+            continue;
+        }
+        let previous = text[..range.start].graphemes(true).next_back();
+        let next = text[range.end..].graphemes(true).next();
+        if !previous.is_some_and(is_word_character) && !next.is_some_and(is_word_character) {
+            start = range.end;
+            ranges.push(range);
+        } else {
+            // A refused place can overlap a later one that fits.
+            start = range.start + text[range.start..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    ranges
+}
+
+fn is_boundary(text: &str, at: usize) -> bool {
+    GraphemeCursor::new(at, text.len(), true)
+        .is_boundary(text, 0)
+        .unwrap_or(true)
+}
+
+/// `isSnippetWordCharacter` of the macOS app.
+fn is_word_character(grapheme: &str) -> bool {
+    // Keycap emoji contain a digit, but separate words like other emoji.
+    if grapheme.contains('\u{20E3}') {
+        return false;
+    }
+    let Some(base) = grapheme.chars().next() else {
+        return false;
+    };
+    base.is_alphanumeric()
+        || is_connector(base)
+        || is_mark(base)
+        || matches!(base, '\u{200C}' | '\u{200D}')
+}
+
+/// Connector punctuation, Unicode category Pc.
+fn is_connector(c: char) -> bool {
+    matches!(
+        c,
+        '_' | '\u{203F}'
+            | '\u{2040}'
+            | '\u{2054}'
+            | '\u{FE33}'
+            | '\u{FE34}'
+            | '\u{FE4D}'
+            | '\u{FE4E}'
+            | '\u{FE4F}'
+            | '\u{FF3F}'
+    )
+}
+
+fn is_mark(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
+static DOUBLE: LazyLock<[(&str, Regex); 3]> = LazyLock::new(|| {
+    ["DATE", "TIME", "DATETIME"].map(|name| {
+        let pattern = format!(r"\{{\{{{name}(?::([^}}]+))?\}}\}}");
+        (name, Regex::new(&pattern).expect("a valid pattern"))
+    })
+});
+
+static SINGLE: LazyLock<[(&str, Regex); 3]> = LazyLock::new(|| {
+    ["date", "time", "datetime"].map(|name| {
+        let pattern = format!(r"\{{{name}(?::([^}}]+))?\}}");
+        (name, Regex::new(&pattern).expect("a valid pattern"))
+    })
+});
+
+/// The replacement with its placeholders filled in, in the macOS app's order.
+pub fn expand(replacement: &str, now: &glib::DateTime, clipboard: &str) -> String {
+    let mut result = replacement.to_owned();
+    for (name, regex) in DOUBLE.iter() {
+        result = regex
+            .replace_all(&result, |captures: &regex::Captures| {
+                match captures.get(1) {
+                    Some(format) => format_date(now, format.as_str()),
+                    None => match *name {
+                        "DATE" => locale_date(now),
+                        "TIME" => locale_time(now),
+                        _ => format!("{} {}", locale_date(now), locale_time(now)),
+                    },
+                }
+            })
+            .into_owned();
+    }
+    for (name, regex) in SINGLE.iter() {
+        let default = match *name {
+            "date" => "yyyy-MM-dd",
+            "time" => "HH:mm",
+            _ => "yyyy-MM-dd HH:mm",
+        };
+        result = regex
+            .replace_all(&result, |captures: &regex::Captures| {
+                format_date(now, captures.get(1).map_or(default, |f| f.as_str()))
+            })
+            .into_owned();
+    }
+    result = result.replace("{day}", &format_date(now, "EEEE"));
+    result = result.replace("{year}", &now.year().to_string());
+    result = result.replace(CLIPBOARD, clipboard);
+    result.replace("{clipboard}", clipboard)
+}
+
+fn glib_format(now: &glib::DateTime, format: &str) -> String {
+    now.format(format)
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+/// The date as the locale writes it.
+fn locale_date(now: &glib::DateTime) -> String {
+    glib_format(now, "%x")
+}
+
+/// The hour and minute, with AM or PM where the locale uses them.
+fn locale_time(now: &glib::DateTime) -> String {
+    if glib_format(now, "%p").is_empty() {
+        glib_format(now, "%H:%M")
+    } else {
+        glib_format(now, "%-I:%M %p")
+    }
+}
+
+/// Formats `now` with a Unicode date pattern such as `dd.MM.yyyy`, as the
+/// macOS app's `DateFormatter.dateFormat` does. Text in single quotes is
+/// literal; `''` is a quote.
+pub fn format_date(now: &glib::DateTime, pattern: &str) -> String {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            if chars.get(i + 1) == Some(&'\'') {
+                out.push('\'');
+                i += 2;
+                continue;
+            }
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\'' {
+                    if chars.get(i + 1) == Some(&'\'') {
+                        out.push('\'');
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                out.push(chars[i]);
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if !c.is_ascii_alphabetic() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let mut count = 1;
+        while chars.get(i + count) == Some(&c) {
+            count += 1;
+        }
+        out.push_str(&field(now, c, count));
+        i += count;
+    }
+    out
+}
+
+fn padded(value: i32, width: usize) -> String {
+    format!("{value:0width$}")
+}
+
+fn field(now: &glib::DateTime, letter: char, count: usize) -> String {
+    let text = |format: &str| glib_format(now, format);
+    let initial = |format: &str| {
+        text(format)
+            .chars()
+            .next()
+            .map(String::from)
+            .unwrap_or_default()
+    };
+    match letter {
+        'y' | 'u' => match count {
+            2 => padded(now.year() % 100, 2),
+            _ => padded(now.year(), count),
+        },
+        'Y' => match count {
+            2 => padded(now.week_numbering_year() % 100, 2),
+            _ => padded(now.week_numbering_year(), count),
+        },
+        'M' | 'L' => match count {
+            1 | 2 => padded(now.month(), count),
+            3 => text("%b"),
+            4 => text("%B"),
+            _ => initial("%B"),
+        },
+        'd' => padded(now.day_of_month(), count),
+        'D' => padded(now.day_of_year(), count),
+        'E' => match count {
+            1..=3 => text("%a"),
+            4 => text("%A"),
+            _ => initial("%A"),
+        },
+        'e' | 'c' => match count {
+            1 | 2 => padded(now.day_of_week(), count),
+            3 => text("%a"),
+            4 => text("%A"),
+            _ => initial("%A"),
+        },
+        'a' => {
+            let marker = text("%p");
+            if marker.is_empty() {
+                if now.hour() < 12 { "AM" } else { "PM" }.to_owned()
+            } else {
+                marker
+            }
+        }
+        'h' => padded((now.hour() + 11) % 12 + 1, count),
+        'H' => padded(now.hour(), count),
+        'k' => padded(if now.hour() == 0 { 24 } else { now.hour() }, count),
+        'K' => padded(now.hour() % 12, count),
+        'm' => padded(now.minute(), count),
+        's' => padded(now.second(), count),
+        'S' => {
+            let micros = format!("{:06}", now.microsecond());
+            micros
+                .chars()
+                .chain(std::iter::repeat('0'))
+                .take(count)
+                .collect()
+        }
+        'w' => padded(now.week_of_year(), count),
+        'G' => "AD".to_owned(),
+        'z' | 'v' | 'V' | 'O' => text("%Z"),
+        'Z' | 'x' | 'X' => text("%z"),
+        other => std::iter::repeat_n(other, count).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn snippet(trigger: &str, replacement: &str) -> Snippet {
+        Snippet {
+            id: new_id(),
+            usage_count: 0,
+            synced: tw_formats::Snippet {
+                trigger: trigger.into(),
+                replacement: replacement.into(),
+                case_sensitive: false,
+                is_enabled: true,
+                tags: Some(Vec::new()),
+                created_at: "2026-12-03T10:00:00.000Z".into(),
+                updated_at: "2026-12-03T10:00:00.000Z".into(),
+                extra: Map::new(),
+            },
+        }
+    }
+
+    fn time() -> glib::DateTime {
+        glib::DateTime::from_utc(2026, 3, 4, 9, 5, 7.25).unwrap()
+    }
+
+    fn expanded(snippets: Vec<Snippet>, text: &str) -> String {
+        Snippets::with(snippets).apply(text, &time(), "copied").0
+    }
+
+    #[test]
+    fn expands_triggers_that_stand_as_words() {
+        let snippets = || vec![snippet("my address", "Main Street 1")];
+        assert_eq!(
+            expanded(snippets(), "Send it to My Address, please"),
+            "Send it to Main Street 1, please"
+        );
+        assert_eq!(expanded(snippets(), "my addresses"), "my addresses");
+        let symbols = || vec![snippet(";sig", "Best, Ada")];
+        assert_eq!(expanded(symbols(), "Thanks ;sig"), "Thanks Best, Ada");
+        assert_eq!(expanded(symbols(), "x;sig"), "x;sig");
+        assert_eq!(expanded(symbols(), "_;sig"), "_;sig");
+    }
+
+    #[test]
+    fn a_case_sensitive_trigger_needs_its_case() {
+        let mut sensitive = snippet("BRB", "be right back");
+        sensitive.synced.case_sensitive = true;
+        let mut snippets = Snippets::with(vec![sensitive]);
+        assert_eq!(snippets.apply("brb", &time(), "").0, "brb");
+        let (text, counted) = snippets.apply("BRB and BRB", &time(), "");
+        assert_eq!(text, "be right back and be right back");
+        assert!(counted);
+        assert_eq!(snippets.all()[0].usage_count, 1);
+    }
+
+    #[test]
+    fn a_refused_place_does_not_hide_a_later_one() {
+        assert_eq!(expanded(vec![snippet("::", "→")], "a:::b ::"), "a:::b →");
+    }
+
+    #[test]
+    fn fills_in_the_placeholders() {
+        let now = time();
+        assert_eq!(
+            expand("{date} {time} {datetime} {year}", &now, ""),
+            "2026-03-04 09:05 2026-03-04 09:05 2026"
+        );
+        assert_eq!(
+            expand("{{DATE:dd.MM.yy}} {date:d/M} {{TIME:h:mm a}}", &now, ""),
+            "04.03.26 4/3 9:05 AM"
+        );
+        assert_eq!(expand("{{CLIPBOARD}}|{clipboard}", &now, "x"), "x|x");
+        assert_eq!(
+            expand("'{{DATE:'Week' w, yyyy-MM-dd'T'HH:mm:ss.SSS}}'", &now, ""),
+            "'Week 10, 2026-03-04T09:05:07.250'"
+        );
+        // The weekday is the locale's.
+        assert!(!expand("{day}", &now, "").is_empty());
+        assert!(!expand("{{DATE}} {{TIME}}", &now, "").contains('{'));
+    }
+
+    #[test]
+    fn reads_the_clipboard_only_when_a_snippet_needs_it() {
+        let snippets = Snippets::with(vec![
+            snippet("paste here", "{{CLIPBOARD}}"),
+            snippet("sig", "Ada"),
+        ]);
+        assert!(snippets.need_clipboard("please paste here"));
+        assert!(!snippets.need_clipboard("sig only"));
+    }
+
+    #[test]
+    fn checks_snippets() {
+        let mut snippets = Snippets::with(vec![snippet("addr", "Main Street 1")]);
+        let draft = |trigger: &str, replacement: &str| Draft {
+            trigger: trigger.into(),
+            replacement: replacement.into(),
+            case_sensitive: false,
+        };
+        assert_eq!(snippets.add(&draft("", "x")), Err(Invalid::Empty));
+        assert_eq!(snippets.add(&draft("x", "")), Err(Invalid::Empty));
+        assert_eq!(snippets.add(&draft("ADDR", "x")), Err(Invalid::Duplicate));
+        let id = snippets.all()[0].id.clone();
+        assert!(snippets.update(&id, &draft("Addr", "y")).is_ok());
+        assert!(snippets.add(&draft("sig", "Ada")).is_ok());
+    }
+
+    #[test]
+    fn exports_and_imports() {
+        let snippets = Snippets::with(vec![snippet("sig", "Best,\nAda")]);
+        let exported: Value = serde_json::from_str(&snippets.export_json()).unwrap();
+        assert_eq!(
+            exported,
+            json!([{"trigger": "sig", "replacement": "Best,\nAda", "caseSensitive": false,
+                    "isEnabled": true, "tags": []}])
+        );
+        let mut other = Snippets::default();
+        let windows = json!([
+            {"Id": "1", "Trigger": "addr", "Replacement": "Main Street 1", "CaseSensitive": true,
+             "IsEnabled": false, "UsageCount": 4, "Tags": "home, work"},
+            {"trigger": "sig", "replacement": "Ada"},
+            {"trigger": "SIG", "replacement": "Ada"}
+        ]);
+        let result = other.import_json(windows.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            result,
+            Imported {
+                imported: 2,
+                skipped: 1
+            }
+        );
+        let addr = &other.all()[0];
+        assert!(addr.case_sensitive() && !addr.enabled());
+        assert_eq!(addr.synced.tags, Some(vec!["home".into(), "work".into()]));
+        assert_eq!(
+            other.import_json(br#"[{"trigger": "x"}]"#),
+            Err(ImportError::Missing("replacement"))
+        );
+    }
+
+    #[test]
+    fn keeps_unknown_fields() {
+        let text = json!({
+            "id": "A", "usageCount": 2, "trigger": ";hello", "replacement": "Hello!",
+            "caseSensitive": false, "isEnabled": true, "createdAt": "2026-07-16T09:00:00.000Z",
+            "updatedAt": "2026-07-16T09:00:00.000Z", "futureField": true
+        });
+        let snippet: Snippet = serde_json::from_value(text.clone()).unwrap();
+        assert_eq!(snippet.synced.tags, None);
+        assert_eq!(serde_json::to_value(&snippet).unwrap(), text);
+    }
+}

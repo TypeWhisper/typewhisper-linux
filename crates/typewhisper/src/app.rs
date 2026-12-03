@@ -8,6 +8,7 @@ mod installer;
 mod microphone;
 mod packages;
 mod preroll;
+mod vocabulary;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -53,12 +54,14 @@ use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
 use crate::pages::dictation::DictationPage;
+use crate::pages::dictionary::DictionaryPage;
 use crate::pages::discover::DiscoverPage;
 use crate::pages::general::GeneralPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
+use crate::pages::snippets::SnippetsPage;
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
@@ -128,6 +131,8 @@ struct Ui {
     hotkeys: HotkeysPage,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
+    dictionary: Rc<DictionaryPage>,
+    snippets: Rc<SnippetsPage>,
 }
 
 /// Transcription plugins that can run here, NVIDIA Parakeet first as the
@@ -270,6 +275,8 @@ struct App {
     discover: RefCell<discover::Discover>,
     /// Downloads, updates and removals of the plugins from the catalog.
     installer: RefCell<installer::Installer>,
+    /// The dictionary and the snippets.
+    vocabulary: vocabulary::Vocabulary,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -360,6 +367,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
          background-color: color-mix(in srgb, currentColor 10%, transparent); } \
          .tw-badge-accent { color: var(--accent-color); \
          background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent); } \
+         .tw-badge-warning { color: var(--warning-color); \
+         background-color: color-mix(in srgb, var(--warning-bg-color) 22%, transparent); } \
          .tw-count { font-size: smaller; font-weight: bold; min-width: 12px; padding: 1px 5px; \
          border-radius: 999px; background-color: var(--accent-bg-color); \
          color: var(--accent-fg-color); }",
@@ -374,7 +383,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
 
     // Before anything is read or written there.
     tw_platform::make_app_files_private();
-    let ui = build_ui(application);
+    let vocabulary = vocabulary::Vocabulary::load();
+    let ui = build_ui(application, &vocabulary);
     let bridge = application
         .dbus_connection()
         .and_then(|c| ShellBridge::register(c).ok());
@@ -414,7 +424,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         feedback: RefCell::new(feedback::Feedback::new()),
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
+        vocabulary,
     });
+    vocabulary::start(&app);
     installer::start(&app);
     start_recovery(&app);
     app.refresh_model();
@@ -540,6 +552,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             }
             if page == window::DISCOVER_PLUGINS {
                 discover::shown(&app);
+            }
+            if page == window::DICTIONARY {
+                vocabulary::shown(&app);
             }
         }
     ));
@@ -749,7 +764,7 @@ pub fn activate(application: &adw::Application) {
 
 /// Builds the pages with content and the window around them; the plugins'
 /// pages follow once the plugins are found.
-fn build_ui(application: &adw::Application) -> Ui {
+fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary) -> Ui {
     let home = HomePage::new();
     let general = GeneralPage::new();
     let dictation = DictationPage::new();
@@ -757,6 +772,8 @@ fn build_ui(application: &adw::Application) -> Ui {
     let hotkeys = HotkeysPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
+    let dictionary = DictionaryPage::new(Rc::clone(&vocabulary.dictionary));
+    let snippets = SnippetsPage::new(Rc::clone(&vocabulary.snippets));
     let window = SettingsWindow::new(
         application,
         &[
@@ -767,6 +784,8 @@ fn build_ui(application: &adw::Application) -> Ui {
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
+            (window::DICTIONARY, dictionary.page.clone().upcast()),
+            (window::SNIPPETS, snippets.page.clone().upcast()),
         ],
     );
     Ui {
@@ -778,6 +797,8 @@ fn build_ui(application: &adw::Application) -> Ui {
         hotkeys,
         advanced,
         discover,
+        dictionary,
+        snippets,
     }
 }
 
@@ -1275,10 +1296,12 @@ impl App {
     /// What the next dictation asks of the engine: the spoken language and the
     /// task, as far as the model in use takes them.
     fn transcription_options(&self) -> TranscriptionOptions {
-        match self.spoken_languages() {
+        let mut options = match self.spoken_languages() {
             Some(support) => languages::options(&self.language_selection(), self.task(), &support),
             None => TranscriptionOptions::default(),
-        }
+        };
+        options.prompt = vocabulary::terms_prompt(self);
+        options
     }
 
     /// Opens the page of the engine in use, where its API key or its server
@@ -3764,14 +3787,18 @@ fn stop_recording(app: Rc<App>) {
         let outcome = match transcribed {
             Ok(Heard::TooShort | Heard::Silent) => Err(no_speech),
             Ok(Heard::Text(text)) if text.is_empty() => Err(no_speech),
-            Ok(Heard::Text(text)) => {
-                app.ui.home.show_last(&text);
-                app.state.borrow_mut().last_transcription = Some(text.clone());
-                app.refresh_status_menu();
-                deliver(&app, &text, inserter, output, target)
-                    .await
-                    .map(|delivered| (delivered, text))
-            }
+            Ok(Heard::Text(text)) => match vocabulary::process(&app, &text).await {
+                // A correction that removes every word leaves nothing to insert.
+                text if text.trim().is_empty() => Err(no_speech),
+                text => {
+                    app.ui.home.show_last(&text);
+                    app.state.borrow_mut().last_transcription = Some(text.clone());
+                    app.refresh_status_menu();
+                    deliver(&app, &text, inserter, output, target)
+                        .await
+                        .map(|delivered| (delivered, text))
+                }
+            },
             Err(CallError::Failed(error)) => Err(error),
             Err(CallError::NeedsKey) => Err(needs_key),
             // The setup starts a new process, which loads the model again.
@@ -4142,6 +4169,7 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                 if kind == Kind::Failed {
                     discard_recoveries(&app, std::slice::from_ref(&path));
                 }
+                let text = vocabulary::process(&app, &text).await;
                 review::show(
                     app.ui.window.window.application().as_ref(),
                     &text,

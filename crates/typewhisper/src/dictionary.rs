@@ -1,0 +1,1215 @@
+//! The dictionary, as on macOS: terms, which go to the engines that take
+//! them, and corrections, which replace text after the transcription.
+//!
+//! Each entry keeps exactly what the macOS app syncs for it, the
+//! `dictionary` object of a `typewhisper-sync` operation in `tw-formats`,
+//! plus its local ID and usage count. So the sync can later write its
+//! operations from the file as it is.
+//!
+//! Corrections apply as in the macOS app's `DictionaryService`: the longest
+//! original first, literal text only where it stands as a word, never again
+//! inside a place that already reads as the replacement, and regular
+//! expressions with a literal replacement.
+
+use std::collections::HashSet;
+use std::io;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use gtk::glib;
+use regex::{NoExpand, Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// The file in the app's data folder.
+pub const FILE: &str = "dictionary.json";
+const SCHEMA_VERSION: u32 = 1;
+/// The longest list of terms for an engine that names no limit, as on macOS.
+pub const PROMPT_MAX_CHARS: usize = 600;
+/// What an export is called, as on macOS.
+pub const EXPORT_NAME: &str = "dictionary-export.json";
+/// Imports larger than this are refused, as on Windows.
+pub const IMPORT_MAX_BYTES: usize = 5_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Term,
+    Correction,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Term => "term",
+            Kind::Correction => "correction",
+        }
+    }
+
+    /// The macOS app reads an unknown type as a term.
+    fn parse(value: &str) -> Self {
+        if value == "correction" {
+            Kind::Correction
+        } else {
+            Kind::Term
+        }
+    }
+}
+
+/// One entry as it is saved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub id: String,
+    #[serde(default)]
+    pub usage_count: u64,
+    #[serde(flatten)]
+    pub synced: tw_formats::DictionaryEntry,
+}
+
+impl Entry {
+    pub fn kind(&self) -> Kind {
+        Kind::parse(&self.synced.entry_type)
+    }
+
+    pub fn original(&self) -> &str {
+        &self.synced.original
+    }
+
+    pub fn replacement(&self) -> Option<&str> {
+        self.synced.replacement.as_deref()
+    }
+
+    pub fn case_sensitive(&self) -> bool {
+        self.synced.case_sensitive
+    }
+
+    pub fn is_regex(&self) -> bool {
+        self.kind() == Kind::Correction && self.synced.is_regex
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.synced.is_enabled
+    }
+
+    /// Learned from the user's edits on another device.
+    pub fn auto_learned(&self) -> bool {
+        self.synced.extra.get("source").and_then(Value::as_str) == Some("autoLearned")
+    }
+
+    fn identity(&self) -> String {
+        identity(self.kind(), self.original(), self.is_regex())
+    }
+}
+
+/// What the editor fills in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    pub original: String,
+    /// For corrections only.
+    pub replacement: String,
+    pub case_sensitive: bool,
+    /// For corrections only.
+    pub is_regex: bool,
+}
+
+/// Why an entry cannot be saved, in the macOS app's words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Invalid {
+    Empty,
+    Regex,
+    Duplicate,
+}
+
+/// When two entries count as the same, as on macOS: a regular expression by
+/// its exact pattern, other entries by their original in lower case.
+fn identity(kind: Kind, original: &str, is_regex: bool) -> String {
+    if kind == Kind::Correction && is_regex {
+        return tw_formats::dictionary_item_id("correction", original, true);
+    }
+    format!("{}:{}", kind.as_str(), original.to_lowercase())
+}
+
+/// The time now as the macOS app writes it, `2026-07-16T10:00:00.000Z`.
+pub fn now() -> String {
+    let now = glib::DateTime::now_utc().expect("the clock gives a valid time");
+    let seconds = now
+        .format("%Y-%m-%dT%H:%M:%S")
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    format!("{seconds}.{:03}Z", now.microsecond() / 1000)
+}
+
+pub fn new_id() -> String {
+    glib::uuid_string_random().to_uppercase()
+}
+
+/// A pattern this build can apply, or `None`.
+pub fn compile(pattern: &str, case_sensitive: bool) -> Option<Regex> {
+    RegexBuilder::new(pattern)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .ok()
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored {
+    schema_version: u32,
+    #[serde(default)]
+    entries: Vec<Entry>,
+    /// What a newer version wrote, kept.
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+/// The dictionary and its file.
+#[derive(Default)]
+pub struct Dictionary {
+    path: Option<PathBuf>,
+    entries: Vec<Entry>,
+    extra: Map<String, Value>,
+    /// The enabled corrections in the order they apply.
+    prepared: Vec<Prepared>,
+}
+
+impl Dictionary {
+    /// Reads the file in `dir`. A file that cannot be read is moved aside, so
+    /// that the next save does not lose it.
+    pub fn load(dir: &Path) -> Self {
+        let path = dir.join(FILE);
+        let mut dictionary = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<Stored>(&bytes) {
+                Ok(stored) => Self {
+                    entries: stored.entries,
+                    extra: stored.extra,
+                    ..Self::default()
+                },
+                Err(error) => {
+                    eprintln!("typewhisper: {} is damaged: {error}", path.display());
+                    let _ = std::fs::rename(&path, path.with_extension("json.damaged"));
+                    Self::default()
+                }
+            },
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    eprintln!("typewhisper: {} cannot be read: {error}", path.display());
+                }
+                Self::default()
+            }
+        };
+        dictionary.path = Some(path);
+        dictionary.prepare();
+        dictionary
+    }
+
+    #[cfg(test)]
+    pub fn with_entries(entries: Vec<Entry>) -> Self {
+        let mut dictionary = Self {
+            entries,
+            ..Self::default()
+        };
+        dictionary.prepare();
+        dictionary
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.id == id)
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let stored = Stored {
+            schema_version: SCHEMA_VERSION,
+            entries: self.entries.clone(),
+            extra: self.extra.clone(),
+        };
+        let text = serde_json::to_string_pretty(&stored)?;
+        tw_platform::files::write_private(path, text.as_bytes())
+    }
+
+    /// Checks an entry before it is saved; `editing` is the entry it replaces.
+    pub fn check(&self, kind: Kind, draft: &Draft, editing: Option<&str>) -> Result<(), Invalid> {
+        if draft.original.is_empty() {
+            return Err(Invalid::Empty);
+        }
+        let is_regex = kind == Kind::Correction && draft.is_regex;
+        if is_regex && compile(&draft.original, draft.case_sensitive).is_none() {
+            return Err(Invalid::Regex);
+        }
+        let key = identity(kind, &draft.original, is_regex);
+        if self
+            .entries
+            .iter()
+            .any(|e| Some(e.id.as_str()) != editing && e.identity() == key)
+        {
+            return Err(Invalid::Duplicate);
+        }
+        Ok(())
+    }
+
+    /// Adds an entry the user made; returns its ID.
+    pub fn add(&mut self, kind: Kind, draft: &Draft) -> Result<String, Invalid> {
+        self.check(kind, draft, None)?;
+        let time = now();
+        let entry = Entry {
+            id: new_id(),
+            usage_count: 0,
+            synced: tw_formats::DictionaryEntry {
+                entry_type: kind.as_str().to_owned(),
+                original: draft.original.clone(),
+                replacement: (kind == Kind::Correction).then(|| draft.replacement.clone()),
+                case_sensitive: draft.case_sensitive,
+                is_enabled: true,
+                is_regex: kind == Kind::Correction && draft.is_regex,
+                created_at: time.clone(),
+                updated_at: time,
+                extra: Map::new(),
+            },
+        };
+        let id = entry.id.clone();
+        self.entries.push(entry);
+        self.prepare();
+        Ok(id)
+    }
+
+    pub fn update(&mut self, id: &str, draft: &Draft) -> Result<(), Invalid> {
+        let Some(kind) = self.get(id).map(Entry::kind) else {
+            return Ok(());
+        };
+        self.check(kind, draft, Some(id))?;
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            let synced = &mut entry.synced;
+            synced.original = draft.original.clone();
+            synced.replacement = (kind == Kind::Correction).then(|| draft.replacement.clone());
+            synced.case_sensitive = draft.case_sensitive;
+            synced.is_regex = kind == Kind::Correction && draft.is_regex;
+            synced.updated_at = now();
+        }
+        self.prepare();
+        Ok(())
+    }
+
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id)
+            && entry.synced.is_enabled != enabled
+        {
+            entry.synced.is_enabled = enabled;
+            entry.synced.updated_at = now();
+            self.prepare();
+        }
+    }
+
+    pub fn delete(&mut self, id: &str) {
+        self.entries.retain(|e| e.id != id);
+        self.prepare();
+    }
+
+    fn prepare(&mut self) {
+        let mut corrections: Vec<(usize, &Entry)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.enabled() && e.kind() == Kind::Correction)
+            .collect();
+        corrections.sort_by(|(_, a), (_, b)| application_order(a, b));
+        self.prepared = corrections
+            .into_iter()
+            .filter_map(|(index, entry)| Prepared::new(index, entry))
+            .collect();
+    }
+
+    /// The enabled terms, trimmed, each once regardless of case and accents,
+    /// sorted as the macOS app loads them.
+    pub fn terms(&self) -> Vec<String> {
+        let mut terms: Vec<&str> = self
+            .entries
+            .iter()
+            .filter(|e| e.enabled() && e.kind() == Kind::Term)
+            .map(|e| e.original().trim())
+            .filter(|t| !t.is_empty())
+            .collect();
+        terms.sort_unstable();
+        let mut seen = HashSet::new();
+        terms
+            .into_iter()
+            .filter(|t| seen.insert(tw_formats::normalized_key(t)))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The terms for an engine as one line, as many as fit in `max_chars`,
+    /// or `None` without terms. As in `PluginDictionaryTerms.prompt`.
+    pub fn terms_prompt(&self, max_chars: usize) -> Option<String> {
+        let mut prompt = String::new();
+        let mut length = 0;
+        for term in self.terms() {
+            let separator = if prompt.is_empty() { 0 } else { 2 };
+            let next = length + separator + term.chars().count();
+            if next > max_chars {
+                break;
+            }
+            if separator > 0 {
+                prompt.push_str(", ");
+            }
+            prompt.push_str(&term);
+            length = next;
+        }
+        (!prompt.is_empty()).then_some(prompt)
+    }
+
+    /// Applies the enabled corrections to `text`, and counts each one that
+    /// changed it. Returns the text and whether a count changed.
+    pub fn apply_corrections(&mut self, text: &str) -> (String, bool) {
+        let mut result = text.to_owned();
+        let mut counted = false;
+        for prepared in &self.prepared {
+            let after = prepared.apply(&result);
+            if after != result {
+                if let Some(entry) = self.entries.get_mut(prepared.index) {
+                    entry.usage_count += 1;
+                    counted = true;
+                }
+                result = after;
+            }
+        }
+        (result, counted)
+    }
+
+    /// The whole dictionary in the macOS app's export format.
+    pub fn export_json(&self) -> String {
+        let entries: Vec<Value> = self.entries.iter().map(exported).collect();
+        // serde_json keeps the order of insertion; the macOS export sorts the keys.
+        serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Adds the entries of an export from macOS, Windows or this app.
+    /// Entries that are there already are skipped, as on macOS.
+    pub fn import_json(&mut self, bytes: &[u8]) -> Result<Imported, ImportError> {
+        let parsed = parse_import(bytes)?;
+        if parsed.is_empty() {
+            return Err(ImportError::Empty);
+        }
+        let mut known: HashSet<String> = self.entries.iter().map(Entry::identity).collect();
+        let mut imported = 0;
+        let time = now();
+        for item in &parsed {
+            if !known.insert(identity(item.kind, &item.original, item.is_regex)) {
+                continue;
+            }
+            let mut extra = Map::new();
+            if let Some(source) = &item.source {
+                extra.insert("source".into(), Value::String(source.clone()));
+            }
+            if let Some(similarity) = item.ctc_min_similarity {
+                extra.insert("ctcMinSimilarity".into(), similarity.into());
+            }
+            self.entries.push(Entry {
+                id: new_id(),
+                usage_count: 0,
+                synced: tw_formats::DictionaryEntry {
+                    entry_type: item.kind.as_str().to_owned(),
+                    original: item.original.clone(),
+                    replacement: item.replacement.clone(),
+                    case_sensitive: item.case_sensitive,
+                    is_enabled: item.is_enabled,
+                    is_regex: item.is_regex,
+                    created_at: time.clone(),
+                    updated_at: time.clone(),
+                    extra,
+                },
+            });
+            imported += 1;
+        }
+        self.prepare();
+        Ok(Imported {
+            imported,
+            skipped: parsed.len() - imported,
+        })
+    }
+}
+
+/// What an import added.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Imported {
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportError {
+    /// Not a JSON array of entries.
+    Format,
+    /// An entry lacks a field, by its name.
+    Missing(&'static str),
+    Regex,
+    Empty,
+    TooLarge,
+}
+
+/// Longest original first, then the original's UTF-8 bytes, and literal
+/// text before a regular expression with the same original, as on macOS.
+fn application_order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    let length = |e: &Entry| e.original().trim().graphemes(true).count();
+    length(b)
+        .cmp(&length(a))
+        .then_with(|| a.original().as_bytes().cmp(b.original().as_bytes()))
+        .then_with(|| a.is_regex().cmp(&b.is_regex()))
+}
+
+fn exported(entry: &Entry) -> Value {
+    let mut map = std::collections::BTreeMap::new();
+    map.insert("type", Value::from(entry.kind().as_str()));
+    map.insert("original", Value::from(entry.original()));
+    map.insert("caseSensitive", Value::from(entry.case_sensitive()));
+    map.insert("isEnabled", Value::from(entry.enabled()));
+    if let Some(replacement) = entry.replacement() {
+        map.insert("replacement", Value::from(replacement));
+    }
+    if entry.is_regex() {
+        map.insert("isRegex", Value::from(true));
+    }
+    if entry.kind() == Kind::Term
+        && let Some(similarity) = entry.synced.extra.get("ctcMinSimilarity")
+        && similarity.is_number()
+    {
+        map.insert("ctcMinSimilarity", similarity.clone());
+    }
+    if entry.kind() == Kind::Correction && entry.auto_learned() {
+        map.insert("source", Value::from("autoLearned"));
+    }
+    Value::Object(map.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+struct ImportItem {
+    kind: Kind,
+    original: String,
+    replacement: Option<String>,
+    case_sensitive: bool,
+    is_regex: bool,
+    is_enabled: bool,
+    ctc_min_similarity: Option<f64>,
+    source: Option<String>,
+}
+
+/// Reads the macOS export (`type`, `original`, …) and the Windows one
+/// (`EntryType`, `Original`, …), whose names differ in case.
+fn parse_import(bytes: &[u8]) -> Result<Vec<ImportItem>, ImportError> {
+    if bytes.len() > IMPORT_MAX_BYTES {
+        return Err(ImportError::TooLarge);
+    }
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| ImportError::Format)?;
+    let Value::Array(items) = value else {
+        return Err(ImportError::Format);
+    };
+    items
+        .iter()
+        .map(|item| {
+            let Value::Object(fields) = item else {
+                return Err(ImportError::Format);
+            };
+            let field = |name: &str| {
+                fields
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value)
+            };
+            let original = field("original")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or(ImportError::Missing("original"))?;
+            let kind = match field("type").or_else(|| field("entryType")) {
+                Some(Value::String(kind)) => Kind::parse(kind),
+                // Windows writes its enum as a number when no converter is set.
+                Some(Value::Number(n)) if n.as_u64() == Some(1) => Kind::Correction,
+                _ => Kind::Term,
+            };
+            let replacement = if kind == Kind::Correction {
+                Some(
+                    field("replacement")
+                        .and_then(Value::as_str)
+                        .ok_or(ImportError::Missing("replacement"))?
+                        .to_owned(),
+                )
+            } else {
+                None
+            };
+            let flag =
+                |name: &str, default: bool| field(name).and_then(Value::as_bool).unwrap_or(default);
+            let is_regex = kind == Kind::Correction && flag("isRegex", false);
+            let case_sensitive = flag("caseSensitive", false);
+            if is_regex && compile(original, case_sensitive).is_none() {
+                return Err(ImportError::Regex);
+            }
+            let ctc_min_similarity = (kind == Kind::Term)
+                .then(|| {
+                    field("ctcMinSimilarity")
+                        .or_else(|| field("ctc_min_similarity"))
+                        .and_then(Value::as_f64)
+                })
+                .flatten()
+                .filter(|v| v.is_finite())
+                .map(|v| v.clamp(0.0, 1.0));
+            let source = match field("source") {
+                Some(Value::String(s)) if s == "autoLearned" => Some(s.clone()),
+                Some(Value::Number(n)) if n.as_u64() == Some(1) => Some("autoLearned".into()),
+                _ => None,
+            }
+            .filter(|_| kind == Kind::Correction);
+            Ok(ImportItem {
+                kind,
+                original: original.to_owned(),
+                replacement,
+                case_sensitive,
+                is_regex,
+                is_enabled: flag("isEnabled", true),
+                ctc_min_similarity,
+                source,
+            })
+        })
+        .collect()
+}
+
+/// How a literal correction finds its original, as on macOS.
+#[derive(Debug, PartialEq, Eq)]
+enum Policy {
+    /// Only whitespace: the whole text must be it.
+    Exact,
+    /// Letters, digits or CJK: only where it stands as a word.
+    Boundary,
+    /// Only symbols, such as `...`: anywhere.
+    Substring,
+}
+
+fn policy(original: &str) -> Policy {
+    let trimmed = original.trim();
+    if trimmed.is_empty() {
+        Policy::Exact
+    } else if trimmed.graphemes(true).any(is_word_like) {
+        Policy::Boundary
+    } else {
+        Policy::Substring
+    }
+}
+
+/// Where the original matches inside its own replacement: the text of the
+/// replacement before and after that match. A match there means the place
+/// reads as the replacement already, so it is not replaced again, which
+/// would turn `GitHub.com` into `GitHub.com.com`.
+struct Context {
+    /// Ends at the match.
+    prefix: Option<Regex>,
+    /// Starts at the match.
+    suffix: Option<Regex>,
+}
+
+impl Context {
+    fn holds(&self, text: &str, range: &Range<usize>) -> bool {
+        self.prefix
+            .as_ref()
+            .is_none_or(|p| p.is_match(&text[..range.start]))
+            && self
+                .suffix
+                .as_ref()
+                .is_none_or(|s| s.is_match(&text[range.end..]))
+    }
+}
+
+enum Matcher {
+    Regex(Regex),
+    Literal {
+        policy: Policy,
+        search: Regex,
+        contexts: Vec<Context>,
+    },
+}
+
+struct Prepared {
+    index: usize,
+    matcher: Matcher,
+    original: String,
+    replacement: String,
+    case_sensitive: bool,
+}
+
+impl Prepared {
+    fn new(index: usize, entry: &Entry) -> Option<Self> {
+        let replacement = entry.replacement()?.to_owned();
+        let case_sensitive = entry.case_sensitive();
+        let original = entry.original().to_owned();
+        let matcher = if entry.is_regex() {
+            // A pattern this build cannot compile does nothing, as on macOS.
+            Matcher::Regex(compile(&original, case_sensitive)?)
+        } else {
+            let literal = |text: &str, anchor: &str| {
+                let pattern = match anchor {
+                    "start" => format!(r"\A(?:{})", regex::escape(text)),
+                    "end" => format!(r"(?:{})\z", regex::escape(text)),
+                    _ => regex::escape(text),
+                };
+                compile(&pattern, case_sensitive)
+            };
+            let search = literal(&original, "")?;
+            let contexts = contexts(&search, &replacement)
+                .into_iter()
+                .map(|(prefix, suffix)| Context {
+                    prefix: (!prefix.is_empty())
+                        .then(|| literal(&prefix, "end"))
+                        .flatten(),
+                    suffix: (!suffix.is_empty())
+                        .then(|| literal(&suffix, "start"))
+                        .flatten(),
+                })
+                .collect();
+            Matcher::Literal {
+                policy: policy(&original),
+                search,
+                contexts,
+            }
+        };
+        Some(Self {
+            index,
+            matcher,
+            original,
+            replacement,
+            case_sensitive,
+        })
+    }
+
+    fn apply(&self, text: &str) -> String {
+        match &self.matcher {
+            Matcher::Regex(regex) => regex
+                .replace_all(text, NoExpand(&expanded_replacement(&self.replacement)))
+                .into_owned(),
+            Matcher::Literal {
+                policy: Policy::Exact,
+                ..
+            } => {
+                let same = if self.case_sensitive {
+                    text == self.original
+                } else {
+                    text.to_lowercase() == self.original.to_lowercase()
+                };
+                if same {
+                    self.replacement.clone()
+                } else {
+                    text.to_owned()
+                }
+            }
+            Matcher::Literal {
+                policy: Policy::Boundary,
+                search,
+                contexts,
+            } => self.replace_words(text, search, contexts),
+            Matcher::Literal {
+                policy: Policy::Substring,
+                search,
+                contexts,
+            } => {
+                let mut result = String::with_capacity(text.len());
+                let mut start = 0;
+                for found in search.find_iter(text) {
+                    if found.is_empty() {
+                        break;
+                    }
+                    result.push_str(&text[start..found.start()]);
+                    let range = found.range();
+                    if contexts.iter().any(|c| c.holds(text, &range)) {
+                        result.push_str(found.as_str());
+                    } else {
+                        result.push_str(&self.replacement);
+                    }
+                    start = found.end();
+                }
+                result.push_str(&text[start..]);
+                result
+            }
+        }
+    }
+
+    /// `replacingBoundaryMatches` of the macOS app.
+    fn replace_words(&self, text: &str, search: &Regex, contexts: &[Context]) -> String {
+        let trimmed = self.original.trim();
+        if trimmed.is_empty() {
+            return text.to_owned();
+        }
+        let mut result = String::with_capacity(text.len());
+        let mut start = 0;
+        while let Some(found) = search.find_at(text, start) {
+            if found.is_empty() {
+                break;
+            }
+            let range = found.range();
+            let word = trim_whitespace(text, &range);
+            if !word.is_empty()
+                && !contexts.iter().any(|c| c.holds(text, &range))
+                && is_word_match(text, &word, trimmed)
+            {
+                let (replaced, with) = if self.replacement.is_empty() {
+                    let deleted = deletion_range(text, &range, start);
+                    let separator = separator_after_deleting(text, &deleted);
+                    (deleted, separator)
+                } else {
+                    (range, self.replacement.as_str())
+                };
+                result.push_str(&text[start..replaced.start]);
+                result.push_str(with);
+                start = replaced.end;
+            } else {
+                result.push_str(&text[start..range.end]);
+                start = range.end;
+            }
+        }
+        result.push_str(&text[start..]);
+        result
+    }
+}
+
+/// Where `search` matches in `replacement`, overlapping ones too, as the
+/// text before and after the match. A match of the whole replacement is
+/// left out: replacing it again gives the same text.
+fn contexts(search: &Regex, replacement: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    if replacement.is_empty() {
+        return found;
+    }
+    let mut start = 0;
+    while start < replacement.len() {
+        let Some(m) = search.find_at(replacement, start) else {
+            break;
+        };
+        if m.is_empty() {
+            break;
+        }
+        if !(m.start() == 0 && m.end() == replacement.len()) {
+            found.push((
+                replacement[..m.start()].to_owned(),
+                replacement[m.end()..].to_owned(),
+            ));
+        }
+        start = next_boundary(replacement, m.start());
+    }
+    found
+}
+
+fn next_boundary(text: &str, at: usize) -> usize {
+    text[at..]
+        .chars()
+        .next()
+        .map_or(text.len(), |c| at + c.len_utf8())
+}
+
+/// The replacement of a regular expression: literal, `$1` included, with
+/// `\s`, `\n`, `\r`, `\t` and `\\` as on macOS and Windows.
+fn expanded_replacement(replacement: &str) -> String {
+    let mut result = String::with_capacity(replacement.len());
+    let mut chars = replacement.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            result.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('s') => result.push(' '),
+            Some('n') => result.push('\n'),
+            Some('r') => result.push('\r'),
+            Some('t') => result.push('\t'),
+            Some('\\') => result.push('\\'),
+            Some(other) => {
+                result.push('\\');
+                result.push(other);
+            }
+            None => result.push('\\'),
+        }
+    }
+    result
+}
+
+fn trim_whitespace(text: &str, range: &Range<usize>) -> Range<usize> {
+    let slice = &text[range.clone()];
+    let start = range.start + (slice.len() - slice.trim_start().len());
+    let end = range.end - (slice.len() - slice.trim_end().len());
+    start..end.max(start)
+}
+
+/// The grapheme before `at` and the one at it.
+fn neighbours<'a>(text: &'a str, range: &Range<usize>) -> (Option<&'a str>, Option<&'a str>) {
+    (
+        text[..range.start].graphemes(true).next_back(),
+        text[range.end..].graphemes(true).next(),
+    )
+}
+
+/// `isBoundaryMatch` of the macOS app.
+fn is_word_match(text: &str, range: &Range<usize>, original: &str) -> bool {
+    let (previous, next) = neighbours(text, range);
+    if is_all(original, is_katakana) {
+        return !previous.is_some_and(is_katakana) && !next.is_some_and(is_katakana);
+    }
+    if is_all(original, is_latin_or_number) {
+        return !previous.is_some_and(is_latin_or_number) && !next.is_some_and(is_latin_or_number);
+    }
+    let starts = !previous.is_some_and(is_word_like) || previous.is_some_and(is_particle);
+    let ends = !next.is_some_and(is_word_like)
+        || next.is_some_and(is_particle)
+        || (original.graphemes(true).count() > 1 && starts_with_particle(&text[range.end..]));
+    starts && ends
+}
+
+/// What a correction with an empty replacement removes: the match and the
+/// whitespace after it, or before it at the end of a phrase.
+fn deletion_range(text: &str, range: &Range<usize>, lower_limit: usize) -> Range<usize> {
+    let mut start = range.start;
+    let mut end = range.end;
+    let after = &text[end..];
+    if after.starts_with(char::is_whitespace) {
+        end += after.len() - after.trim_start().len();
+    } else if consumes_leading_whitespace(text, range) {
+        let before = &text[lower_limit..start];
+        start -= before.len() - before.trim_end().len();
+    }
+    start..end
+}
+
+fn consumes_leading_whitespace(text: &str, range: &Range<usize>) -> bool {
+    let matched = &text[range.clone()];
+    !matched.is_empty() && (!matched.ends_with(char::is_whitespace) || range.end == text.len())
+}
+
+/// A space where removing a word would join two others.
+fn separator_after_deleting(text: &str, range: &Range<usize>) -> &'static str {
+    let (previous, next) = neighbours(text, range);
+    let next_is_word = next.is_some_and(is_latin_or_number);
+    if next_is_word
+        && previous.is_some_and(|p| {
+            is_latin_or_number(p) || matches!(p, "," | "." | "!" | "?" | ";" | ":")
+        })
+    {
+        " "
+    } else {
+        ""
+    }
+}
+
+fn is_all(text: &str, test: fn(&str) -> bool) -> bool {
+    !text.is_empty()
+        && text
+            .graphemes(true)
+            .all(|g| test(g) || g.chars().all(char::is_whitespace))
+}
+
+/// Combining marks, which `CharacterSet.alphanumerics` counts with the
+/// letters; the common blocks are enough after a letter.
+fn is_mark(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
+fn is_alphanumeric(c: char) -> bool {
+    c.is_alphanumeric() || is_mark(c)
+}
+
+fn is_katakana(grapheme: &str) -> bool {
+    grapheme
+        .chars()
+        .all(|c| matches!(c as u32, 0x30A0..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9D))
+}
+
+fn is_latin_or_number(grapheme: &str) -> bool {
+    grapheme
+        .chars()
+        .all(|c| is_alphanumeric(c) && (c as u32) < 0x3000)
+}
+
+pub(crate) fn is_word_like(grapheme: &str) -> bool {
+    grapheme.chars().any(|c| {
+        is_alphanumeric(c)
+            || matches!(c as u32,
+                0x3040..=0x30FF | 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x323AF
+                    | 0xFF66..=0xFF9D)
+    })
+}
+
+/// Japanese particles after which a word may follow without a space.
+fn is_particle(grapheme: &str) -> bool {
+    matches!(
+        grapheme,
+        "で" | "に" | "の" | "は" | "を" | "が" | "も" | "と" | "へ" | "よ"
+    )
+}
+
+fn starts_with_particle(text: &str) -> bool {
+    [
+        "から", "まで", "より", "には", "では", "にも", "でも", "とは", "との", "へは", "への",
+        "だけ", "など",
+    ]
+    .iter()
+    .any(|p| text.starts_with(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(kind: Kind, original: &str, replacement: Option<&str>) -> Entry {
+        Entry {
+            id: new_id(),
+            usage_count: 0,
+            synced: tw_formats::DictionaryEntry {
+                entry_type: kind.as_str().into(),
+                original: original.into(),
+                replacement: replacement.map(Into::into),
+                case_sensitive: false,
+                is_enabled: true,
+                is_regex: false,
+                created_at: "2026-12-03T10:00:00.000Z".into(),
+                updated_at: "2026-12-03T10:00:00.000Z".into(),
+                extra: Map::new(),
+            },
+        }
+    }
+
+    fn correction(original: &str, replacement: &str) -> Entry {
+        entry(Kind::Correction, original, Some(replacement))
+    }
+
+    fn regex(pattern: &str, replacement: &str) -> Entry {
+        let mut e = correction(pattern, replacement);
+        e.synced.is_regex = true;
+        e
+    }
+
+    fn corrected(entries: Vec<Entry>, text: &str) -> String {
+        Dictionary::with_entries(entries).apply_corrections(text).0
+    }
+
+    #[test]
+    fn replaces_whole_words_only_and_ignores_case() {
+        let entries = || vec![correction("kubernetees", "Kubernetes")];
+        assert_eq!(
+            corrected(entries(), "Deploy to Kubernetees today."),
+            "Deploy to Kubernetes today."
+        );
+        assert_eq!(corrected(entries(), "kuberneteesx"), "kuberneteesx");
+        let mut sensitive = correction("Kubernetees", "Kubernetes");
+        sensitive.synced.case_sensitive = true;
+        assert_eq!(corrected(vec![sensitive], "kubernetees"), "kubernetees");
+    }
+
+    #[test]
+    fn does_not_correct_text_that_reads_as_the_replacement_already() {
+        let entries = || vec![correction("github", "GitHub.com")];
+        assert_eq!(corrected(entries(), "on github"), "on GitHub.com");
+        assert_eq!(corrected(entries(), "on GitHub.com"), "on GitHub.com");
+        let dots = || vec![correction("...", "…")];
+        assert_eq!(corrected(dots(), "wait... now"), "wait… now");
+    }
+
+    #[test]
+    fn an_empty_replacement_removes_the_word_and_its_space() {
+        let entries = || vec![correction("um", "")];
+        assert_eq!(corrected(entries(), "So um we start"), "So we start");
+        assert_eq!(corrected(entries(), "We start um"), "We start");
+        assert_eq!(corrected(entries(), "Well, um yes"), "Well, yes");
+        assert_eq!(corrected(entries(), "umbrella"), "umbrella");
+    }
+
+    #[test]
+    fn the_longest_original_applies_first() {
+        let entries = vec![
+            correction("type", "Type"),
+            correction("type whisper", "TypeWhisper"),
+        ];
+        assert_eq!(
+            corrected(entries, "I use type whisper"),
+            "I use TypeWhisper"
+        );
+    }
+
+    #[test]
+    fn regular_expressions_replace_literally_with_escapes() {
+        let entries = vec![regex(r"(\d+) ?percent", r"$1\s%")];
+        assert_eq!(corrected(entries, "50 percent"), "$1 %");
+        let entries = vec![regex(r"\bteh\b", "the")];
+        assert_eq!(
+            corrected(entries, "Teh end of teh day"),
+            "the end of the day"
+        );
+        // A pattern this build cannot compile does nothing.
+        let entries = vec![regex(r"(?<=a)b", "c")];
+        assert_eq!(corrected(entries, "ab"), "ab");
+    }
+
+    #[test]
+    fn japanese_words_end_at_particles() {
+        let entries = || vec![correction("タイプ", "TypeWhisper")];
+        assert_eq!(corrected(entries(), "タイプを使う"), "TypeWhisperを使う");
+        assert_eq!(corrected(entries(), "タイプライター"), "タイプライター");
+    }
+
+    #[test]
+    fn counts_corrections_that_changed_the_text() {
+        let mut dictionary = Dictionary::with_entries(vec![
+            correction("recieve", "receive"),
+            correction("teh", "the"),
+        ]);
+        let (text, counted) = dictionary.apply_corrections("I recieve mail");
+        assert_eq!(text, "I receive mail");
+        assert!(counted);
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 0]);
+        assert!(!dictionary.apply_corrections("nothing").1);
+    }
+
+    #[test]
+    fn the_prompt_takes_terms_once_until_the_limit() {
+        let dictionary = Dictionary::with_entries(vec![
+            entry(Kind::Term, " Kubernetes ", None),
+            entry(Kind::Term, "kubernetes", None),
+            entry(Kind::Term, "Café", None),
+            entry(Kind::Term, "cafe", None),
+            entry(Kind::Term, "TypeWhisper", None),
+            correction("x", "y"),
+        ]);
+        assert_eq!(
+            dictionary.terms_prompt(PROMPT_MAX_CHARS).as_deref(),
+            Some("Café, Kubernetes, TypeWhisper")
+        );
+        assert_eq!(
+            dictionary.terms_prompt(16).as_deref(),
+            Some("Café, Kubernetes")
+        );
+        assert_eq!(dictionary.terms_prompt(3), None);
+    }
+
+    #[test]
+    fn checks_entries_like_the_mac() {
+        let mut dictionary = Dictionary::with_entries(vec![correction("Teh", "the")]);
+        let draft = |original: &str, is_regex| Draft {
+            original: original.into(),
+            replacement: "x".into(),
+            case_sensitive: false,
+            is_regex,
+        };
+        assert_eq!(
+            dictionary.add(Kind::Correction, &draft("", false)),
+            Err(Invalid::Empty)
+        );
+        assert_eq!(
+            dictionary.add(Kind::Correction, &draft("teh", false)),
+            Err(Invalid::Duplicate)
+        );
+        assert_eq!(
+            dictionary.add(Kind::Correction, &draft("(", true)),
+            Err(Invalid::Regex)
+        );
+        assert!(
+            dictionary
+                .add(Kind::Correction, &draft("teh", true))
+                .is_ok()
+        );
+        assert!(dictionary.add(Kind::Term, &draft("teh", false)).is_ok());
+        let id = dictionary.entries()[0].id.clone();
+        assert!(dictionary.update(&id, &draft("TEH", false)).is_ok());
+    }
+
+    #[test]
+    fn keeps_unknown_fields_and_writes_the_sync_object() {
+        let text = json!({
+            "id": "A", "usageCount": 3, "entryType": "correction", "original": "recieve",
+            "replacement": "receive", "caseSensitive": false, "isEnabled": true,
+            "createdAt": "2026-07-16T10:00:00.000Z", "updatedAt": "2026-07-16T10:05:00.000Z",
+            "source": "autoLearned", "futureField": [1]
+        });
+        let entry: Entry = serde_json::from_value(text.clone()).unwrap();
+        assert_eq!(entry.usage_count, 3);
+        assert!(entry.auto_learned());
+        assert!(!entry.synced.extra.contains_key("id"));
+        assert_eq!(serde_json::to_value(&entry).unwrap(), text);
+        // The part the sync writes is the macOS `dictionary` object.
+        let synced = serde_json::to_value(&entry.synced).unwrap();
+        assert_eq!(synced["source"], "autoLearned");
+        assert!(synced.get("id").is_none() && synced.get("usageCount").is_none());
+    }
+
+    #[test]
+    fn exports_and_imports_the_mac_format() {
+        let mut term = entry(Kind::Term, "TypeWhisper", None);
+        term.synced
+            .extra
+            .insert("ctcMinSimilarity".into(), json!(0.65));
+        let mut learned = correction("recieve", "receive");
+        learned
+            .synced
+            .extra
+            .insert("source".into(), json!("autoLearned"));
+        let dictionary = Dictionary::with_entries(vec![term, learned, regex(r"\d+", "#")]);
+        let exported: Value = serde_json::from_str(&dictionary.export_json()).unwrap();
+        assert_eq!(
+            exported,
+            json!([
+                {"caseSensitive": false, "ctcMinSimilarity": 0.65, "isEnabled": true,
+                 "original": "TypeWhisper", "type": "term"},
+                {"caseSensitive": false, "isEnabled": true, "original": "recieve",
+                 "replacement": "receive", "source": "autoLearned", "type": "correction"},
+                {"caseSensitive": false, "isEnabled": true, "isRegex": true,
+                 "original": "\\d+", "replacement": "#", "type": "correction"}
+            ])
+        );
+
+        let mut other = Dictionary::with_entries(vec![entry(Kind::Term, "typewhisper", None)]);
+        let result = other
+            .import_json(dictionary.export_json().as_bytes())
+            .unwrap();
+        assert_eq!(
+            result,
+            Imported {
+                imported: 2,
+                skipped: 1
+            }
+        );
+        assert!(other.entries()[1].auto_learned());
+        assert!(other.entries()[2].is_regex());
+
+        // Windows writes the same fields in PascalCase.
+        let windows = json!([{"Id": "x", "EntryType": "correction", "Original": "teh",
+                              "Replacement": "the", "CaseSensitive": true, "IsEnabled": false}]);
+        let mut empty = Dictionary::default();
+        empty.import_json(windows.to_string().as_bytes()).unwrap();
+        let imported = &empty.entries()[0];
+        assert!(imported.case_sensitive() && !imported.enabled());
+        assert_eq!(imported.replacement(), Some("the"));
+    }
+
+    #[test]
+    fn refuses_imports_it_cannot_take_whole() {
+        let mut dictionary = Dictionary::default();
+        assert_eq!(dictionary.import_json(b"{}"), Err(ImportError::Format));
+        assert_eq!(dictionary.import_json(b"[]"), Err(ImportError::Empty));
+        assert_eq!(
+            dictionary.import_json(br#"[{"type": "correction", "original": "a"}]"#),
+            Err(ImportError::Missing("replacement"))
+        );
+        assert_eq!(
+            dictionary.import_json(
+                br#"[{"type": "correction", "original": "(", "replacement": "", "isRegex": true}]"#
+            ),
+            Err(ImportError::Regex)
+        );
+        assert!(dictionary.entries().is_empty());
+    }
+
+    #[test]
+    fn writes_times_as_the_mac_does() {
+        let time = now();
+        assert_eq!(time.len(), "2026-07-16T10:00:00.000Z".len());
+        assert!(time.ends_with('Z') && time.as_bytes()[19] == b'.');
+    }
+}
