@@ -2792,7 +2792,7 @@ impl server_profiles::Host for ServerHost {
             app.request(Request::SettingsChanged(
                 tw_openai_compatible::PLUGIN_ID.to_owned(),
             ));
-            language_model::changed(&app);
+            language_model::settings_changed(&app, tw_openai_compatible::PLUGIN_ID);
         }
     }
 }

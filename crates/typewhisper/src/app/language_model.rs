@@ -42,6 +42,11 @@ const LIST_ATTEMPTS: usize = 3;
 /// Why a request that is no longer wanted stops. Its caller drops it without
 /// showing this.
 const NOT_WANTED: &str = "The request is no longer wanted.";
+/// Why a run that waits for its plugin stops when the plugin's settings,
+/// profiles or keys changed meanwhile. Its request starts over with the
+/// settings of the moment, so no text goes out with superseded ones. Not
+/// shown.
+const CHANGED: &str = "The plugin's settings changed.";
 
 /// A provider with the plugin that offers it.
 #[derive(Clone, Debug)]
@@ -129,6 +134,9 @@ pub(super) struct LanguageModels {
     generation: u64,
     /// The runs that wait for their plugin, by plugin ID.
     waiting: Vec<Waiting>,
+    /// Counts each plugin's changes of settings, profiles and keys, by
+    /// plugin ID, so that settings read while one changed are read again.
+    revisions: HashMap<String, u64>,
 }
 
 /// A workflow's request.
@@ -218,12 +226,39 @@ fn stop_unwanted(waiting: &mut Vec<Waiting>) {
     });
 }
 
-/// The settings or keys of the plugin with the ID `plugin` changed: when it
-/// offers language models, they may be ready now, or no longer.
+/// The settings, server profiles or keys of the plugin with the ID `plugin`
+/// changed: when it offers language models, they may be ready now, or no
+/// longer. A run that waits for the plugin with the settings it read before
+/// starts over, so that its text goes out only with the plugin's current
+/// settings. Runs for other plugins go on.
 pub(super) fn settings_changed(app: &Rc<App>, plugin: &str) {
-    if offered_by(&app.state.borrow().plugins, plugin) {
-        changed(app);
+    if !offered_by(&app.state.borrow().plugins, plugin) {
+        return;
     }
+    {
+        let mut models = app.language_models.borrow_mut();
+        *models.revisions.entry(plugin.to_owned()).or_default() += 1;
+        stop_for_new_settings(&mut models.waiting, plugin);
+    }
+    changed(app);
+}
+
+/// Stops each waiting run for the plugin `plugin`, whose settings changed,
+/// so that it starts over.
+fn stop_for_new_settings(waiting: &mut Vec<Waiting>, plugin: &str) {
+    refuse_waiting(waiting, |run| {
+        (run.plugin_id == plugin).then(|| CHANGED.to_owned())
+    });
+}
+
+/// Counts the changes of the settings of the plugin with the ID `plugin`.
+fn settings_revision(app: &App, plugin: &str) -> u64 {
+    app.language_models
+        .borrow()
+        .revisions
+        .get(plugin)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Whether the plugin with the ID `id` among `plugins` offers language
@@ -235,14 +270,17 @@ fn offered_by(plugins: &[InstalledPlugin], id: &str) -> bool {
 }
 
 /// Says in each waiting run for which `refusal` names a reason why it may
-/// not go on, and forgets the runs that are done.
+/// not go on, and forgets the runs that are done. A run keeps the first
+/// reason it got.
 fn refuse_waiting(waiting: &mut Vec<Waiting>, refusal: impl Fn(&Waiting) -> Option<String>) {
     waiting.retain(|waiting| {
         let Some(run) = waiting.run.upgrade() else {
             return false;
         };
         if let Some(why) = refusal(waiting) {
-            *run.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
+            run.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert(why);
         }
         true
     });
@@ -701,10 +739,48 @@ pub(super) async fn process(
     request: Request,
     wanted: Wanted,
 ) -> Result<String, String> {
+    loop {
+        match attempt(app, &request, &wanted).await {
+            Ok(text) => return Ok(text),
+            Err(Stop::Failed(why)) => return Err(why),
+            // The plugin's settings changed before the text went out: the
+            // request starts over with the providers and settings of the
+            // moment.
+            Err(Stop::StartOver) => {}
+        }
+    }
+}
+
+/// Why [`attempt`] ends without the model's text.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    /// Why there is no text, in the app's language.
+    Failed(String),
+    /// The plugin's settings changed before the text went out.
+    StartOver,
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+/// What the gate of a run that ended says: nothing when it stayed open.
+fn gate_result(why: Option<String>) -> Result<(), Stop> {
+    match why {
+        None => Ok(()),
+        Some(why) if why == CHANGED => Err(Stop::StartOver),
+        Some(why) => Err(Stop::Failed(why)),
+    }
+}
+
+/// One go of [`process`].
+async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<String, Stop> {
     let providers = providers(app).await;
     // Before the keyring may ask to be unlocked.
     if !wanted() {
-        return Err(NOT_WANTED.to_owned());
+        return Err(NOT_WANTED.to_owned().into());
     }
     let default = super::workflows::default_model(app);
     let chosen = request.provider_id.as_deref();
@@ -715,7 +791,7 @@ pub(super) async fn process(
         |id| refusal(app, id),
     ) {
         Ok(provider) => provider,
-        Err(Some(refusal)) => return Err(refusal.text()),
+        Err(Some(refusal)) => return Err(refusal.text().into()),
         Err(None) => {
             return Err(match chosen {
                 Some(id) => tr_with(
@@ -725,12 +801,13 @@ pub(super) async fn process(
                 None => tr(
                     "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page.",
                 ),
-            });
+            }
+            .into());
         }
     };
     let (model, effort) = model_and_effort(
         chosen,
-        (request.model, request.effort),
+        (request.model.clone(), request.effort.clone()),
         default,
         &provider.info.id,
     );
@@ -738,8 +815,8 @@ pub(super) async fn process(
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
         model,
-        system_prompt: request.system_prompt,
-        user_text: request.user_text,
+        system_prompt: request.system_prompt.clone(),
+        user_text: request.user_text.clone(),
         temperature: request.temperature.filter(|_| provider.info.temperature),
         effort: effort.filter(|e| provider.info.efforts.iter().any(|c| &c.id == e)),
     };
@@ -749,28 +826,38 @@ pub(super) async fn process(
         .timeout_seconds
         .map_or(DEFAULT_TIMEOUT, |s| Duration::from_secs(u64::from(s)));
     let name = provider.info.name.clone();
+    let revision = settings_revision(app, &plugin.manifest.id);
     let settings = plugin_settings(app, &plugin, true).await;
     // Right before the plugin gets its settings, keys and text, as for
     // audio: while the keyring opened, the dictation may have been
     // cancelled, the plugin may have been turned off, removed or updated,
     // and the managed settings may have changed.
     if !wanted() {
-        return Err(NOT_WANTED.to_owned());
+        return Err(NOT_WANTED.to_owned().into());
+    }
+    // Settings, profiles or keys saved while they were read: read again.
+    if settings_revision(app, &plugin.manifest.id) != revision {
+        return Err(Stop::StartOver);
     }
     // `run` may still wait for the plugin, such as while it lists its
     // providers or runs another request. A change meanwhile that refuses
-    // the plugin, or a cancel, keeps the settings, keys and text here.
-    let (plugin, refused) = hold(app, &plugin.manifest.id, Purpose::Text, Some(wanted))?;
+    // the plugin, or a cancel, keeps the settings, keys and text here, and
+    // new settings make the request start over.
+    let (plugin, refused) = hold(
+        app,
+        &plugin.manifest.id,
+        Purpose::Text,
+        Some(Rc::clone(wanted)),
+    )?;
     let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
     let result = run(app, &plugin, settings, Some(call), Arc::clone(&refused)).await;
-    if let Some(why) = refused
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-    {
-        return Err(why);
-    }
+    gate_result(
+        refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(),
+    )?;
     match result {
         Ok((configured, answer)) => {
             remember(app, &plugin, &configured, generation);
@@ -780,15 +867,12 @@ pub(super) async fn process(
                 .trim()
                 .to_owned();
             if text.is_empty() {
-                Err(tr_with(
-                    "{engine} answered without any text.",
-                    &[("engine", &name)],
-                ))
+                Err(tr_with("{engine} answered without any text.", &[("engine", &name)]).into())
             } else {
                 Ok(text)
             }
         }
-        Err(error) => Err(explain(&error, &name, &plugin.manifest.name)),
+        Err(error) => Err(explain(&error, &name, &plugin.manifest.name).into()),
     }
 }
 
@@ -1109,9 +1193,12 @@ mod tests {
     }
 
     /// Runs a dictation's request off the main thread while another request
-    /// holds the plugin; `meanwhile` may cancel the dictation before the
-    /// other request returns. Returns what the plugin got from the run.
-    fn send_behind_a_slow_request(meanwhile: impl FnOnce(&Cell<bool>)) -> Vec<String> {
+    /// holds the plugin; `meanwhile` may cancel the dictation or change the
+    /// settings before the other request returns. Returns what the plugin
+    /// got from the run.
+    fn send_behind_a_slow_request(
+        meanwhile: impl FnOnce(&Cell<bool>, &mut Vec<Waiting>),
+    ) -> Vec<String> {
         let plugin = Noting::default();
         let slot = Arc::new(Mutex::new(Some(Started {
             process: plugin.clone(),
@@ -1145,7 +1232,7 @@ mod tests {
                 )
             }
         });
-        meanwhile(&current);
+        meanwhile(&current, &mut runs);
         stop_unwanted(&mut runs);
         // The slow request returns, and the run gets the plugin.
         drop(slow);
@@ -1161,7 +1248,7 @@ mod tests {
     fn a_dictation_cancelled_while_it_waits_for_the_plugin_sends_no_text() {
         // Not cancelled, its text goes out once the plugin is free.
         assert_eq!(
-            send_behind_a_slow_request(|_| {}),
+            send_behind_a_slow_request(|_, _| {}),
             [
                 "settings".to_owned(),
                 format!("{LLM_PROCESS} {{\"userText\":\"Dictation\"}}")
@@ -1169,7 +1256,40 @@ mod tests {
         );
         // Cancelled while it waits: the plugin gets neither settings nor
         // text.
-        assert!(send_behind_a_slow_request(|current| current.set(false)).is_empty());
+        assert!(send_behind_a_slow_request(|current, _| current.set(false)).is_empty());
+    }
+
+    #[test]
+    fn waiting_text_goes_out_only_with_the_current_settings() {
+        // Another plugin's settings changed: the text goes out.
+        assert_eq!(
+            send_behind_a_slow_request(|_, runs| stop_for_new_settings(runs, "other")).len(),
+            2
+        );
+        // The server profile changed while the text waited: the plugin
+        // gets neither the old settings nor the text, and the request
+        // starts over with the new settings.
+        let refused = Refused::default();
+        let mut runs = vec![waiting("cloud", Purpose::Text, &refused, None)];
+        stop_for_new_settings(&mut runs, "cloud");
+        assert_eq!(
+            gate_result(refused.lock().unwrap().take()),
+            Err(Stop::StartOver)
+        );
+        assert!(
+            send_behind_a_slow_request(|_, runs| stop_for_new_settings(runs, "cloud")).is_empty()
+        );
+        // A run stopped for another reason keeps it and does not start
+        // over.
+        let cancelled = Refused::default();
+        *cancelled.lock().unwrap() = Some(NOT_WANTED.to_owned());
+        let mut runs = vec![waiting("cloud", Purpose::Text, &cancelled, None)];
+        stop_for_new_settings(&mut runs, "cloud");
+        assert_eq!(
+            gate_result(cancelled.lock().unwrap().take()),
+            Err(Stop::Failed(NOT_WANTED.to_owned()))
+        );
+        assert_eq!(gate_result(None), Ok(()));
     }
 
     /// Runs a request for a plugin that does not run yet; `while_it_starts`
@@ -1186,8 +1306,18 @@ mod tests {
                 initialized: Value::Null,
             })
         };
-        let call = (LLM_PROCESS, json!({"userText": "Dictation"}), Duration::ZERO);
-        let result = run_in(&slot, start, &PluginSettings::default(), Some(call), &refused);
+        let call = (
+            LLM_PROCESS,
+            json!({"userText": "Dictation"}),
+            Duration::ZERO,
+        );
+        let result = run_in(
+            &slot,
+            start,
+            &PluginSettings::default(),
+            Some(call),
+            &refused,
+        );
         let noted = plugin.noted();
         if noted.is_empty() {
             assert_eq!(result.unwrap(), (Value::Null, Value::Null));
