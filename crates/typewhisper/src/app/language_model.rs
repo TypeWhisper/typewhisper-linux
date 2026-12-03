@@ -218,6 +218,22 @@ fn stop_unwanted(waiting: &mut Vec<Waiting>) {
     });
 }
 
+/// The settings or keys of the plugin with the ID `plugin` changed: when it
+/// offers language models, they may be ready now, or no longer.
+pub(super) fn settings_changed(app: &Rc<App>, plugin: &str) {
+    if offered_by(&app.state.borrow().plugins, plugin) {
+        changed(app);
+    }
+}
+
+/// Whether the plugin with the ID `id` among `plugins` offers language
+/// models.
+fn offered_by(plugins: &[InstalledPlugin], id: &str) -> bool {
+    plugins
+        .iter()
+        .any(|p| p.manifest.id == id && offers_models(p))
+}
+
 /// Says in each waiting run for which `refusal` names a reason why it may
 /// not go on, and forgets the runs that are done.
 fn refuse_waiting(waiting: &mut Vec<Waiting>, refusal: impl Fn(&Waiting) -> Option<String>) {
@@ -987,6 +1003,16 @@ mod tests {
             origin: tw_plugin_host::Origin::Catalog,
             incompatible: None,
         }
+    }
+
+    #[test]
+    fn a_saved_key_or_setting_refreshes_only_a_plugin_with_language_models() {
+        let mut transcription = installed("transcription");
+        transcription.manifest.categories = vec!["transcription".to_owned()];
+        let plugins = [installed("models"), transcription];
+        assert!(offered_by(&plugins, "models"));
+        assert!(!offered_by(&plugins, "transcription"));
+        assert!(!offered_by(&plugins, "gone"));
     }
 
     #[test]

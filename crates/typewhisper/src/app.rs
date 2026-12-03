@@ -3112,16 +3112,7 @@ fn save_plugin_setting(app: &Rc<App>, plugin: &str, key: &str, value: Value) {
     match saved {
         Ok(()) => {
             app.request(Request::SettingsChanged(plugin.to_owned()));
-            // Its language models may be ready now, or no longer.
-            let offers_models = app
-                .state
-                .borrow()
-                .plugins
-                .iter()
-                .any(|p| p.manifest.id == plugin && language_model::offers_models(p));
-            if offers_models {
-                language_model::changed(app);
-            }
+            language_model::settings_changed(app, plugin);
         }
         Err(error) => app.notice(&tr_with(
             "The setting could not be saved: {error}",
@@ -3654,6 +3645,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
                 }
             }
             Effect::KeySaved { engine, key } => {
+                language_model::settings_changed(app, &engine);
                 app.show_api_key(&engine, key.as_deref());
                 app.notice(&if key.is_some() {
                     tr("API key saved.")
