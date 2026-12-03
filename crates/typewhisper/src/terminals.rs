@@ -141,8 +141,8 @@ impl TerminalApps {
                 .icon_name("list-remove-symbolic")
                 .tooltip_text(tr("Remove"))
                 .valign(gtk::Align::Center)
-                .css_classes(["flat"])
                 .build();
+            remove.add_css_class("flat");
             remove.update_property(&[gtk::accessible::Property::Label(&tr_with(
                 "Remove {app}",
                 &[("app", name.as_deref().unwrap_or(app_id))],
