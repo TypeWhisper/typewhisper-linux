@@ -2636,6 +2636,7 @@ dependencies = [
  "futures-util",
  "gettext-rs",
  "gstreamer",
+ "libc",
  "libpulse-binding",
  "oo7",
  "serde_json",

@@ -6,6 +6,9 @@
 //! and the switch shows what the portal last confirmed, as the sandbox
 //! cannot see the file. Either way the app then starts at login without its
 //! window, see `reveal_without_status_menu`.
+//!
+//! The managed settings may enforce Launch at Login, which locks the switch,
+//! or recommend it to a user who has not chosen, as on macOS.
 
 use std::rc::Rc;
 
@@ -17,6 +20,7 @@ use tw_platform::i18n::{self, n_, tr, tr_with};
 use tw_platform::settings;
 
 use super::App;
+use crate::managed::{self, LaunchState};
 use crate::pages::general::LanguageNote;
 use crate::{APP_ID, restart, window};
 
@@ -179,18 +183,102 @@ fn restart(app: &App) {
     }
 }
 
-fn show_launch_at_login(app: &App) {
-    let enabled = if autostart::sandboxed() {
+/// The managed settings enforce Launch at Login, or it waits for them.
+fn launch_locked(app: &App) -> bool {
+    managed::launch_plan(&app.managed.borrow().snapshot, LaunchState::default()).locked
+}
+
+/// Whether TypeWhisper starts at login, as far as the app can tell.
+fn starts_at_login(app: &App) -> bool {
+    if autostart::sandboxed() {
         app.settings
             .borrow()
             .bool(settings::LAUNCH_AT_LOGIN_USER_CHOICE, false)
     } else {
         AutostartFile::new(APP_ID).is_ok_and(|file| file.enabled())
+    }
+}
+
+fn show_launch_at_login(app: &App) {
+    let locked = launch_locked(app);
+    app.ui
+        .general
+        .show_launch_at_login(starts_at_login(app), locked);
+}
+
+/// Applies Launch at Login from the managed settings, at the start and when
+/// they change: an enforced value is set after the state before it is kept,
+/// and that state comes back once the value is gone. A recommendation is
+/// set once, for a user who has not chosen.
+pub(super) fn apply_policy(app: &Rc<App>) {
+    let current = starts_at_login(app);
+    let plan = {
+        let settings = app.settings.borrow();
+        let state = LaunchState {
+            current,
+            retained: settings
+                .value(settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE)
+                .and_then(Value::as_bool),
+            // Outside Flatpak, an autostart file is there only when the user
+            // switched it on.
+            user_chose: settings
+                .value(settings::LAUNCH_AT_LOGIN_USER_CHOICE)
+                .is_some()
+                || (current && !autostart::sandboxed()),
+            setup_completed: settings.bool(settings::SETUP_WIZARD_COMPLETED, false),
+            recommendation_applied: settings.bool(
+                settings::MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED,
+                false,
+            ),
+        };
+        managed::launch_plan(&app.managed.borrow().snapshot, state)
     };
-    app.ui.general.show_launch_at_login(enabled);
+    let mut values = Vec::new();
+    if let Some(retain) = plan.retain {
+        values.push((
+            settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE,
+            Value::Bool(retain),
+        ));
+    }
+    if plan.restores {
+        values.push((
+            settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE,
+            Value::Null,
+        ));
+    }
+    if plan.recommendation_applied {
+        values.push((
+            settings::MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED,
+            Value::Bool(true),
+        ));
+    }
+    if !values.is_empty()
+        && let Err(error) = app.settings.borrow_mut().set_values(values)
+    {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+    match plan.set {
+        Some(enable) if enable != current => set_launch_at_login(app, enable, false),
+        _ => show_launch_at_login(app),
+    }
 }
 
 fn change_launch_at_login(app: &Rc<App>, enable: bool) {
+    if launch_locked(app) {
+        // The switch is locked; this only guards against a late change.
+        show_launch_at_login(app);
+        return;
+    }
+    set_launch_at_login(app, enable, true);
+}
+
+/// Turns Launch at Login on or off and shows the outcome. Outside Flatpak,
+/// a change `by_user` is also saved as the user's choice, so a
+/// recommendation leaves it alone.
+fn set_launch_at_login(app: &Rc<App>, enable: bool, by_user: bool) {
     if autostart::sandboxed() {
         glib::spawn_future_local(ask_portal(Rc::clone(app), enable));
         return;
@@ -202,11 +290,18 @@ fn change_launch_at_login(app: &Rc<App>, enable: bool) {
             file.disable()
         }
     });
-    if let Err(error) = changed {
-        app.toast(&tr_with(
+    match changed {
+        Ok(()) if by_user => {
+            let _ = app
+                .settings
+                .borrow_mut()
+                .set_bool(settings::LAUNCH_AT_LOGIN_USER_CHOICE, enable);
+        }
+        Ok(()) => {}
+        Err(error) => app.toast(&tr_with(
             "Launch at Login could not be changed: {error}",
             &[("error", &error.to_string())],
-        ));
+        )),
     }
     // The switch keeps the user's change while it reports it, so the state
     // shows once that is done.
@@ -273,7 +368,7 @@ async fn ask_portal(app: Rc<App>, enable: bool) {
         }
         Err(error) => Err(BackgroundError::Failed(error.to_string())),
     };
-    row.set_sensitive(true);
+    row.set_sensitive(!launch_locked(&app));
     let confirmed = app
         .settings
         .borrow()

@@ -1,12 +1,15 @@
-//! Advanced. For now only its Recording group, as on macOS: when a local
-//! model is unloaded, how short or quiet recordings are judged, and what Esc
-//! does while a dictation runs.
+//! Advanced, as on macOS: Managed Settings while an administrator manages
+//! any, then the Recording group: when a local model is unloaded, how short
+//! or quiet recordings are judged, and what Esc does while a dictation runs.
+
+use std::cell::RefCell;
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
 
 use crate::engine_setup::AutoUnload;
 use crate::hotkeys::CancellationBehavior;
+use crate::managed::Row;
 
 /// Why Esc cannot cancel, if it cannot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +25,7 @@ pub enum EscapeNote {
 
 pub struct AdvancedPage {
     pub page: adw::PreferencesPage,
+    pub managed: ManagedGroup,
     /// "Auto-unload model", with the choices in the order of
     /// `AutoUnload::ALL`.
     pub auto_unload: adw::ComboRow,
@@ -63,10 +67,13 @@ impl AdvancedPage {
         recording.add(&auto_unload);
         recording.add(&quiet_clips);
         recording.add(&cancellation);
+        let managed = ManagedGroup::new();
         let page = adw::PreferencesPage::new();
+        page.add(&managed.group);
         page.add(&recording);
         let page = Self {
             page,
+            managed,
             auto_unload,
             quiet_clips,
             cancellation,
@@ -128,5 +135,90 @@ impl AdvancedPage {
             ),
         };
         self.cancellation.set_subtitle(&format!("{note} {choices}"));
+    }
+}
+
+/// Managed Settings: the values an administrator set, what is wrong with
+/// them, and when they were read. Read-only, as on macOS.
+pub struct ManagedGroup {
+    group: adw::PreferencesGroup,
+    /// The rows of the values and problems shown now.
+    rows: RefCell<Vec<adw::ActionRow>>,
+    checked: adw::ActionRow,
+    pub refresh: gtk::Button,
+}
+
+impl ManagedGroup {
+    fn new() -> Self {
+        let group = adw::PreferencesGroup::builder()
+            .title(tr("Managed Settings"))
+            .visible(false)
+            .build();
+        let refresh = gtk::Button::builder()
+            .label(tr("Refresh"))
+            .valign(gtk::Align::Center)
+            .build();
+        let checked = adw::ActionRow::builder()
+            .subtitle(tr(
+                "TypeWhisper checks again every 30 seconds and when it becomes active.",
+            ))
+            .use_markup(false)
+            .build();
+        checked.add_suffix(&refresh);
+        group.add(&checked);
+        Self {
+            group,
+            rows: RefCell::default(),
+            checked,
+            refresh,
+        }
+    }
+
+    /// Shows the values with their scope, each in a row that a screen
+    /// reader reads as one line, such as "AllowCloudTranscription, Enforced ·
+    /// Off", then each problem in a row of its own.
+    pub fn show(
+        &self,
+        visible: bool,
+        summary: &str,
+        rows: &[Row],
+        problems: &[String],
+        checked: Option<&str>,
+    ) {
+        self.group.set_visible(visible);
+        self.group.set_description(Some(summary));
+        for row in self.rows.take() {
+            self.group.remove(&row);
+        }
+        self.group.remove(&self.checked);
+        let mut shown = Vec::new();
+        for row in rows {
+            let line = adw::ActionRow::builder()
+                .title(row.name)
+                .subtitle(format!("{} · {}", row.scope, row.value))
+                .use_markup(false)
+                .subtitle_selectable(true)
+                .build();
+            if row.invalid {
+                line.add_css_class("tw-failed");
+            }
+            shown.push(line);
+        }
+        for problem in problems {
+            let line = adw::ActionRow::builder()
+                .title(problem.as_str())
+                .title_lines(0)
+                .title_selectable(true)
+                .use_markup(false)
+                .build();
+            line.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+            shown.push(line);
+        }
+        for line in &shown {
+            self.group.add(line);
+        }
+        self.checked.set_title(checked.unwrap_or_default());
+        self.group.add(&self.checked);
+        *self.rows.borrow_mut() = shown;
     }
 }

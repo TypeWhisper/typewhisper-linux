@@ -1471,6 +1471,115 @@ msgstr "像登录时一样启动，不打开窗口"
 msgid "Open File Transcription"
 msgstr "打开文件转录"
 
+#: crates/typewhisper/src/managed.rs
+msgid "Managed by your organization."
+msgstr "由你的组织管理。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "This waits until your organization's settings can be applied."
+msgstr "这将等待，直到可以应用你所在组织的设置。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this plugin."
+msgstr "你的组织不允许此插件。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this transcription provider."
+msgstr "你的组织不允许此转写提供方。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow audio to be transcribed outside this computer."
+msgstr "你的组织不允许在这台电脑之外转写音频。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow text to be processed outside this computer."
+msgstr "你的组织不允许在这台电脑之外处理文本。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow plugin downloads."
+msgstr "你的组织不允许下载插件。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow model downloads."
+msgstr "你的组织不允许下载模型。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is not installed."
+msgstr "你的组织要求的转写提供方未安装。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is turned off."
+msgstr "你的组织要求的转写提供方已关闭。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription model your organization requires is not offered by this provider."
+msgstr "此提供方不提供你的组织要求的转写模型。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The managed settings could not be read. Managed features wait until they can be read again."
+msgstr "无法读取受管理的设置。受管理的功能将等待，直到可以再次读取。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization manages these settings on this computer."
+msgstr "你的组织在这台电脑上管理这些设置。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "No settings are managed on this computer."
+msgstr "这台电脑上没有受管理的设置。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Enforced"
+msgstr "强制"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Invalid value; the setting stays blocked"
+msgstr "值无效；该设置保持锁定"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Recommended"
+msgstr "推荐"
+
+#: crates/typewhisper/src/managed.rs
+msgid "On"
+msgstr "开启"
+
+#: crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "关闭"
+
+#: crates/typewhisper/src/managed.rs
+msgid "External"
+msgstr "外部"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Check only"
+msgstr "仅检查"
+
+#: crates/typewhisper/src/managed.rs
+msgid "User-initiated"
+msgstr "用户发起"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Stable"
+msgstr "稳定版"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Daily"
+msgstr "每日版"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Release Candidate"
+msgstr "候选发布版"
+
+#: crates/typewhisper/src/managed.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "无"
+
+#. Leave {time} as it is.
+#: crates/typewhisper/src/managed.rs
+msgid "Last checked {time}"
+msgstr "上次检查：{time}"
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr "直接插入"
@@ -1554,6 +1663,18 @@ msgstr "桌面没有为用 Esc 取消分配按键。请在其键盘设置中分�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "桌面键盘设置中的另一个快捷键占用了 Esc。请在那里释放 Esc 以用它取消；“取消”快捷键仍可取消。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Managed Settings"
+msgstr "受管理的设置"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Refresh"
+msgstr "刷新"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "TypeWhisper checks again every 30 seconds and when it becomes active."
+msgstr "TypeWhisper 每 30 秒以及在变为活动状态时会重新检查。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
@@ -2146,10 +2267,6 @@ msgid "Stop Preview"
 msgstr "停止预览"
 
 #: crates/typewhisper/src/pages/microphone.rs
-msgid "Off"
-msgstr "关闭"
-
-#: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr "自动（Whisper 模式）"
 
@@ -2308,6 +2425,10 @@ msgstr "请在软件中心安装其附加组件以进行更新。"
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Install its package with your package manager to update it."
 msgstr "请用你的软件包管理器安装其软件包以进行更新。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It is not offered as an engine."
+msgstr "不会作为引擎提供。"
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"
@@ -2849,10 +2970,6 @@ msgstr "录音已开始"
 #: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"
 msgstr "转录成功"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
-msgstr "无"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Recording Start"

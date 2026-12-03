@@ -1,0 +1,856 @@
+//! What the managed settings of `tw_platform::policy` mean for the app: which
+//! plugins, engines and downloads they refuse, the engine and model they
+//! enforce or recommend, Launch at Login, and what Advanced › Managed
+//! Settings lists. The rules and texts are those of the macOS app.
+
+use tw_platform::i18n::{tr, tr_with};
+use tw_platform::policy::{self, Definition, OnLinux, Snapshot, Status, Value};
+
+/// What a locked control says.
+pub fn managed_text() -> String {
+    tr("Managed by your organization.")
+}
+
+/// Why something managed is refused for now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The file cannot be read, or the key that governs it is invalid.
+    Blocked,
+    /// `AllowedPlugins`.
+    Plugin,
+    /// `AllowedTranscriptionProviders`.
+    Provider,
+    /// `AllowCloudTranscription`.
+    CloudAudio,
+    /// `AllowCloudTextProcessing`.
+    CloudText,
+    PluginDownloads,
+    ModelDownloads,
+    /// The enforced engine is another one.
+    Managed,
+    /// The enforced engine is not installed.
+    ProviderMissing,
+    /// The user switched the enforced engine's plugin off.
+    ProviderOff,
+    /// The enforced engine does not list the enforced model.
+    ModelMissing,
+}
+
+impl Refusal {
+    pub fn text(self) -> String {
+        match self {
+            Refusal::Blocked => tr("This waits until your organization's settings can be applied."),
+            Refusal::Plugin => tr("Your organization does not allow this plugin."),
+            Refusal::Provider => {
+                tr("Your organization does not allow this transcription provider.")
+            }
+            Refusal::CloudAudio => tr(
+                "Your organization does not allow audio to be transcribed outside this computer.",
+            ),
+            Refusal::CloudText => {
+                tr("Your organization does not allow text to be processed outside this computer.")
+            }
+            Refusal::PluginDownloads => tr("Your organization does not allow plugin downloads."),
+            Refusal::ModelDownloads => tr("Your organization does not allow model downloads."),
+            Refusal::Managed => managed_text(),
+            Refusal::ProviderMissing => {
+                tr("The transcription provider your organization requires is not installed.")
+            }
+            Refusal::ProviderOff => {
+                tr("The transcription provider your organization requires is turned off.")
+            }
+            Refusal::ModelMissing => tr(
+                "The transcription model your organization requires is not offered by this provider.",
+            ),
+        }
+    }
+}
+
+/// An engine and a model, as a policy names them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pair {
+    pub provider: String,
+    pub model: String,
+}
+
+impl Pair {
+    pub fn names_engine(&self, id: &str) -> bool {
+        self.provider.eq_ignore_ascii_case(id)
+    }
+
+    /// Whether the engine's model with this ID is the one the pair names.
+    /// A model whose ID adds `-int8` is the same model, quantized: Parakeet
+    /// is `parakeet-tdt-0.6b-v3-int8` here and `parakeet-tdt-0.6b-v3` on
+    /// macOS, so one policy names it on both.
+    pub fn names_model(&self, id: &str) -> bool {
+        id == self.model || id.strip_suffix("-int8") == Some(self.model.as_str())
+    }
+}
+
+/// What the managed settings of one snapshot allow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restrictions {
+    allows_cloud_transcription: bool,
+    allows_cloud_text: bool,
+    /// `None` leaves the list open; an empty list allows nothing.
+    allowed_transcription_providers: Option<Vec<String>>,
+    allowed_plugins: Option<Vec<String>>,
+    allows_plugin_downloads: bool,
+    allows_model_downloads: bool,
+    /// The keys whose settings wait, see [`Snapshot::is_blocked`].
+    blocked: Vec<&'static str>,
+    enforced: Option<Pair>,
+    /// The enforced pair is incomplete or invalid, or the file unreadable.
+    pair_blocked: bool,
+    recommended: Option<Pair>,
+}
+
+impl Default for Restrictions {
+    fn default() -> Self {
+        Self::new(&Snapshot::default())
+    }
+}
+
+const GOVERNED: &[&str] = &[
+    policy::ALLOW_CLOUD_TRANSCRIPTION,
+    policy::ALLOW_CLOUD_TEXT_PROCESSING,
+    policy::ALLOWED_TRANSCRIPTION_PROVIDERS,
+    policy::ALLOWED_PLUGINS,
+    policy::ALLOW_PLUGIN_DOWNLOADS,
+    policy::ALLOW_MODEL_DOWNLOADS,
+];
+
+impl Restrictions {
+    pub fn new(snapshot: &Snapshot) -> Self {
+        let allows = |key| {
+            snapshot
+                .enforced(key)
+                .and_then(Value::boolean)
+                .unwrap_or(true)
+        };
+        let list = |key| {
+            snapshot
+                .enforced(key)
+                .and_then(Value::list)
+                .map(<[String]>::to_vec)
+        };
+        let pair = |values: &std::collections::BTreeMap<String, Value>| {
+            let text = |key| values.get(key).and_then(Value::text).map(str::to_owned);
+            Some(Pair {
+                provider: text(policy::TRANSCRIPTION_PROVIDER_ID)?,
+                model: text(policy::TRANSCRIPTION_MODEL_ID)?,
+            })
+        };
+        Self {
+            allows_cloud_transcription: allows(policy::ALLOW_CLOUD_TRANSCRIPTION),
+            allows_cloud_text: allows(policy::ALLOW_CLOUD_TEXT_PROCESSING),
+            allowed_transcription_providers: list(policy::ALLOWED_TRANSCRIPTION_PROVIDERS),
+            allowed_plugins: list(policy::ALLOWED_PLUGINS),
+            allows_plugin_downloads: allows(policy::ALLOW_PLUGIN_DOWNLOADS),
+            allows_model_downloads: allows(policy::ALLOW_MODEL_DOWNLOADS),
+            blocked: GOVERNED
+                .iter()
+                .copied()
+                .filter(|key| snapshot.is_blocked(key))
+                .collect(),
+            enforced: pair(&snapshot.enforced),
+            pair_blocked: snapshot.is_blocked(policy::TRANSCRIPTION_PROVIDER_ID)
+                || snapshot.is_blocked(policy::TRANSCRIPTION_MODEL_ID),
+            recommended: pair(&snapshot.recommended),
+        }
+    }
+
+    fn blocks(&self, key: &str) -> bool {
+        self.blocked.contains(&key)
+    }
+
+    /// The engine and model enforced for every dictation.
+    pub fn enforced(&self) -> Option<&Pair> {
+        self.enforced.as_ref().filter(|_| !self.pair_blocked)
+    }
+
+    /// The engine and model of a user who has not chosen one.
+    pub fn recommended(&self) -> Option<&Pair> {
+        self.recommended.as_ref()
+    }
+
+    /// Whether the engine and model are the policy's, so the pickers are
+    /// locked and nothing the setup picks is saved as the user's choice.
+    pub fn locks_engine(&self) -> bool {
+        self.enforced.is_some() || self.pair_blocked
+    }
+
+    /// Why a plugin may not run or be installed at all: `AllowedPlugins`, or
+    /// every function it has is refused by a cloud key while it does not
+    /// run locally.
+    pub fn plugin(&self, id: &str, locality: &str, categories: &[String]) -> Option<Refusal> {
+        if let Some(refusal) = self.plugin_list(id) {
+            return Some(refusal);
+        }
+        if locality == "local" || categories.is_empty() {
+            return None;
+        }
+        let refusals: Vec<Option<Refusal>> = categories
+            .iter()
+            .map(|category| {
+                if category == "transcription" {
+                    self.cloud_audio(locality)
+                } else {
+                    self.cloud_text(locality)
+                }
+            })
+            .collect();
+        if refusals.iter().all(Option::is_some) {
+            refusals[0]
+        } else {
+            None
+        }
+    }
+
+    /// Why audio may not go to this plugin's engine: the lists and the
+    /// cloud key, without the enforced pair. Engines are named by plugin
+    /// ID; `<plugin ID>:<provider ID>` names a single provider of a plugin
+    /// on macOS, which Linux does not tell apart, so it allows nothing here.
+    pub fn transcription(&self, id: &str, locality: &str) -> Option<Refusal> {
+        if let Some(refusal) = self.plugin_list(id) {
+            return Some(refusal);
+        }
+        if self.blocks(policy::ALLOWED_TRANSCRIPTION_PROVIDERS) {
+            return Some(Refusal::Blocked);
+        }
+        if let Some(allowed) = &self.allowed_transcription_providers
+            && !allowed.iter().any(|entry| entry.eq_ignore_ascii_case(id))
+        {
+            return Some(Refusal::Provider);
+        }
+        self.cloud_audio(locality)
+    }
+
+    /// Why an engine is not offered: [`Self::transcription`], and with an
+    /// enforced pair every other engine.
+    pub fn engine(&self, id: &str, locality: &str) -> Option<Refusal> {
+        if self.pair_blocked {
+            return Some(Refusal::Blocked);
+        }
+        if let Some(pair) = &self.enforced
+            && !pair.names_engine(id)
+        {
+            return Some(Refusal::Managed);
+        }
+        self.transcription(id, locality)
+    }
+
+    /// Why the enforced pair cannot be used, from what is installed: each
+    /// engine's ID, locality and whether the user has its plugin on. The
+    /// model is checked once the engine lists its models, see
+    /// [`Self::model_problem`].
+    pub fn pair_problem<'a>(
+        &self,
+        engines: impl IntoIterator<Item = (&'a str, &'a str, bool)>,
+    ) -> Option<Refusal> {
+        if self.pair_blocked {
+            return Some(Refusal::Blocked);
+        }
+        let pair = self.enforced.as_ref()?;
+        let Some((id, locality, on)) = engines.into_iter().find(|(id, ..)| pair.names_engine(id))
+        else {
+            return Some(Refusal::ProviderMissing);
+        };
+        if let Some(refusal) = self.transcription(id, locality) {
+            return Some(refusal);
+        }
+        (!on).then_some(Refusal::ProviderOff)
+    }
+
+    /// Whether the enforced engine, once started, lacks the enforced model.
+    pub fn model_problem<'a>(
+        &self,
+        engine: &str,
+        models: impl IntoIterator<Item = &'a str>,
+    ) -> Option<Refusal> {
+        let pair = self.enforced()?;
+        let mut models = models.into_iter().peekable();
+        // Before the plugin listed its models there is nothing to tell.
+        models.peek()?;
+        (pair.names_engine(engine) && !models.any(|m| pair.names_model(m)))
+            .then_some(Refusal::ModelMissing)
+    }
+
+    pub fn plugin_downloads(&self) -> Option<Refusal> {
+        if self.blocks(policy::ALLOW_PLUGIN_DOWNLOADS) {
+            Some(Refusal::Blocked)
+        } else {
+            (!self.allows_plugin_downloads).then_some(Refusal::PluginDownloads)
+        }
+    }
+
+    pub fn model_downloads(&self) -> Option<Refusal> {
+        if self.blocks(policy::ALLOW_MODEL_DOWNLOADS) {
+            Some(Refusal::Blocked)
+        } else {
+            (!self.allows_model_downloads).then_some(Refusal::ModelDownloads)
+        }
+    }
+
+    fn plugin_list(&self, id: &str) -> Option<Refusal> {
+        if self.blocks(policy::ALLOWED_PLUGINS) {
+            return Some(Refusal::Blocked);
+        }
+        let allowed = self.allowed_plugins.as_ref()?;
+        (!allowed.iter().any(|entry| entry.eq_ignore_ascii_case(id))).then_some(Refusal::Plugin)
+    }
+
+    /// Cloud, configurable and unknown localities are all refused: only
+    /// `local` is known to stay on the computer.
+    fn cloud_audio(&self, locality: &str) -> Option<Refusal> {
+        if self.blocks(policy::ALLOW_CLOUD_TRANSCRIPTION) {
+            return Some(Refusal::Blocked);
+        }
+        (!self.allows_cloud_transcription && locality != "local").then_some(Refusal::CloudAudio)
+    }
+
+    fn cloud_text(&self, locality: &str) -> Option<Refusal> {
+        if self.blocks(policy::ALLOW_CLOUD_TEXT_PROCESSING) {
+            return Some(Refusal::Blocked);
+        }
+        (!self.allows_cloud_text && locality != "local").then_some(Refusal::CloudText)
+    }
+}
+
+/// What Launch at Login does under a policy, as on macOS: an enforced value
+/// locks the switch and sets it, after the state before is kept; once the
+/// value is gone, that state comes back. A recommendation applies once, to
+/// a user who has neither chosen nor finished setup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaunchPlan {
+    pub locked: bool,
+    /// The state to set.
+    pub set: Option<bool>,
+    /// Keep this as the state before enforcement.
+    pub retain: Option<bool>,
+    /// The kept state is restored; forget it once that worked.
+    pub restores: bool,
+    /// Note that the recommendation was applied.
+    pub recommendation_applied: bool,
+}
+
+/// What the app knows about Launch at Login, for [`launch_plan`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LaunchState {
+    /// TypeWhisper starts at login now.
+    pub current: bool,
+    /// The state kept before enforcement, `managedLaunchAtLoginRetainedState`.
+    pub retained: Option<bool>,
+    /// The user switched it, `launchAtLoginUserChoice`.
+    pub user_chose: bool,
+    /// `setupWizardCompleted`.
+    pub setup_completed: bool,
+    /// `managedLaunchAtLoginRecommendationApplied`.
+    pub recommendation_applied: bool,
+}
+
+pub fn launch_plan(snapshot: &Snapshot, state: LaunchState) -> LaunchPlan {
+    let key = policy::LAUNCH_AT_LOGIN;
+    let enforced = snapshot.enforced(key).and_then(Value::boolean);
+    let mut plan = LaunchPlan {
+        locked: snapshot.is_blocked(key) || enforced.is_some(),
+        ..LaunchPlan::default()
+    };
+    if snapshot.is_blocked(key) {
+        return plan;
+    }
+    if let Some(enforced) = enforced {
+        // Kept before anything changes, so a failed change can still be undone.
+        if state.retained.is_none() {
+            plan.retain = Some(state.current);
+        }
+        plan.set = Some(enforced);
+        return plan;
+    }
+    if let Some(retained) = state.retained {
+        plan.set = Some(retained);
+        plan.restores = true;
+        return plan;
+    }
+    let recommended = snapshot.recommended(key).and_then(Value::boolean);
+    if let Some(recommended) = recommended
+        && !state.setup_completed
+        && !state.user_chose
+        && !state.recommendation_applied
+    {
+        plan.recommendation_applied = true;
+        plan.set = Some(recommended);
+    }
+    plan
+}
+
+/// One line of Managed Settings: a key, where it is set and its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub name: &'static str,
+    pub scope: String,
+    pub value: String,
+    pub invalid: bool,
+}
+
+/// Managed Settings shows while anything is managed or reported, so the
+/// Advanced page of an unmanaged computer stays short.
+pub fn is_visible(snapshot: &Snapshot) -> bool {
+    snapshot.is_managed() || !snapshot.issues.is_empty() || snapshot.status == Status::Unreadable
+}
+
+pub fn summary(snapshot: &Snapshot) -> String {
+    if snapshot.status == Status::Unreadable {
+        tr(
+            "The managed settings could not be read. Managed features wait until they can be read again.",
+        )
+    } else if snapshot.is_managed() {
+        tr("Your organization manages these settings on this computer.")
+    } else {
+        tr("No settings are managed on this computer.")
+    }
+}
+
+/// A line for each enforced, invalid enforced and recommended value, in the
+/// order of the documentation.
+pub fn rows(snapshot: &Snapshot) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for definition in policy::DEFINITIONS {
+        let name = definition.name;
+        if let Some(value) = snapshot.enforced(name) {
+            rows.push(Row {
+                name,
+                scope: tr("Enforced"),
+                value: display(value, definition),
+                invalid: false,
+            });
+        } else if snapshot.invalid_enforced.contains(name) {
+            rows.push(Row {
+                name,
+                scope: tr("Enforced"),
+                value: tr("Invalid value; the setting stays blocked"),
+                invalid: true,
+            });
+        }
+        if let Some(value) = snapshot.recommended(name) {
+            rows.push(Row {
+                name,
+                scope: tr("Recommended"),
+                value: display(value, definition),
+                invalid: false,
+            });
+        }
+    }
+    rows
+}
+
+/// The findings in the file, then the keys the Linux app does not use.
+/// Technical English for administrators, as on macOS.
+pub fn problems(snapshot: &Snapshot) -> Vec<String> {
+    let mut problems: Vec<String> = snapshot.issues.iter().map(|i| i.message.clone()).collect();
+    for definition in policy::DEFINITIONS {
+        let name = definition.name;
+        let set = snapshot.enforced(name).is_some()
+            || snapshot.recommended(name).is_some()
+            || snapshot.invalid_enforced.contains(name);
+        match definition.on_linux {
+            _ if !set => {}
+            OnLinux::Applies => {}
+            OnLinux::NotYet => problems.push(format!(
+                "{name} has no effect yet: TypeWhisper for Linux does not have the feature it controls."
+            )),
+            OnLinux::Never => {
+                problems.push(format!("{name} does not apply to TypeWhisper for Linux and is ignored."))
+            }
+        }
+    }
+    problems
+}
+
+fn display(value: &Value, definition: &Definition) -> String {
+    if definition.sensitive {
+        return "••••••".to_owned();
+    }
+    match value {
+        Value::Boolean(true) => tr("On"),
+        Value::Boolean(false) => tr("Off"),
+        Value::Enumeration(number) => match (definition.name, number) {
+            (policy::UPDATE_MODE, 0) => tr("External"),
+            (policy::UPDATE_MODE, 1) => tr("Check only"),
+            (policy::UPDATE_MODE, 2) => tr("User-initiated"),
+            (policy::UPDATE_CHANNEL, 0) => tr("Stable"),
+            (policy::UPDATE_CHANNEL, 1) => tr("Daily"),
+            (policy::UPDATE_CHANNEL, 2) => tr("Release Candidate"),
+            _ => number.to_string(),
+        },
+        Value::Text(text) => text.clone(),
+        Value::List(items) if items.is_empty() => tr("None"),
+        Value::List(items) => items.join(", "),
+    }
+}
+
+/// "Last checked 14:05:12".
+pub fn last_checked(time: &str) -> String {
+    tr_with("Last checked {time}", &[("time", time)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value as Json, json};
+    use tw_platform::policy::{Reading, validate};
+
+    fn snapshot(value: Json) -> Snapshot {
+        let Json::Object(object) = value else {
+            panic!("not an object");
+        };
+        validate(Reading::Object(object))
+    }
+
+    fn restrictions(value: Json) -> Restrictions {
+        Restrictions::new(&snapshot(value))
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_unmanaged_computer_allows_everything() {
+        let r = Restrictions::default();
+        assert_eq!(
+            r.plugin(
+                "com.typewhisper.groq",
+                "cloud",
+                &strings(&["transcription"])
+            ),
+            None
+        );
+        assert_eq!(r.engine("com.typewhisper.groq", "cloud"), None);
+        assert_eq!(r.plugin_downloads(), None);
+        assert_eq!(r.model_downloads(), None);
+        assert!(!r.locks_engine());
+        assert_eq!(r.pair_problem([]), None);
+    }
+
+    #[test]
+    fn local_only_refuses_cloud_and_configurable_engines() {
+        let r = restrictions(json!({"AllowCloudTranscription": false}));
+        let transcription = strings(&["transcription"]);
+        assert_eq!(r.engine("com.typewhisper.parakeet", "local"), None);
+        assert_eq!(
+            r.engine("com.typewhisper.groq", "cloud"),
+            Some(Refusal::CloudAudio)
+        );
+        assert_eq!(r.engine("x", "configurable"), Some(Refusal::CloudAudio));
+        assert_eq!(r.engine("x", ""), Some(Refusal::CloudAudio));
+        // Groq does nothing else, so it is refused as a whole.
+        assert_eq!(
+            r.plugin("com.typewhisper.groq", "cloud", &transcription),
+            Some(Refusal::CloudAudio)
+        );
+        // OpenAI Compatible also offers language models, which stay allowed.
+        let both = strings(&["transcription", "llm"]);
+        assert_eq!(
+            r.plugin("com.typewhisper.openai-compatible", "configurable", &both),
+            None
+        );
+        let r = restrictions(
+            json!({"AllowCloudTranscription": false, "AllowCloudTextProcessing": false}),
+        );
+        assert_eq!(
+            r.plugin("com.typewhisper.openai-compatible", "configurable", &both),
+            Some(Refusal::CloudAudio)
+        );
+    }
+
+    #[test]
+    fn lists_allow_by_plugin_id_in_any_letter_case() {
+        let r = restrictions(json!({
+            "AllowedPlugins": ["com.typewhisper.Parakeet", "com.typewhisper.groq"],
+            "AllowedTranscriptionProviders": ["COM.TYPEWHISPER.PARAKEET", "com.typewhisper.groq:groq"],
+        }));
+        let transcription = strings(&["transcription"]);
+        assert_eq!(
+            r.plugin("com.typewhisper.parakeet", "local", &transcription),
+            None
+        );
+        assert_eq!(
+            r.plugin("com.typewhisper.whisper-cpp", "local", &transcription),
+            Some(Refusal::Plugin)
+        );
+        assert_eq!(r.engine("com.typewhisper.parakeet", "local"), None);
+        // Allowed as a plugin, but its engine is only named with a provider.
+        assert_eq!(
+            r.engine("com.typewhisper.groq", "cloud"),
+            Some(Refusal::Provider)
+        );
+        assert_eq!(
+            r.engine("com.typewhisper.whisper-cpp", "local"),
+            Some(Refusal::Plugin)
+        );
+        // An empty list allows nothing.
+        let r = restrictions(json!({"AllowedTranscriptionProviders": []}));
+        assert_eq!(
+            r.engine("com.typewhisper.parakeet", "local"),
+            Some(Refusal::Provider)
+        );
+    }
+
+    #[test]
+    fn an_invalid_key_blocks_what_it_governs() {
+        let r = restrictions(
+            json!({"AllowedPlugins": "com.typewhisper.parakeet", "AllowModelDownloads": 1}),
+        );
+        assert_eq!(
+            r.plugin(
+                "com.typewhisper.parakeet",
+                "local",
+                &strings(&["transcription"])
+            ),
+            Some(Refusal::Blocked)
+        );
+        assert_eq!(r.model_downloads(), Some(Refusal::Blocked));
+        assert_eq!(r.plugin_downloads(), None);
+        let unreadable = validate(Reading::Unreadable("x".to_owned()));
+        let r = Restrictions::new(&unreadable);
+        assert_eq!(
+            r.engine("com.typewhisper.parakeet", "local"),
+            Some(Refusal::Blocked)
+        );
+        assert_eq!(r.plugin_downloads(), Some(Refusal::Blocked));
+        assert!(r.locks_engine());
+    }
+
+    #[test]
+    fn downloads_can_be_refused() {
+        let r = restrictions(json!({"AllowPluginDownloads": false, "AllowModelDownloads": false}));
+        assert_eq!(r.plugin_downloads(), Some(Refusal::PluginDownloads));
+        assert_eq!(r.model_downloads(), Some(Refusal::ModelDownloads));
+    }
+
+    #[test]
+    fn an_enforced_pair_is_the_only_engine() {
+        let r = restrictions(json!({
+            "TranscriptionProviderId": "com.typewhisper.Parakeet",
+            "TranscriptionModelId": "parakeet-tdt-0.6b-v3",
+        }));
+        assert!(r.locks_engine());
+        assert_eq!(r.engine("com.typewhisper.parakeet", "local"), None);
+        assert_eq!(
+            r.engine("com.typewhisper.whisper-cpp", "local"),
+            Some(Refusal::Managed)
+        );
+        let installed = [
+            ("com.typewhisper.parakeet", "local", true),
+            ("com.typewhisper.whisper-cpp", "local", true),
+        ];
+        assert_eq!(r.pair_problem(installed), None);
+        // The int8 model here is the macOS model.
+        let pair = r.enforced().unwrap();
+        assert!(pair.names_model("parakeet-tdt-0.6b-v3-int8"));
+        assert!(pair.names_model("parakeet-tdt-0.6b-v3"));
+        assert!(!pair.names_model("parakeet-tdt-0.6b-v2-int8"));
+        assert_eq!(
+            r.model_problem("com.typewhisper.parakeet", ["parakeet-tdt-0.6b-v3-int8"]),
+            None
+        );
+        assert_eq!(
+            r.model_problem("com.typewhisper.parakeet", ["other"]),
+            Some(Refusal::ModelMissing)
+        );
+        assert_eq!(r.model_problem("com.typewhisper.parakeet", []), None);
+    }
+
+    #[test]
+    fn an_unusable_pair_says_why_and_never_falls_back() {
+        let pair = json!({
+            "TranscriptionProviderId": "com.typewhisper.groq",
+            "TranscriptionModelId": "whisper-large-v3",
+        });
+        let r = restrictions(pair.clone());
+        assert_eq!(
+            r.pair_problem([("com.typewhisper.parakeet", "local", true)]),
+            Some(Refusal::ProviderMissing)
+        );
+        assert_eq!(
+            r.pair_problem([("com.typewhisper.groq", "cloud", false)]),
+            Some(Refusal::ProviderOff)
+        );
+        let mut local = pair;
+        local["AllowCloudTranscription"] = json!(false);
+        let r = restrictions(local);
+        assert_eq!(
+            r.pair_problem([("com.typewhisper.groq", "cloud", true)]),
+            Some(Refusal::CloudAudio)
+        );
+        assert_eq!(
+            r.engine("com.typewhisper.groq", "cloud"),
+            Some(Refusal::CloudAudio)
+        );
+        assert_eq!(
+            r.engine("com.typewhisper.parakeet", "local"),
+            Some(Refusal::Managed)
+        );
+        // Half a pair blocks dictation.
+        let r = restrictions(json!({"TranscriptionProviderId": "com.typewhisper.groq"}));
+        assert!(r.enforced().is_none());
+        assert!(r.locks_engine());
+        assert_eq!(r.pair_problem([]), Some(Refusal::Blocked));
+        assert_eq!(
+            r.engine("com.typewhisper.groq", "cloud"),
+            Some(Refusal::Blocked)
+        );
+    }
+
+    #[test]
+    fn a_recommended_pair_locks_nothing() {
+        let r = restrictions(json!({"Recommended": {
+            "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
+            "TranscriptionModelId": "base",
+        }}));
+        assert!(!r.locks_engine());
+        assert_eq!(r.engine("com.typewhisper.parakeet", "local"), None);
+        assert_eq!(
+            r.recommended(),
+            Some(&Pair {
+                provider: "com.typewhisper.whisper-cpp".to_owned(),
+                model: "base".to_owned()
+            })
+        );
+    }
+
+    fn state(current: bool) -> LaunchState {
+        LaunchState {
+            current,
+            ..LaunchState::default()
+        }
+    }
+
+    #[test]
+    fn enforced_launch_at_login_keeps_the_state_before_and_restores_it() {
+        let on = snapshot(json!({"LaunchAtLogin": true}));
+        let plan = launch_plan(&on, state(false));
+        assert_eq!(
+            plan,
+            LaunchPlan {
+                locked: true,
+                set: Some(true),
+                retain: Some(false),
+                ..LaunchPlan::default()
+            }
+        );
+        // The kept state is not overwritten by a later start.
+        let kept = LaunchState {
+            current: true,
+            retained: Some(false),
+            ..LaunchState::default()
+        };
+        assert_eq!(launch_plan(&on, kept).retain, None);
+        // Without the value, the kept state comes back.
+        let plan = launch_plan(&Snapshot::default(), kept);
+        assert_eq!(
+            plan,
+            LaunchPlan {
+                set: Some(false),
+                restores: true,
+                ..LaunchPlan::default()
+            }
+        );
+        assert_eq!(
+            launch_plan(&Snapshot::default(), state(true)),
+            LaunchPlan::default()
+        );
+    }
+
+    #[test]
+    fn an_unreadable_policy_locks_launch_at_login_and_changes_nothing() {
+        let blocked = snapshot(json!({"LaunchAtLogin": "yes"}));
+        assert_eq!(
+            launch_plan(&blocked, state(true)),
+            LaunchPlan {
+                locked: true,
+                ..LaunchPlan::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_recommendation_applies_once_to_a_user_who_never_chose() {
+        let recommended = snapshot(json!({"Recommended": {"LaunchAtLogin": true}}));
+        let plan = launch_plan(&recommended, state(false));
+        assert_eq!(
+            plan,
+            LaunchPlan {
+                set: Some(true),
+                recommendation_applied: true,
+                ..LaunchPlan::default()
+            }
+        );
+        for state in [
+            LaunchState {
+                user_chose: true,
+                ..LaunchState::default()
+            },
+            LaunchState {
+                setup_completed: true,
+                ..LaunchState::default()
+            },
+            LaunchState {
+                recommendation_applied: true,
+                ..LaunchState::default()
+            },
+        ] {
+            assert_eq!(launch_plan(&recommended, state), LaunchPlan::default());
+        }
+    }
+
+    #[test]
+    fn lists_values_and_the_keys_linux_does_not_use() {
+        let s = snapshot(json!({
+            "AllowCloudTranscription": false,
+            "UpdateMode": 0,
+            "ManagedLicenseKey": "secret",
+            "AllowModelDownloads": "no",
+            "AllowedPlugins": [],
+            "Recommended": {"LaunchAtLogin": true, "SuppressOptionalPrompts": true},
+        }));
+        let rows = rows(&s);
+        let shown: Vec<(&str, &str, &str)> = rows
+            .iter()
+            .map(|r| (r.name, r.scope.as_str(), r.value.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("AllowedPlugins", "Enforced", "None"),
+                ("AllowCloudTranscription", "Enforced", "Off"),
+                (
+                    "AllowModelDownloads",
+                    "Enforced",
+                    "Invalid value; the setting stays blocked"
+                ),
+                ("UpdateMode", "Enforced", "External"),
+                ("LaunchAtLogin", "Recommended", "On"),
+                ("SuppressOptionalPrompts", "Recommended", "On"),
+                ("ManagedLicenseKey", "Enforced", "••••••"),
+            ]
+        );
+        assert!(rows[2].invalid);
+        assert_eq!(
+            problems(&s),
+            [
+                "AllowModelDownloads must be a Boolean (true or false).",
+                "UpdateMode does not apply to TypeWhisper for Linux and is ignored.",
+                "SuppressOptionalPrompts has no effect yet: TypeWhisper for Linux does not have the feature it controls.",
+                "ManagedLicenseKey does not apply to TypeWhisper for Linux and is ignored.",
+            ]
+        );
+        assert!(is_visible(&s));
+        assert!(!is_visible(&Snapshot::default()));
+        assert_eq!(
+            summary(&Snapshot::default()),
+            "No settings are managed on this computer."
+        );
+    }
+}

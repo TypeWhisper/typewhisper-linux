@@ -1471,6 +1471,115 @@ msgstr "ログイン時と同じく、ウィンドウを開かずに起動しま
 msgid "Open File Transcription"
 msgstr "ファイル文字起こしを開く"
 
+#: crates/typewhisper/src/managed.rs
+msgid "Managed by your organization."
+msgstr "組織によって管理されています。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "This waits until your organization's settings can be applied."
+msgstr "組織の設定を適用できるまで待機します。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this plugin."
+msgstr "組織はこのプラグインを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this transcription provider."
+msgstr "組織はこの文字起こしプロバイダーを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow audio to be transcribed outside this computer."
+msgstr "組織は、このコンピュータの外で音声を文字起こしすることを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow text to be processed outside this computer."
+msgstr "組織は、このコンピュータの外でテキストを処理することを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow plugin downloads."
+msgstr "組織はプラグインのダウンロードを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow model downloads."
+msgstr "組織はモデルのダウンロードを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is not installed."
+msgstr "組織が指定した文字起こしプロバイダーがインストールされていません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is turned off."
+msgstr "組織が指定した文字起こしプロバイダーがオフになっています。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription model your organization requires is not offered by this provider."
+msgstr "組織が指定した文字起こしモデルは、このプロバイダーでは提供されていません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The managed settings could not be read. Managed features wait until they can be read again."
+msgstr "管理対象の設定を読み取れませんでした。再び読み取れるようになるまで、管理対象の機能は待機します。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization manages these settings on this computer."
+msgstr "このコンピュータでは、組織がこれらの設定を管理しています。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "No settings are managed on this computer."
+msgstr "このコンピュータで管理されている設定はありません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Enforced"
+msgstr "強制"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Invalid value; the setting stays blocked"
+msgstr "無効な値です。この設定はブロックされたままです"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Recommended"
+msgstr "推奨"
+
+#: crates/typewhisper/src/managed.rs
+msgid "On"
+msgstr "オン"
+
+#: crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "オフ"
+
+#: crates/typewhisper/src/managed.rs
+msgid "External"
+msgstr "外部"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Check only"
+msgstr "確認のみ"
+
+#: crates/typewhisper/src/managed.rs
+msgid "User-initiated"
+msgstr "ユーザーが開始"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Stable"
+msgstr "安定版"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Daily"
+msgstr "デイリー"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Release Candidate"
+msgstr "リリース候補版"
+
+#: crates/typewhisper/src/managed.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "なし"
+
+#. Leave {time} as it is.
+#: crates/typewhisper/src/managed.rs
+msgid "Last checked {time}"
+msgstr "最終確認: {time}"
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr "直接挿入"
@@ -1554,6 +1663,18 @@ msgstr "デスクトップが Esc でのキャンセルにキーを割り当て�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "デスクトップのキーボード設定で別のショートカットが Esc を使っています。そこで Esc を解除すると Esc でキャンセルできます。「キャンセル」のホットキーでは引き続きキャンセルできます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Managed Settings"
+msgstr "管理対象の設定"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Refresh"
+msgstr "更新"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "TypeWhisper checks again every 30 seconds and when it becomes active."
+msgstr "TypeWhisperは30秒ごと、およびアクティブになったときに再確認します。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
@@ -2146,10 +2267,6 @@ msgid "Stop Preview"
 msgstr "プレビューを停止"
 
 #: crates/typewhisper/src/pages/microphone.rs
-msgid "Off"
-msgstr "オフ"
-
-#: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr "自動（Whisperモード）"
 
@@ -2308,6 +2425,10 @@ msgstr "更新するには、ソフトウェアでアドオンをインストー
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Install its package with your package manager to update it."
 msgstr "更新するには、パッケージマネージャーでパッケージをインストールしてください。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It is not offered as an engine."
+msgstr "エンジンとして選択できません。"
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"
@@ -2849,10 +2970,6 @@ msgstr "録音を開始しました"
 #: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"
 msgstr "文字起こし成功"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
-msgstr "なし"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Recording Start"

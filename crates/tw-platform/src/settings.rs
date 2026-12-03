@@ -133,6 +133,16 @@ pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
 /// what General shows; outside Flatpak, the file itself tells. The macOS key,
 /// where it holds the user's choice.
 pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
+/// Whether TypeWhisper started at login before the managed settings
+/// enforced Launch at Login, to restore once they no longer do. The macOS key.
+pub const MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE: &str = "managedLaunchAtLoginRetainedState";
+/// The managed settings' recommendation for Launch at Login was applied, which
+/// happens once. The macOS key.
+pub const MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED: &str =
+    "managedLaunchAtLoginRecommendationApplied";
+/// The macOS setup assistant finished. Linux has none, so only settings
+/// brought from a Mac have it.
+pub const SETUP_WIZARD_COMPLETED: &str = "setupWizardCompleted";
 
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.

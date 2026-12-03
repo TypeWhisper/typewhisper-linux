@@ -334,14 +334,22 @@ pub enum Outcome<P> {
     KeySaved(Result<(), String>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Found {
     /// The default engine first.
     pub engines: Vec<InstalledPlugin>,
-    /// The ID of the engine chosen last time.
+    /// The ID of the engine chosen last time, or the one the managed
+    /// settings enforce or recommend.
     pub saved: Option<String>,
-    /// The IDs of the engines whose plugins the user switched off.
+    /// The IDs of the engines that are not offered: those whose plugins the
+    /// user switched off, and those the managed settings refuse.
     pub disabled: Vec<String>,
+    /// Take `saved` even when another engine runs and stays on, as when the
+    /// managed settings start or stop enforcing an engine.
+    pub reselect: bool,
+    /// Why no engine is offered when the managed settings refuse them all,
+    /// in place of the hint to switch one on.
+    pub no_engine: Option<String>,
 }
 
 #[derive(Debug)]
@@ -483,6 +491,8 @@ pub struct EngineSetup<P> {
     enabled: Vec<bool>,
     /// The ID of the engine saved as chosen, for the next start.
     saved: Option<String>,
+    /// Why no engine is offered, when the managed settings refuse them all.
+    no_engine: Option<String>,
     /// The engines are to be looked for, at the start or again after a
     /// plugin was installed, updated or removed. The search waits for the
     /// dictation and the step that run.
@@ -542,6 +552,7 @@ impl<P: Clone> Default for EngineSetup<P> {
             engines: Vec::new(),
             enabled: Vec::new(),
             saved: None,
+            no_engine: None,
             find_asked: false,
             searched: false,
             started: false,
@@ -1108,6 +1119,7 @@ impl<P: Clone> EngineSetup<P> {
                     engines: Vec::new(),
                     saved: self.saved.clone(),
                     disabled: Vec::new(),
+                    ..Default::default()
                 };
                 (none, Some(error))
             }
@@ -1133,6 +1145,7 @@ impl<P: Clone> EngineSetup<P> {
             .collect();
         self.engines = found.engines;
         self.saved = found.saved;
+        self.no_engine = found.no_engine;
         let mut stopped = false;
         match plugin {
             Some(Some(index)) => {
@@ -1160,7 +1173,7 @@ impl<P: Clone> EngineSetup<P> {
         // also when it was never saved and a new plugin comes before it.
         let kept = chosen
             .as_ref()
-            .filter(|_| again)
+            .filter(|_| again && !found.reselect)
             .and_then(|id| self.engines.iter().position(|e| &e.manifest.id == id))
             .filter(|&index| self.enabled[index]);
         self.engine = kept.or_else(|| self.preferred());
@@ -1294,7 +1307,8 @@ impl<P: Clone> EngineSetup<P> {
             }
             self.parked = None;
             if !self.engines.is_empty() {
-                self.model = ModelState::Unavailable(tr(ALL_DISABLED));
+                let reason = self.no_engine.clone();
+                self.model = ModelState::Unavailable(reason.unwrap_or_else(|| tr(ALL_DISABLED)));
             }
             return;
         };
@@ -1554,6 +1568,7 @@ mod tests {
                 engines,
                 saved: Some(saved.into()),
                 disabled: vec![],
+                ..Default::default()
             };
             assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
             test
@@ -1767,6 +1782,7 @@ mod tests {
             engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
             saved: Some("com.example.uninstalled".into()),
             disabled: vec![],
+            ..Default::default()
         };
         assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
         // A choice before the app asks for the start waits for it.
@@ -1785,6 +1801,7 @@ mod tests {
             engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
             saved: None,
             disabled: vec![],
+            ..Default::default()
         };
         assert_eq!(
             test.finish(Outcome::Found(Ok(found))),
@@ -1884,6 +1901,7 @@ mod tests {
             engines: vec![plugin(PARAKEET, "local"), plugin(WHISPER, "local")],
             saved: Some(WHISPER.into()),
             disabled: vec![WHISPER.into()],
+            ..Default::default()
         };
         assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
         assert_eq!(test.start(false), [format!("start {PARAKEET}")]);
@@ -1894,6 +1912,7 @@ mod tests {
             engines: vec![plugin(PARAKEET, "local")],
             saved: None,
             disabled: vec![PARAKEET.into()],
+            ..Default::default()
         };
         assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
         assert!(test.start(false).is_empty());
@@ -3037,7 +3056,75 @@ mod tests {
             engines,
             saved: Some(saved.into()),
             disabled: vec![],
+            ..Default::default()
         })))
+    }
+
+    #[test]
+    fn an_enforced_engine_takes_over_and_hands_back_without_saving() {
+        let mut test = Test::parakeet();
+        let engines = || {
+            vec![
+                plugin(PARAKEET, "local"),
+                plugin(GROQ, "cloud"),
+                plugin(SERVER, "configurable"),
+                plugin(WHISPER, "local"),
+            ]
+        };
+        // The managed settings enforce Whisper: every other engine is off.
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        let log = test.finish(Outcome::Found(Ok(Found {
+            engines: engines(),
+            saved: Some(WHISPER.into()),
+            disabled: vec![PARAKEET.into(), GROQ.into(), SERVER.into()],
+            reselect: true,
+            no_engine: None,
+        })));
+        assert_eq!(log, ["stop 1".to_owned(), format!("start {WHISPER}")]);
+        assert_eq!(test.offered(), [WHISPER]);
+        assert_eq!(
+            test.started(vec![model("tiny", true)], false, "tiny"),
+            ["load tiny in 2"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        // Without them, the saved engine comes back although Whisper is on.
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        let log = test.finish(Outcome::Found(Ok(Found {
+            engines: engines(),
+            saved: Some(PARAKEET.into()),
+            disabled: vec![],
+            reselect: true,
+            no_engine: None,
+        })));
+        assert_eq!(log, ["stop 2".to_owned(), format!("start {PARAKEET}")]);
+        assert_eq!(
+            test.started(vec![model("v3", true)], false, "v3"),
+            ["load v3 in 3"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        // A search again without a reselect keeps the engine that runs.
+        let log = search_again(&mut test, WHISPER, |_| {});
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(test.setup.engine_id(), Some(PARAKEET));
+    }
+
+    #[test]
+    fn says_why_the_managed_settings_leave_no_engine() {
+        let mut test = Test::new();
+        let found = Found {
+            engines: vec![plugin(PARAKEET, "local")],
+            saved: None,
+            disabled: vec![PARAKEET.into()],
+            no_engine: Some("Not allowed".into()),
+            ..Default::default()
+        };
+        assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
+        assert!(test.start(false).is_empty());
+        assert_eq!(
+            *test.setup.state(),
+            ModelState::Unavailable("Not allowed".into())
+        );
     }
 
     /// A newer version of a plugin, as an update leaves it.
@@ -3077,6 +3164,7 @@ mod tests {
             engines: vec![plugin(GROQ, "cloud")],
             saved: None,
             disabled: vec![],
+            ..Default::default()
         };
         assert!(test.finish(Outcome::Found(Ok(found))).is_empty());
         assert_eq!(test.start(false), [format!("start {GROQ}")]);
@@ -3089,6 +3177,7 @@ mod tests {
             engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
             saved: None,
             disabled: vec![],
+            ..Default::default()
         })));
         assert!(log.is_empty(), "{log:?}");
         assert_eq!(test.setup.engine_id(), Some(GROQ));
@@ -3099,6 +3188,7 @@ mod tests {
             engines: vec![plugin(PARAKEET, "local"), plugin(GROQ, "cloud")],
             saved: None,
             disabled: vec![],
+            ..Default::default()
         })));
         assert_eq!(fresh.setup.engine_id(), Some(PARAKEET));
     }
@@ -3221,6 +3311,7 @@ mod tests {
             engines,
             saved: Some(saved.into()),
             disabled: vec![],
+            ..Default::default()
         })))
     }
 }
