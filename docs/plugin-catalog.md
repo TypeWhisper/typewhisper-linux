@@ -398,9 +398,9 @@ every entry on every kind of installation.
 
 | Entry | Shows |
 | --- | --- |
-| NVIDIA Parakeet, AssemblyAI, Gladia, Groq, OpenAI, OpenAI Compatible, OpenRouter, Speechmatics | The plugins of this repository at the version of their manifests, installable everywhere |
+| NVIDIA Parakeet, AssemblyAI, Cohere, Gemini, Gladia, Groq, OpenAI, OpenAI Compatible, OpenRouter, Speechmatics | The plugins of this repository at the version of their manifests, installable everywhere |
 | Whisper | Version 0.2.0, one newer than its manifest: an update |
-| Claude, Gemini, Filler Words | Installable everywhere |
+| Claude, Filler Words | Installable everywhere |
 | Deepgram | The plugin of this repository, but only a download in `flatpak`: downloads switched off in the Flathub build |
 | File Memory | No `package`: not for native installs |
 | Webhook | Packages without `aur`: not for Arch Linux |

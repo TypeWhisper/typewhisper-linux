@@ -25,6 +25,7 @@ mod overlay;
 mod pages;
 mod paste_key;
 mod plugin_settings;
+mod postprocessing;
 mod recovery;
 mod restart;
 mod review;

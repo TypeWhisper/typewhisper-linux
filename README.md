@@ -76,7 +76,9 @@ from the status menu frees their keys until they are resumed.
 | `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |
 | `plugins/whisper-cpp` | OpenAI Whisper through whisper.cpp, as a plugin process |
 | `plugins/assemblyai` | AssemblyAI's speech to text, as a plugin process |
+| `plugins/cohere` | Cohere Transcribe, as a plugin process |
 | `plugins/deepgram` | Deepgram's Nova models, as a plugin process |
+| `plugins/gemini` | Google's Gemini Transcribe, as a plugin process |
 | `plugins/gladia` | Gladia's speech to text, as a plugin process |
 | `plugins/groq` | Groq's hosted Whisper models, as a plugin process |
 | `plugins/openai` | OpenAI's transcription models, such as GPT Transcribe, as a plugin process |
@@ -147,8 +149,9 @@ target/release/typewhisper
 ```
 
 The script builds the release, installs a `.desktop` file that points at it and
-copies the Parakeet, Whisper, AssemblyAI, Deepgram, Gladia, Groq, OpenAI,
-OpenAI-compatible, OpenRouter and Speechmatics plugins to `~/.local/share/typewhisper/plugins`. The desktop portals refuse an app ID
+copies the Parakeet, Whisper, AssemblyAI, Cohere, Deepgram, Gemini, Gladia, Groq,
+OpenAI, OpenAI-compatible, OpenRouter and Speechmatics plugins to
+`~/.local/share/typewhisper/plugins`. The desktop portals refuse an app ID
 without a matching `.desktop` file. In the window, set up the hotkeys, allow
 typing (on GNOME, switch on "Allow Remote Interaction" in the dialog) and
 download the speech model. Under Engine, pick Whisper and one of its models to
@@ -177,7 +180,9 @@ manifests in `packaging/flatpak/`:
 | `com.typewhisper.TypeWhisper.Plugin.Parakeet` | NVIDIA Parakeet, on this computer |
 | `com.typewhisper.TypeWhisper.Plugin.Whisper` | Whisper through whisper.cpp, on this computer |
 | `com.typewhisper.TypeWhisper.Plugin.AssemblyAI` | AssemblyAI's cloud |
+| `com.typewhisper.TypeWhisper.Plugin.Cohere` | Cohere's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.Deepgram` | Deepgram's cloud |
+| `com.typewhisper.TypeWhisper.Plugin.Gemini` | Google's Gemini API |
 | `com.typewhisper.TypeWhisper.Plugin.Gladia` | Gladia's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.Groq` | Groq's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.OpenAI` | OpenAI's cloud |

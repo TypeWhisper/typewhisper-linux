@@ -53,8 +53,9 @@ stage_plugin() {
   install -Dm644 -t "$stage/$slug/licenses" LICENSE "packaging/licenses/$slug-crates.txt"
 }
 
-for entry in assemblyai:com.typewhisper.assemblyai deepgram:com.typewhisper.deepgram \
-  gladia:com.typewhisper.gladia groq:com.typewhisper.groq openai:com.typewhisper.openai \
+for entry in assemblyai:com.typewhisper.assemblyai cohere:com.typewhisper.cohere \
+  deepgram:com.typewhisper.deepgram gemini:com.typewhisper.gemini gladia:com.typewhisper.gladia \
+  groq:com.typewhisper.groq openai:com.typewhisper.openai \
   openai-compatible:com.typewhisper.openai-compatible openrouter:com.typewhisper.openrouter \
   parakeet:com.typewhisper.parakeet speechmatics:com.typewhisper.speechmatics; do
   slug=${entry%%:*} id=${entry#*:}
@@ -100,6 +101,6 @@ for folder in "$stage"/*/files/usr/lib/typewhisper/plugins/*/; do
   done
 done
 
-for slug in assemblyai deepgram gladia groq openai openai-compatible openrouter parakeet speechmatics whisper-cpp; do
+for slug in assemblyai cohere deepgram gemini gladia groq openai openai-compatible openrouter parakeet speechmatics whisper-cpp; do
   python3 packaging/native/packages.py plugin "$slug" "$stage/$slug" /out --arch "$ARCH"
 done

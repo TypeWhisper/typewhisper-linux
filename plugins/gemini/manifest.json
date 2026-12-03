@@ -1,0 +1,25 @@
+{
+  "id": "com.typewhisper.gemini",
+  "name": "Gemini",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-gemini",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"},
+  "settings": [
+    {
+      "key": "transcriptionMode",
+      "type": "choice",
+      "default": "verbatim",
+      "title": "Transcription mode",
+      "description": "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text.",
+      "options": [
+        {"value": "verbatim", "title": "Verbatim"},
+        {"value": "smart", "title": "Smart"}
+      ]
+    }
+  ]
+}

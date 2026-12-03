@@ -310,6 +310,7 @@ mod tests {
             [
                 "AssemblyAI: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.AssemblyAI",
                 "Claude: restart",
+                "Cohere: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Cohere",
                 "Deepgram: DownloadsDisabled",
                 "File Memory: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FileMemory",
                 "Filler Words: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FillerWords",
@@ -329,7 +330,7 @@ mod tests {
             Counts {
                 installed: 4,
                 updates: 1,
-                available: 10
+                available: 11
             }
         );
     }
@@ -350,15 +351,16 @@ mod tests {
         let rows = rows(&catalog, &context);
         let offers: Vec<_> = rows.iter().map(|r| r.offer.clone()).collect();
         assert_eq!(
-            offers[..4],
+            offers[..5],
             [
                 Offer::Command("sudo dnf install typewhisper-plugin-assemblyai".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-claude".into()),
+                Offer::Command("sudo dnf install typewhisper-plugin-cohere".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-deepgram".into()),
                 Offer::Unavailable(Unavailable::PackageForm),
             ]
         );
-        assert_eq!(rows[3].entry.name, "File Memory");
+        assert_eq!(rows[4].entry.name, "File Memory");
         let arch = host(Installation::ArchLinux);
         let context = Context {
             host: &arch,
@@ -481,10 +483,7 @@ mod tests {
             functions: BTreeSet::from(["llm".to_owned(), "tts".to_owned()]),
             ..Filter::default()
         };
-        assert_eq!(
-            shown(&cloud_llm, "en"),
-            ["Claude", "Gemini", "OpenAI Compatible"]
-        );
+        assert_eq!(shown(&cloud_llm, "en"), ["Claude", "OpenAI Compatible"]);
         let search = |query: &str| Filter {
             query: query.into(),
             ..Filter::default()
@@ -496,7 +495,7 @@ mod tests {
         // Functions in the app's words and the catalog's; the author.
         assert_eq!(shown(&search("nachbearb"), "de"), ["Filler Words"]);
         assert_eq!(shown(&search("post-proc"), "de"), ["Filler Words"]);
-        assert_eq!(shown(&search("typewhisper"), "en").len(), 18);
+        assert_eq!(shown(&search("typewhisper"), "en").len(), 19);
         assert_eq!(shown(&search("anthropic"), "en"), ["Claude"]);
     }
 

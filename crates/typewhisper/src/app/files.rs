@@ -24,13 +24,15 @@ use tw_plugin_host::{InstalledPlugin, PluginProcess, Stopper};
 use tw_plugin_protocol::Segment;
 
 use super::{
-    App, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
-    load_model, save_choice,
+    App, Asked, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
+    load_model, save_choice, text_processing, vocabulary,
 };
 use crate::announce::{self, Urgency};
 use crate::engine_setup::ModelInfo;
 use crate::file_queue::{Finished, Item, Queue, State};
+use crate::languages::TextLanguages;
 use crate::pages::file_transcription::{Request, View};
+use crate::postprocessing;
 use crate::transcript_export::{self, Format, Transcript};
 use crate::{sandbox, window};
 
@@ -313,9 +315,15 @@ fn transcribe_all(app: &Rc<App>) {
         return;
     }
     let generation = app.files.borrow_mut().begin();
+    let Asked {
+        options,
+        text_languages,
+    } = app.transcription_options();
     let run = Run {
         source: app.source(),
-        options: app.transcription_options(),
+        options,
+        text_languages,
+        processing: text_processing::options(app),
         engine_name: engine_name(Some(&engine)),
         engine,
         model,
@@ -330,6 +338,9 @@ struct Run {
     model: ModelInfo,
     source: Source,
     options: tw_plugin_protocol::TranscriptionOptions,
+    /// The languages of the text, for its numbers, dates and times.
+    text_languages: TextLanguages,
+    processing: postprocessing::Options,
     engine_name: String,
     generation: u64,
 }
@@ -414,11 +425,19 @@ async fn run_batch(app: Rc<App>, run: Run) {
         let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
         let options = run.options.clone();
         let source = run.source.clone();
-        let answer = gio::spawn_blocking(move || -> Result<Value, CallError> {
+        let text_languages = run.text_languages.clone();
+        let processing = run.processing.clone();
+        let answer = gio::spawn_blocking(move || -> Result<Answer, CallError> {
             let mut process = started.lock().map_err(|_| CallError::Lost)?;
-            process
+            let answer = process
                 .transcribe_with(&samples, &options)
-                .map_err(|e| CallError::from_plugin(e, &source))
+                .map_err(|e| CallError::from_plugin(e, &source))?;
+            Ok(Answer::normalized(
+                &answer,
+                &options,
+                &text_languages,
+                &processing,
+            ))
         })
         .await
         .unwrap_or(Err(CallError::Lost));
@@ -426,18 +445,12 @@ async fn run_batch(app: Rc<App>, run: Run) {
             break;
         }
         match answer {
-            Ok(answer) => {
+            Ok(mut answer) => {
+                answer.correct(|texts| vocabulary::correct(&app, texts));
                 let finished = Finished {
-                    text: answer["text"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned(),
-                    segments: Segment::list_from(&answer),
-                    language: answer["language"]
-                        .as_str()
-                        .filter(|l| !l.is_empty())
-                        .map(str::to_owned),
+                    text: answer.text,
+                    segments: answer.segments,
+                    language: answer.language,
                     duration,
                     processing: began.elapsed().as_secs_f64(),
                     engine: run.engine_name.clone(),
@@ -471,6 +484,76 @@ async fn run_batch(app: Rc<App>, run: Run) {
     refresh(&app);
     if let Some(message) = ended {
         app.announce(&message, Urgency::Normal);
+    }
+}
+
+/// A file's transcript and its segments.
+struct Answer {
+    text: String,
+    segments: Vec<Segment>,
+    language: Option<String>,
+}
+
+impl Answer {
+    /// The engine's answer with numbers, dates and times written as in
+    /// every transcription, in the text and in each segment, as on macOS.
+    fn normalized(
+        answer: &Value,
+        options: &tw_plugin_protocol::TranscriptionOptions,
+        text_languages: &TextLanguages,
+        processing: &postprocessing::Options,
+    ) -> Self {
+        let language = answer["language"]
+            .as_str()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned);
+        let source = postprocessing::Source {
+            language: text_languages.language.as_deref(),
+            language_hints: &text_languages.candidates,
+            detected_language: language.as_deref(),
+            translate: options.translate,
+            ..postprocessing::Source::default()
+        };
+        let normalize =
+            |text: &str| postprocessing::normalize_transcription(text, &source, processing);
+        let text = normalize(answer["text"].as_str().unwrap_or_default())
+            .trim()
+            .to_owned();
+        let segments = Segment::list_from(answer)
+            .into_iter()
+            .map(|segment| Segment {
+                text: normalize(&segment.text),
+                ..segment
+            })
+            .collect();
+        Self {
+            text,
+            segments,
+            language,
+        }
+    }
+
+    /// Applies the dictionary corrections to the text and its segments, as
+    /// on macOS, through `correct`, which gets the text first and then each
+    /// segment. Snippets are for dictations only. A segment that a
+    /// correction leaves blank goes, as blank ones from the engine do, so
+    /// that subtitles get no empty cue.
+    fn correct(&mut self, correct: impl FnOnce(&mut [String])) {
+        let mut texts: Vec<String> = std::iter::once(std::mem::take(&mut self.text))
+            .chain(
+                self.segments
+                    .iter_mut()
+                    .map(|s| std::mem::take(&mut s.text)),
+            )
+            .collect();
+        correct(&mut texts);
+        let mut texts = texts.into_iter();
+        self.text = texts.next().unwrap_or_default();
+        for (segment, text) in self.segments.iter_mut().zip(texts) {
+            segment.text = text;
+        }
+        self.segments
+            .retain(|segment| !segment.text.trim().is_empty());
     }
 }
 
@@ -832,7 +915,81 @@ fn export_failed(app: &App, names: &[String]) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::dictionary::{self, Dictionary, Kind};
+
+    #[test]
+    fn a_files_text_and_segments_are_normalized_and_corrected_alike() {
+        let answer = json!({
+            "text": "  twenty three apples, teh rest  ",
+            "language": "en",
+            "segments": [
+                { "text": " twenty three apples, ", "start": 0.0, "end": 1.5 },
+                // Blank: left out.
+                { "text": " ", "start": 1.5, "end": 1.6 },
+                { "text": "teh rest", "start": 1.6, "end": 2.0 },
+            ],
+        });
+        let processing = postprocessing::Options {
+            numbers: Some(postprocessing::DEFAULT_MINIMUM_NUMBER),
+            keep_short_phrase_punctuation: true,
+            punctuation: Default::default(),
+            native_punctuation: false,
+        };
+        let languages = TextLanguages {
+            language: Some("en".to_owned()),
+            candidates: Vec::new(),
+        };
+        let mut answer = Answer::normalized(
+            &answer,
+            &tw_plugin_protocol::TranscriptionOptions::default(),
+            &languages,
+            &processing,
+        );
+        assert_eq!(answer.text, "23 apples, teh rest");
+        assert_eq!(answer.language.as_deref(), Some("en"));
+
+        let mut dictionary = Dictionary::default();
+        for (original, replacement) in [("teh", "the"), ("pears", "apples")] {
+            dictionary
+                .add(
+                    Kind::Correction,
+                    &dictionary::Draft {
+                        original: original.into(),
+                        replacement: replacement.into(),
+                        ..dictionary::Draft::default()
+                    },
+                )
+                .unwrap();
+        }
+        answer.correct(|texts| {
+            dictionary.apply_corrections_to_all(texts);
+        });
+        assert_eq!(answer.text, "23 apples, the rest");
+        // Each segment keeps its text's place and its times.
+        let segments: Vec<(&str, f64, f64)> = answer
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(segments, [("23 apples,", 0.0, 1.5), ("the rest", 1.6, 2.0)]);
+        // The correction counts once for the text and its segment.
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 0]);
+
+        // A segment that a correction leaves blank goes; the others keep
+        // their times.
+        answer.correct(|texts| texts[1] = " ".to_owned());
+        let segments: Vec<(&str, f64, f64)> = answer
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(segments, [("the rest", 1.6, 2.0)]);
+        assert_eq!(answer.text, "23 apples, the rest");
+    }
 
     #[test]
     fn a_batch_stopped_while_its_plugin_starts_goes_no_further() {
