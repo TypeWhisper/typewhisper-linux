@@ -544,7 +544,7 @@ mod tests {
         let forget = (KEPT, Value::Null);
         assert_eq!(
             saves(Change::Restore, Answer::Confirmed(true), false),
-            [forget.clone()]
+            [(KEPT, Value::Null)]
         );
         // The desktop kept the state, or did not allow the change: asking
         // again at the next start would only ask again.
