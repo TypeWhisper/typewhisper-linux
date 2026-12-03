@@ -459,6 +459,9 @@ pub mod error_kind {
     pub const OUTPUT_TRUNCATED: &str = "outputTruncated";
     /// A language model answered without any text.
     pub const EMPTY_RESPONSE: &str = "emptyResponse";
+    /// The API key belongs to no workspace, which the service needs, as with
+    /// a key that the Claude Console made for a whole organization.
+    pub const KEY_WITHOUT_WORKSPACE: &str = "keyWithoutWorkspace";
 }
 
 /// Largest frame either side accepts. 16 MiB holds about 4 minutes of audio,

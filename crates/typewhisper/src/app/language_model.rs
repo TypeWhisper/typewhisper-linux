@@ -513,6 +513,12 @@ fn explain(error: &PluginError, provider: &str, plugin: &Manifest) -> String {
         ),
         PluginError::Plugin {
             kind: Some(kind), ..
+        } if kind == error_kind::KEY_WITHOUT_WORKSPACE => tr(
+            "This API key isn't assigned to a workspace. In the Claude Console, create a key in \
+             a workspace such as Default.",
+        ),
+        PluginError::Plugin {
+            kind: Some(kind), ..
         } if kind == error_kind::NOT_CONFIGURED => tr_with(
             "“{provider}” has no language model. Choose one for the workflow or in the server profile.",
             &[("provider", provider)],
@@ -654,5 +660,26 @@ mod tests {
         assert_eq!(gone.len(), 3);
         assert_eq!(gone[2].0, "Gone");
         assert_eq!(gone[2].1, "Gone (not available)");
+    }
+
+    #[test]
+    fn explains_a_claude_key_without_a_workspace() {
+        let manifest: Manifest =
+            serde_json::from_str(include_str!("../../../../plugins/claude/manifest.json")).unwrap();
+        let error = |kind: &str| PluginError::Plugin {
+            code: -32020,
+            message: "English".into(),
+            kind: Some(kind.into()),
+            detail: Some("This API key is not scoped to a workspace".into()),
+        };
+        assert_eq!(
+            explain(&error("keyWithoutWorkspace"), "Claude", &manifest),
+            "This API key isn't assigned to a workspace. In the Claude Console, create a key in a \
+             workspace such as Default."
+        );
+        assert_eq!(
+            explain(&error("notConfigured"), "Claude", &manifest),
+            "Claude needs an API key. Add it on the Claude page."
+        );
     }
 }

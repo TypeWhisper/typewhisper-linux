@@ -248,3 +248,83 @@ fn lists_anthropics_models_newest_first() {
             .starts_with("GET /v1/models?limit=1000&after_id=claude-opus-5 HTTP/1.1\r\n")
     );
 }
+
+/// Anthropic's answer to a key that the Claude Console made for a whole
+/// organization, checked live.
+const NO_WORKSPACE: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace…"}}"#;
+
+#[test]
+fn explains_a_key_without_a_workspace() {
+    let other = r#"{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: Field required"}}"#;
+    let (url, _received) = fake_service(vec![
+        ("400 Bad Request", NO_WORKSPACE.into()),
+        ("400 Bad Request", other.into()),
+        ("400 Bad Request", NO_WORKSPACE.into()),
+    ]);
+    let replies = exchange(
+        Claude::at(&format!("{url}/v1")),
+        &[
+            ("initialize", json!({"protocolVersion": PROTOCOL_VERSION})),
+            (
+                SETTINGS_UPDATE,
+                json!({"values": {}, "secrets": {"api-key": "sk-ant-org"}}),
+            ),
+            (
+                LLM_PROCESS,
+                json!({"providerId": "Claude", "systemPrompt": "", "userText": "one"}),
+            ),
+            (
+                LLM_PROCESS,
+                json!({"providerId": "Claude", "systemPrompt": "", "userText": "two"}),
+            ),
+        ],
+    );
+    let error = &replies[2]["error"];
+    assert_eq!(error["data"]["kind"], "keyWithoutWorkspace");
+    assert_eq!(
+        error["message"],
+        "This API key isn't assigned to a workspace. In the Claude Console, create a key in a \
+         workspace such as Default."
+    );
+    assert!(
+        error["data"]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("This API key is not scoped to a workspace")
+    );
+    // Another refused request stays one.
+    let error = &replies[3]["error"];
+    assert_eq!(error["data"]["kind"], "invalidRequest");
+    assert_eq!(
+        error["message"],
+        "API error 400: max_tokens: Field required"
+    );
+    // The model list says the same.
+    let listed = Claude::at(&format!("{url}/v1"))
+        .fetch_models("sk-ant-org")
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(listed.kind, error_kind::KEY_WITHOUT_WORKSPACE);
+}
+
+#[test]
+fn knows_a_key_without_a_workspace_only_by_anthropics_answer() {
+    assert!(names_no_workspace(NO_WORKSPACE));
+    let header_only = json!({"type": "error", "error": {"type": "invalid_request_error",
+        "message": "Missing ANTHROPIC-WORKSPACE-ID header."}});
+    assert!(names_no_workspace(&header_only.to_string()));
+    // Another type, or the words outside the error's message, do not count.
+    let wrong_type = NO_WORKSPACE.replace("invalid_request_error", "permission_error");
+    assert!(!names_no_workspace(&wrong_type));
+    assert!(!names_no_workspace("not scoped to a workspace"));
+    let answer = |status, body: &str| Answer {
+        status,
+        body: body.to_owned(),
+    };
+    // Only a 400 answer.
+    assert_eq!(
+        checked(answer(403, NO_WORKSPACE)).unwrap_err().kind,
+        error_kind::PERMISSION
+    );
+    assert_eq!(checked(answer(200, "{}")).unwrap(), "{}");
+}

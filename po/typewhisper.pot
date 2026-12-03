@@ -370,6 +370,10 @@ msgstr ""
 msgid "{provider} needs an API key. Add it on the {plugin} page."
 msgstr ""
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "This API key isn't assigned to a workspace. In the Claude Console, create a key in a workspace such as Default."
+msgstr ""
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "“{provider}” has no language model. Choose one for the workflow or in the server profile."

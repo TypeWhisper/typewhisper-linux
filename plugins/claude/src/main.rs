@@ -10,7 +10,7 @@ use std::io;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use tw_cloud_llm::{Efforts, Error, FetchedModel, Model, Request, Service, Values};
+use tw_cloud_llm::{Answer, Efforts, Error, FetchedModel, Model, Request, Service, Values};
 use tw_plugin_protocol::error_kind;
 
 const PLUGIN_ID: &str = "com.typewhisper.claude";
@@ -225,6 +225,35 @@ fn refusal_fallback(request: &Request<'_>) -> bool {
     enabled && REFUSAL_FALLBACK_MODELS.contains(&request.model.to_lowercase().as_str())
 }
 
+/// What the macOS and Windows plugins say about a key without a workspace.
+const KEY_WITHOUT_WORKSPACE: &str = "This API key isn't assigned to a workspace. In the Claude \
+     Console, create a key in a workspace such as Default.";
+
+/// The text of a successful answer, or why it failed. The Claude Console
+/// also makes keys for a whole organization, which belong to no workspace;
+/// Anthropic refuses them unless a request names one, which the plugin
+/// does not, so it tells how to make a key that works.
+fn checked(answer: Answer) -> Result<String, Error> {
+    if answer.status == 400 && names_no_workspace(&answer.body) {
+        let mut error = Error::new(error_kind::KEY_WITHOUT_WORKSPACE, KEY_WITHOUT_WORKSPACE);
+        error.detail = Some(tw_cloud_llm::error_detail(&answer.body));
+        return Err(error);
+    }
+    answer.text()
+}
+
+/// Whether Anthropic's error answer says that the key names no workspace.
+fn names_no_workspace(body: &str) -> bool {
+    let Ok(json) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let error = &json["error"];
+    let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+    error["type"] == "invalid_request_error"
+        && (message.contains("anthropic-workspace-id")
+            || message.contains("not scoped to a workspace"))
+}
+
 /// The reply's text, or why it must not be inserted.
 fn reply_text(answer: &str, model: &str) -> Result<String, Error> {
     let json: Value =
@@ -333,14 +362,19 @@ impl Service for Claude {
                 url.push_str("&after_id=");
                 url.push_str(after);
             }
-            let page = match tw_cloud_llm::get_json(
+            let page = tw_cloud_llm::get(
                 &url,
                 &[
                     ("x-api-key", api_key),
                     ("anthropic-version", ANTHROPIC_VERSION),
                 ],
                 Duration::from_secs(15),
-            ) {
+            )
+            .and_then(checked)
+            .and_then(|text| {
+                serde_json::from_str::<Value>(&text).map_err(|_| Error::invalid_response("Claude"))
+            });
+            let page = match page {
                 Ok(page) => page,
                 Err(error) => return Some(Err(error)),
             };
@@ -376,12 +410,12 @@ impl Service for Claude {
         if refusal_fallback(request) {
             headers.push(("anthropic-beta", REFUSAL_FALLBACK_BETA));
         }
-        let answer = tw_cloud_llm::post_json(
+        let answer = checked(tw_cloud_llm::post(
             &format!("{}/messages", self.api),
             &headers,
             &body(request),
             request.timeout,
-        )?;
+        )?)?;
         reply_text(&answer, request.model)
     }
 }

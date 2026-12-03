@@ -370,6 +370,10 @@ msgstr "No se pudo leer el depósito de claves: {error}"
 msgid "{provider} needs an API key. Add it on the {plugin} page."
 msgstr "{provider} necesita una clave de API. Añádela en la página {plugin}."
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "This API key isn't assigned to a workspace. In the Claude Console, create a key in a workspace such as Default."
+msgstr "Esta clave de API no está asignada a ningún espacio de trabajo. En la Claude Console, crea una clave en un espacio de trabajo como Default."
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "“{provider}” has no language model. Choose one for the workflow or in the server profile."

@@ -370,6 +370,10 @@ msgstr "Der Schlüsselbund konnte nicht gelesen werden: {error}"
 msgid "{provider} needs an API key. Add it on the {plugin} page."
 msgstr "{provider} braucht einen API-Schlüssel. Füge ihn auf der Seite „{plugin}“ hinzu."
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "This API key isn't assigned to a workspace. In the Claude Console, create a key in a workspace such as Default."
+msgstr "Dieser API-Schlüssel gehört zu keinem Arbeitsbereich. Erstelle in der Claude Console einen Schlüssel in einem Arbeitsbereich wie Default."
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "“{provider}” has no language model. Choose one for the workflow or in the server profile."

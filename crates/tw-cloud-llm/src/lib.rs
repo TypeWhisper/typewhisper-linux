@@ -29,7 +29,7 @@ use tw_plugin_protocol::{
 };
 
 pub use error::{Error, REQUEST_FAILED, error_detail};
-pub use http::{get_json, post_json};
+pub use http::{Answer, get, get_json, post, post_json};
 pub use models::FetchedModel;
 
 /// The keyring entry of the API key, the macOS plugins' secret name.

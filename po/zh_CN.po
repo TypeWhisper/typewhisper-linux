@@ -370,6 +370,10 @@ msgstr "无法读取密钥环：{error}"
 msgid "{provider} needs an API key. Add it on the {plugin} page."
 msgstr "{provider} 需要 API 密钥。请在“{plugin}”页面添加。"
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "This API key isn't assigned to a workspace. In the Claude Console, create a key in a workspace such as Default."
+msgstr "此 API 密钥未分配到任何工作区。请在 Claude Console 中，于 Default 等工作区内创建密钥。"
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "“{provider}” has no language model. Choose one for the workflow or in the server profile."
