@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-use crate::dictionary::{IMPORT_MAX_BYTES, LoadError, new_id, now, read_json};
+use crate::dictionary::{IMPORT_MAX_BYTES, LoadError, TEXT_MAX_BYTES, new_id, now, read_json};
 
 pub const FILE: &str = "snippets.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -93,6 +94,15 @@ pub struct Snippets {
     /// By trigger, the order in which they apply on macOS.
     snippets: Vec<Snippet>,
     extra: Map<String, Value>,
+}
+
+/// Why expanding stopped early.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    /// A snippet that matched puts in the clipboard, which is not read yet.
+    Clipboard,
+    /// The text would grow past [`TEXT_MAX_BYTES`].
+    TooLong,
 }
 
 impl Snippets {
@@ -244,49 +254,84 @@ impl Snippets {
     /// then. It expands in the same order as `apply`, since one snippet can
     /// put in the trigger of a later one.
     pub fn need_clipboard(&self, text: &str, now: &glib::DateTime) -> bool {
-        let mut result = text.to_owned();
-        for snippet in &self.snippets {
-            if !snippet.enabled() || snippet.trigger().is_empty() {
-                continue;
-            }
-            let ranges = matches(snippet, &result);
-            if ranges.is_empty() {
-                continue;
-            }
-            let replacement = snippet.replacement();
-            if replacement.contains(CLIPBOARD) || replacement.contains("{clipboard}") {
-                return true;
-            }
-            let replacement = expand(replacement, now, "");
-            for range in ranges.into_iter().rev() {
-                result.replace_range(range, &replacement);
-            }
-        }
-        false
+        self.expand_text(text, now, None) == Err(Stop::Clipboard)
     }
 
     /// Expands every enabled snippet in `text`, as `SnippetService.applySnippets`
     /// on macOS, and counts each one that matched. Returns the text and
-    /// whether a count changed.
+    /// whether a count changed. When the snippets would make the text longer
+    /// than [`TEXT_MAX_BYTES`], which one that puts in two triggers of the
+    /// next can do in a few steps, the text stays as dictated and nothing
+    /// is counted.
     pub fn apply(&mut self, text: &str, now: &glib::DateTime, clipboard: &str) -> (String, bool) {
+        match self.expand_text(text, now, Some(clipboard)) {
+            Ok((result, used)) => {
+                for index in &used {
+                    self.snippets[*index].usage_count += 1;
+                }
+                (result, !used.is_empty())
+            }
+            Err(_) => {
+                eprintln!(
+                    "typewhisper: the snippets would make the text longer than {} bytes; \
+                     it stays as dictated",
+                    TEXT_MAX_BYTES.max(text.len())
+                );
+                (text.to_owned(), false)
+            }
+        }
+    }
+
+    /// The text with the snippets expanded in order, and the indices of
+    /// those that matched. Without `clipboard`, stops at the first snippet
+    /// that matches and puts the clipboard in. Each step counts its matches
+    /// and the size they give first, and goes on only within the limit.
+    fn expand_text(
+        &self,
+        text: &str,
+        now: &glib::DateTime,
+        clipboard: Option<&str>,
+    ) -> Result<(String, Vec<usize>), Stop> {
+        let limit = TEXT_MAX_BYTES.max(text.len());
         let mut result = text.to_owned();
-        let mut counted = false;
-        for snippet in &mut self.snippets {
+        let mut used = Vec::new();
+        for (index, snippet) in self.snippets.iter().enumerate() {
             if !snippet.enabled() || snippet.trigger().is_empty() {
                 continue;
             }
-            let ranges = matches(snippet, &result);
-            if ranges.is_empty() {
+            let Some(search) = trigger_search(snippet) else {
+                continue;
+            };
+            let (count, matched) = Matches::new(&search, &result)
+                .fold((0usize, 0usize), |(count, bytes), range| {
+                    (count + 1, bytes + range.len())
+                });
+            if count == 0 {
                 continue;
             }
-            let replacement = expand(snippet.replacement(), now, clipboard);
-            for range in ranges.into_iter().rev() {
-                result.replace_range(range, &replacement);
+            let replacement = snippet.replacement();
+            if clipboard.is_none() && CLIPBOARD_PLACEHOLDER.is_match(replacement) {
+                return Err(Stop::Clipboard);
             }
-            snippet.usage_count += 1;
-            counted = true;
+            let replacement = expand_within(replacement, now, clipboard.unwrap_or(""), limit)
+                .ok_or(Stop::TooLong)?;
+            let size = count
+                .checked_mul(replacement.len())
+                .and_then(|added| (result.len() - matched).checked_add(added))
+                .filter(|size| *size <= limit)
+                .ok_or(Stop::TooLong)?;
+            let mut expanded = String::with_capacity(size);
+            let mut start = 0;
+            for range in Matches::new(&search, &result) {
+                expanded.push_str(&result[start..range.start]);
+                expanded.push_str(&replacement);
+                start = range.end;
+            }
+            expanded.push_str(&result[start..]);
+            result = expanded;
+            used.push(index);
         }
-        (result, counted)
+        Ok((result, used))
     }
 
     /// All snippets as a JSON array with the fields the macOS app syncs.
@@ -424,41 +469,59 @@ fn parse_item(item: &Value) -> Result<ImportItem, ImportError> {
     })
 }
 
-/// Where the snippet's trigger stands as a word in `text`, as
-/// `snippetMatchRanges` on macOS: next to neither a letter, a digit, `_`
-/// nor a mark.
-fn matches(snippet: &Snippet, text: &str) -> Vec<std::ops::Range<usize>> {
-    let Ok(search) = RegexBuilder::new(&regex::escape(snippet.trigger()))
+fn trigger_search(snippet: &Snippet) -> Option<Regex> {
+    RegexBuilder::new(&regex::escape(snippet.trigger()))
         .case_insensitive(!snippet.case_sensitive())
         .build()
-    else {
-        return Vec::new();
-    };
-    let mut ranges = Vec::new();
-    let mut start = 0;
-    while start < text.len() {
-        let Some(found) = search.find_at(text, start) else {
-            break;
-        };
-        if found.is_empty() {
-            break;
-        }
-        let range = found.range();
-        if !is_boundary(text, range.start) || !is_boundary(text, range.end) {
-            start = range.end;
-            continue;
-        }
-        let previous = text[..range.start].graphemes(true).next_back();
-        let next = text[range.end..].graphemes(true).next();
-        if !previous.is_some_and(is_word_character) && !next.is_some_and(is_word_character) {
-            start = range.end;
-            ranges.push(range);
-        } else {
-            // A refused place can overlap a later one that fits.
-            start = range.start + text[range.start..].chars().next().map_or(1, char::len_utf8);
+        .ok()
+}
+
+/// Where the snippet's trigger stands as a word in `text`, as
+/// `snippetMatchRanges` on macOS: next to neither a letter, a digit, `_`
+/// nor a mark. One at a time, so that counting them takes no memory.
+struct Matches<'a> {
+    search: &'a Regex,
+    text: &'a str,
+    start: usize,
+}
+
+impl<'a> Matches<'a> {
+    fn new(search: &'a Regex, text: &'a str) -> Self {
+        Self {
+            search,
+            text,
+            start: 0,
         }
     }
-    ranges
+}
+
+impl Iterator for Matches<'_> {
+    type Item = Range<usize>;
+
+    fn next(&mut self) -> Option<Range<usize>> {
+        let text = self.text;
+        while self.start < text.len() {
+            let found = self.search.find_at(text, self.start)?;
+            if found.is_empty() {
+                self.start = text.len();
+                return None;
+            }
+            let range = found.range();
+            if !is_boundary(text, range.start) || !is_boundary(text, range.end) {
+                self.start = range.end;
+                continue;
+            }
+            let previous = text[..range.start].graphemes(true).next_back();
+            let next = text[range.end..].graphemes(true).next();
+            if !previous.is_some_and(is_word_character) && !next.is_some_and(is_word_character) {
+                self.start = range.end;
+                return Some(range);
+            }
+            // A refused place can overlap a later one that fits.
+            self.start = range.start + text[range.start..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    }
 }
 
 fn is_boundary(text: &str, at: usize) -> bool {
@@ -519,6 +582,17 @@ static SINGLE: LazyLock<[(&str, Regex); 3]> = LazyLock::new(|| {
 
 /// The replacement with its placeholders filled in, in the macOS app's order.
 pub fn expand(replacement: &str, now: &glib::DateTime, clipboard: &str) -> String {
+    expand_within(replacement, now, clipboard, usize::MAX).unwrap_or_default()
+}
+
+/// [`expand`], or `None` when the result would be longer than `limit`
+/// bytes. The clipboard goes in last, after its copies are counted.
+fn expand_within(
+    replacement: &str,
+    now: &glib::DateTime,
+    clipboard: &str,
+    limit: usize,
+) -> Option<String> {
     let mut result = replacement.to_owned();
     for (name, regex) in DOUBLE.iter() {
         result = regex
@@ -548,10 +622,17 @@ pub fn expand(replacement: &str, now: &glib::DateTime, clipboard: &str) -> Strin
     }
     result = result.replace("{day}", &format_date(now, "EEEE"));
     result = result.replace("{year}", &now.year().to_string());
+    let copies = CLIPBOARD_PLACEHOLDER.find_iter(&result).count();
+    copies
+        .checked_mul(clipboard.len())
+        .and_then(|added| result.len().checked_add(added))
+        .filter(|size| *size <= limit)?;
     // One pass, so placeholders in the clipboard text stay as they are.
-    CLIPBOARD_PLACEHOLDER
-        .replace_all(&result, regex::NoExpand(clipboard))
-        .into_owned()
+    Some(
+        CLIPBOARD_PLACEHOLDER
+            .replace_all(&result, regex::NoExpand(clipboard))
+            .into_owned(),
+    )
 }
 
 static CLIPBOARD_PLACEHOLDER: LazyLock<Regex> =
@@ -950,6 +1031,37 @@ mod tests {
         ]);
         assert!(snippets.need_clipboard("address", &time()));
         assert_eq!(snippets.apply("address", &time(), "copied").0, "copied");
+    }
+
+    #[test]
+    fn snippets_that_would_make_the_text_too_long_leave_it_as_dictated() {
+        // Each step puts in two triggers of the next; the last one is large.
+        let large = "x".repeat(3 * 1024 * 1024);
+        let mut snippets = Snippets::with(vec![
+            snippet("a1", "a2 a2"),
+            snippet("a2", "a3 a3"),
+            snippet("a3", &large),
+            snippet("paste", "{{CLIPBOARD}}"),
+        ]);
+        assert!(!snippets.need_clipboard("say a1 paste", &time()));
+        let (text, counted) = snippets.apply("say a1 paste", &time(), "copied");
+        assert_eq!(text, "say a1 paste");
+        assert!(!counted);
+        assert!(snippets.all().iter().all(|s| s.usage_count == 0));
+        // One step less fits.
+        let (text, counted) = snippets.apply("say a2", &time(), "");
+        assert_eq!(text.len(), "say ".len() + 2 * large.len() + 1);
+        assert!(counted);
+    }
+
+    #[test]
+    fn a_clipboard_put_in_too_often_leaves_the_text_as_dictated() {
+        let mut snippets = Snippets::with(vec![snippet("paste", &"{{CLIPBOARD}}".repeat(10))]);
+        let clipboard = "c".repeat(1024 * 1024);
+        assert!(snippets.need_clipboard("paste", &time()));
+        let (text, counted) = snippets.apply("paste", &time(), &clipboard);
+        assert_eq!(text, "paste");
+        assert!(!counted);
     }
 
     #[test]

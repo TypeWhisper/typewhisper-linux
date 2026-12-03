@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gtk::glib;
-use regex::{NoExpand, Regex, RegexBuilder};
+use regex::{Regex, RegexBuilder};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -36,6 +36,11 @@ pub const PROMPT_MAX_CHARS: usize = 600;
 pub const EXPORT_NAME: &str = "dictionary-export.json";
 /// Imports larger than this are refused, as on Windows.
 pub const IMPORT_MAX_BYTES: usize = 5_000_000;
+/// The longest text, in bytes, that snippets and corrections may make of a
+/// dictation, eight times the clipboard text a snippet may put in. A
+/// dictation that is longer already may keep its length. The macOS app has
+/// no such limit; it only stops regular expressions after 250 ms.
+pub const TEXT_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -468,12 +473,22 @@ impl Dictionary {
     }
 
     /// Applies the enabled corrections to `text`, and counts each one that
-    /// changed it. Returns the text and whether a count changed.
+    /// changed it. Returns the text and whether a count changed. A
+    /// correction that would make the text longer than [`TEXT_MAX_BYTES`]
+    /// is skipped, as the macOS app skips a regular expression that runs
+    /// out of time.
     pub fn apply_corrections(&mut self, text: &str) -> (String, bool) {
+        let limit = TEXT_MAX_BYTES.max(text.len());
         let mut result = text.to_owned();
         let mut counted = false;
         for prepared in &self.prepared {
-            let after = prepared.apply(&result);
+            let Some(after) = prepared.apply(&result, limit) else {
+                eprintln!(
+                    "typewhisper: a correction would make the text longer than {limit} bytes; \
+                     it is skipped"
+                );
+                continue;
+            };
             if after != result {
                 if let Some(entry) = self.entries.get_mut(prepared.index) {
                     entry.usage_count += 1;
@@ -700,26 +715,124 @@ fn policy(original: &str) -> Policy {
     }
 }
 
-/// Where the original matches inside its own replacement: the text of the
-/// replacement before and after that match. A match there means the place
-/// reads as the replacement already, so it is not replaced again, which
-/// would turn `GitHub.com` into `GitHub.com.com`.
-struct Context {
-    /// Ends at the match.
-    prefix: Option<Regex>,
-    /// Starts at the match.
-    suffix: Option<Regex>,
+/// Where the original matches inside its own replacement, overlapping
+/// places too, by their byte ranges in the replacement. A match in the text
+/// whose surroundings read as the rest of the replacement is not replaced
+/// again, which would turn `GitHub.com` into `GitHub.com.com`. Only the
+/// ranges are kept, so that a replacement that holds its original many
+/// times takes no more memory than its own length.
+struct Contexts {
+    /// By start; the ends rise with them.
+    ranges: Vec<Range<usize>>,
+    case_sensitive: bool,
+    /// How many bytes of the replacement one byte of the text can match
+    /// at most: 1 when only the same bytes match, otherwise the longest
+    /// character of the replacement.
+    stretch: usize,
 }
 
-impl Context {
-    fn holds(&self, text: &str, range: &Range<usize>) -> bool {
-        self.prefix
-            .as_ref()
-            .is_none_or(|p| p.is_match(&text[..range.start]))
-            && self
-                .suffix
-                .as_ref()
-                .is_none_or(|s| s.is_match(&text[range.end..]))
+impl Contexts {
+    /// A match of the whole replacement is left out: replacing it again
+    /// gives the same text.
+    fn new(search: &Regex, replacement: &str, case_sensitive: bool) -> Self {
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        while start < replacement.len() {
+            let Some(m) = search.find_at(replacement, start) else {
+                break;
+            };
+            if m.is_empty() {
+                break;
+            }
+            if !(m.start() == 0 && m.end() == replacement.len()) {
+                ranges.push(m.range());
+            }
+            start = next_boundary(replacement, m.start());
+        }
+        let stretch = if case_sensitive {
+            1
+        } else {
+            replacement.chars().map(char::len_utf8).max().unwrap_or(1)
+        };
+        Self {
+            ranges,
+            case_sensitive,
+            stretch,
+        }
+    }
+
+    /// Whether the match at `range` of `text` sits inside text that reads as
+    /// `replacement`.
+    fn hold(&self, replacement: &str, text: &str, range: &Range<usize>) -> bool {
+        // Places whose rest of the replacement cannot fit around the match
+        // are skipped without comparing.
+        let before = range.start.saturating_mul(self.stretch);
+        let after = (text.len() - range.end).saturating_mul(self.stretch);
+        let last = self.ranges.partition_point(|r| r.start <= before);
+        let first = self
+            .ranges
+            .partition_point(|r| replacement.len() - r.end > after);
+        self.ranges[first..last.max(first)].iter().any(|place| {
+            reads_backward(
+                &text[..range.start],
+                &replacement[..place.start],
+                self.case_sensitive,
+            ) && reads_forward(
+                &text[range.end..],
+                &replacement[place.end..],
+                self.case_sensitive,
+            )
+        })
+    }
+}
+
+/// Whether `text` ends with `part`, in either case unless `case_sensitive`.
+fn reads_backward(text: &str, part: &str, case_sensitive: bool) -> bool {
+    if case_sensitive {
+        return text.ends_with(part);
+    }
+    let mut chars = text.chars().rev();
+    part.chars()
+        .rev()
+        .all(|p| chars.next().is_some_and(|c| same_letter(c, p)))
+}
+
+/// Whether `text` starts with `part`, in either case unless `case_sensitive`.
+fn reads_forward(text: &str, part: &str, case_sensitive: bool) -> bool {
+    if case_sensitive {
+        return text.starts_with(part);
+    }
+    let mut chars = text.chars();
+    part.chars()
+        .all(|p| chars.next().is_some_and(|c| same_letter(c, p)))
+}
+
+/// Two characters that differ at most in case, close to the case folding of
+/// the search: `K` and the Kelvin sign, `s` and `ſ`, `σ` and `ς`.
+fn same_letter(a: char, b: char) -> bool {
+    a == b || a.to_lowercase().eq(b.to_lowercase()) || a.to_uppercase().eq(b.to_uppercase())
+}
+
+/// A text being built that gives up past `limit` bytes.
+struct Limited {
+    text: String,
+    limit: usize,
+}
+
+impl Limited {
+    fn new(capacity: usize, limit: usize) -> Self {
+        Self {
+            text: String::with_capacity(capacity.min(limit)),
+            limit,
+        }
+    }
+
+    fn push(&mut self, piece: &str) -> Option<()> {
+        if piece.len() > self.limit - self.text.len() {
+            return None;
+        }
+        self.text.push_str(piece);
+        Some(())
     }
 }
 
@@ -728,7 +841,7 @@ enum Matcher {
     Literal {
         policy: Policy,
         search: Regex,
-        contexts: Vec<Context>,
+        contexts: Contexts,
     },
 }
 
@@ -749,26 +862,8 @@ impl Prepared {
             // A pattern this build cannot compile does nothing, as on macOS.
             Matcher::Regex(compile(&original, case_sensitive)?)
         } else {
-            let literal = |text: &str, anchor: &str| {
-                let pattern = match anchor {
-                    "start" => format!(r"\A(?:{})", regex::escape(text)),
-                    "end" => format!(r"(?:{})\z", regex::escape(text)),
-                    _ => regex::escape(text),
-                };
-                compile(&pattern, case_sensitive)
-            };
-            let search = literal(&original, "")?;
-            let contexts = contexts(&search, &replacement)
-                .into_iter()
-                .map(|(prefix, suffix)| Context {
-                    prefix: (!prefix.is_empty())
-                        .then(|| literal(&prefix, "end"))
-                        .flatten(),
-                    suffix: (!suffix.is_empty())
-                        .then(|| literal(&suffix, "start"))
-                        .flatten(),
-                })
-                .collect();
+            let search = compile(&regex::escape(&original), case_sensitive)?;
+            let contexts = Contexts::new(&search, &replacement, case_sensitive);
             Matcher::Literal {
                 policy: policy(&original),
                 search,
@@ -784,11 +879,23 @@ impl Prepared {
         })
     }
 
-    fn apply(&self, text: &str) -> String {
+    /// The text with this correction applied, or `None` when that would
+    /// be longer than `limit` bytes.
+    fn apply(&self, text: &str, limit: usize) -> Option<String> {
         match &self.matcher {
-            Matcher::Regex(regex) => regex
-                .replace_all(text, NoExpand(&expanded_replacement(&self.replacement)))
-                .into_owned(),
+            Matcher::Regex(regex) => {
+                // As `replace_all` with `NoExpand`, within the limit.
+                let replacement = expanded_replacement(&self.replacement);
+                let mut result = Limited::new(text.len(), limit);
+                let mut start = 0;
+                for found in regex.find_iter(text) {
+                    result.push(&text[start..found.start()])?;
+                    result.push(&replacement)?;
+                    start = found.end();
+                }
+                result.push(&text[start..])?;
+                Some(result.text)
+            }
             Matcher::Literal {
                 policy: Policy::Exact,
                 ..
@@ -798,50 +905,57 @@ impl Prepared {
                 } else {
                     text.to_lowercase() == self.original.to_lowercase()
                 };
-                if same {
-                    self.replacement.clone()
+                if !same {
+                    Some(text.to_owned())
+                } else if self.replacement.len() <= limit {
+                    Some(self.replacement.clone())
                 } else {
-                    text.to_owned()
+                    None
                 }
             }
             Matcher::Literal {
                 policy: Policy::Boundary,
                 search,
                 contexts,
-            } => self.replace_words(text, search, contexts),
+            } => self.replace_words(text, search, contexts, limit),
             Matcher::Literal {
                 policy: Policy::Substring,
                 search,
                 contexts,
             } => {
-                let mut result = String::with_capacity(text.len());
+                let mut result = Limited::new(text.len(), limit);
                 let mut start = 0;
                 for found in search.find_iter(text) {
                     if found.is_empty() {
                         break;
                     }
-                    result.push_str(&text[start..found.start()]);
-                    let range = found.range();
-                    if contexts.iter().any(|c| c.holds(text, &range)) {
-                        result.push_str(found.as_str());
+                    result.push(&text[start..found.start()])?;
+                    if contexts.hold(&self.replacement, text, &found.range()) {
+                        result.push(found.as_str())?;
                     } else {
-                        result.push_str(&self.replacement);
+                        result.push(&self.replacement)?;
                     }
                     start = found.end();
                 }
-                result.push_str(&text[start..]);
-                result
+                result.push(&text[start..])?;
+                Some(result.text)
             }
         }
     }
 
     /// `replacingBoundaryMatches` of the macOS app.
-    fn replace_words(&self, text: &str, search: &Regex, contexts: &[Context]) -> String {
+    fn replace_words(
+        &self,
+        text: &str,
+        search: &Regex,
+        contexts: &Contexts,
+        limit: usize,
+    ) -> Option<String> {
         let trimmed = self.original.trim();
         if trimmed.is_empty() {
-            return text.to_owned();
+            return Some(text.to_owned());
         }
-        let mut result = String::with_capacity(text.len());
+        let mut result = Limited::new(text.len(), limit);
         // Text before `start` is in `result`; the search goes on from `from`,
         // which a rejected match moves only one character on, so it cannot
         // hide an overlapping match that stands as a word.
@@ -854,7 +968,7 @@ impl Prepared {
             let range = found.range();
             let word = trim_whitespace(text, &range);
             if !word.is_empty()
-                && !contexts.iter().any(|c| c.holds(text, &range))
+                && !contexts.hold(&self.replacement, text, &range)
                 && is_word_match(text, &word, trimmed)
             {
                 let (replaced, with) = if self.replacement.is_empty() {
@@ -864,44 +978,17 @@ impl Prepared {
                 } else {
                     (range, self.replacement.as_str())
                 };
-                result.push_str(&text[start..replaced.start]);
-                result.push_str(with);
+                result.push(&text[start..replaced.start])?;
+                result.push(with)?;
                 start = replaced.end;
                 from = start;
             } else {
                 from = next_boundary(text, range.start);
             }
         }
-        result.push_str(&text[start..]);
-        result
+        result.push(&text[start..])?;
+        Some(result.text)
     }
-}
-
-/// Where `search` matches in `replacement`, overlapping ones too, as the
-/// text before and after the match. A match of the whole replacement is
-/// left out: replacing it again gives the same text.
-fn contexts(search: &Regex, replacement: &str) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    if replacement.is_empty() {
-        return found;
-    }
-    let mut start = 0;
-    while start < replacement.len() {
-        let Some(m) = search.find_at(replacement, start) else {
-            break;
-        };
-        if m.is_empty() {
-            break;
-        }
-        if !(m.start() == 0 && m.end() == replacement.len()) {
-            found.push((
-                replacement[..m.start()].to_owned(),
-                replacement[m.end()..].to_owned(),
-            ));
-        }
-        start = next_boundary(replacement, m.start());
-    }
-    found
 }
 
 fn next_boundary(text: &str, at: usize) -> usize {
@@ -1063,6 +1150,7 @@ fn starts_with_particle(text: &str) -> bool {
 mod tests {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
 
     use super::*;
     use serde_json::json;
@@ -1085,6 +1173,17 @@ mod tests {
             let _ = fs::set_permissions(&self.0, Permissions::from_mode(0o700));
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// `work`'s result, or a failure when it takes longer than `seconds`.
+    fn within<T: Send + 'static>(seconds: u64, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+        });
+        receiver
+            .recv_timeout(Duration::from_secs(seconds))
+            .expect("the work ends in time")
     }
 
     fn term(original: &str) -> Draft {
@@ -1146,6 +1245,52 @@ mod tests {
         assert_eq!(corrected(entries(), "on GitHub.com"), "on GitHub.com");
         let dots = || vec![correction("...", "…")];
         assert_eq!(corrected(dots(), "wait... now"), "wait… now");
+    }
+
+    #[test]
+    fn text_that_reads_as_the_replacement_stays_in_any_case_and_where_matches_overlap() {
+        let entries = || vec![correction("github", "GitHub.com")];
+        assert_eq!(corrected(entries(), "on GITHUB.COM"), "on GITHUB.COM");
+        let entries = || vec![correction("über", "Über-Daten")];
+        assert_eq!(
+            corrected(entries(), "ÜBER-DATEN über"),
+            "ÜBER-DATEN Über-Daten"
+        );
+        let dashes = || vec![correction("-", "--")];
+        assert_eq!(corrected(dashes(), "a - b"), "a -- b");
+        assert_eq!(corrected(dashes(), "a -- b"), "a -- b");
+        assert_eq!(corrected(dashes(), "a --- b"), "a --- b");
+        // A correction of the case alone still applies.
+        assert_eq!(
+            corrected(vec![correction("github", "GitHub")], "github"),
+            "GitHub"
+        );
+    }
+
+    #[test]
+    fn a_replacement_that_holds_its_original_many_times_prepares_quickly() {
+        // A copy of the text before and after each of these places, and a
+        // pattern for each, took 100 MB and minutes before.
+        let dots = ".".repeat(10_000);
+        let expected = format!("Wait{dots} Then");
+        let text = within(10, move || {
+            let mut dictionary = Dictionary::with_entries(vec![correction(".", &dots)]);
+            dictionary.apply_corrections("Wait. Then").0
+        });
+        assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn a_correction_that_would_make_the_text_too_long_is_skipped() {
+        let mut dictionary = Dictionary::with_entries(vec![
+            regex(".", &"x".repeat(1000)),
+            correction("teh", "the"),
+        ]);
+        let (text, counted) = dictionary.apply_corrections(&"teh ".repeat(2500));
+        assert_eq!(text, "the ".repeat(2500));
+        assert!(counted);
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [0, 1]);
     }
 
     #[test]
