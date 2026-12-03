@@ -297,11 +297,15 @@ fn anchor(window: &gtk::Window, layout: &Layout, offset: i32) {
 /// indicator.
 fn layer_window(namespace: &str, child: &impl IsA<gtk::Widget>) -> gtk::Window {
     // Not part of the application: GtkApplication would list it among its
-    // windows, and activating the app presents the first of them.
+    // windows, and activating the app presents the first of them. The
+    // compositor closes a layer surface whose screen goes away; the window
+    // then hides rather than going for good, and maps again on another
+    // screen, see `Overlay::screens_changed`.
     let window = gtk::Window::builder()
         .css_classes(["tw-overlay"])
         .decorated(false)
         .resizable(false)
+        .hide_on_close(true)
         .child(child)
         .build();
     window.init_layer_shell();
@@ -314,6 +318,51 @@ fn layer_window(namespace: &str, child: &impl IsA<gtk::Widget>) -> gtk::Window {
         }
     });
     window
+}
+
+/// The screen the compositor last put `window` on, as it told GTK. Once that
+/// screen is gone, GTK no longer names it for the surface but guesses one
+/// from the surface's position, which a layer surface does not have.
+fn track_screen(window: &gtk::Window) -> Rc<RefCell<Option<gdk::Monitor>>> {
+    let screen = Rc::new(RefCell::new(None));
+    let tracked = Rc::clone(&screen);
+    window.connect_realize(move |window| {
+        if let Some(surface) = window.surface() {
+            let tracked = Rc::clone(&tracked);
+            surface.connect_enter_monitor(move |_, monitor| {
+                tracked.replace(Some(monitor.clone()));
+            });
+        }
+    });
+    screen
+}
+
+/// Whether GDK knows a screen. GTK quits when a window maps without one
+/// (gtk4-layer-shell issue 79), and KWin reports none while its only screen
+/// sleeps, as its placeholder output is no output for clients.
+fn has_screens() -> bool {
+    gdk::Display::default().is_some_and(|display| display.monitors().n_items() > 0)
+}
+
+/// Whether the layer shell library maps `window` again itself when screens
+/// come or go. From 1.1.1 on it does so for a surface without a screen of its
+/// own, on the compositor's active screen; one that is set on a screen
+/// follows only that screen.
+fn follows_screens_itself(window: &gtk::Window) -> bool {
+    let version = (
+        gtk4_layer_shell::major_version(),
+        gtk4_layer_shell::minor_version(),
+        gtk4_layer_shell::micro_version(),
+    );
+    version >= (1, 1, 1) && window.monitor().is_none()
+}
+
+/// A visible surface whose screen went away. The compositor closed it, and a
+/// layer shell library before 1.1.1 leaves it so.
+fn lost_screen(window: &gtk::Window, screen: &RefCell<Option<gdk::Monitor>>) -> bool {
+    window.is_visible()
+        && !follows_screens_itself(window)
+        && !screen.borrow().as_ref().is_some_and(|m| m.is_valid())
 }
 
 /// One side of the pill: a widget for each content, of which it shows one.
@@ -448,6 +497,8 @@ struct NoticeCard {
     countdown: gtk::ProgressBar,
     /// Counts the notices, so that a timer only ends its own.
     generation: Rc<Cell<u64>>,
+    /// See [`track_screen`].
+    screen: Rc<RefCell<Option<gdk::Monitor>>>,
 }
 
 impl NoticeCard {
@@ -483,6 +534,7 @@ impl NoticeCard {
         card.append(&text);
         card.append(&countdown);
         let window = layer_window("typewhisper-notice", &card);
+        let screen = track_screen(&window);
         Self {
             window,
             card,
@@ -490,6 +542,7 @@ impl NoticeCard {
             text,
             countdown,
             generation: Rc::default(),
+            screen,
         }
     }
 }
@@ -516,6 +569,11 @@ pub struct Overlay {
     bars: RefCell<Option<gtk::TickCallbackId>>,
     /// The state and text shown, for a warning that comes and goes.
     shown: RefCell<(String, String)>,
+    /// The app sent a state other than `idle`. Without a screen, the
+    /// indicator waits for one.
+    wanted: Cell<bool>,
+    /// See [`track_screen`].
+    screen: Rc<RefCell<Option<gdk::Monitor>>>,
     warning: RefCell<String>,
     layout: Cell<Layout>,
     details: RefCell<Details>,
@@ -600,8 +658,11 @@ impl Overlay {
         }
 
         let window = layer_window("typewhisper-indicator", &pill);
+        let screen = track_screen(&window);
         let overlay = Self {
             window,
+            screen,
+            wanted: Cell::new(false),
             pill,
             dot,
             ready,
@@ -666,14 +727,27 @@ impl Overlay {
     }
 
     /// Screens came or went. The compositor closes a layer surface whose
-    /// screen is gone, and the layer shell library keeps its window shown, so
-    /// the indicator would stay away while it always shows: after `removed`,
-    /// the visible surfaces map again, on a screen that is there. A primary
-    /// screen that comes back may be named before GTK knows it, so a new
-    /// screen moves them to the primary one.
-    pub fn screens_changed(&self, removed: bool) {
-        if removed || self.layout.get().screen == Screen::Primary {
-            self.map_on_screen(false);
+    /// screen is gone, so a surface that was there maps again on a screen
+    /// that is there, see [`lost_screen`]. An indicator that waited for a
+    /// screen, or that hid as the compositor closed its surface, maps too. On the
+    /// active screen, the others stay where they are, also during a
+    /// dictation. A primary screen that comes back may be named before GTK
+    /// knows it, so any change moves them to the primary one.
+    pub fn screens_changed(&self) {
+        if !has_screens() {
+            return;
+        }
+        let missing = self.wanted.get() && !self.window.is_visible();
+        let moves = match self.layout.get().screen {
+            Screen::Primary => true,
+            Screen::Active => {
+                missing
+                    || lost_screen(&self.window, &self.screen)
+                    || lost_screen(&self.notice.window, &self.notice.screen)
+            }
+        };
+        if moves {
+            self.map_on_screen(missing);
         }
     }
 
@@ -681,8 +755,12 @@ impl Overlay {
     /// notice card on the screen the layout names. The compositor places a
     /// layer surface only when it maps, so a surface on another screen, or on
     /// the compositor's active screen, maps again. Both map together, so
-    /// that they share the active screen.
+    /// that they share the active screen. Without a screen nothing maps;
+    /// [`Self::screens_changed`] does it once one is there.
     fn map_on_screen(&self, show: bool) {
+        if !has_screens() {
+            return;
+        }
         let monitor = self.layout_monitor();
         for (window, show) in [(&self.window, show), (&self.notice.window, false)] {
             if !window.is_visible() {
@@ -739,6 +817,7 @@ impl Overlay {
         self.stop_timer();
         // A new state ends a warning; the app sends it again if it lasts.
         self.warning.borrow_mut().clear();
+        self.wanted.set(state != "idle");
         if state == "idle" {
             self.window.set_visible(false);
             self.place_notice();
@@ -875,7 +954,8 @@ impl Overlay {
         let notice = &self.notice;
         let generation = notice.generation.get() + 1;
         notice.generation.set(generation);
-        if text.is_empty() {
+        // Without a screen, the toast in the window has to do.
+        if text.is_empty() || !has_screens() {
             notice.window.set_visible(false);
             return;
         }

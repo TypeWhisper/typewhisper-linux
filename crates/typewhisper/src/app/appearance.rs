@@ -153,18 +153,29 @@ fn watch_screens(app: &Rc<App>) {
         return;
     };
     let weak = Rc::downgrade(app);
+    // Once GTK has taken in the change.
+    let changed = move || {
+        let weak = weak.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(app) = weak.upgrade()
+                && let Some(overlay) = app.state.borrow().overlay.as_ref()
+            {
+                overlay.screens_changed();
+            }
+        });
+    };
     display
         .monitors()
-        .connect_items_changed(move |_, _, removed, _| {
-            // Once GTK has taken in the change.
-            let weak = weak.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(app) = weak.upgrade()
-                    && let Some(overlay) = app.state.borrow().overlay.as_ref()
-                {
-                    overlay.screens_changed(removed > 0);
+        .connect_items_changed(move |monitors, position, _, added| {
+            // GTK lists a new screen before the compositor names it, and the
+            // overlay knows the primary one by its name.
+            for index in position..position + added {
+                if let Some(monitor) = monitors.item(index).and_downcast::<gtk::gdk::Monitor>() {
+                    let changed = changed.clone();
+                    monitor.connect_connector_notify(move |_| changed());
                 }
-            });
+            }
+            changed();
         });
 }
 
