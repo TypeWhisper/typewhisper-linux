@@ -36,6 +36,9 @@ const KEPT_SESSIONS: usize = 32;
 const FLATPAK_COMMAND: &str = "flatpak run com.typewhisper.TypeWhisper";
 /// Uploads wait here while they are decoded.
 const UPLOADS: &str = "api-uploads";
+/// The longest form field read as an option; language hints and model IDs
+/// are far shorter.
+const MAX_FIELD: usize = 4096;
 /// How long a transcription with `await_download` waits for the model; the
 /// command line tool waits 30 minutes for the answer.
 const MODEL_WAIT: Duration = Duration::from_secs(20 * 60);
@@ -490,6 +493,22 @@ fn bad_request(message: &str) -> Refusal {
 }
 
 impl Options {
+    /// The names [`Options::set`] reads.
+    const NAMES: [&str; 12] = [
+        "language",
+        "language_hint",
+        "language_hints",
+        "task",
+        "response_format",
+        "engine",
+        "model",
+        "target_language",
+        "apply_corrections",
+        "normalize_numbers",
+        "detect_speakers",
+        "await_download",
+    ];
+
     /// Sets an option from a form field, a header without its `x-`, or a
     /// query parameter. Options this app ignores, such as `prompt`, pass.
     fn set(&mut self, name: &str, value: &str) -> Result<(), Refusal> {
@@ -659,13 +678,29 @@ fn read_form(mut parts: Vec<Part>, head: &Head) -> Result<(Part, Options), Refus
     let file = parts.remove(index);
     let mut options = Options::default();
     for part in &parts {
-        let name = part.name.trim_end_matches("[]");
-        options.set(name, &String::from_utf8_lossy(&part.data))?;
+        if let Some((name, value)) = form_option(part)? {
+            options.set(name, &value)?;
+        }
     }
     if let Some(value) = head.query("await_download") {
         options.set("await_download", value)?;
     }
     Ok((file, options))
+}
+
+/// The option a form field sets, and its value. Other parts, such as
+/// `prompt` or a second file, stay unread, since one can hold most of an
+/// upload.
+fn form_option(part: &Part) -> Result<Option<(&str, String)>, Refusal> {
+    let name = part.name.trim_end_matches("[]");
+    if !Options::NAMES.contains(&name) {
+        return Ok(None);
+    }
+    if part.data.len() > MAX_FIELD {
+        return Err(bad_request(&format!("Invalid '{name}' value")));
+    }
+    let value = String::from_utf8_lossy(&part.data).into_owned();
+    Ok(Some((name, value)))
 }
 
 fn extension_of_type(content_type: &str) -> String {
@@ -1335,6 +1370,41 @@ mod tests {
         assert!(options.await_download);
         let no_file = http::parse_multipart(&body[..0], "b");
         assert_eq!(read_form(no_file, &head).unwrap_err().status, 400);
+    }
+
+    #[test]
+    fn reads_only_the_form_fields_that_set_options() {
+        let part = |name: &str, data: Vec<u8>| Part {
+            name: name.to_owned(),
+            filename: None,
+            content_type: None,
+            data,
+        };
+        // A large binary part under another name, or a second file, is
+        // passed over without turning it into text.
+        let binary = vec![0xff; MAX_FIELD * 4];
+        for name in ["prompt", "file"] {
+            let unread = part(name, binary.clone());
+            assert_eq!(form_option(&unread).unwrap(), None, "{name}");
+        }
+        // An option's field is short.
+        let refused = form_option(&part("language", binary)).unwrap_err();
+        assert_eq!(refused.status, 400);
+        let hints = part("language_hints[]", b"de,en".to_vec());
+        assert_eq!(
+            form_option(&hints).unwrap(),
+            Some(("language_hints", "de,en".to_owned()))
+        );
+        let longest = part("model", vec![b'm'; MAX_FIELD]);
+        assert!(form_option(&longest).unwrap().is_some());
+
+        // Each name sets its option or refuses a value that does not fit.
+        for name in Options::NAMES {
+            let mut options = Options::default();
+            let before = format!("{options:?}");
+            let set = options.set(name, "x");
+            assert!(set.is_err() || format!("{options:?}") != before, "{name}");
+        }
     }
 
     #[test]
