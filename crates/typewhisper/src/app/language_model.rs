@@ -214,15 +214,22 @@ pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
 async fn list(app: &Rc<App>, keys: bool) -> (Vec<Provider>, Option<String>) {
     let generation = app.language_models.borrow().generation;
     let mut providers = Vec::new();
+    // The keyring's first error. After it, as when the user dismissed the
+    // prompt, the other plugins get the keys they got last and do not ask
+    // again.
+    let mut failed: Option<String> = None;
     let mut keyring = None;
     for plugin in plugins(app) {
-        let settings = match plugin_settings(app, &plugin, keys).await {
+        let settings = match plugin_settings(app, &plugin, keys && failed.is_none()).await {
             Ok(settings) => settings,
             Err(error) => {
-                keyring = keyring.or_else(|| keyring_failure(&plugin.manifest, &error));
+                failed = Some(error.to_string());
                 without_keys(app, &plugin, &error)
             }
         };
+        if let Some(error) = &failed {
+            keyring = keyring.or_else(|| keyring_failure(&plugin.manifest, error));
+        }
         match run(app, &plugin, settings, None).await {
             Ok((answer, _)) => providers.extend(listed(&plugin, &answer)),
             Err(error) => eprintln!(
