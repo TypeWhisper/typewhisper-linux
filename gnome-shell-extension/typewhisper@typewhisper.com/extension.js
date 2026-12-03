@@ -545,9 +545,12 @@ export default class TypeWhisperExtension extends Extension {
     }
 
     // Monitors came or went, and their numbers may have changed: the indicator and the
-    // notice card go to a monitor picked again, as when the indicator appears.
+    // notice card go to a monitor picked again, as when the indicator appears. Without
+    // monitors there is no work area to place them in; the next monitor places them.
     _monitorsChanged() {
         if (!this._indicator.visible && !this._notice.visible)
+            return;
+        if (!Main.layoutManager.monitors.length)
             return;
         this._monitorIndex = this._pickMonitor();
         if (this._indicator.visible)
