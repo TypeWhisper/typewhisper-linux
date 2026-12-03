@@ -99,9 +99,9 @@ impl ApiKeyGroup {
             .icon_name("user-trash-symbolic")
             .tooltip_text(tr("Remove API key"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .visible(false)
             .build();
+        remove.add_css_class("flat");
         entry.add_suffix(&remove);
         let group = adw::PreferencesGroup::builder()
             .title(tr("API Key"))

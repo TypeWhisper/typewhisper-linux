@@ -5,6 +5,7 @@
 //! and unpacks it, reporting progress as `models.progress` notifications.
 
 mod chunks;
+mod segments;
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -117,15 +118,26 @@ impl Plugin {
                     .take()
                     .ok_or((-32003, "no open request".to_string()))?;
                 let started = Instant::now();
-                let text = chunks::transcribe(&samples, |chunk| {
+                let (text, segments) = chunks::transcribe(&samples, |chunk| {
                     let stream = recognizer.create_stream();
                     stream.accept_waveform(16_000, chunk);
                     recognizer.decode(&stream);
-                    stream.get_result().map(|r| r.text).unwrap_or_default()
+                    stream
+                        .get_result()
+                        .map(|result| chunks::Recognized {
+                            tokens: segments::Token::list(
+                                &result.tokens,
+                                result.timestamps.as_deref(),
+                                result.durations.as_deref(),
+                            ),
+                            text: result.text,
+                        })
+                        .unwrap_or_default()
                 });
                 Ok(json!({
                     "requestId": request_id,
                     "text": text.trim(),
+                    "segments": segments,
                     "audioMs": samples.len() as u64 * 1000 / 16_000,
                     "decodeMs": started.elapsed().as_millis() as u64
                 }))
