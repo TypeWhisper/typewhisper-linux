@@ -116,11 +116,13 @@ jobs:
     steps:
       - name: Install build dependencies
         # tar and zstd are for the cargo cache. The Whisper plugin builds whisper.cpp
-        # with CMake, and bindgen reads its header with libclang.
+        # with CMake, and bindgen reads its header with libclang. The tests of File
+        # Transcription read a WAV file, which needs GStreamer's base and good plugins.
         run: >
           dnf install -y --setopt=install_weak_deps=False
           git gcc gcc-c++ cargo rust clippy rustfmt tar zstd cmake clang-devel
           gtk4-devel gtk4-layer-shell-devel libadwaita-devel pulseaudio-libs-devel
+          gstreamer1-devel gstreamer1-plugins-base gstreamer1-plugins-good
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,11 +1,12 @@
 {
   "id": "com.typewhisper.groq",
   "name": "Groq",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "protocolVersion": 1,
   "minHostVersion": "0.1.0",
   "executable": "bin/tw-plugin-groq",
   "categories": ["transcription"],
   "locality": "cloud",
-  "architectures": ["x64", "arm64"]
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "setting", "setting": "sendDictionaryTerms"}
 }

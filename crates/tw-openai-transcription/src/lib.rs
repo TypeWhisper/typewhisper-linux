@@ -30,6 +30,134 @@ pub const WHISPER_LANGUAGES: &[&str] = &[
 ];
 const WAV_HEADER_BYTES: usize = 44;
 
+/// The code of a language that a Whisper-style service names in its answer,
+/// such as Groq's `German` or OpenAI's `german`, for the app, which reads
+/// codes. Anything else, a code included, stays as it is.
+pub fn language_code(language: &str) -> &str {
+    let name = language.trim();
+    WHISPER_LANGUAGE_NAMES
+        .iter()
+        .find(|(_, known)| known.eq_ignore_ascii_case(name))
+        .map_or(language, |(code, _)| code)
+}
+
+/// The language names of Whisper's tokenizer, with the other names it
+/// accepts at the end.
+const WHISPER_LANGUAGE_NAMES: &[(&str, &str)] = &[
+    ("en", "english"),
+    ("zh", "chinese"),
+    ("de", "german"),
+    ("es", "spanish"),
+    ("ru", "russian"),
+    ("ko", "korean"),
+    ("fr", "french"),
+    ("ja", "japanese"),
+    ("pt", "portuguese"),
+    ("tr", "turkish"),
+    ("pl", "polish"),
+    ("ca", "catalan"),
+    ("nl", "dutch"),
+    ("ar", "arabic"),
+    ("sv", "swedish"),
+    ("it", "italian"),
+    ("id", "indonesian"),
+    ("hi", "hindi"),
+    ("fi", "finnish"),
+    ("vi", "vietnamese"),
+    ("he", "hebrew"),
+    ("uk", "ukrainian"),
+    ("el", "greek"),
+    ("ms", "malay"),
+    ("cs", "czech"),
+    ("ro", "romanian"),
+    ("da", "danish"),
+    ("hu", "hungarian"),
+    ("ta", "tamil"),
+    ("no", "norwegian"),
+    ("th", "thai"),
+    ("ur", "urdu"),
+    ("hr", "croatian"),
+    ("bg", "bulgarian"),
+    ("lt", "lithuanian"),
+    ("la", "latin"),
+    ("mi", "maori"),
+    ("ml", "malayalam"),
+    ("cy", "welsh"),
+    ("sk", "slovak"),
+    ("te", "telugu"),
+    ("fa", "persian"),
+    ("lv", "latvian"),
+    ("bn", "bengali"),
+    ("sr", "serbian"),
+    ("az", "azerbaijani"),
+    ("sl", "slovenian"),
+    ("kn", "kannada"),
+    ("et", "estonian"),
+    ("mk", "macedonian"),
+    ("br", "breton"),
+    ("eu", "basque"),
+    ("is", "icelandic"),
+    ("hy", "armenian"),
+    ("ne", "nepali"),
+    ("mn", "mongolian"),
+    ("bs", "bosnian"),
+    ("kk", "kazakh"),
+    ("sq", "albanian"),
+    ("sw", "swahili"),
+    ("gl", "galician"),
+    ("mr", "marathi"),
+    ("pa", "punjabi"),
+    ("si", "sinhala"),
+    ("km", "khmer"),
+    ("sn", "shona"),
+    ("yo", "yoruba"),
+    ("so", "somali"),
+    ("af", "afrikaans"),
+    ("oc", "occitan"),
+    ("ka", "georgian"),
+    ("be", "belarusian"),
+    ("tg", "tajik"),
+    ("sd", "sindhi"),
+    ("gu", "gujarati"),
+    ("am", "amharic"),
+    ("yi", "yiddish"),
+    ("lo", "lao"),
+    ("uz", "uzbek"),
+    ("fo", "faroese"),
+    ("ht", "haitian creole"),
+    ("ps", "pashto"),
+    ("tk", "turkmen"),
+    ("nn", "nynorsk"),
+    ("mt", "maltese"),
+    ("sa", "sanskrit"),
+    ("lb", "luxembourgish"),
+    ("my", "myanmar"),
+    ("bo", "tibetan"),
+    ("tl", "tagalog"),
+    ("mg", "malagasy"),
+    ("as", "assamese"),
+    ("tt", "tatar"),
+    ("haw", "hawaiian"),
+    ("ln", "lingala"),
+    ("ha", "hausa"),
+    ("ba", "bashkir"),
+    ("jw", "javanese"),
+    ("su", "sundanese"),
+    ("yue", "cantonese"),
+    ("my", "burmese"),
+    ("ca", "valencian"),
+    ("nl", "flemish"),
+    ("ht", "haitian"),
+    ("lb", "letzeburgesch"),
+    ("ps", "pushto"),
+    ("pa", "panjabi"),
+    ("ro", "moldavian"),
+    ("ro", "moldovan"),
+    ("si", "sinhalese"),
+    ("es", "castilian"),
+    ("zh", "mandarin"),
+];
+
 /// What went wrong, in the terms of the plugin protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -480,6 +608,20 @@ impl Transcript {
             .filter_map(|s| s.no_speech_probability)
             .reduce(f64::min)
     }
+
+    /// The segments with text and sensible times, as plugins hand them to
+    /// the app for subtitles.
+    pub fn timed_segments(&self) -> Vec<tw_plugin_protocol::Segment> {
+        self.segments
+            .iter()
+            .filter(|s| !s.text.trim().is_empty() && s.start >= 0.0 && s.end >= s.start)
+            .map(|s| tw_plugin_protocol::Segment {
+                text: s.text.trim().to_owned(),
+                start: s.start,
+                end: s.end,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -583,6 +725,32 @@ fn is_thank_you(text: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn names_of_whisper_languages_give_their_codes() {
+        assert_eq!(language_code("German"), "de");
+        assert_eq!(language_code("english"), "en");
+        assert_eq!(language_code(" Haitian Creole "), "ht");
+        assert_eq!(language_code("Cantonese"), "yue");
+        assert_eq!(language_code("Mandarin"), "zh");
+        assert_eq!(language_code("de"), "de");
+        assert_eq!(language_code("yue"), "yue");
+        assert_eq!(language_code("Klingon"), "Klingon");
+        assert_eq!(language_code(""), "");
+    }
+
+    #[test]
+    fn names_every_whisper_language() {
+        for code in WHISPER_LANGUAGES {
+            assert!(
+                WHISPER_LANGUAGE_NAMES.iter().any(|(c, _)| c == code),
+                "{code}"
+            );
+        }
+        for (code, _) in WHISPER_LANGUAGE_NAMES {
+            assert!(WHISPER_LANGUAGES.contains(code), "{code}");
+        }
+    }
 
     #[test]
     fn lists_each_whisper_language_once() {
@@ -909,6 +1077,15 @@ mod tests {
         assert_eq!(transcript.segments[1].start, 1.2);
         assert_eq!(transcript.segments[1].end, 2.49);
         assert_eq!(transcript.no_speech_probability(), Some(0.02));
+        let timed: Vec<_> = transcript
+            .timed_segments()
+            .into_iter()
+            .map(|s| (s.text, s.start, s.end))
+            .collect();
+        assert_eq!(
+            timed,
+            [("Hallo".into(), 0.0, 1.2), ("Welt.".into(), 1.2, 2.49)]
+        );
 
         // GPT Transcribe names the detected languages in a list.
         let listed = parse_response(r#"{"text": "Hallo", "languages": [{"code": "de"}]}"#);
