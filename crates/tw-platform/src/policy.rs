@@ -112,6 +112,9 @@ pub const ALLOW_HISTORY_ASK: &str = "AllowHistoryAsk";
 pub const ALLOW_API_KEY_SYNC: &str = "AllowAPIKeySync";
 pub const MANAGED_LICENSE_KEY: &str = "ManagedLicenseKey";
 
+/// The largest file that is read, far above what the keys can hold in
+/// practice.
+const MAX_FILE: u64 = 1024 * 1024;
 /// The longest text value after trimming.
 pub const MAX_TEXT: usize = 1024;
 /// The most entries a list may hold.
@@ -446,7 +449,7 @@ fn read<F: FileSystem>(files: &F, location: &Location, user: &User) -> Reading {
     let mut attempts = 0;
     loop {
         attempts += 1;
-        let (mut file, opened) = match files.open(path) {
+        let (file, opened) = match files.open(path) {
             Ok(opened) => opened,
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 // In Flatpak, a link that leaves the host's `/etc` leads
@@ -483,8 +486,11 @@ fn read<F: FileSystem>(files: &F, location: &Location, user: &User) -> Reading {
             Err(problem) => return Reading::Unreadable(problem.to_string()),
         }
         let mut bytes = Vec::new();
-        if let Err(error) = file.read_to_end(&mut bytes) {
+        if let Err(error) = file.take(MAX_FILE + 1).read_to_end(&mut bytes) {
             return Reading::Unreadable(error.kind().to_string());
+        }
+        if bytes.len() as u64 > MAX_FILE {
+            return Reading::Unreadable("the file is larger than 1 MiB".to_owned());
         }
         return parse(&bytes);
     }
@@ -1190,9 +1196,9 @@ fn validate_value(raw: &Json, kind: Kind) -> Result<Value, String> {
                 if !items.contains(&item) {
                     items.push(item);
                 }
-            }
-            if items.len() > MAX_LIST {
-                return Err(format!("must not exceed {MAX_LIST} entries"));
+                if items.len() > MAX_LIST {
+                    return Err(format!("must not exceed {MAX_LIST} entries"));
+                }
             }
             Ok(Value::List(items))
         }
@@ -1302,6 +1308,17 @@ mod tests {
             s.enforced(TRANSCRIPTION_PROVIDER_ID),
             Some(&Value::Text("p".to_owned()))
         );
+        // Repeated entries count once; the check stops at the entry after
+        // the most.
+        let mut entries: Vec<Json> = vec![json!("a"); MAX_LIST * 2];
+        entries.extend((0..MAX_LIST).map(|n| json!(n.to_string())));
+        entries.push(json!(1));
+        assert_eq!(
+            validate_value(&Json::Array(entries), Kind::List),
+            Err(format!("must not exceed {MAX_LIST} entries"))
+        );
+        let most: Vec<Json> = (0..MAX_LIST).map(|n| json!(n.to_string())).collect();
+        assert!(validate_value(&Json::Array(most), Kind::List).is_ok());
     }
 
     #[test]
@@ -1695,6 +1712,23 @@ mod tests {
             Reading::Unreadable("the policy is a link to a missing file".to_owned())
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_above_the_limit_is_unreadable() {
+        let user = native_user();
+        let file = "/etc/typewhisper/policy.json";
+        let mut content = POLICY.to_vec();
+        content.resize(MAX_FILE as usize, b' ');
+        let largest = host().with_file(file, entry(EntryKind::File, 0, 0o644), &content);
+        let reading = read(&largest, &Location::native(file), &user);
+        assert!(matches!(reading, Reading::Object(..)), "{reading:?}");
+        content.push(b' ');
+        let larger = host().with_file(file, entry(EntryKind::File, 0, 0o644), &content);
+        assert_eq!(
+            read(&larger, &Location::native(file), &user),
+            Reading::Unreadable("the file is larger than 1 MiB".to_owned())
+        );
     }
 
     #[test]
