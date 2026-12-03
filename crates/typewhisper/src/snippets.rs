@@ -664,10 +664,79 @@ fn field(now: &glib::DateTime, letter: char, count: usize) -> String {
         }
         'w' => padded(now.week_of_year(), count),
         'G' => "AD".to_owned(),
-        'z' | 'v' | 'V' | 'O' => text("%Z"),
-        'Z' | 'x' | 'X' => text("%z"),
+        'z' | 'Z' | 'O' | 'X' | 'x' => zone(now, letter, count),
+        'v' | 'V' => text("%Z"),
         other => std::iter::repeat_n(other, count).collect(),
     }
+}
+
+/// A time zone field as ICU writes it for `DateFormatter`, by token and
+/// width. Names glib does not know fall back to the GMT format, as in ICU.
+fn zone(now: &glib::DateTime, letter: char, count: usize) -> String {
+    let offset = now.utc_offset().as_seconds();
+    match (letter, count) {
+        ('z', 1..=3) => {
+            // An abbreviation such as CET. For a zone without one, tzdata
+            // has an offset such as "+03" there.
+            let name = glib_format(now, "%Z");
+            if !name.is_empty() && name.chars().all(char::is_alphabetic) {
+                name
+            } else {
+                gmt_offset(offset, false)
+            }
+        }
+        ('z', _) | ('Z', 4) => gmt_offset(offset, true),
+        ('O', 4..) => gmt_offset(offset, true),
+        ('O', _) => gmt_offset(offset, false),
+        ('Z', 1..=3) => iso_offset(offset, false, false, true),
+        ('Z', _) if offset == 0 => "Z".to_owned(),
+        ('Z', _) => iso_offset(offset, true, false, true),
+        ('X', _) if offset == 0 => "Z".to_owned(),
+        (_, 1) => iso_offset(offset, false, true, false),
+        (_, 2) => iso_offset(offset, false, false, false),
+        (_, 3) => iso_offset(offset, true, false, false),
+        (_, 4) => iso_offset(offset, false, false, true),
+        _ => iso_offset(offset, true, false, true),
+    }
+}
+
+fn offset_parts(offset: i64) -> (char, i64, i64, i64) {
+    let sign = if offset < 0 { '-' } else { '+' };
+    let seconds = offset.abs();
+    (sign, seconds / 3600, seconds / 60 % 60, seconds % 60)
+}
+
+/// An offset in ISO 8601: `+01`, `+0100` or, `extended`, `+01:00`. Minutes
+/// that are zero go where they are optional, and seconds show only where
+/// they may and are not zero.
+fn iso_offset(offset: i64, extended: bool, optional_minutes: bool, seconds: bool) -> String {
+    let (sign, h, m, s) = offset_parts(offset);
+    let separator = if extended { ":" } else { "" };
+    let mut out = format!("{sign}{h:02}");
+    if !(optional_minutes && m == 0) {
+        out.push_str(&format!("{separator}{m:02}"));
+    }
+    if seconds && s != 0 {
+        out.push_str(&format!("{separator}{s:02}"));
+    }
+    out
+}
+
+/// An offset in the localized GMT format: `GMT+1` or `GMT+5:30`, or `long`
+/// `GMT+01:00`. As on macOS, UTC is `GMT+0`.
+fn gmt_offset(offset: i64, long: bool) -> String {
+    let (sign, h, m, s) = offset_parts(offset);
+    let mut out = if long {
+        format!("GMT{sign}{h:02}:{m:02}")
+    } else if m != 0 || s != 0 {
+        format!("GMT{sign}{h}:{m:02}")
+    } else {
+        format!("GMT{sign}{h}")
+    };
+    if s != 0 {
+        out.push_str(&format!(":{s:02}"));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -750,6 +819,86 @@ mod tests {
         // The weekday is the locale's.
         assert!(!expand("{day}", &now, "").is_empty());
         assert!(!expand("{{DATE}} {{TIME}}", &now, "").contains('{'));
+    }
+
+    #[test]
+    fn writes_time_zones_by_token_and_width() {
+        let at = |zone: &str| {
+            let zone = glib::TimeZone::new(Some(zone));
+            glib::DateTime::new(&zone, 2026, 3, 4, 9, 5, 7.0).unwrap()
+        };
+        // The RFC 3339 timestamp from the review.
+        assert_eq!(
+            format_date(&at("+01:00"), "yyyy-MM-dd'T'HH:mm:ssXXX"),
+            "2026-03-04T09:05:07+01:00"
+        );
+        for (zone, cases) in [
+            (
+                "+01:00",
+                [
+                    ("Z", "+0100"),
+                    ("ZZZ", "+0100"),
+                    ("ZZZZ", "GMT+01:00"),
+                    ("ZZZZZ", "+01:00"),
+                    ("X", "+01"),
+                    ("XX", "+0100"),
+                    ("XXX", "+01:00"),
+                    ("XXXX", "+0100"),
+                    ("XXXXX", "+01:00"),
+                    ("x", "+01"),
+                    ("xxx", "+01:00"),
+                    ("O", "GMT+1"),
+                    ("OOOO", "GMT+01:00"),
+                    ("z", "GMT+1"),
+                    ("zzzz", "GMT+01:00"),
+                ],
+            ),
+            (
+                "-03:30",
+                [
+                    ("Z", "-0330"),
+                    ("ZZZ", "-0330"),
+                    ("ZZZZ", "GMT-03:30"),
+                    ("ZZZZZ", "-03:30"),
+                    ("X", "-0330"),
+                    ("XX", "-0330"),
+                    ("XXX", "-03:30"),
+                    ("XXXX", "-0330"),
+                    ("XXXXX", "-03:30"),
+                    ("x", "-0330"),
+                    ("xxx", "-03:30"),
+                    ("O", "GMT-3:30"),
+                    ("OOOO", "GMT-03:30"),
+                    ("z", "GMT-3:30"),
+                    ("zzzz", "GMT-03:30"),
+                ],
+            ),
+            (
+                "UTC",
+                [
+                    ("Z", "+0000"),
+                    ("ZZZ", "+0000"),
+                    ("ZZZZ", "GMT+00:00"),
+                    ("ZZZZZ", "Z"),
+                    ("X", "Z"),
+                    ("XX", "Z"),
+                    ("XXX", "Z"),
+                    ("XXXX", "Z"),
+                    ("XXXXX", "Z"),
+                    ("x", "+00"),
+                    ("xxx", "+00:00"),
+                    ("O", "GMT+0"),
+                    ("OOOO", "GMT+00:00"),
+                    ("z", "UTC"),
+                    ("zzzz", "GMT+00:00"),
+                ],
+            ),
+        ] {
+            let now = at(zone);
+            for (pattern, expected) in cases {
+                assert_eq!(format_date(&now, pattern), expected, "{zone}: {pattern}");
+            }
+        }
     }
 
     #[test]
