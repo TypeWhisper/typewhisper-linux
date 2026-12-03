@@ -26,6 +26,11 @@ libc = "0.2"
 regex = "1"
 unicode-segmentation = "1"
 gtk4-layer-shell = "0.9"
+# The primary output under KWin, through its kde_output_order_v1 protocol.
+# All three are in Cargo.lock already, for the clipboard's data-control protocol.
+wayland-backend = "0.3"
+wayland-client = "0.31"
+wayland-scanner = "0.31"
 # Fetches the plugin catalog; the plugins use it already.
 ureq = "3"
 # Plugin downloads: unpacking the plugin ZIPs and checking their SHA-256.

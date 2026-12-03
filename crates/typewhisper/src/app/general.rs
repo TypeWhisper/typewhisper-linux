@@ -99,7 +99,7 @@ fn choose_language(app: &Rc<App>) {
         .borrow_mut()
         .set_values(vec![(settings::PREFERRED_APP_LANGUAGE, stored(code))]);
     if let Err(error) = &saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -172,7 +172,7 @@ fn ask_to_restart(app: &Rc<App>) {
 /// Quits, and starts again on General.
 fn restart(app: &App) {
     if let Err(error) = restart::request(window::GENERAL) {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "TypeWhisper could not restart: {error}",
             &[("error", &error.to_string())],
         ));
@@ -213,6 +213,23 @@ enum Change {
     /// The state kept before the managed settings enforced one comes back.
     /// It is forgotten once that worked, so a failure tries again later.
     Restore,
+}
+
+/// Shows `text` about a change of Launch at Login: as a notice when the
+/// user made it, and as a toast when the managed settings made it.
+fn report(app: &App, change: Change, text: &str) {
+    match change {
+        Change::User => app.notice(text),
+        Change::Policy | Change::Restore => app.toast(text),
+    }
+}
+
+/// [`report`] for a long `text`.
+fn report_long(app: &App, change: Change, text: &str) {
+    match change {
+        Change::User => app.notice_long(text),
+        Change::Policy | Change::Restore => app.toast_long(text),
+    }
 }
 
 fn show_launch_at_login(app: &App) {
@@ -352,12 +369,13 @@ fn set_launch_at_login(app: &Rc<App>, enable: bool, change: Change) {
         Ok(()) => Answer::Confirmed(enable),
         Err(_) => Answer::Failed,
     };
-    save(app, saves(change, answer, false));
+    save(app, change, saves(change, answer, false));
     if let Err(error) = changed {
-        app.toast(&tr_with(
+        let text = tr_with(
             "Launch at Login could not be changed: {error}",
             &[("error", &error.to_string())],
-        ));
+        );
+        report(app, change, &text);
     }
     // The switch keeps the user's change while it reports it, so the state
     // shows once that is done.
@@ -432,34 +450,38 @@ async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
         Err(BackgroundError::Failed(_)) => Answer::Failed,
     };
     let (_, notice) = portal_outcome(confirmed, enable, answer);
-    match notice {
-        None => {}
-        Some(PortalNotice::NotStarted) => app.toast_long(&tr(
+    let text = match notice {
+        None => None,
+        Some(PortalNotice::NotStarted) => Some(tr(
             "The desktop did not allow TypeWhisper to start at login.",
         )),
-        Some(PortalNotice::StillStarts) => app.toast_long(&tr(
+        Some(PortalNotice::StillStarts) => Some(tr(
             "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings.",
         )),
-        Some(PortalNotice::Failed(error)) => app.toast_long(&tr_with(
+        Some(PortalNotice::Failed(error)) => Some(tr_with(
             "Launch at Login could not be changed: {error}",
             &[("error", &error)],
         )),
+    };
+    if let Some(text) = text {
+        report_long(&app, change, &text);
     }
-    save(&app, saves(change, answered, true));
+    save(&app, change, saves(change, answered, true));
     show_launch_at_login(&app);
 }
 
-/// Saves `values`; a failure shows as a toast.
-fn save(app: &App, values: Vec<(&'static str, Value)>) {
+/// Saves `values` after a `change`; a failure is reported as the change is.
+fn save(app: &App, change: Change, values: Vec<(&'static str, Value)>) {
     if values.is_empty() {
         return;
     }
     let saved = app.settings.borrow_mut().set_values(values);
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        let text = tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
-        ));
+        );
+        report(app, change, &text);
     }
 }
 

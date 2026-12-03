@@ -13,6 +13,7 @@ use crate::APP_ID;
 
 pub const HOME: &str = "home";
 pub const GENERAL: &str = "general";
+pub const APPEARANCE: &str = "appearance";
 pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
@@ -30,7 +31,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
     &[
         (GENERAL, n_("General"), "applications-system-symbolic"),
         (
-            "appearance",
+            APPEARANCE,
             n_("Appearance"),
             "applications-graphics-symbolic",
         ),

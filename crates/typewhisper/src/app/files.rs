@@ -202,7 +202,7 @@ fn handle(app: &Rc<App>, request: Request) {
                 Value::Null,
             )]);
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -239,7 +239,7 @@ fn can_start(app: &App) -> bool {
 pub(super) fn add(app: &App, paths: Vec<PathBuf>) {
     let added = app.files.borrow_mut().queue.add(paths);
     if added.unsupported > 0 {
-        app.toast(&tr(
+        app.notice(&tr(
             "Some files were left out. Only audio and video files can be transcribed.",
         ));
     }
@@ -280,7 +280,7 @@ pub(super) fn choose_files(app: &Rc<App>) {
 
 fn copy(app: &App, text: &str) {
     app.ui.window.window.clipboard().set_text(text);
-    app.toast(&tr("Copied to clipboard"));
+    app.notice(&tr("Copied to clipboard"));
 }
 
 fn transcribe_all(app: &Rc<App>) {
@@ -294,7 +294,7 @@ fn transcribe_all(app: &Rc<App>) {
         return;
     };
     if let Some(refusal) = app.audio_refusal(&engine, Some(&model.id)) {
-        app.toast(&refusal.text());
+        app.notice(&refusal.text());
         return;
     }
     let generation = app.files.borrow_mut().begin();
@@ -776,7 +776,7 @@ fn dialog_result<T>(app: &App, result: Result<T, glib::Error>) -> Option<T> {
         }
         Err(error) => {
             eprintln!("typewhisper: the file dialog failed: {error}");
-            app.toast(&tr_with(
+            app.notice(&tr_with(
                 "The file dialog could not be opened: {error}",
                 &[("error", error.message())],
             ));

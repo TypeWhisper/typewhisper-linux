@@ -2,6 +2,7 @@
 //! than one page shows.
 
 pub mod advanced;
+pub mod appearance;
 pub mod dictation;
 pub mod discover;
 pub mod file_transcription;

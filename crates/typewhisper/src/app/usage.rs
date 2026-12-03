@@ -246,7 +246,7 @@ fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) {
         Ok(false) => {}
         Err(error) => {
             eprintln!("typewhisper: saving History: {error}");
-            app.toast(&tr_with(
+            app.notice(&tr_with(
                 "The transcription could not be saved to History: {error}",
                 &[("error", &error.to_string())],
             ));
@@ -315,7 +315,7 @@ pub fn start(app: &Rc<App>) {
             match saved {
                 // As on macOS, older entries go as soon as the choice is made.
                 Ok(()) => purge(&app),
-                Err(error) => app.toast(&tr_with(
+                Err(error) => app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 )),
@@ -381,7 +381,7 @@ pub fn start(app: &Rc<App>) {
                     .map(|r| r.final_text.clone());
                 if let Some(text) = text {
                     app.ui.window.window.clipboard().set_text(&text);
-                    app.toast(&tr("Copied to clipboard"));
+                    app.notice(&tr("Copied to clipboard"));
                 }
             }
         }
@@ -463,7 +463,7 @@ fn handle(app: &Rc<App>, request: Request) -> bool {
                 "History could not be saved: {error}",
                 &[("error", &error.to_string())],
             );
-            app.toast(&text);
+            app.notice(&text);
             false
         }
     };
@@ -489,10 +489,10 @@ async fn delete_all(app: Rc<App>) {
     }
     let cleared = app.usage.history.borrow_mut().clear();
     match cleared {
-        Ok(()) => app.toast(&tr("History deleted.")),
+        Ok(()) => app.notice(&tr("History deleted.")),
         Err(error) => {
             eprintln!("typewhisper: deleting History: {error}");
-            app.toast(&tr("History could not be deleted."));
+            app.notice(&tr("History could not be deleted."));
         }
     }
     refresh_history(&app);
@@ -520,7 +520,7 @@ async fn clear_statistics(app: Rc<App>) {
     let cleared = app.usage.statistics.borrow_mut().clear();
     if let Err(error) = cleared {
         eprintln!("typewhisper: clearing the usage statistics: {error}");
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The statistics could not be cleared: {error}",
             &[("error", &error.to_string())],
         ));
