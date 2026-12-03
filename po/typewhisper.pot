@@ -106,6 +106,28 @@ msgid_plural "{failed} failed"
 msgstr[0] ""
 msgstr[1] ""
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Indicator preview"
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
+msgid "Ready"
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Polish Dictation"
+msgstr ""
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
 msgstr ""
@@ -228,7 +250,7 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/file_transcription.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
 msgid "Copy"
 msgstr ""
 
@@ -243,11 +265,6 @@ msgstr ""
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
-msgstr ""
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
 msgstr ""
 
 #: crates/typewhisper/src/app/feedback.rs
@@ -283,7 +300,7 @@ msgstr ""
 msgid "Choose Files"
 msgstr ""
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr ""
 
@@ -496,6 +513,61 @@ msgstr ""
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr ""
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "The transcription could not be saved to History: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "History could not be saved: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Delete All History?"
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "This deletes all history stored on this computer. This cannot be undone."
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+msgid "Delete"
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "History deleted."
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "History could not be deleted."
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Clear Usage Statistics?"
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "This will permanently delete aggregate word, app, time-saved, and activity statistics. Transcription history entries are unchanged."
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Clear Statistics"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "The statistics could not be cleared: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Unknown"
+msgstr ""
+
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
 msgstr ""
@@ -652,10 +724,6 @@ msgstr ""
 msgid "Disable {plugin}?"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr ""
-
 #: crates/typewhisper/src/app.rs
 msgid "Disable"
 msgstr ""
@@ -775,7 +843,7 @@ msgid "A recording could not be deleted: {error}"
 msgstr ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
 msgstr ""
 
@@ -893,7 +961,7 @@ msgstr ""
 msgid "{model} (English)"
 msgstr ""
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
 msgid "Never"
 msgstr ""
 
@@ -923,6 +991,143 @@ msgstr ""
 
 #: crates/typewhisper/src/engine_setup.rs
 msgid "All installed speech engines are disabled. Enable one on its plugin page."
+msgstr ""
+
+#: crates/typewhisper/src/history.rs
+msgid "Unlimited"
+msgstr ""
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "30 days"
+msgstr ""
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "60 days"
+msgstr ""
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "90 days"
+msgstr ""
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "180 days"
+msgstr ""
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/transcript_export.rs
+msgid "Markdown (.md)"
+msgstr ""
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/transcript_export.rs
+msgid "Plain Text (.txt)"
+msgstr ""
+
+#: crates/typewhisper/src/history.rs
+msgid "JSON (.json)"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Search History"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Audio available"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/status_menu.rs
+msgid "History"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No History Yet"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Your saved transcriptions will appear here."
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No Results"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No history entries match the current search and filters."
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Export as…"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Play"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+msgid "Transcription"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+msgid "Save"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
+msgid "Engine"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
+msgid "Model"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Words"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs
+msgid "App"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Details"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Select an Entry"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Choose an entry to read and edit its text or inspect its details."
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Save Changes?"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Save or discard your changes before leaving this entry."
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Delete Entry?"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs
+msgid "This cannot be undone."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "The file could not be saved: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Stop"
 msgstr ""
 
 #: crates/typewhisper/src/hotkeys.rs
@@ -1069,6 +1274,90 @@ msgstr ""
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Standard"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Compact"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Minimal"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A pill with the status, the time and the waveform."
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A slimmer pill with the same content."
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only the status and the right side, in a small capsule."
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Active Screen"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Primary Screen"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Recording Indicator"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Timer"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Waveform"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Workflow"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Always visible"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only during activity"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Left"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Center"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Right"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Left"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Center"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Right"
 msgstr ""
 
 #: crates/typewhisper/src/kglobalaccel.rs
@@ -1502,6 +1791,35 @@ msgstr ""
 msgid "Chinese"
 msgstr ""
 
+#: crates/typewhisper/src/launch.rs
+msgid "[FILE…]"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the page with this name, such as dictation or hotkeys"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show the setup steps"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Files open on File Transcription and cannot be combined with another page."
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Choose one page to open."
+msgstr ""
+
+#. Leave {name} and {pages} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Unknown page: {name}. Pages: {pages}."
+msgstr ""
+
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
 msgstr ""
@@ -1579,6 +1897,14 @@ msgid "Cancellation behavior"
 msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Clear Usage Statistics"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Statistics"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
 msgstr ""
 
@@ -1594,12 +1920,140 @@ msgstr ""
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Default Engine"
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Immediately"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
-msgid "Model"
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "0.5 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1 second"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1.5 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "2 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "3 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "5 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Style"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Visibility"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Result Preview Duration"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "How long the indicator shows that the text was inserted."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Indicator"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "While this page is open, the indicator shows a preview."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Display"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Left Side"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Right Side"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Swap Left and Right"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Reset Layout"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Layout"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show indicator in screen recordings and screen shares"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Turn this off to hide the indicator from supported capture apps while keeping it visible on your display."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Screen Recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Also shows between dictations."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows while a dictation runs."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows only errors and text copied to the clipboard."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Where you work, picked when the indicator appears."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The screen the desktop names as primary."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Minimal shows only the right side."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The GNOME Shell extension needs an update"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Until then, the indicator keeps its old look and ignores these settings."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "No indicator on this desktop"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Position"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Default Engine"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
@@ -1608,14 +2062,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
-msgstr ""
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Ready"
-msgstr ""
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Engine"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
@@ -1700,10 +2146,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Try Again"
-msgstr ""
-
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
-msgid "Transcription"
 msgstr ""
 
 #: crates/typewhisper/src/pages/discover.rs
@@ -1904,10 +2346,6 @@ msgid "Transcribe All"
 msgstr ""
 
 #: crates/typewhisper/src/pages/file_transcription.rs
-msgid "Stop"
-msgstr ""
-
-#: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Clear All"
 msgstr ""
 
@@ -2027,10 +2465,6 @@ msgstr ""
 msgid "App Language"
 msgstr ""
 
-#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
-msgid "Language"
-msgstr ""
-
 #: crates/typewhisper/src/pages/general.rs
 msgid "Launch at Login"
 msgstr ""
@@ -2047,8 +2481,64 @@ msgstr ""
 msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
 msgstr ""
 
+#: crates/typewhisper/src/pages/history.rs
+msgid "Open History"
+msgstr ""
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Search, review, edit, export, and delete your transcriptions in a dedicated window."
+msgstr ""
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "History Workspace"
+msgstr ""
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Save history"
+msgstr ""
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Save audio with transcriptions"
+msgstr ""
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Auto-delete after"
+msgstr ""
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Local History"
+msgstr ""
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Delete History"
+msgstr ""
+
 #: crates/typewhisper/src/pages/home.rs
-msgid "Last Transcription"
+msgid "View all statistics"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Avg. WPM"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Apps Used"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Time Saved"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Your Activity"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "View all history"
+msgstr ""
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/hotkeys.rs
+msgid "Recent Transcriptions"
 msgstr ""
 
 #: crates/typewhisper/src/pages/hotkeys.rs
@@ -2061,10 +2551,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/hotkeys.rs
 msgid "The keys are assigned in the desktop's settings."
-msgstr ""
-
-#: crates/typewhisper/src/pages/hotkeys.rs
-msgid "Recent Transcriptions"
 msgstr ""
 
 #. Leave {plugin} as it is.
@@ -2296,10 +2782,6 @@ msgid "It does not run."
 msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs
-msgid "Details"
-msgstr ""
-
-#: crates/typewhisper/src/pages/plugin.rs
 msgid "Enabled"
 msgstr ""
 
@@ -2395,10 +2877,6 @@ msgstr ""
 #. Leave {date} as it is.
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Transcribe the recording from {date}"
-msgstr ""
-
-#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
-msgid "Discard"
 msgstr ""
 
 #. Leave {date} as it is.
@@ -2535,6 +3013,121 @@ msgstr ""
 msgid "Select Languages"
 msgstr ""
 
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Mon"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Tue"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Wed"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Thu"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Fri"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Sat"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Sun"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Recording Time"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Week"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Month"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "All Time"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Period"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Your statistics will appear here after your first transcription."
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Days Active"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Current Streak"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Longest Streak"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Transcriptions"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Activity"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No activity in this period."
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Top Apps"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No activity for this period."
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Usage by Time of Day"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Models Used"
+msgstr ""
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Transcriptions: {count}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No app usage data for this period."
+msgstr ""
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No transcription data for this period."
+msgstr ""
+
+#. Leave {day} and {metric} and {peak} and {total} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Activity chart, {metric}, {total} in total, peak {peak} on {day}."
+msgstr ""
+
+#. Leave {days} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "{days}d"
+msgstr ""
+
 #: crates/typewhisper/src/recovery.rs
 msgid "Immediately (disable recovery)"
 msgstr ""
@@ -2545,22 +3138,6 @@ msgstr ""
 
 #: crates/typewhisper/src/recovery.rs
 msgid "7 days"
-msgstr ""
-
-#: crates/typewhisper/src/recovery.rs
-msgid "30 days"
-msgstr ""
-
-#: crates/typewhisper/src/recovery.rs
-msgid "60 days"
-msgstr ""
-
-#: crates/typewhisper/src/recovery.rs
-msgid "90 days"
-msgstr ""
-
-#: crates/typewhisper/src/recovery.rs
-msgid "180 days"
 msgstr ""
 
 #: crates/typewhisper/src/review.rs
@@ -2777,10 +3354,6 @@ msgid "Delete Profile"
 msgstr ""
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Save"
-msgstr ""
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "New Profile"
 msgstr ""
 
@@ -2836,10 +3409,6 @@ msgid "The profile and its saved API key are removed."
 msgstr ""
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Delete"
-msgstr ""
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "Enter a server URL that starts with http:// or https://."
 msgstr ""
 
@@ -2883,10 +3452,6 @@ msgstr ""
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"
-msgstr ""
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
 msgstr ""
 
 #: crates/typewhisper/src/sounds.rs
@@ -3007,14 +3572,6 @@ msgid "Select Apps"
 msgstr ""
 
 #: crates/typewhisper/src/transcript_export.rs
-msgid "Plain Text (.txt)"
-msgstr ""
-
-#: crates/typewhisper/src/transcript_export.rs
-msgid "Markdown (.md)"
-msgstr ""
-
-#: crates/typewhisper/src/transcript_export.rs
 msgid "Subtitles with timecodes (.srt)"
 msgstr ""
 
@@ -3107,6 +3664,14 @@ msgstr ""
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr ""
 
+#: plugins/openai/manifest.json
+msgid "Transcription Context"
+msgstr ""
+
+#: plugins/openai/manifest.json
+msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
+msgstr ""
+
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
 msgstr ""
@@ -3137,6 +3702,10 @@ msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
+msgid "Cloud speech recognition with OpenAI"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in

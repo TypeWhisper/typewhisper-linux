@@ -6,24 +6,33 @@ mod dbusmenu;
 mod engine_setup;
 mod file_queue;
 mod formatting;
+mod history;
+mod history_window;
 mod hotkeys;
+mod indicator;
 mod kglobalaccel;
+mod kwin_capture;
 mod kwin_script;
 mod languages;
+mod launch;
 mod login1;
 mod microphone_priority;
 mod output;
+mod output_order;
 mod overlay;
 mod pages;
 mod paste_key;
+mod plugin_settings;
 mod recovery;
 mod restart;
 mod review;
 mod sandbox;
 mod server_profiles;
 mod shell_bridge;
+mod signals;
 mod silence;
 mod sounds;
+mod statistics;
 mod status_menu;
 mod terminals;
 mod transcript_export;
@@ -78,6 +87,7 @@ fn main() -> gtk::glib::ExitCode {
         &tw_platform::i18n::tr("Open File Transcription"),
         None,
     );
+    launch::add_options(&application);
     application.connect_handle_local_options(app::handle_local_options);
     application.connect_open(app::open);
     application.connect_startup(move |application| {

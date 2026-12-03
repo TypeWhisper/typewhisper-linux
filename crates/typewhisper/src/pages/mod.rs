@@ -2,10 +2,12 @@
 //! than one page shows.
 
 pub mod advanced;
+pub mod appearance;
 pub mod dictation;
 pub mod discover;
 pub mod file_transcription;
 pub mod general;
+pub mod history;
 pub mod home;
 pub mod hotkeys;
 pub mod job;
@@ -14,6 +16,7 @@ pub mod plugin;
 pub mod recovery;
 pub mod sound;
 pub mod spoken_language;
+pub mod statistics;
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
@@ -118,9 +121,9 @@ pub fn granted(text: &str) -> gtk::Box {
     let pill = gtk::Box::builder()
         .spacing(6)
         .valign(gtk::Align::Center)
-        .css_classes(["success"])
         .visible(false)
         .build();
+    pill.add_css_class("success");
     pill.append(&gtk::Image::from_icon_name("object-select-symbolic"));
     pill.append(&gtk::Label::new(Some(text)));
     pill

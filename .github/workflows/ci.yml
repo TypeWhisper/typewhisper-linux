@@ -223,6 +223,10 @@ jobs:
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
           build-dir-groq packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.json
+      - name: Build and install the OpenAI add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-openai packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.json
       - name: Build and install the OpenAI Compatible add-on
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
@@ -246,12 +250,13 @@ jobs:
             smoke "$whisper" "$whisper/libexec/tw-plugin-whisper-cpp-$variant"
           done
           smoke /app/plugins/Groq/com.typewhisper.groq
+          smoke /app/plugins/OpenAI/com.typewhisper.openai
           smoke /app/plugins/OpenAICompatible/com.typewhisper.openai-compatible
       - name: Pack the plugins as catalog ZIPs and start them in the bare runtime
         # As the release workflow does. The app unpacks a ZIP outside /app, so
         # the plugin must not need anything of the app or its add-on.
         run: |
-          for slug in parakeet whisper-cpp groq openai-compatible; do
+          for slug in parakeet whisper-cpp groq openai openai-compatible; do
             zip=$(python3 tools/catalog/plugin_release.py pack "$slug" "build-dir-$slug" zips)
             tools/catalog/test-plugin-zip.sh "$zip"
           done

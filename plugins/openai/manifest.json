@@ -1,0 +1,21 @@
+{
+  "id": "com.typewhisper.openai",
+  "name": "OpenAI",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-openai",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "settings": [
+    {
+      "key": "transcriptionContext",
+      "type": "text",
+      "multiline": true,
+      "maxLength": 8000,
+      "title": "Transcription Context",
+      "description": "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
+    }
+  ]
+}

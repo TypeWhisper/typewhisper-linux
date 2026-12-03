@@ -227,7 +227,7 @@ fn set_gain(app: &Rc<App>, setting: GainSetting) {
     app.microphone.borrow().gain.set(setting);
     let saved = app.settings.borrow_mut().set_values(stored_gain(setting));
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -319,7 +319,7 @@ fn apply(app: &Rc<App>, edit: Edit) {
     if edited {
         show_notice(app, None);
     }
-    changed(app);
+    changed(app, true);
 }
 
 /// Takes in what the audio server reports. A microphone in use that is gone
@@ -358,12 +358,13 @@ fn connected_changed(app: &Rc<App>, connected: Microphones) {
     if let Some(id) = gone(&recording).filter(|id| Some(id) != selected.as_ref()) {
         confirm_disconnect(app, id, false);
     }
-    changed(app);
+    changed(app, false);
 }
 
 /// Saves and shows the list after a change, and moves the test to the
-/// microphone a dictation would use now.
-fn changed(app: &Rc<App>) {
+/// microphone a dictation would use now. `asked` when the user changed it,
+/// not a microphone that came or went.
+fn changed(app: &Rc<App>, asked: bool) {
     let failed = {
         let mut microphone = app.microphone.borrow_mut();
         let mut settings = app.settings.borrow_mut();
@@ -376,10 +377,15 @@ fn changed(app: &Rc<App>) {
         }
     };
     if let Some(error) = failed {
-        app.toast(&tr_with(
+        let text = tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
-        ));
+        );
+        if asked {
+            app.notice(&text);
+        } else {
+            app.toast(&text);
+        }
     }
     app.ui
         .dictation

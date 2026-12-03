@@ -71,10 +71,12 @@ from the status menu frees their keys until they are resumed.
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |
 | `crates/tw-plugin-catalog` | Reads and checks the plugin catalog and picks how this installation gets each plugin; the format is in [docs/plugin-catalog.md](docs/plugin-catalog.md) |
 | `crates/tw-openai-transcription` | Speech to text over OpenAI-style `/audio/transcriptions` endpoints, shared by the cloud plugins |
+| `crates/tw-cloud-plugin` | The plugin process of the cloud transcription plugins: settings, recording, long recordings in parts |
 | `crates/tw-openai-compatible` | Server profiles of the OpenAI-compatible engine and the rules its requests follow, shared by the app and the plugin |
 | `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |
 | `plugins/whisper-cpp` | OpenAI Whisper through whisper.cpp, as a plugin process |
 | `plugins/groq` | Groq's hosted Whisper models, as a plugin process |
+| `plugins/openai` | OpenAI's transcription models, such as GPT Transcribe, as a plugin process |
 | `plugins/openai-compatible` | Any server with OpenAI's API (LM Studio, Ollama, vLLM, OpenAI, Azure): transcription in batch or over the Realtime WebSocket, and language models |
 | `gnome-shell-extension` | Indicator overlay, status menu and focused-app reporting on GNOME |
 | `packaging` | Flatpak manifests, `.deb` and `.rpm` packages, desktop file, AppStream metadata |
@@ -140,12 +142,12 @@ target/release/typewhisper
 ```
 
 The script builds the release, installs a `.desktop` file that points at it and
-copies the Parakeet, Whisper, Groq and OpenAI-compatible plugins to
+copies the Parakeet, Whisper, Groq, OpenAI and OpenAI-compatible plugins to
 `~/.local/share/typewhisper/plugins`. The desktop portals refuse an app ID
 without a matching `.desktop` file. In the window, set up the hotkeys, allow
 typing (on GNOME, switch on "Allow Remote Interaction" in the dialog) and
 download the speech model. Under Engine, pick Whisper and one of its models to
-dictate with it instead of Parakeet, or Groq with your Groq API key. For a
+dictate with it instead of Parakeet, or Groq or OpenAI with your API key. For a
 server with OpenAI's API, such as LM Studio, Ollama or vLLM, add a profile
 under OpenAI Compatible, then pick OpenAI Compatible and the profile under
 Engine.
@@ -169,6 +171,7 @@ manifests in `packaging/flatpak/`:
 | `com.typewhisper.TypeWhisper.Plugin.Parakeet` | NVIDIA Parakeet, on this computer |
 | `com.typewhisper.TypeWhisper.Plugin.Whisper` | Whisper through whisper.cpp, on this computer |
 | `com.typewhisper.TypeWhisper.Plugin.Groq` | Groq's cloud |
+| `com.typewhisper.TypeWhisper.Plugin.OpenAI` | OpenAI's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.OpenAICompatible` | A server with OpenAI's API, such as LM Studio |
 
 An add-on runs with the app's permissions, so the cloud engines use its network
