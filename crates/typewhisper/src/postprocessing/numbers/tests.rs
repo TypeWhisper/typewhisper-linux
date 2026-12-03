@@ -1256,3 +1256,30 @@ fn english_first_aid_keeps_its_first() {
         assert_eq!(n(spoken, "en"), expected, "{spoken}");
     }
 }
+
+// Linux addition: a decimal part said as a number below a hundred, as is
+// usual in these languages. The macOS app reads only digits said one by
+// one and writes "een komma 25" and "2 komma 25".
+#[test]
+fn decimal_parts_said_as_a_number() {
+    for (spoken, language, expected) in [
+        ("een komma vijfentwintig", "nl", "1,25"),
+        ("twee komma vijf en twintig", "nl", "2,25"),
+        ("twee komma vijf twee", "nl", "2,52"),
+        ("nul komma nul vijfentwintig", "nl", "0,025"),
+        ("zwei komma fünfundzwanzig", "de", "2,25"),
+        ("eins komma zwölf Meter", "de", "1,12 Meter"),
+        ("drei komma eins vier", "de", "3,14"),
+        ("null komma null fünf", "de", "0,05"),
+        ("deux virgule vingt-cinq", "fr", "2,25"),
+        ("un virgule quatre-vingt-dix", "fr", "1,90"),
+        ("trois virgule quatorze", "fr", "3,14"),
+        ("dos coma veinticinco", "es", "2,25"),
+        ("uno coma treinta y cinco", "es", "1,35"),
+        // Without a number after the separator, the one stays an article.
+        ("zet hier een komma", "nl", "zet hier een komma"),
+        ("pon una coma aquí", "es", "pon una coma aquí"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}

@@ -468,6 +468,35 @@ fn is_scale_after_digits(
             .is_some_and(|alone| is_scale_value(&alone))
 }
 
+/// The digits of a decimal part from `start`: zeros, then a number from ten
+/// to 99 said as one, as "fünfundzwanzig" in "zwei komma fünfundzwanzig",
+/// or digits said one by one, as "zwei fünf". `digit` reads a digit word and
+/// `below_hundred` a number below a hundred at a word index, with the index
+/// after it. The macOS app reads only digits said one by one, so "zwei komma
+/// fünfundzwanzig" is "2 komma 25" there.
+fn decimal_digits(
+    words: &[String],
+    start: usize,
+    digit: impl Fn(&str) -> Option<i64>,
+    below_hundred: impl Fn(usize) -> Option<(i64, usize)>,
+) -> (String, usize) {
+    let mut digits = String::new();
+    let mut index = start;
+    while words.get(index).and_then(|word| digit(word)) == Some(0) {
+        digits.push('0');
+        index += 1;
+    }
+    if let Some((value, next)) = below_hundred(index).filter(|(value, _)| (10..100).contains(value))
+    {
+        return (format!("{digits}{value}"), next);
+    }
+    while let Some(value) = words.get(index).and_then(|word| digit(word)) {
+        digits.push_str(&value.to_string());
+        index += 1;
+    }
+    (digits, index)
+}
+
 /// A whole number that is a power of ten from 100 on, as a scale word on its
 /// own gives.
 fn is_scale_value(parsed: &ParsedWords) -> bool {

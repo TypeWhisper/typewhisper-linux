@@ -1,6 +1,6 @@
 //! `DutchNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
@@ -320,13 +320,12 @@ fn parse_optional_and_remainder(
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while let Some(digit) = words.get(index).and_then(|word| unit_value(word, true)) {
-        digits.push_str(&digit.to_string());
-        index += 1;
-    }
-    (digits, index)
+    decimal_digits(
+        words,
+        start,
+        |word| unit_value(word, true),
+        |index| parse_segment(words, index, true),
+    )
 }
 
 fn direct_value(word: &str, allow_article_one: bool) -> Option<i64> {
@@ -371,12 +370,10 @@ fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
     words.get(index).is_some_and(|word| word == "een") && is_decimal_part(index + 1, words)
 }
 
-/// "komma" and a digit. Without the digit, "een komma" is "a comma".
+/// "komma" and its digits. Without them, "een komma" is "a comma".
 fn is_decimal_part(index: usize, words: &[String]) -> bool {
     words.get(index).is_some_and(|word| word == "komma")
-        && words
-            .get(index + 1)
-            .is_some_and(|word| unit_value(word, true).is_some())
+        && !parse_decimal_digits(words, index + 1).0.is_empty()
 }
 
 /// "één", the numeral one, as `normalize_word` gives it.

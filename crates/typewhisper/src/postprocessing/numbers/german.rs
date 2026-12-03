@@ -1,6 +1,6 @@
 //! `GermanNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_value(word: &str) -> Option<i64> {
     Some(match word {
@@ -207,15 +207,15 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while index < words.len()
-        && let Some(digit) = direct_unit_value(&words[index], false)
-    {
-        digits.push_str(&digit.to_string());
-        index += 1;
-    }
-    (digits, index)
+    decimal_digits(
+        words,
+        start,
+        |word| direct_unit_value(word, false),
+        |index| {
+            let value = parse_under_hundred(words.get(index)?, true)?;
+            Some((value, index + 1))
+        },
+    )
 }
 
 /// A number in one word, such as "zweitausenddreihundertvierundzwanzig". It

@@ -1,6 +1,6 @@
 //! `SpanishNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
@@ -260,13 +260,12 @@ fn append_unit(base: i64, words: &[String], start: usize, allow_without_y: bool)
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while let Some(digit) = words.get(index).and_then(|word| unit_value(word, true)) {
-        digits.push_str(&digit.to_string());
-        index += 1;
-    }
-    (digits, index)
+    decimal_digits(
+        words,
+        start,
+        |word| unit_value(word, true),
+        |index| parse_under_hundred(words, index, true),
+    )
 }
 
 /// "un", "una" and "uno" count as 1 only where an article makes no sense.
@@ -302,9 +301,7 @@ fn allows_article_one(
 fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
     words.get(index).is_some_and(|word| word == "uno")
         && words.get(index + 1).is_some_and(|word| word == "coma")
-        && words
-            .get(index + 2)
-            .is_some_and(|word| unit_value(word, true).is_some())
+        && !parse_decimal_digits(words, index + 2).0.is_empty()
 }
 
 pub(super) fn normalize_word(word: &str) -> String {
