@@ -954,3 +954,50 @@ fn han_words_that_cannot_continue_a_number_start_the_next() {
         assert_eq!(n(spoken, "zh"), spoken);
     }
 }
+
+// Linux addition: a number ends at a line break. The macOS app joins the
+// lines and writes "23 attendees".
+#[test]
+fn numbers_end_at_a_line_break() {
+    assert_eq!(n("twenty\nthree attendees", "en"), "20\n3 attendees");
+    assert_eq!(n("twenty\r\nthree", "en"), "20\r\n3");
+    assert_eq!(n("twenty three", "en"), "23");
+    assert_eq!(n("twenty-three", "en"), "23");
+    assert_eq!(n("twenty\u{2011}three", "en"), "23");
+    assert_eq!(n("twenty \t three", "en"), "23");
+}
+
+// Linux addition: a zero is a number of its own and counts no scale. The
+// macOS app writes 20 for "cero veinte" and 1000 for "null tausend".
+#[test]
+fn a_zero_is_a_number_of_its_own() {
+    for (spoken, language, expected) in [
+        ("cero veinte", "es", "cero 20"),
+        ("null zwanzig", "de", "null 20"),
+        ("zéro vingt", "fr", "zéro 20"),
+        ("nul twintig", "nl", "nul 20"),
+        ("mil cero", "es", "1000 cero"),
+        ("tausend null", "de", "1000 null"),
+        ("null tausend", "de", "null tausend"),
+        ("null hundert", "de", "null hundert"),
+        ("cero mil", "es", "cero mil"),
+        ("zéro mille", "fr", "zéro mille"),
+        ("nul duizend", "nl", "nul duizend"),
+        // A bare scale word still counts once.
+        ("tausend", "de", "1000"),
+        ("mil", "es", "1000"),
+    ] {
+        assert_eq!(at(spoken, language, 10), expected, "{language}: {spoken}");
+    }
+    for (spoken, language, expected) in [
+        ("cero veinte", "es", "0 20"),
+        ("null tausend", "de", "null tausend"),
+        ("cero coma cinco", "es", "0,5"),
+        ("null komma fünf", "de", "0,5"),
+        ("zéro virgule cinq", "fr", "0,5"),
+        ("nul komma vijf", "nl", "0,5"),
+        ("zero thousand", "en", "0 thousand"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}

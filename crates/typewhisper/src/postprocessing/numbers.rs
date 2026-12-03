@@ -382,6 +382,20 @@ fn parse_number(
     if parsed.consumed_words == 0 || parsed.consumed_words > run.len() {
         return None;
     }
+    // "null tausend": a zero counts no scale, and the scale word on its own
+    // would be 1000, so both stay words. The macOS app writes 1000.
+    let next = word + parsed.consumed_words;
+    let parsed = if parser.is_some()
+        && parsed.kind == Kind::Number
+        && parsed.value.trim_start_matches('-') == "0"
+        && next < run.end
+        && parse_words(words, next..next + 1, code, parser)
+            .is_some_and(|alone| is_scale_value(&alone))
+    {
+        ParsedWords::unchanged(parsed.consumed_words + 1)
+    } else {
+        parsed
+    };
     let final_token = words.tokens[word + parsed.consumed_words - 1];
     if parser.is_none() && is_part_of_han_word(tokens, index, final_token + 1) {
         return None;
@@ -666,12 +680,21 @@ fn token_kind(grapheme: &str) -> TokenKind {
     }
 }
 
-/// Spaces, line breaks and hyphens between the words of one number.
+/// Spaces and hyphens between the words of one number. A number ends at a
+/// line break, so "twenty" and "three" on two lines stay two numbers. The
+/// macOS app joins them and drops the line break.
 fn is_word_connector(text: &str) -> bool {
     !text.is_empty()
         && text
             .chars()
-            .all(|c| c.is_whitespace() || c == '-' || c == '\u{2011}')
+            .all(|c| (c.is_whitespace() && !is_line_break(c)) || c == '-' || c == '\u{2011}')
+}
+
+fn is_line_break(character: char) -> bool {
+    matches!(
+        character,
+        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 /// The scale words of one spoken number, such as "dos mil millones". A scale

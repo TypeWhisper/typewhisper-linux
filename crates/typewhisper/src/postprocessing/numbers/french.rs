@@ -150,6 +150,16 @@ fn parse_integer(
         let Some((value, next)) = parse_under_hundred(words, index, allow_article_one) else {
             break;
         };
+        // A zero is a number of its own: "zéro vingt" is two numbers, and
+        // "mille zéro" ends before the zero. The macOS app writes 20 and
+        // 1000.
+        if value == 0 {
+            if !consumed {
+                index = next;
+                consumed = true;
+            }
+            break;
+        }
         if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
             break;
         }

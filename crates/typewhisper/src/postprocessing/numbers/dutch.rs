@@ -168,6 +168,15 @@ fn parse_integer(
         let Some((value, next)) = parse_segment(words, index, allow_article_one) else {
             break;
         };
+        // A zero is a number of its own, so "duizend nul" ends before it.
+        // The macOS app writes 1000.
+        if value == 0 {
+            if !consumed {
+                index = next;
+                consumed = true;
+            }
+            break;
+        }
         if last_was_plain_small_number || !scales.continues(current, value) {
             break;
         }

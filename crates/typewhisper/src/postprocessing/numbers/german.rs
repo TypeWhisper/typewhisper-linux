@@ -160,6 +160,16 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         let Some(value) = parse_compound(word, allows_article_one) else {
             break;
         };
+        // A zero is a number of its own: "null zwanzig" is two numbers, and
+        // "tausend null" ends before the zero. The macOS app writes 20 and
+        // 1000.
+        if value == 0 {
+            if !consumed {
+                index += 1;
+                consumed = true;
+            }
+            break;
+        }
         if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
             break;
         }
