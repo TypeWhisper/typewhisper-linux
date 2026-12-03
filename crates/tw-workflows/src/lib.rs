@@ -8,7 +8,7 @@
 
 mod prompt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -470,9 +470,18 @@ pub struct Workflows {
     extra: Map<String, Value>,
 }
 
+impl<'de> Deserialize<'de> for Workflows {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Stored::deserialize(deserializer).map(Self::from_stored)
+    }
+}
+
 impl Workflows {
     pub fn from_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        let stored: Stored = serde_json::from_slice(bytes)?;
+        serde_json::from_slice(bytes)
+    }
+
+    fn from_stored(stored: Stored) -> Self {
         let mut workflows = Vec::new();
         let mut unreadable = Vec::new();
         for entry in stored.workflows {
@@ -487,7 +496,7 @@ impl Workflows {
             extra: stored.extra,
         };
         this.sort();
-        Ok(this)
+        this
     }
 
     pub fn to_json(&self) -> String {

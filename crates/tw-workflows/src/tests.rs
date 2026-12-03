@@ -248,6 +248,14 @@ fn matches_app_workflows_before_always_and_honours_exclusions() {
 }
 
 #[test]
+fn reads_the_file_through_serde() {
+    let stored = json!({"schemaVersion": 1, "workflows": [mac_workflow()]});
+    let workflows: Workflows = serde_json::from_value(stored).unwrap();
+    assert_eq!(workflows.all()[0].name, "Mail");
+    assert!(serde_json::from_value::<Workflows>(json!({"workflows": []})).is_err());
+}
+
+#[test]
 fn skips_triggers_that_cannot_start_and_website_workflows() {
     let mut workflows = Workflows::default();
     workflows.add(workflow(

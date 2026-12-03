@@ -1238,8 +1238,10 @@ impl Editor {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if workflows::confirm_delete(&app, &self.original.id, Some(&self.dialog)).await {
-            self.dialog.force_close();
+        match workflows::confirm_delete(&app, &self.original.id, Some(&self.dialog)).await {
+            Ok(true) => self.dialog.force_close(),
+            Ok(false) => {}
+            Err(error) => self.toast(&error),
         }
     }
 }

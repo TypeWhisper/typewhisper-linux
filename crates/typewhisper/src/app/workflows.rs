@@ -18,7 +18,7 @@ use tw_workflows::{
 
 use super::language_model::{self, Provider};
 use super::{App, workflow_editor};
-use crate::dictionary;
+use crate::dictionary::{self, Storage};
 use crate::pages::workflows::{Request, RowView};
 use crate::terminals;
 
@@ -50,41 +50,21 @@ pub(super) struct Processed {
     pub previewed: Vec<String>,
 }
 
-fn path() -> std::io::Result<PathBuf> {
-    Ok(tw_platform::data_dir()?.join(wf::FILE))
-}
-
-/// The saved workflows. A file this version cannot read is kept beside the
-/// new one, not overwritten.
-pub(super) fn load() -> Workflows {
-    let Ok(path) = path() else {
-        return Workflows::default();
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Workflows::default();
-        }
-        Err(error) => {
-            eprintln!("typewhisper: {} could not be read: {error}", path.display());
-            return Workflows::default();
-        }
-    };
-    Workflows::from_json(&bytes).unwrap_or_else(|error| {
-        eprintln!("typewhisper: {} could not be read: {error}", path.display());
-        let _ = std::fs::rename(&path, path.with_extension("json.unreadable"));
-        Workflows::default()
-    })
-}
-
-fn write(workflows: &Workflows) -> Result<(), String> {
-    let path = path().map_err(|e| e.to_string())?;
-    tw_platform::files::write_private(&path, workflows.to_json().as_bytes())
-        .map_err(|e| e.to_string())
-}
-
-fn save(app: &App) -> Result<(), String> {
-    write(&app.workflows.borrow())
+/// The saved workflows in `dir`, the app's data folder or why there is
+/// none, and their file. A damaged file is moved aside to
+/// `workflows.json.damaged`, or `-2` and so on, so that an earlier copy
+/// stays. A file that cannot be read or moved aside is never written over:
+/// saving fails until the app reads it at the next start.
+fn open(dir: Result<PathBuf, String>) -> (Storage, Workflows) {
+    let (storage, workflows) = Storage::open::<Workflows>(dir, wf::FILE);
+    if let Some(error) = storage.load_error() {
+        eprintln!(
+            "typewhisper: {} could not be read: {:?}",
+            error.path.display(),
+            error.problem
+        );
+    }
+    (storage, workflows.unwrap_or_default())
 }
 
 /// Why the workflows could not be saved, in the app's language.
@@ -95,21 +75,20 @@ fn not_saved(error: &str) -> String {
     )
 }
 
-/// Saves the workflows and shows them, or says why they could not be saved.
-pub(super) fn saved(app: &Rc<App>) -> Result<(), String> {
-    let result = save(app).map_err(|error| not_saved(&error));
-    refresh(app);
-    result
+/// Changes the workflows with `edit` and saves them. A change that cannot
+/// be saved is taken back, and the error says why.
+fn try_change(app: &App, edit: impl FnOnce(&mut Workflows)) -> Result<(), String> {
+    let file = app.workflows_file.borrow();
+    app.workflows
+        .borrow_mut()
+        .change(edit, |workflows| file.write(&workflows.to_json()))
+        .map_err(|error| not_saved(&error.to_string()))
 }
 
 /// Changes the workflows with `edit`, saves and shows them. A change that
 /// cannot be saved is taken back, and the error says why.
 pub(super) fn change(app: &Rc<App>, edit: impl FnOnce(&mut Workflows)) -> Result<(), String> {
-    let result = app
-        .workflows
-        .borrow_mut()
-        .change(edit, write)
-        .map_err(|error| not_saved(&error));
+    let result = try_change(app, edit);
     refresh(app);
     result
 }
@@ -230,7 +209,9 @@ pub(super) fn refresh(app: &App) {
 }
 
 pub(super) fn start(app: &Rc<App>) {
-    *app.workflows.borrow_mut() = load();
+    let (file, workflows) = open(dictionary::data_dir());
+    *app.workflows_file.borrow_mut() = file;
+    *app.workflows.borrow_mut() = workflows;
     refresh(app);
     let weak = Rc::downgrade(app);
     app.ui.workflows.connect(move |request| {
@@ -263,7 +244,7 @@ pub(super) fn start(app: &Rc<App>) {
                 .borrow_mut()
                 .set_integer(wf::SHORT_DICTATION_WORDS, words);
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -306,29 +287,55 @@ fn handle(app: &Rc<App>, request: Request) {
             }
         }
         Request::Enable(id, enabled) => {
-            let changed = app.workflows.borrow_mut().set_enabled(&id, enabled, &now());
-            if changed && let Err(error) = save(app) {
-                app.toast(&not_saved(&error));
+            let unchanged = app
+                .workflows
+                .borrow()
+                .get(&id)
+                .is_none_or(|w| w.is_enabled == enabled);
+            if unchanged {
+                return;
+            }
+            // The switch shows the change already. One that could not be
+            // saved is taken back, and the list shows it again once the
+            // switch is done.
+            if let Err(error) = try_change(app, |list| {
+                list.set_enabled(&id, enabled, &now());
+            }) {
+                app.notice(&error);
+                glib::idle_add_local_once(glib::clone!(
+                    #[weak]
+                    app,
+                    move || refresh(&app)
+                ));
             }
         }
         Request::Move(id, offset) => {
-            let moved = app.workflows.borrow_mut().move_by(&id, offset, &now());
-            if moved && let Err(error) = saved(app) {
-                app.toast(&error);
+            if let Err(error) = change(app, |list| {
+                list.move_by(&id, offset, &now());
+            }) {
+                app.notice(&error);
             }
         }
         Request::Delete(id) => {
             let app = Rc::clone(app);
-            glib::spawn_future_local(async move { confirm_delete(&app, &id, None).await });
+            glib::spawn_future_local(async move {
+                if let Err(error) = confirm_delete(&app, &id, None).await {
+                    app.notice(&error);
+                }
+            });
         }
     }
 }
 
 /// Asks before a workflow is deleted, over `parent` or the window. Returns
-/// whether it was.
-pub(super) async fn confirm_delete(app: &Rc<App>, id: &str, parent: Option<&adw::Dialog>) -> bool {
+/// whether it was, or why it could not be saved without it; it stays then.
+pub(super) async fn confirm_delete(
+    app: &Rc<App>,
+    id: &str,
+    parent: Option<&adw::Dialog>,
+) -> Result<bool, String> {
     let Some(name) = app.workflows.borrow().get(id).map(|w| w.name.clone()) else {
-        return false;
+        return Ok(false);
     };
     let alert = adw::AlertDialog::new(
         Some(&tr("Delete Workflow?")),
@@ -346,13 +353,12 @@ pub(super) async fn confirm_delete(app: &Rc<App>, id: &str, parent: Option<&adw:
         None => alert.choose_future(Some(&app.ui.window.window)).await,
     };
     if answer != "delete" {
-        return false;
+        return Ok(false);
     }
-    app.workflows.borrow_mut().remove(id);
-    if let Err(error) = saved(app) {
-        app.toast(&error);
-    }
-    true
+    change(app, |list| {
+        list.remove(id);
+    })
+    .map(|()| true)
 }
 
 /// The language model that workflows use when they choose none.
@@ -513,7 +519,7 @@ fn choose_default(app: &Rc<App>, model: bool) {
         .borrow_mut()
         .set_values(vec![(wf::DEFAULT_MODELS, value)]);
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -649,5 +655,54 @@ pub(super) async fn process(
                 previewed: Vec::new(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_earlier_ones() {
+        let dir = std::env::temp_dir().join(format!("tw-workflows-damaged-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(wf::FILE);
+        fs::write(&file, "{ first").unwrap();
+        let (_, first) = open(Ok(dir.clone()));
+        fs::write(&file, "{ second").unwrap();
+        let (storage, second) = open(Ok(dir.clone()));
+        let earlier = fs::read_to_string(dir.join("workflows.json.damaged"));
+        let later = fs::read_to_string(dir.join("workflows.json.damaged-2"));
+        let saved = storage.write(&Workflows::default().to_json());
+        let _ = fs::remove_dir_all(&dir);
+        assert!(first.all().is_empty() && second.all().is_empty());
+        assert_eq!(earlier.unwrap(), "{ first");
+        assert_eq!(later.unwrap(), "{ second");
+        assert!(saved.is_ok());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("tw-workflows-unread-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // A folder in the file's place cannot be read, by root either.
+        let file = dir.join(wf::FILE);
+        fs::create_dir(&file).unwrap();
+        let (storage, workflows) = open(Ok(dir.clone()));
+        let saved = storage.write(&workflows.to_json());
+        let kept = file.is_dir();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            saved.map_err(|error| error.to_string()),
+            Err(format!(
+                "{} could not be read, so it is not written over",
+                file.display()
+            ))
+        );
+        assert!(kept);
     }
 }

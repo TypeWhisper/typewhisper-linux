@@ -320,8 +320,9 @@ struct App {
     managed: RefCell<managed::Managed>,
     /// History and the usage statistics.
     usage: usage::Usage,
-    /// The workflows in the user's order.
+    /// The workflows in the user's order, and their file.
     workflows: RefCell<tw_workflows::Workflows>,
+    workflows_file: RefCell<crate::dictionary::Storage>,
     /// The plugins' language models, for workflows.
     language_models: RefCell<language_model::LanguageModels>,
     /// The open workflow editor.
@@ -562,6 +563,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         managed: RefCell::new(managed),
         usage: usage::Usage::new(&data_dir),
         workflows: RefCell::default(),
+        workflows_file: RefCell::default(),
         language_models: RefCell::default(),
         workflow_editor: RefCell::default(),
     });
