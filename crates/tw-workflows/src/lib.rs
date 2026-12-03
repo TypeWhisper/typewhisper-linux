@@ -563,10 +563,20 @@ impl Workflows {
         self.workflows.iter().find(|w| w.id == id)
     }
 
-    /// Adds `workflow` after the others. When the last one has the highest
-    /// sort order there is, they are numbered again first.
+    /// Adds `workflow` after the others, also those this version cannot
+    /// read, as macOS adds one after the highest sort order of all. When
+    /// that is the highest there is, they are numbered again first.
     pub fn add(&mut self, mut workflow: Workflow) {
-        let last = self.workflows.iter().map(|w| w.sort_order).max();
+        let unreadable = self
+            .unreadable
+            .iter()
+            .filter_map(|entry| entry.get("sortOrder").and_then(Value::as_i64));
+        let last = self
+            .workflows
+            .iter()
+            .map(|w| w.sort_order)
+            .chain(unreadable)
+            .max();
         workflow.sort_order = match last.map(|max| max.checked_add(1)) {
             None => 0,
             Some(Some(next)) => next,

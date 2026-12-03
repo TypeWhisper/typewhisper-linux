@@ -203,6 +203,15 @@ fn adds_after_the_highest_sort_order_there_is() {
 }
 
 #[test]
+fn adds_after_the_entries_it_cannot_read() {
+    let newer = json!({"name": "From a newer version", "sortOrder": 7});
+    let stored = json!({"schemaVersion": 1, "workflows": [newer, mac_workflow()]});
+    let mut workflows = Workflows::from_json(stored.to_string().as_bytes()).unwrap();
+    workflows.add(workflow("C", "New", Template::Summary, Trigger::manual()));
+    assert_eq!(workflows.get("C").unwrap().sort_order, 8);
+}
+
+#[test]
 fn keeps_a_change_only_when_it_is_saved() {
     let mut workflows = Workflows::default();
     workflows.add(workflow("A", "alpha", Template::Summary, Trigger::manual()));
