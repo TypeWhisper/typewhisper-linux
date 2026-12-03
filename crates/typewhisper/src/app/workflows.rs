@@ -253,9 +253,10 @@ pub(super) fn start(app: &Rc<App>) {
     ));
 }
 
-/// Workflows opened: the language models are asked for, unless known.
+/// Workflows or the editor opened: the language models are asked for,
+/// unless known. A plugin that did not answer is asked again after a while.
 pub(super) fn shown(app: &Rc<App>) {
-    if language_model::known_providers(app).is_some() {
+    if !language_model::out_of_date(app) {
         return;
     }
     let app = Rc::clone(app);

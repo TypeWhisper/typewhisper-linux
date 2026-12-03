@@ -764,10 +764,9 @@ impl Editor {
 
         editor.show_providers();
         editor.refresh();
-        // The language models may not be known yet.
-        if language_model::known_providers(app).is_none() {
-            workflows::shown(app);
-        }
+        // The language models may not be known yet, or a plugin did not
+        // answer a while ago.
+        workflows::shown(app);
         editor
     }
 

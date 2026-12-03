@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::gio;
 use serde_json::{Value, json};
@@ -32,6 +32,12 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Time beyond the provider's own timeout, to start the plugin and for it to
 /// report a slow server itself.
 const PLUGIN_MARGIN: Duration = Duration::from_secs(10);
+/// How long providers listed while a plugin did not answer are kept before
+/// the plugins are asked again.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// How often the providers are listed again when a change makes the list
+/// out of date while it is made.
+const LIST_ATTEMPTS: usize = 3;
 
 /// A provider with the plugin that offers it.
 #[derive(Clone, Debug)]
@@ -40,13 +46,23 @@ pub(super) struct Provider {
     pub info: LlmProvider,
 }
 
-type Slot = Arc<Mutex<Option<PluginProcess>>>;
+/// A plugin's process and its answer to `initialize`, which lists the
+/// providers of a plugin that takes no settings.
+struct Started {
+    process: PluginProcess,
+    initialized: Value,
+}
+
+type Slot = Arc<Mutex<Option<Started>>>;
 
 #[derive(Default)]
 pub(super) struct LanguageModels {
     /// The providers as the plugins last listed them, or `None` before the
     /// first answer and after a change.
     providers: Option<Vec<Provider>>,
+    /// When a plugin could not list its providers, such as one that timed
+    /// out: after [`RETRY_AFTER`], the plugins are asked again.
+    incomplete: Option<Instant>,
     /// Each plugin's process, by plugin ID, started on first use.
     processes: HashMap<String, Slot>,
     /// Counts the changes, so that an answer to an older list does not
@@ -100,6 +116,7 @@ pub(super) fn changed(app: &Rc<App>) {
     let gone: Vec<Slot> = {
         let mut models = app.language_models.borrow_mut();
         models.providers = None;
+        models.incomplete = None;
         models.generation += 1;
         let (keep, gone) = std::mem::take(&mut models.processes)
             .into_iter()
@@ -135,6 +152,16 @@ fn listed_providers(app: &App) -> Option<Vec<Provider>> {
     app.language_models.borrow().providers.clone()
 }
 
+/// Whether the plugins are to be asked for their providers: they were not
+/// yet, or a while ago one of them did not answer.
+pub(super) fn out_of_date(app: &App) -> bool {
+    let models = app.language_models.borrow();
+    models.providers.is_none()
+        || models
+            .incomplete
+            .is_some_and(|since| since.elapsed() >= RETRY_AFTER)
+}
+
 /// Why the managed settings do not let text go to the plugin with the ID
 /// `id`, such as `AllowCloudTextProcessing` for one that is not local.
 fn refusal(app: &App, id: &str) -> Option<Refusal> {
@@ -165,27 +192,53 @@ pub(super) fn managed_refusal(app: &App) -> Option<Refusal> {
 }
 
 /// The providers of all plugins, also those the managed settings refuse,
-/// asked for when they are not known.
+/// asked for when they are not known, or again a while after a plugin did
+/// not answer. A list that a change made out of date while it was made is
+/// made again, so that a workflow picks from the plugins and settings of
+/// the moment.
 pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
-    if let Some(providers) = listed_providers(app) {
+    if !out_of_date(app)
+        && let Some(providers) = listed_providers(app)
+    {
         return providers;
     }
-    let generation = app.language_models.borrow().generation;
     let mut providers = Vec::new();
-    for plugin in plugins(app) {
-        match configure(app, &plugin).await {
-            Ok(answer) => providers.extend(listed(&plugin, &answer)),
-            Err(error) => eprintln!(
-                "typewhisper: {} lists no language models: {error}",
-                plugin.manifest.name
-            ),
+    for _ in 0..LIST_ATTEMPTS {
+        let generation = app.language_models.borrow().generation;
+        let (listed, failed) = list(app, generation).await;
+        providers = listed;
+        let mut models = app.language_models.borrow_mut();
+        if models.generation == generation {
+            models.providers = Some(providers.clone());
+            models.incomplete = failed.then(Instant::now);
+            break;
         }
     }
-    let mut models = app.language_models.borrow_mut();
-    if models.generation == generation {
-        models.providers = Some(providers.clone());
-    }
     providers
+}
+
+/// Asks each plugin for its providers. Also returns whether one did not
+/// answer. Stops early once a change makes the list out of date, so that a
+/// plugin turned off meanwhile is not started.
+async fn list(app: &Rc<App>, generation: u64) -> (Vec<Provider>, bool) {
+    let mut providers = Vec::new();
+    let mut failed = false;
+    for plugin in plugins(app) {
+        if app.language_models.borrow().generation != generation {
+            break;
+        }
+        match configure(app, &plugin).await {
+            Ok(answer) => providers.extend(listed(&plugin, &answer)),
+            Err(error) => {
+                failed = true;
+                eprintln!(
+                    "typewhisper: {} lists no language models: {error}",
+                    plugin.manifest.name
+                );
+            }
+        }
+    }
+    (providers, failed)
 }
 
 fn listed(plugin: &InstalledPlugin, answer: &Value) -> Vec<Provider> {
@@ -277,6 +330,16 @@ async fn plugin_settings(app: &App, plugin: &InstalledPlugin, keys: bool) -> Plu
     }
 }
 
+/// The answer that lists a plugin's providers: to its settings, or to
+/// `initialize` for a plugin that takes no settings.
+fn listing(takes_settings: bool, configured: Value, initialized: &Value) -> Value {
+    if takes_settings {
+        configured
+    } else {
+        initialized.clone()
+    }
+}
+
 /// The plugin with the ID `id` among the enabled plugins that run here, when
 /// it may get a workflow's text: the managed settings refuse neither the
 /// plugin nor its text. Why not, in the app's language.
@@ -328,12 +391,20 @@ async fn run(
         let result = (|| -> Result<(Value, Value), PluginError> {
             if slot.is_none() {
                 let data = tw_platform::plugin_data_dir(&installed.manifest.id)?;
-                let (process, _) =
+                let (process, initialized) =
                     PluginProcess::start(&installed, &data, env!("CARGO_PKG_VERSION"))?;
-                *slot = Some(process);
+                *slot = Some(Started {
+                    process,
+                    initialized,
+                });
             }
-            let process = slot.as_mut().expect("started above");
-            let configured = process.configure(&settings)?;
+            let started = slot.as_mut().expect("started above");
+            let process = &mut started.process;
+            let configured = listing(
+                process.takes_settings(),
+                process.configure(&settings)?,
+                &started.initialized,
+            );
             let answer = match call {
                 Some((method, params, limit)) => {
                     process.call_with_limit(method, params, limit, &mut |_, _| {})?
@@ -419,10 +490,11 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
     // managed settings may have changed. Nothing runs between this check and
     // the start of `run`, which takes the plugin's process.
     let plugin = plugin_for_text(app, &plugin.manifest.id)?;
+    let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
     match run(app, &plugin, settings, Some(call)).await {
         Ok((configured, answer)) => {
-            remember(app, &plugin, &configured);
+            remember(app, &plugin, &configured, generation);
             let text = answer["text"]
                 .as_str()
                 .unwrap_or_default()
@@ -442,31 +514,46 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
 }
 
 /// Keeps the providers a plugin listed with its settings, which may have
-/// changed since they were last asked for.
-fn remember(app: &Rc<App>, plugin: &InstalledPlugin, configured: &Value) {
+/// changed since they were last asked for. A request that began before a
+/// change, `generation`, keeps nothing, as its answer is out of date.
+fn remember(app: &Rc<App>, plugin: &InstalledPlugin, configured: &Value, generation: u64) {
     let fresh = listed(plugin, configured);
     let changed = {
         let mut models = app.language_models.borrow_mut();
+        if models.generation != generation {
+            return;
+        }
         let Some(providers) = models.providers.as_mut() else {
             return;
         };
-        let before: Vec<LlmProvider> = providers
-            .iter()
-            .filter(|p| p.plugin_id == plugin.manifest.id)
-            .map(|p| p.info.clone())
-            .collect();
-        let after: Vec<LlmProvider> = fresh.iter().map(|p| p.info.clone()).collect();
-        if before == after {
-            false
-        } else {
-            providers.retain(|p| p.plugin_id != plugin.manifest.id);
-            providers.extend(fresh);
-            true
-        }
+        replace_providers(providers, &plugin.manifest.id, fresh)
     };
     if changed {
         super::workflows::providers_changed(app);
     }
+}
+
+/// Puts `fresh` in place of the providers of the plugin `plugin_id`, where
+/// the first of them was, so that Automatic keeps picking in the same
+/// order. False when nothing changed.
+fn replace_providers(providers: &mut Vec<Provider>, plugin_id: &str, fresh: Vec<Provider>) -> bool {
+    let before: Vec<&LlmProvider> = providers
+        .iter()
+        .filter(|p| p.plugin_id == plugin_id)
+        .map(|p| &p.info)
+        .collect();
+    let after: Vec<&LlmProvider> = fresh.iter().map(|p| &p.info).collect();
+    if before == after {
+        return false;
+    }
+    let at = providers
+        .iter()
+        .position(|p| p.plugin_id == plugin_id)
+        .unwrap_or(providers.len());
+    providers.retain(|p| p.plugin_id != plugin_id);
+    let at = at.min(providers.len());
+    providers.splice(at..at, fresh);
+    true
 }
 
 /// Why a request failed, in the app's language.
@@ -608,5 +695,49 @@ mod tests {
             may_get_text(enabled(), "refused", refused).map(|p| p.manifest.id),
             Err(Refusal::CloudText.text())
         );
+    }
+
+    #[test]
+    fn a_plugin_without_settings_lists_its_providers_from_initialize() {
+        let initialized = json!({"llmProviders": [{"id": "local", "ready": true}]});
+        let settings = json!({"llmProviders": [{"id": "profile", "ready": true}]});
+        assert_eq!(listing(false, Value::Null, &initialized), initialized);
+        assert_eq!(listing(true, settings.clone(), &initialized), settings);
+    }
+
+    #[test]
+    fn new_metadata_keeps_the_order_automatic_picks_from() {
+        let of = |plugin: &str, id: &str, name: &str| Provider {
+            plugin_id: plugin.to_owned(),
+            info: LlmProvider {
+                name: name.to_owned(),
+                ..provider(id, true).info
+            },
+        };
+        let mut providers = vec![of("p1", "a", "A"), of("p2", "b", "B")];
+        assert!(!replace_providers(
+            &mut providers,
+            "p1",
+            vec![of("p1", "a", "A")]
+        ));
+        assert!(replace_providers(
+            &mut providers,
+            "p1",
+            vec![of("p1", "a", "A renamed")]
+        ));
+        let ids: Vec<&str> = providers.iter().map(|p| p.info.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(providers[0].info.name, "A renamed");
+        assert_eq!(
+            resolve(&providers, None, None).map(|p| p.info.id.as_str()),
+            Some("a")
+        );
+        // A plugin listed for the first time comes last.
+        assert!(replace_providers(
+            &mut providers,
+            "p3",
+            vec![of("p3", "c", "C")]
+        ));
+        assert_eq!(providers.last().unwrap().info.id, "c");
     }
 }
