@@ -19,4 +19,4 @@ wl-clipboard-rs = "0.9.5"
 # The Secret Service on the desktop, the Secret portal inside Flatpak.
 oo7 = { version = "0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 # The C library's gettext; glibc has it built in.
-gettext-rs = { version = "0.8", features = ["gettext-system"] }
+gettext-rs = { version = "0.9", features = ["gettext-system"] }
