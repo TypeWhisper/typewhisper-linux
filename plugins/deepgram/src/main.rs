@@ -9,8 +9,10 @@
 //! Deepgram would assume English. Nova-3 then gets `multi`, which recognizes
 //! and switches between languages, as on macOS. Nova-2 knows `multi` only for
 //! English and Spanish, so it gets `detect_language`, as on Windows, which
-//! picks the spoken language of the whole recording. The dictionary terms go
-//! as `keyterm` to Nova-3 and as `keywords` to Nova-2.
+//! picks the spoken language of the whole recording. The user's languages go
+//! along where Deepgram takes them, unlike on macOS and Windows: Nova-3 gets
+//! them as `language_hint`, Nova-2 detects only among them. The dictionary
+//! terms go as `keyterm` to Nova-3 and as `keywords` to Nova-2.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
@@ -55,6 +57,24 @@ const NOVA_3_LANGUAGES: &[&str] = &[
     "te", "th", "th-TH", "tl", "tr", "tr-TR", "uk", "ur", "vi", "zh", "zh-CN", "zh-Hans",
     "zh-Hant", "zh-HK", "zh-TW",
 ];
+/// The languages Nova-3 takes as `language_hint` with `multi`; Deepgram
+/// refuses a request with any other hint.
+/// <https://developers.deepgram.com/docs/multilingual-code-switching>
+const NOVA_3_HINTS: &[&str] = &[
+    "af", "ar", "be", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en", "en-AU", "en-CA",
+    "en-GB", "en-IN", "en-NZ", "en-US", "es", "et", "fa", "fi", "fr", "gl", "gu", "he", "hi", "hr",
+    "hu", "id", "it", "ja", "kn", "ko", "lt", "lv", "mk", "mr", "ms", "nl", "nl-BE", "no", "pl",
+    "pt", "ro", "ru", "sk", "sl", "sr", "sv", "ta", "te", "th", "tl", "tr", "uk", "vi", "xh", "zh",
+    "zh-CN", "zh-Hans", "zh-HK", "zu",
+];
+/// The languages Deepgram's language detection picks from; `detect_language`
+/// with some of them detects only among those.
+/// <https://developers.deepgram.com/docs/language-detection>
+const DETECTED_LANGUAGES: &[&str] = &[
+    "bg", "ca", "cs", "da", "de", "de-CH", "el", "en", "es", "et", "fi", "fr", "hi", "hu", "id",
+    "it", "ja", "ko", "lt", "lv", "ms", "nl", "nl-BE", "no", "pl", "pt", "ro", "ru", "sk", "sv",
+    "th", "tr", "uk", "vi", "zh",
+];
 const NOVA_2_LANGUAGES: &[&str] = &[
     "bg", "ca", "cs", "da", "da-DK", "de", "de-CH", "el", "en", "en-AU", "en-GB", "en-IN", "en-NZ",
     "en-US", "es", "es-419", "et", "fi", "fr", "fr-CA", "hi", "hu", "id", "it", "ja", "ko",
@@ -75,18 +95,31 @@ impl Deepgram {
     }
 
     /// The request's address with the job's options in the query, for the
-    /// spoken `language` or none.
-    fn url(&self, job: &Job<'_>, language: Option<&str>) -> String {
+    /// spoken `languages`: one, several or none.
+    fn url(&self, job: &Job<'_>, languages: &[&str]) -> String {
         let nova_3 = job.model.id.starts_with("nova-3");
         let mut url = format!(
             "{}/v1/listen?model={}&smart_format=true&punctuate=true",
             self.base_url,
             encoded(job.model.id)
         );
-        match language {
-            Some(language) => url.push_str(&format!("&language={}", encoded(language))),
-            None if nova_3 => url.push_str(&format!("&language={MULTILINGUAL}")),
-            None => url.push_str("&detect_language=true"),
+        match languages {
+            [language] => url.push_str(&format!("&language={}", encoded(language))),
+            _ if nova_3 => {
+                url.push_str(&format!("&language={MULTILINGUAL}"));
+                for hint in listed(languages, NOVA_3_HINTS) {
+                    url.push_str(&format!("&language_hint={}", encoded(hint)));
+                }
+            }
+            _ => {
+                let among = listed(languages, DETECTED_LANGUAGES);
+                if among.is_empty() {
+                    url.push_str("&detect_language=true");
+                }
+                for language in among {
+                    url.push_str(&format!("&detect_language={}", encoded(language)));
+                }
+            }
         }
         let terms = if nova_3 { "keyterm" } else { "keywords" };
         for term in job.terms().into_iter().take(MAXIMUM_TERMS) {
@@ -119,13 +152,33 @@ impl Engine for Deepgram {
             [one] => Some(*one),
             _ => None,
         };
-        let url = self.url(job, requested);
+        let url = self.url(job, &languages);
         let wav = openai::encode_wav(job.samples, MAXIMUM_UPLOAD_BYTES)?;
         let authorization = format!("Token {}", job.api_key);
         let headers = [("Authorization", authorization.as_str())];
         let answer = openai::post(&url, &headers, "audio/wav", &wav, job.time_left()?)?;
         parse_answer(&answer, requested)
     }
+}
+
+/// Each of `languages` as `list` names it, the code itself or else its
+/// language without the region, such as `de` for `de-CH`. Languages the list
+/// lacks are left out.
+fn listed(languages: &[&str], list: &[&'static str]) -> Vec<&'static str> {
+    let mut found: Vec<&'static str> = Vec::new();
+    for language in languages {
+        let base = language.split(['-', '_']).next().unwrap_or_default();
+        let code = list
+            .iter()
+            .find(|code| code.eq_ignore_ascii_case(language))
+            .or_else(|| list.iter().find(|code| code.eq_ignore_ascii_case(base)));
+        if let Some(&code) = code
+            && !found.contains(&code)
+        {
+            found.push(code);
+        }
+    }
+    found
 }
 
 fn encoded(value: &str) -> String {
@@ -251,13 +304,41 @@ mod tests {
         assert!(target(&request).ends_with("&punctuate=true&detect_language=true&keywords=Groq"));
 
         let mut nova_3 = plugin(&url, "nova-3");
-        let reply = dictate(
-            &mut nova_3,
-            json!({"requestId": "dictation", "languageHints": ["de", "en"]}),
-            &[0.1; 1600],
-        );
+        let reply = dictate(&mut nova_3, json!({"requestId": "dictation"}), &[0.1; 1600]);
         assert_eq!(reply["result"]["text"], "Hallo.");
         assert!(reply["result"]["language"].is_null());
+        assert!(target(&received.recv().unwrap()).ends_with("&punctuate=true&language=multi"));
+    }
+
+    #[test]
+    fn passes_several_languages_on_as_hints_or_candidates() {
+        let answers = vec![
+            answer("Hallo.", json!({})),
+            answer("Hallo.", json!({"detected_language": "de-CH"})),
+            answer("Hallo.", json!({})),
+        ];
+        let (url, received) = fake_service(answers);
+        // Nova-3 takes the base language of de-CH and refuses Georgian as a hint.
+        let mut nova_3 = plugin(&url, "nova-3");
+        let hints =
+            json!({"requestId": "dictation", "languageHints": ["de-CH", "zh-HK", "ka", "de"]});
+        dictate(&mut nova_3, hints, &[0.1; 1600]);
+        assert!(
+            target(&received.recv().unwrap())
+                .ends_with("&punctuate=true&language=multi&language_hint=de&language_hint=zh-HK")
+        );
+        // Nova-2 detects only among the user's languages.
+        let mut nova_2 = plugin(&url, "nova-2");
+        let hints = json!({"requestId": "dictation", "languageHints": ["de-CH", "en-US", "pt-BR"]});
+        let reply = dictate(&mut nova_2, hints, &[0.1; 1600]);
+        assert_eq!(reply["result"]["language"], "de-CH");
+        assert!(target(&received.recv().unwrap()).ends_with(
+            "&punctuate=true&detect_language=de-CH&detect_language=en&detect_language=pt"
+        ));
+        // Hints Deepgram knows none of leave it to plain multilingual recognition.
+        let mut nova_3 = plugin(&url, "nova-3");
+        let hints = json!({"requestId": "dictation", "languageHints": ["ka", "as"]});
+        dictate(&mut nova_3, hints, &[0.1; 1600]);
         assert!(target(&received.recv().unwrap()).ends_with("&punctuate=true&language=multi"));
     }
 
