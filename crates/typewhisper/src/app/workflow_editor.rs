@@ -902,7 +902,10 @@ impl Editor {
         crate::pages::set_choices(&self.effort, &titles, selected as u32);
         self.filling.set(false);
 
+        // Without a provider of the workflow's own, the default language
+        // model's model and effort count.
         self.model.set_sensitive(provider_id.is_some());
+        self.effort.set_sensitive(provider_id.is_some());
         self.effort.set_visible(has_efforts);
         let temperature = provider.as_ref().is_none_or(|p| p.info.temperature);
         self.temperature_mode.set_visible(temperature);
@@ -978,9 +981,10 @@ impl Editor {
             String::new()
         };
         let provider = Self::chosen(&self.providers, &self.provider);
-        // A model and an effort without a provider of their own go to the
-        // default language model. As on macOS, they stay while the user
-        // leaves the provider alone, though the rows cannot change them.
+        // A model and an effort without a provider of their own are not
+        // sent, as on macOS: the default language model's own count. Like
+        // macOS, the file keeps them while the user leaves the provider
+        // alone, and the rows cannot change them.
         let keeps_model =
             uses_model && (provider.is_some() || self.original.language_model().0.is_none());
         w.behavior.cloud_model = Self::chosen(&self.models, &self.model).filter(|_| keeps_model);

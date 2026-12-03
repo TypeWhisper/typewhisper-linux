@@ -21,6 +21,7 @@ use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess};
 use tw_plugin_protocol::{
     LLM_PROCESS, LlmProvider, LlmRequest, PluginSettings, Temperature, error_kind,
 };
+use tw_workflows::ModelChoice;
 
 use super::{App, secret_store};
 use crate::managed::Refusal;
@@ -133,7 +134,8 @@ pub(super) struct LanguageModels {
 /// A workflow's request.
 pub(super) struct Request {
     /// The provider, model and effort the workflow chose; `None` for the
-    /// default language model.
+    /// default language model. Without a provider, the model and effort
+    /// are not sent, see [`model_and_effort`].
     pub provider_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -703,14 +705,12 @@ pub(super) async fn process(
             });
         }
     };
-    // The default language model's own model and effort count only for it.
-    let (model, effort) = match (chosen, default) {
-        (None, Some(default)) if default.provider_id == provider.info.id => (
-            request.model.or(default.model_id),
-            request.effort.or(default.effort_id),
-        ),
-        _ => (request.model, request.effort),
-    };
+    let (model, effort) = model_and_effort(
+        chosen,
+        (request.model, request.effort),
+        default,
+        &provider.info.id,
+    );
     let plugin = eligible(app, &provider.plugin_id, Purpose::Text)?;
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
@@ -766,6 +766,26 @@ pub(super) async fn process(
             }
         }
         Err(error) => Err(explain(&error, &name, &plugin.manifest.name)),
+    }
+}
+
+/// The model and effort a request names for `provider`: the workflow's own,
+/// `chosen`, when it chose a provider. Without one, as macOS goes down its
+/// list of default language models, the workflow's own count for nothing:
+/// the default language model's model and effort when it is `provider`,
+/// and none, which leaves them to the provider, for another.
+fn model_and_effort(
+    chosen: Option<&str>,
+    own: (Option<String>, Option<String>),
+    default: Option<ModelChoice>,
+    provider: &str,
+) -> (Option<String>, Option<String>) {
+    match (chosen, default) {
+        (Some(_), _) => own,
+        (None, Some(default)) if default.provider_id == provider => {
+            (default.model_id, default.effort_id)
+        }
+        (None, _) => (None, None),
     }
 }
 
@@ -915,6 +935,42 @@ mod tests {
         assert_eq!(
             id(choose(&providers, Some("cloud"), None, |_| None)),
             Ok("cloud".into())
+        );
+    }
+
+    #[test]
+    fn a_workflow_without_a_provider_sends_neither_its_model_nor_its_effort() {
+        let own = || (Some("own-model".to_owned()), Some("high".to_owned()));
+        let default = || {
+            Some(ModelChoice {
+                id: "default".to_owned(),
+                provider_id: "cloud".to_owned(),
+                model_id: Some("default-model".to_owned()),
+                effort_id: Some("low".to_owned()),
+            })
+        };
+        let pair = |model: Option<&str>, effort: Option<&str>| {
+            (model.map(str::to_owned), effort.map(str::to_owned))
+        };
+        // A provider of its own: the workflow's model and effort.
+        assert_eq!(
+            model_and_effort(Some("cloud"), own(), default(), "cloud"),
+            pair(Some("own-model"), Some("high"))
+        );
+        // The default language model: its own model and effort.
+        assert_eq!(
+            model_and_effort(None, own(), default(), "cloud"),
+            pair(Some("default-model"), Some("low"))
+        );
+        // Another provider, for Automatic or a default that is refused or
+        // gone: neither, so it uses its own.
+        assert_eq!(
+            model_and_effort(None, own(), default(), "local"),
+            pair(None, None)
+        );
+        assert_eq!(
+            model_and_effort(None, own(), None, "local"),
+            pair(None, None)
         );
     }
 
