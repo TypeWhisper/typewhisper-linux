@@ -320,7 +320,8 @@ async fn check_due(app: Rc<App>) {
 
 /// Validates the stored key of `kind`. `manual` for Refresh Status, which
 /// says how it went; a check of its own says only what changed. False when
-/// the keyring could not be read.
+/// the keyring could not be read; then every key whose offline allowance
+/// ran out expires, as the round stops.
 async fn check(app: Rc<App>, kind: Kind, manual: bool) -> bool {
     if !begin(&app, Busy::Checking(kind)) {
         return true;
@@ -342,13 +343,9 @@ async fn check(app: Rc<App>, kind: Kind, manual: bool) -> bool {
         }
         Err(error) => {
             eprintln!("typewhisper: license: keyring: {error}");
-            // Without its key the license is not checked, but its offline
-            // allowance runs out all the same; the key stays.
-            let lapsed = app
-                .license
-                .borrow_mut()
-                .licenses
-                .lapse(kind, SystemTime::now());
+            // Without the keyring no key is checked this round, but the
+            // offline allowance of each runs out all the same; the keys stay.
+            let lapsed = lapse_all(&mut app.license.borrow_mut().licenses, SystemTime::now());
             if lapsed {
                 save(&app);
             }
@@ -408,6 +405,14 @@ async fn check(app: Rc<App>, kind: Kind, manual: bool) -> bool {
         notice(&app, &text, failed);
     }
     true
+}
+
+/// Expires every key whose offline allowance ran out, as when the keyring
+/// could not be read. True when one lapsed now.
+fn lapse_all(licenses: &mut Licenses, now: SystemTime) -> bool {
+    Kind::ALL
+        .map(|kind| licenses.lapse(kind, now))
+        .contains(&true)
 }
 
 /// What a check found, for the notice.
@@ -2249,5 +2254,30 @@ mod tests {
         assert_eq!(status.tone, "warning");
         let revoked = licenses(Kind::Commercial, Status::Expired, None);
         assert_eq!(summary(&revoked).text, REVOKED);
+    }
+
+    #[test]
+    fn expires_every_key_whose_allowance_ran_out_when_the_keyring_fails() {
+        let long_ago = Some(SystemTime::UNIX_EPOCH);
+        let mut licenses = Licenses {
+            commercial: tw_licensing::Record {
+                status: Status::Active,
+                entitlement: Some(Entitlement::Commercial {
+                    tier: CommercialTier::Individual,
+                    lifetime: false,
+                }),
+                last_checked: long_ago,
+            },
+            supporter: tw_licensing::Record {
+                status: Status::Active,
+                entitlement: Some(Entitlement::Supporter(SupporterTier::Gold)),
+                last_checked: long_ago,
+            },
+            ..Licenses::default()
+        };
+        assert!(lapse_all(&mut licenses, SystemTime::now()));
+        assert_eq!(licenses.commercial.status, Status::Expired);
+        assert_eq!(licenses.supporter.status, Status::Expired);
+        assert!(!lapse_all(&mut licenses, SystemTime::now()));
     }
 }
