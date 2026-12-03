@@ -233,6 +233,11 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
         if run_has_han_digit && significant_digits > 1 {
             return None;
         }
+        // A zero counts no unit: 0万 and 零千 stay as said, where the unit on
+        // its own would be 10000 and 1000. The macOS app writes those.
+        if last_character_was_digit && number == 0 {
+            return None;
+        }
         significant_digits = 0;
         run_has_han_digit = false;
 

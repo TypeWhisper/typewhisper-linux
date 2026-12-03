@@ -1192,3 +1192,26 @@ fn han_large_units_repeat_only_inside_a_larger_one() {
     assert_eq!(n("一萬億", "zh"), "1000000000000");
     assert_eq!(n("一億二萬", "zh"), "100020000");
 }
+
+// Linux addition: a zero before a unit counts no unit, so the numeral stays
+// as said. The macOS app reads the unit on its own and writes 10000 and
+// 1000.
+#[test]
+fn han_zero_counts_no_unit() {
+    for (spoken, language, expected) in [
+        ("0万", "zh", "0万"),
+        ("0千", "zh", "0千"),
+        ("零万", "zh", "零万"),
+        ("0万元", "zh", "0万元"),
+        ("〇千円", "ja", "〇千円"),
+        // A zero that holds a place or ends a number still counts.
+        ("一千零五十", "zh", "1050"),
+        ("一萬零五", "zh", "10005"),
+        ("10万", "zh", "100000"),
+        ("零点五", "zh", "0.5"),
+        ("万", "zh", "10000"),
+        ("一万", "zh", "10000"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
