@@ -473,10 +473,7 @@ mod tests {
             functions: BTreeSet::from(["llm".to_owned(), "tts".to_owned()]),
             ..Filter::default()
         };
-        assert_eq!(
-            shown(&cloud_llm, "en"),
-            ["Claude", "Gemini", "OpenAI Compatible"]
-        );
+        assert_eq!(shown(&cloud_llm, "en"), ["Claude", "OpenAI Compatible"]);
         let search = |query: &str| Filter {
             query: query.into(),
             ..Filter::default()

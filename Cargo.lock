@@ -2576,6 +2576,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-plugin-gemini"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
 name = "tw-plugin-groq"
 version = "0.1.0"
 dependencies = [

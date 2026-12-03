@@ -2815,6 +2815,22 @@ msgstr "源代码"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "依据 {license} 授权。TypeWhisper 使用 sherpa-onnx 提供的 int8 ONNX 转换版本。"
 
+#: plugins/gemini/manifest.json
+msgid "Transcription mode"
+msgstr "转录模式"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text."
+msgstr "逐字模式保留语气词、重复内容和说话时的改口。智能模式会整理文本并调整格式。"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim"
+msgstr "逐字"
+
+#: plugins/gemini/manifest.json
+msgid "Smart"
+msgstr "智能"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "转录上下文"
@@ -2850,6 +2866,10 @@ msgstr "支持 25 种欧洲语言的本地语音识别"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in
 msgid "Local speech recognition for 99 languages"
 msgstr "支持 99 种语言的本地语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
+msgid "Cloud speech recognition with Gemini"
+msgstr "通过 Gemini 进行云端语音识别"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"

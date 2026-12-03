@@ -2815,6 +2815,22 @@ msgstr "Código fuente"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "Con licencia {license}. TypeWhisper usa la conversión a ONNX int8 de sherpa-onnx."
 
+#: plugins/gemini/manifest.json
+msgid "Transcription mode"
+msgstr "Modo de transcripción"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text."
+msgstr "Literal conserva las muletillas, las repeticiones y las autocorrecciones. Inteligente limpia el texto y le da formato."
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim"
+msgstr "Literal"
+
+#: plugins/gemini/manifest.json
+msgid "Smart"
+msgstr "Inteligente"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "Contexto de la transcripción"
@@ -2850,6 +2866,10 @@ msgstr "Reconocimiento de voz local para 25 idiomas europeos"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in
 msgid "Local speech recognition for 99 languages"
 msgstr "Reconocimiento de voz local para 99 idiomas"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
+msgid "Cloud speech recognition with Gemini"
+msgstr "Reconocimiento de voz en la nube con Gemini"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"

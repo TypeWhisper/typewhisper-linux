@@ -269,11 +269,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Google Gemini for transcription and workflows. Requires an API key.",
+      "description": "Cloud speech recognition with Gemini",
       "descriptions": {
-        "de": "Google Gemini für Transkription und Workflows. Erfordert einen API-Key."
+        "de": "Cloud-Spracherkennung mit Gemini"
       },
-      "categories": ["transcription", "llm"],
+      "categories": ["transcription"],
       "locality": "cloud",
       "iconURL": "https://www.typewhisper.com/brand-logos/gemini/logo.svg",
       "detailsURL": "https://www.typewhisper.com/addons/gemini/",

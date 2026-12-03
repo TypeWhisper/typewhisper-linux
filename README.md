@@ -67,6 +67,7 @@ from the status menu frees their keys until they are resumed.
 | `crates/tw-openai-compatible` | Server profiles of the OpenAI-compatible engine and the rules its requests follow, shared by the app and the plugin |
 | `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |
 | `plugins/whisper-cpp` | OpenAI Whisper through whisper.cpp, as a plugin process |
+| `plugins/gemini` | Google's Gemini Transcribe, as a plugin process |
 | `plugins/groq` | Groq's hosted Whisper models, as a plugin process |
 | `plugins/openai` | OpenAI's transcription models, such as GPT Transcribe, as a plugin process |
 | `plugins/openai-compatible` | Any server with OpenAI's API (LM Studio, Ollama, vLLM, OpenAI, Azure): transcription in batch or over the Realtime WebSocket, and language models |
@@ -134,12 +135,13 @@ target/release/typewhisper
 ```
 
 The script builds the release, installs a `.desktop` file that points at it and
-copies the Parakeet, Whisper, Groq, OpenAI and OpenAI-compatible plugins to
+copies the Parakeet, Whisper, Gemini, Groq, OpenAI and OpenAI-compatible plugins to
 `~/.local/share/typewhisper/plugins`. The desktop portals refuse an app ID
 without a matching `.desktop` file. In the window, set up the hotkeys, allow
 typing (on GNOME, switch on "Allow Remote Interaction" in the dialog) and
 download the speech model. Under Engine, pick Whisper and one of its models to
-dictate with it instead of Parakeet, or Groq or OpenAI with your API key. For a
+dictate with it instead of Parakeet, or a cloud service such as Groq or OpenAI
+with your API key. For a
 server with OpenAI's API, such as LM Studio, Ollama or vLLM, add a profile
 under OpenAI Compatible, then pick OpenAI Compatible and the profile under
 Engine.
@@ -162,6 +164,7 @@ manifests in `packaging/flatpak/`:
 | --- | --- |
 | `com.typewhisper.TypeWhisper.Plugin.Parakeet` | NVIDIA Parakeet, on this computer |
 | `com.typewhisper.TypeWhisper.Plugin.Whisper` | Whisper through whisper.cpp, on this computer |
+| `com.typewhisper.TypeWhisper.Plugin.Gemini` | Google's Gemini API |
 | `com.typewhisper.TypeWhisper.Plugin.Groq` | Groq's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.OpenAI` | OpenAI's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.OpenAICompatible` | A server with OpenAI's API, such as LM Studio |
