@@ -21,6 +21,7 @@ mod review;
 mod sandbox;
 mod server_profiles;
 mod shell_bridge;
+mod signals;
 mod silence;
 mod sounds;
 mod status_menu;

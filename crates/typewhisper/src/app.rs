@@ -383,6 +383,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     ));
     application.add_action(&quit);
     application.set_accels_for_action("app.quit", &["<Control>q"]);
+    crate::signals::quit_on_signals(application);
 
     // libadwaita has no style for a key that is named in running text, nor
     // for a row's subtitle that warns.

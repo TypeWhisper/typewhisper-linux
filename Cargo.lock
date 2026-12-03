@@ -2735,6 +2735,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "libc",
  "regex",
  "serde_json",
  "sha2",

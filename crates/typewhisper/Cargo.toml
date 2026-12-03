@@ -19,6 +19,8 @@ tw-openai-compatible.workspace = true
 tw-plugin-catalog.workspace = true
 async-channel = "2"
 futures-util = "0.3"
+# SIGTERM and SIGINT; glib-sys has it already.
+libc = "0.2"
 regex = "1"
 unicode-segmentation = "1"
 gtk4-layer-shell = "0.9"
