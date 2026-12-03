@@ -658,6 +658,11 @@ fn a_word_with_a_thousand_counts_that_scale() {
         ("tweeduizend en een", "nl", "2001"),
         ("tweeduizend drie honderd", "nl", "2300"),
         ("drie miljoen tweeduizend", "nl", "3002000"),
+        // A thousand after such a word ends the number after the word,
+        // which keeps what it holds after its thousand.
+        ("zweitausenddreihundert tausend", "de", "2300 1000"),
+        ("zweitausenddrei tausend", "de", "2003 1000"),
+        ("tweeduizenddriehonderd duizend", "nl", "2300 1000"),
     ] {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }

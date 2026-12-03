@@ -97,8 +97,9 @@ fn parse_integer(
     let mut last_was_plain_small_number = false;
     // Where the count before a "honderd" starts, and the group before it.
     let mut count: Option<(usize, i64)> = None;
-    // Where the words after the last scale word start.
-    let mut after_scale = None;
+    // Where the words after the last scale start, with the group a word
+    // with a thousand in it holds after its thousand.
+    let mut after_scale: Option<(usize, i64)> = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -125,15 +126,17 @@ fn parse_integer(
             if !scales.push(current, scale, true) {
                 // "duizend twee duizend": the group after the last scale
                 // counts this one, so the number ends before that group.
-                if let Some(after_scale) = after_scale {
-                    current = 0;
-                    index = after_scale;
+                // In "tweeduizenddriehonderd duizend" the first word keeps its
+                // hundreds, so the number ends after it with 2300.
+                if let Some((after, group)) = after_scale {
+                    current = group;
+                    index = after;
                 }
                 break;
             }
             current = 0;
             index += 1;
-            after_scale = Some(index);
+            after_scale = Some((index, 0));
             consumed = true;
             last_was_plain_small_number = false;
             count = None;
@@ -185,7 +188,7 @@ fn parse_integer(
             };
             current = group;
             index = next;
-            after_scale = Some(index);
+            after_scale = Some((index, group));
             consumed = true;
             last_was_plain_small_number = false;
             count = None;
