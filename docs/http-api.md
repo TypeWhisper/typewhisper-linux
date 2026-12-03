@@ -92,7 +92,12 @@ Where this app differs from the others:
 The app's binary is also the command line tool: given a command, it runs the
 command against the running app instead of starting the app. The `.deb` and
 `.rpm` install it as `/usr/bin/typewhisper`, with completions for bash, zsh
-and fish.
+and fish. The app's own options, such as `--page` and `--setup`, start with
+dashes, and files given to the app, as Open With does, open File
+Transcription: a first word that is a command runs it, and another word that
+names an existing file or has a `/` goes to the app. A file named like a
+command needs a path, such as `./status`. `typewhisper --help` lists the
+commands and the app's options.
 
 ```
 typewhisper status

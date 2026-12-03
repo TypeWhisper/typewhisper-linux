@@ -26,20 +26,42 @@ const FLATPAK_COMMAND: &str = "flatpak run com.typewhisper.TypeWhisper";
 /// The options that may come before a command, and those that ask for its
 /// help.
 const CLI_OPTIONS: [&str; 5] = ["--port", "--api-token", "--json", "--help", "-h"];
+/// The commands, `help` and the one the completion scripts call.
+const COMMANDS: [&str; 7] = [
+    "transcribe",
+    "status",
+    "models",
+    "dictation",
+    "completions",
+    "help",
+    "__complete",
+];
 /// Commands of the macOS and Windows tools that need what this app does not
 /// have yet.
 const NOT_YET: [&str; 6] = ["history", "last", "export", "import", "audio", "profiles"];
 
 /// Whether the arguments ask for the command line tool rather than the app.
-/// The app takes no files, so any word is a command; the app's own options,
-/// such as `--background` and `--version`, start with dashes.
+/// The app's own options, such as `--background`, `--page` and `--version`,
+/// start with dashes. The app also takes files to transcribe, as Open With
+/// passes them: a first word that names a command is one, and so is a word
+/// that names no file and has no `/`, so that a mistyped command gets the
+/// tool's message. A file named like a command needs a path, such as
+/// `./status`.
 pub fn wanted(args: &[String]) -> bool {
-    args.get(1).is_some_and(|first| {
-        !first.starts_with('-')
-            || CLI_OPTIONS
-                .iter()
-                .any(|o| first == o || first.starts_with(&format!("{o}=")))
-    })
+    wanted_with(args, |word| Path::new(word).exists())
+}
+
+fn wanted_with(args: &[String], exists: impl Fn(&str) -> bool) -> bool {
+    let Some(first) = args.get(1) else {
+        return false;
+    };
+    if first.starts_with('-') {
+        return CLI_OPTIONS
+            .iter()
+            .any(|o| first == o || first.starts_with(&format!("{o}=")));
+    }
+    let word = first.as_str();
+    COMMANDS.contains(&word) || NOT_YET.contains(&word) || !word.contains('/') && !exists(word)
 }
 
 /// Runs the command in `args`, the program's name first, and returns the
@@ -740,8 +762,13 @@ fn usage() -> String {
     let mut usage = format!(
         "Usage: {command} <command> [options]
 
-Without a command, {command} opens TypeWhisper. With --background, it starts
-without its window, as at login.
+Without a command, {command} opens TypeWhisper. Its options:
+  --background             Start without the window, as at login
+  --page <name>            Open a page, such as dictation or hotkeys
+  --history                Open History & Sync
+  --setup                  Show the setup steps
+  --files                  Open File Transcription
+  <file>...                Open File Transcription with these files
 
 Commands:
   transcribe <file>        Transcribe an audio file (or - for stdin)
@@ -857,7 +884,7 @@ _typewhisper() {
     for ((i = 1; i < COMP_CWORD; i++)); do
         word="${COMP_WORDS[i]}"
         case "$word" in
-            --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow) ((i++)) ;;
+            --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page) ((i++)) ;;
             -?*) ;;
             *) if [[ -z "$cmd" ]]; then cmd="$word"; else positionals+=("$word"); fi ;;
         esac
@@ -871,7 +898,7 @@ _typewhisper() {
                 COMPREPLY=($(compgen -W "transcribe status models dictation completions" -- "$cur"))
                 return 0
             fi
-            opts="$opts --background"
+            opts="$opts --background --page --history --setup --files"
             ;;
         transcribe)
             opts="$opts --language --language-hint --task --translate-to --engine --model --await-download --no-corrections"
@@ -924,6 +951,7 @@ _typewhisper() {
     --api-token) _message 'API token'; return ;;
     --language|--language-hint|--translate-to) _message 'language code'; return ;;
     --workflow) _message 'workflow ID'; return ;;
+    --page) _message 'page name'; return ;;
     --task) compadd transcribe translate; return ;;
     --engine) ids=(${(f)"$(_typewhisper_dynamic engines)"}); compadd -a ids; return ;;
     --model) ids=(${(f)"$(_typewhisper_dynamic models)"}); compadd -a ids; return ;;
@@ -933,7 +961,7 @@ _typewhisper() {
   local -a positionals
   for (( i = 2; i < CURRENT; i++ )); do
     case ${words[i]} in
-      --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow) (( i++ )) ;;
+      --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page) (( i++ )) ;;
       -?*) ;;
       *) if [[ -z $cmd ]]; then cmd=${words[i]}; else positionals+=(${words[i]}); fi ;;
     esac
@@ -960,7 +988,13 @@ _typewhisper() {
         _describe -t commands 'typewhisper command' commands
         return
       fi
-      opts+=('--background:Start without opening the window')
+      opts+=(
+        '--background:Start without opening the window'
+        '--page:Open a page, such as dictation or hotkeys'
+        '--history:Open History & Sync'
+        '--setup:Show the setup steps'
+        '--files:Open File Transcription'
+      )
       ;;
     transcribe)
       opts+=(
@@ -1026,7 +1060,7 @@ function __typewhisper_positionals
             continue
         end
         switch $token
-            case --port --api-token --language --language-hint --task --translate-to --engine --model --workflow
+            case --port --api-token --language --language-hint --task --translate-to --engine --model --workflow --page
                 set skip 1
             case -
                 echo $token
@@ -1081,6 +1115,10 @@ complete -c typewhisper -l json -d 'Output as JSON'
 complete -c typewhisper -s h -l help -d 'Show help'
 complete -c typewhisper -l version -d 'Show version'
 complete -c typewhisper -n '__typewhisper_at' -l background -d 'Start without opening the window'
+complete -c typewhisper -n '__typewhisper_at' -l page -x -d 'Open a page, such as dictation or hotkeys'
+complete -c typewhisper -n '__typewhisper_at' -l history -d 'Open History & Sync'
+complete -c typewhisper -n '__typewhisper_at' -l setup -d 'Show the setup steps'
+complete -c typewhisper -n '__typewhisper_at' -l files -d 'Open File Transcription'
 
 complete -c typewhisper -n '__typewhisper_at' -a transcribe -d 'Transcribe an audio file (or - for stdin)'
 complete -c typewhisper -n '__typewhisper_at' -a status -d 'Show server status'
@@ -1127,19 +1165,38 @@ mod tests {
 
     #[test]
     fn tells_commands_from_starting_the_app() {
+        // The files that exist here: `status` is a file and a command.
+        let files = ["a.wav", "status"];
         let wanted = |args: &[&str]| {
             let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-            super::wanted(&args)
+            wanted_with(&args, |word| files.contains(&word))
         };
         assert!(wanted(&["typewhisper", "status"]));
         assert!(wanted(&["typewhisper", "--json", "status"]));
         assert!(wanted(&["typewhisper", "--port=8979", "models"]));
         assert!(wanted(&["typewhisper", "--help"]));
+        assert!(wanted(&["typewhisper", "help"]));
         assert!(!wanted(&["typewhisper"]));
         assert!(!wanted(&["typewhisper", "--background"]));
         assert!(!wanted(&["typewhisper", "--version"]));
         assert!(wanted(&["typewhisper", "history"]));
         assert!(wanted(&["typewhisper", "nonsense"]));
+        // The app's options and files, as Open With passes them.
+        for app in [
+            &["typewhisper", "--page", "dictation"][..],
+            &["typewhisper", "--page=dictation"],
+            &["typewhisper", "--history"],
+            &["typewhisper", "--setup"],
+            &["typewhisper", "--files", "a.wav"],
+            &["typewhisper", "--", "status"],
+            &["typewhisper", "a.wav"],
+            &["typewhisper", "a.wav", "b.wav"],
+            &["typewhisper", "./status"],
+            &["typewhisper", "/home/user/Recordings/talk.ogg"],
+            &["typewhisper", "/home/user/missing.wav"],
+        ] {
+            assert!(!wanted(app), "{app:?}");
+        }
     }
 
     #[test]
