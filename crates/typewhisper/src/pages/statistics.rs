@@ -54,8 +54,9 @@ impl Card {
         let widget = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
-            .css_classes(["card", "tw-stat"])
             .build();
+        widget.add_css_class("card");
+        widget.add_css_class("tw-stat");
         widget.append(&heading);
         widget.append(&value);
         widget.append(&trend);
@@ -674,8 +675,8 @@ fn heatmap() -> (gtk::Grid, Vec<Vec<gtk::Box>>) {
             let cell = gtk::Box::builder()
                 .width_request(CELL)
                 .height_request(CELL)
-                .css_classes(["tw-heat"])
                 .build();
+            cell.add_css_class("tw-heat");
             cell.set_accessible_role(gtk::AccessibleRole::Img);
             grid.attach(&cell, hour + 1, weekday as i32, 1, 1);
             row.push(cell);

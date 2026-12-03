@@ -245,8 +245,8 @@ impl HomePage {
                 .icon_name("edit-copy-symbolic")
                 .tooltip_text(tr("Copy"))
                 .valign(gtk::Align::Center)
-                .css_classes(["flat"])
                 .build();
+            copy.add_css_class("flat");
             row.add_suffix(&copy);
             row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
             let requests = Rc::clone(&self.recent_requests);

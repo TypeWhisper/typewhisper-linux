@@ -222,8 +222,8 @@ impl HistoryWindow {
             .model(&selection)
             .factory(&factory)
             .single_click_activate(true)
-            .css_classes(["navigation-sidebar"])
             .build();
+        list.add_css_class("navigation-sidebar");
         list.update_property(&[gtk::accessible::Property::Label(&tr("History"))]);
         let list_stack = gtk::Stack::new();
         list_stack.add_named(
@@ -295,8 +295,8 @@ impl HistoryWindow {
             .icon_name("media-playback-start-symbolic")
             .tooltip_text(tr("Play"))
             .valign(gtk::Align::Center)
-            .css_classes(["circular"])
             .build();
+        play.add_css_class("circular");
         let position = gtk::Label::builder()
             .css_classes(["numeric", "dim-label"])
             .build();
@@ -310,14 +310,14 @@ impl HistoryWindow {
             .left_margin(12)
             .right_margin(12)
             .height_request(160)
+            // Replaces the text view's own `view` class on purpose: its
+            // background would cover the card's.
             .css_classes(["card"])
             .build();
         text.update_property(&[gtk::accessible::Property::Label(&tr("Transcription"))]);
         let discard = gtk::Button::with_label(&tr("Discard"));
-        let save = gtk::Button::builder()
-            .label(tr("Save"))
-            .css_classes(["suggested-action"])
-            .build();
+        let save = gtk::Button::with_label(&tr("Save"));
+        save.add_css_class("suggested-action");
         let edit_buttons = gtk::Box::builder()
             .spacing(6)
             .halign(gtk::Align::End)

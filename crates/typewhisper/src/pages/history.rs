@@ -23,8 +23,8 @@ impl HistoryPage {
         let open = gtk::Button::builder()
             .label(tr("Open History"))
             .valign(gtk::Align::Center)
-            .css_classes(["suggested-action"])
             .build();
+        open.add_css_class("suggested-action");
         let workspace_row = adw::ActionRow::builder()
             .title(tr("History"))
             .subtitle(tr(
