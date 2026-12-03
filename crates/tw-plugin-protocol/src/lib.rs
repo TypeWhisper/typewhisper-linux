@@ -55,7 +55,9 @@
 //! [`LLM_PROCESS`] takes an [`LlmRequest`] and answers `{"text": "…"}`. A
 //! request without `temperature` or `effort` uses the provider's own setting.
 //! A model may list its own efforts, for services that take one only for some
-//! models; a host that does not know them offers the provider's.
+//! models; a host that does not know them offers the provider's. A request
+//! for a model the provider does not list may carry any effort, which the
+//! plugin leaves out if the model does not take it.
 //! Plugins from before these members took a `profileId` and a `model`, which
 //! still work.
 //!
@@ -196,14 +198,14 @@ impl LlmModel {
 impl LlmProvider {
     /// The efforts a request with `model` can take: the model's own, else
     /// the provider's. Without a model, those of the provider's default
-    /// model.
-    pub fn efforts_for(&self, model: Option<&str>) -> &[LlmChoice] {
-        let model = model.or(self.default_model.as_deref());
-        self.models
-            .iter()
-            .find(|m| Some(m.id.as_str()) == model)
-            .and_then(|m| m.efforts.as_deref())
-            .unwrap_or(&self.efforts)
+    /// model. `None` for a model the provider does not list, such as one
+    /// chosen on another computer, whose efforts only the plugin knows.
+    pub fn efforts_for(&self, model: Option<&str>) -> Option<&[LlmChoice]> {
+        let Some(model) = model.or(self.default_model.as_deref()) else {
+            return Some(&self.efforts);
+        };
+        let listed = self.models.iter().find(|m| m.id == model)?;
+        Some(listed.efforts.as_deref().unwrap_or(&self.efforts))
     }
 
     /// The `llmProviders` of a plugin's answer. Entries without an ID are
@@ -719,19 +721,30 @@ mod tests {
             ]
         }]});
         let provider = &LlmProvider::list(&answer)[0];
-        let ids = |efforts: &[LlmChoice]| -> Vec<String> {
-            efforts.iter().map(|e| e.id.clone()).collect()
+        let ids = |efforts: Option<&[LlmChoice]>| -> Vec<String> {
+            efforts.unwrap().iter().map(|e| e.id.clone()).collect()
         };
         assert_eq!(provider.models[0].efforts, Some(Vec::new()));
         assert_eq!(provider.models[1].default_effort.as_deref(), Some("low"));
         assert_eq!(provider.models[2].efforts, None);
-        assert!(provider.efforts_for(Some("llama")).is_empty());
+        assert!(ids(provider.efforts_for(Some("llama"))).is_empty());
         assert_eq!(ids(provider.efforts_for(Some("gpt-oss"))), ["low", "high"]);
-        // A model without its own, or one not listed, takes the provider's.
+        // A model without its own takes the provider's.
         assert_eq!(ids(provider.efforts_for(Some("other"))), ["low"]);
-        assert_eq!(ids(provider.efforts_for(Some("unknown"))), ["low"]);
-        // No model: the default model's.
+        // Only the plugin knows those of a model it does not list.
+        assert_eq!(provider.efforts_for(Some("unknown")), None);
+        // No model: the default model's, or the provider's without one.
         assert_eq!(ids(provider.efforts_for(None)), ["low", "high"]);
+        let unlisted = LlmProvider {
+            default_model: Some("unknown".into()),
+            ..provider.clone()
+        };
+        assert_eq!(unlisted.efforts_for(None), None);
+        let plain = LlmProvider {
+            default_model: None,
+            ..provider.clone()
+        };
+        assert_eq!(ids(plain.efforts_for(None)), ["low"]);
         // Written and read back the same; a model without its own efforts
         // writes none.
         let written = serde_json::to_value(provider).unwrap();

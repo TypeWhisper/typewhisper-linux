@@ -343,6 +343,11 @@ msgstr "尚未设置语言模型。请在带有语言模型的插件（例如 Cl
 
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
+msgid "{provider} (not available)"
+msgstr "{provider}（不可用）"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr "语言模型“{provider}”不可用。请为该工作流选择其他模型。"
 
@@ -354,6 +359,11 @@ msgstr "该语言模型的插件已不再安装。"
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} 的回答中没有任何文本。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr "无法读取密钥环：{error}"
 
 #. Leave {plugin} and {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
@@ -641,11 +651,6 @@ msgstr "已复制到剪贴板"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
 msgid "Default Language Model"
 msgstr "默认语言模型"
-
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs
-msgid "{provider} (not available)"
-msgstr "{provider}（不可用）"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "The default language model on Workflows."
@@ -1043,11 +1048,6 @@ msgstr "服务器"
 #: crates/typewhisper/src/app.rs
 msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
 msgstr "提供 OpenAI API 的服务器，例如 LM Studio、Ollama、vLLM 或云服务。每个配置文件都有自己的 URL、API 密钥和模型。"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
-msgstr "无法读取密钥环：{error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs

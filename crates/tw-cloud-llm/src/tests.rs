@@ -153,8 +153,8 @@ fn lists_the_provider_with_the_efforts_of_each_model() {
     assert_eq!(thinker.default_effort.as_deref(), Some("low"));
     // What the app reads back.
     let listed = LlmProvider::list(&json!({"llmProviders": [provider]}));
-    assert_eq!(listed[0].efforts_for(None).len(), 3);
-    assert!(listed[0].efforts_for(Some("small")).is_empty());
+    assert_eq!(listed[0].efforts_for(None).unwrap().len(), 3);
+    assert!(listed[0].efforts_for(Some("small")).unwrap().is_empty());
 
     let settings = json!({"values": {"selectedLLMModel": "small",
                                      "reasoningEfforts": {"thinker": "high", "small": "high"}},

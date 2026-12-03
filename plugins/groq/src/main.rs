@@ -591,6 +591,7 @@ mod tests {
         assert_eq!(groq.timeout_seconds, Some(30));
         let efforts: Vec<&str> = groq
             .efforts_for(None)
+            .unwrap()
             .iter()
             .map(|e| e.id.as_str())
             .collect();

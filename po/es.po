@@ -343,6 +343,11 @@ msgstr "No hay ningún modelo de lenguaje configurado. Añade una clave de API e
 
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
+msgid "{provider} (not available)"
+msgstr "{provider} (no disponible)"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr "El modelo de lenguaje «{provider}» no está disponible. Elige otro para el flujo de trabajo."
 
@@ -354,6 +359,11 @@ msgstr "El plugin del modelo de lenguaje ya no está instalado."
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} respondió sin texto."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr "No se pudo leer el depósito de claves: {error}"
 
 #. Leave {plugin} and {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
@@ -641,11 +651,6 @@ msgstr "Copiado en el portapapeles"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
 msgid "Default Language Model"
 msgstr "Modelo de lenguaje predeterminado"
-
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs
-msgid "{provider} (not available)"
-msgstr "{provider} (no disponible)"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "The default language model on Workflows."
@@ -1043,11 +1048,6 @@ msgstr "Servidores"
 #: crates/typewhisper/src/app.rs
 msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
 msgstr "Servidores con la API de OpenAI, como LM Studio, Ollama, vLLM o un servicio en la nube. Cada perfil tiene su propia URL, clave de API y modelos."
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
-msgstr "No se pudo leer el depósito de claves: {error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs

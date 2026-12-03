@@ -343,6 +343,11 @@ msgstr ""
 
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
+msgid "{provider} (not available)"
+msgstr ""
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr ""
 
@@ -353,6 +358,11 @@ msgstr ""
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
 msgstr ""
 
 #. Leave {plugin} and {provider} as it is.
@@ -640,11 +650,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
 msgid "Default Language Model"
-msgstr ""
-
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs
-msgid "{provider} (not available)"
 msgstr ""
 
 #: crates/typewhisper/src/app/workflow_editor.rs
@@ -1042,11 +1047,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app.rs
 msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
-msgstr ""
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
 msgstr ""
 
 #. Leave {add_on} as it is.

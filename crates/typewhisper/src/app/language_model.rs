@@ -10,9 +10,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gtk::gio;
+use gtk::{gio, glib};
 use serde_json::{Value, json};
 use tw_platform::i18n::{n_, tr, tr_with};
+use tw_platform::secrets::SecretError;
 use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess};
 use tw_plugin_protocol::{
     LLM_PROCESS, LlmProvider, LlmRequest, Manifest, PluginSettings, Temperature, error_kind,
@@ -35,7 +36,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const PLUGIN_MARGIN: Duration = Duration::from_secs(10);
 
 /// A provider with the plugin that offers it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Provider {
     pub plugin_id: String,
     pub info: LlmProvider,
@@ -122,6 +123,23 @@ pub(super) fn known_providers(app: &App) -> Option<Vec<Provider>> {
     app.language_models.borrow().providers.clone()
 }
 
+/// Asks the plugins for their providers again, without the keyring, as a
+/// page that shows them opens: a plugin may have fetched its models since it
+/// last answered. Tells the pages when they changed.
+pub(super) fn refresh(app: &Rc<App>) {
+    let app = Rc::clone(app);
+    glib::spawn_future_local(async move {
+        let before = known_providers(&app);
+        list(&app, false).await;
+        let after = known_providers(&app);
+        // A list that a change made out of date is not kept, and the change
+        // has told the pages.
+        if after.is_some() && after != before {
+            super::workflows::providers_changed(&app);
+        }
+    });
+}
+
 /// The providers of all plugins, asked for when they are not known.
 pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
     if let Some(providers) = known_providers(app) {
@@ -162,6 +180,40 @@ fn listed(plugin: &InstalledPlugin, answer: &Value) -> Vec<Provider> {
         .collect()
 }
 
+/// The provider a saved choice names: by the provider's ID, as macOS saves
+/// it, else by the plugin's ID, as Windows saves it.
+pub(super) fn find<'a>(providers: &'a [Provider], id: &str) -> Option<&'a Provider> {
+    providers
+        .iter()
+        .find(|p| p.info.id == id)
+        .or_else(|| providers.iter().find(|p| p.plugin_id == id))
+}
+
+/// The providers as a picker lists them, each with the ID to save and its
+/// name. The one that `chosen` names by its plugin's ID keeps that ID, so an
+/// unchanged choice is saved as it was; a `chosen` that names none comes
+/// last, as not available.
+pub(super) fn choices(providers: &[Provider], chosen: Option<&str>) -> Vec<(String, String)> {
+    let named = chosen.and_then(|id| find(providers, id));
+    let mut listed: Vec<(String, String)> = providers
+        .iter()
+        .map(|p| {
+            let id = match (chosen, named) {
+                (Some(chosen), Some(named)) if std::ptr::eq(p, named) => chosen.to_owned(),
+                _ => p.info.id.clone(),
+            };
+            (id, p.info.name.clone())
+        })
+        .collect();
+    if let Some(chosen) = chosen
+        && named.is_none()
+    {
+        let name = tr_with("{provider} (not available)", &[("provider", chosen)]);
+        listed.push((chosen.to_owned(), name));
+    }
+    listed
+}
+
 /// The provider a workflow uses: its own choice, else the default language
 /// model, else the first provider that is ready, as macOS falls back to its
 /// default provider. A choice is the provider's ID as macOS saves it, or the
@@ -171,52 +223,77 @@ pub(super) fn resolve<'a>(
     chosen: Option<&str>,
     default: Option<&str>,
 ) -> Option<&'a Provider> {
-    let by_id = |id: &str| {
-        providers
-            .iter()
-            .find(|p| p.info.id == id)
-            .or_else(|| providers.iter().find(|p| p.plugin_id == id))
-    };
     match chosen {
-        Some(id) => by_id(id),
+        Some(id) => find(providers, id),
         None => default
-            .and_then(by_id)
+            .and_then(|id| find(providers, id))
             .or_else(|| providers.iter().find(|p| p.info.ready)),
     }
+}
+
+/// The effort a request sends: one its model takes, as the macOS app sends
+/// none when a model's picker has no efforts. A model the provider does not
+/// list keeps its effort, which its plugin leaves out if the model does not
+/// take it.
+fn effort_for(
+    provider: &LlmProvider,
+    model: Option<&str>,
+    effort: Option<String>,
+) -> Option<String> {
+    effort.filter(|e| {
+        provider
+            .efforts_for(model)
+            .is_none_or(|efforts| efforts.iter().any(|c| &c.id == e))
+    })
 }
 
 /// The settings and keys the plugin gets before each request: those of the
 /// server profiles for OpenAI Compatible, else its saved settings and the
 /// keys in the keyring. Without `keys`, as for listing the providers, the
 /// keyring is not opened, so showing a page never asks to unlock it; keys
-/// read before still count.
-async fn plugin_settings(app: &App, plugin: &InstalledPlugin, keys: bool) -> PluginSettings {
+/// read before still count. Fails only with `keys`, when the keyring stays
+/// locked or cannot be read.
+async fn plugin_settings(
+    app: &App,
+    plugin: &InstalledPlugin,
+    keys: bool,
+) -> Result<PluginSettings, SecretError> {
     let id = &plugin.manifest.id;
     let profiles = app.state.borrow().server_profiles.clone();
     if let Some(profiles) = profiles.filter(|_| id == tw_openai_compatible::PLUGIN_ID) {
         if keys {
             profiles.load_keys().await;
         }
-        return profiles.plugin_settings();
+        return Ok(profiles.plugin_settings());
     }
     let store = if keys {
-        secret_store(app)
-            .await
-            .inspect_err(|error| eprintln!("typewhisper: no keyring for the keys of {id}: {error}"))
-            .ok()
+        Some(secret_store(app).await?)
     } else {
         app.state.borrow().secrets.clone()
     };
     let secrets = match store {
+        Some(store) if keys => store.load_all(id).await?,
         Some(store) => store.load_all(id).await.unwrap_or_else(|error| {
             eprintln!("typewhisper: the keys of {id} could not be read: {error}");
             Default::default()
         }),
         None => Default::default(),
     };
-    PluginSettings {
+    Ok(PluginSettings {
         values: app.settings.borrow().plugin_values(id),
         secrets,
+    })
+}
+
+/// The plugin's settings without its keys, when the keyring failed.
+fn without_keys(app: &App, plugin: &InstalledPlugin, error: &SecretError) -> PluginSettings {
+    eprintln!(
+        "typewhisper: the keys of {} could not be read: {error}",
+        plugin.manifest.id
+    );
+    PluginSettings {
+        values: app.settings.borrow().plugin_values(&plugin.manifest.id),
+        secrets: Default::default(),
     }
 }
 
@@ -230,16 +307,14 @@ fn slot(app: &App, plugin_id: &str) -> Slot {
     )
 }
 
-/// Gives the plugin its settings and, with `call`, sends it a request off
-/// the main thread. Returns the answer to the settings and to the request.
-/// Only a request, or a listing with `keys`, reads the keys from the keyring.
+/// Gives the plugin `settings` and, with `call`, sends it a request off the
+/// main thread. Returns the answer to the settings and to the request.
 async fn run(
     app: &App,
     plugin: &InstalledPlugin,
+    settings: PluginSettings,
     call: Option<(&'static str, Value, Duration)>,
-    keys: bool,
 ) -> Result<(Value, Value), PluginError> {
-    let settings = plugin_settings(app, plugin, keys || call.is_some()).await;
     let slot = slot(app, &plugin.manifest.id);
     let installed = plugin.clone();
     gio::spawn_blocking(move || {
@@ -276,8 +351,13 @@ async fn run(
     .unwrap_or_else(|_| Err(PluginError::Protocol("the plugin host crashed".into())))
 }
 
+/// Gives the plugin its settings; with `keys`, after reading its keys from
+/// the keyring.
 async fn configure(app: &App, plugin: &InstalledPlugin, keys: bool) -> Result<Value, PluginError> {
-    run(app, plugin, None, keys)
+    let settings = plugin_settings(app, plugin, keys)
+        .await
+        .unwrap_or_else(|error| without_keys(app, plugin, &error));
+    run(app, plugin, settings, None)
         .await
         .map(|(configured, _)| configured)
 }
@@ -295,6 +375,11 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
         && chosen.is_none()
         && app.state.borrow().secrets.is_none()
     {
+        if let Err(error) = secret_store(app).await
+            && plugins(app).iter().any(is_cloud)
+        {
+            return Err(keyring_failed(&error));
+        }
         providers = list(app, true).await;
     }
     let Some(provider) = resolve(&providers, chosen, default_id) else {
@@ -308,10 +393,15 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
     };
     // The default language model's own model and effort count only for it.
     let (model, effort) = match (chosen, default) {
-        (None, Some(default)) if default.provider_id == provider.info.id => (
-            request.model.or(default.model_id),
-            request.effort.or(default.effort_id),
-        ),
+        (None, Some(default))
+            if find(&providers, &default.provider_id)
+                .is_some_and(|p| std::ptr::eq(p, provider)) =>
+        {
+            (
+                request.model.or(default.model_id),
+                request.effort.or(default.effort_id),
+            )
+        }
         _ => (request.model, request.effort),
     };
     let Some(plugin) = plugins(app)
@@ -322,15 +412,7 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
             "The plugin of the language model is no longer installed.",
         ));
     };
-    // An effort the model does not take stays out, as the macOS app sends
-    // none when a model's picker has no efforts.
-    let effort = effort.filter(|e| {
-        provider
-            .info
-            .efforts_for(model.as_deref())
-            .iter()
-            .any(|c| &c.id == e)
-    });
+    let effort = effort_for(&provider.info, model.as_deref(), effort);
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
         model,
@@ -345,11 +427,16 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
         .timeout_seconds
         .map_or(DEFAULT_TIMEOUT, |s| Duration::from_secs(u64::from(s)));
     let name = provider.info.name.clone();
+    let settings = match plugin_settings(app, &plugin, true).await {
+        Ok(settings) => settings,
+        Err(error) if is_cloud(&plugin) => return Err(keyring_failed(&error)),
+        Err(error) => without_keys(app, &plugin, &error),
+    };
     match run(
         app,
         &plugin,
+        settings,
         Some((LLM_PROCESS, params, timeout + PLUGIN_MARGIN)),
-        true,
     )
     .await
     {
@@ -371,6 +458,19 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
         }
         Err(error) => Err(explain(&error, &name, &plugin.manifest)),
     }
+}
+
+fn is_cloud(plugin: &InstalledPlugin) -> bool {
+    plugin.manifest.locality == "cloud"
+}
+
+/// A cloud service's key is in the keyring, so a keyring that stays locked
+/// or fails is the reason a request has none.
+fn keyring_failed(error: &SecretError) -> String {
+    tr_with(
+        "The keyring could not be read: {error}",
+        &[("error", &error.to_string())],
+    )
 }
 
 /// Keeps the providers a plugin listed with its settings, which may have
@@ -474,5 +574,85 @@ mod tests {
             id(resolve(&providers, Some("plugin"), None)),
             Some("a".into())
         );
+    }
+    fn choice(id: &str) -> tw_plugin_protocol::LlmChoice {
+        tw_plugin_protocol::LlmChoice {
+            id: id.to_owned(),
+            name: id.to_owned(),
+        }
+    }
+
+    fn of_plugin(id: &str, plugin_id: &str) -> Provider {
+        Provider {
+            plugin_id: plugin_id.to_owned(),
+            ..provider(id, true)
+        }
+    }
+
+    #[test]
+    fn keeps_the_effort_of_a_model_the_provider_does_not_list() {
+        let mut claude = provider("Claude", true).info;
+        claude.default_model = Some("claude-opus-4-8".into());
+        claude.models = vec![
+            tw_plugin_protocol::LlmModel {
+                efforts: Some(vec![choice("low"), choice("high")]),
+                ..tw_plugin_protocol::LlmModel::new("claude-opus-4-8", "Claude Opus 4.8")
+            },
+            tw_plugin_protocol::LlmModel {
+                efforts: Some(Vec::new()),
+                ..tw_plugin_protocol::LlmModel::new("claude-haiku-4-5", "Claude Haiku 4.5")
+            },
+        ];
+        let effort =
+            |model: Option<&str>, effort: &str| effort_for(&claude, model, Some(effort.into()));
+        // A workflow from a Mac backup, before the plugin fetched the list
+        // with this model: the plugin decides.
+        assert_eq!(
+            effort(Some("claude-opus-5-5"), "low").as_deref(),
+            Some("low")
+        );
+        // A listed model keeps only an effort it takes.
+        assert_eq!(
+            effort(Some("claude-opus-4-8"), "low").as_deref(),
+            Some("low")
+        );
+        assert_eq!(effort(Some("claude-opus-4-8"), "max"), None);
+        assert_eq!(effort(Some("claude-haiku-4-5"), "low"), None);
+        // Without a model, the default model's.
+        assert_eq!(effort(None, "high").as_deref(), Some("high"));
+        assert_eq!(effort_for(&claude, Some("claude-opus-5-5"), None), None);
+    }
+
+    #[test]
+    fn finds_and_lists_a_provider_by_the_plugin_id_that_windows_saves() {
+        let providers = [
+            of_plugin("Claude", "com.typewhisper.claude"),
+            of_plugin("Groq", "com.typewhisper.groq"),
+        ];
+        let id = |p: Option<&Provider>| p.map(|p| p.info.id.clone());
+        assert_eq!(id(find(&providers, "Groq")), Some("Groq".into()));
+        assert_eq!(
+            id(find(&providers, "com.typewhisper.claude")),
+            Some("Claude".into())
+        );
+        assert_eq!(id(find(&providers, "Gone")), None);
+        let pair = |id: &str, name: &str| (id.to_owned(), name.to_owned());
+        assert_eq!(
+            choices(&providers, None),
+            [pair("Claude", "Claude"), pair("Groq", "Groq")]
+        );
+        // The pickers show the provider under the saved ID, so a workflow
+        // saved again unchanged keeps it.
+        assert_eq!(
+            choices(&providers, Some("com.typewhisper.claude")),
+            [
+                pair("com.typewhisper.claude", "Claude"),
+                pair("Groq", "Groq")
+            ]
+        );
+        let gone = choices(&providers, Some("Gone"));
+        assert_eq!(gone.len(), 3);
+        assert_eq!(gone[2].0, "Gone");
+        assert_eq!(gone[2].1, "Gone (not available)");
     }
 }

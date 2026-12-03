@@ -343,6 +343,11 @@ msgstr "Es ist kein Sprachmodell eingerichtet. Füge auf der Seite eines Plugins
 
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
+msgid "{provider} (not available)"
+msgstr "{provider} (nicht verfügbar)"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr "Das Sprachmodell „{provider}“ ist nicht verfügbar. Wähle für den Workflow ein anderes."
 
@@ -354,6 +359,11 @@ msgstr "Das Plugin des Sprachmodells ist nicht mehr installiert."
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} hat ohne Text geantwortet."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr "Der Schlüsselbund konnte nicht gelesen werden: {error}"
 
 #. Leave {plugin} and {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
@@ -641,11 +651,6 @@ msgstr "In Zwischenablage kopiert"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
 msgid "Default Language Model"
 msgstr "Standard-Sprachmodell"
-
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs
-msgid "{provider} (not available)"
-msgstr "{provider} (nicht verfügbar)"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "The default language model on Workflows."
@@ -1043,11 +1048,6 @@ msgstr "Server"
 #: crates/typewhisper/src/app.rs
 msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
 msgstr "Server mit der API von OpenAI, etwa LM Studio, Ollama, vLLM oder ein Cloud-Dienst. Jedes Profil hat eine eigene URL, einen eigenen API-Schlüssel und eigene Modelle."
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
-msgstr "Der Schlüsselbund konnte nicht gelesen werden: {error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs

@@ -267,16 +267,10 @@ pub(super) fn start(app: &Rc<App>) {
     ));
 }
 
-/// Workflows opened: the language models are asked for, unless known.
+/// Workflows or a workflow opened: the language models are asked for again,
+/// as a plugin may have fetched its models since it last answered.
 pub(super) fn shown(app: &Rc<App>) {
-    if language_model::known_providers(app).is_some() {
-        return;
-    }
-    let app = Rc::clone(app);
-    glib::spawn_future_local(async move {
-        language_model::providers(&app).await;
-        providers_changed(&app);
-    });
+    language_model::refresh(app);
 }
 
 /// The language models changed, or are being asked for again.
@@ -360,27 +354,13 @@ pub(super) fn default_model(app: &App) -> Option<ModelChoice> {
 /// The providers as the default model rows list them: the known ones, and a
 /// chosen one that is gone, so the choice stays.
 fn listed_providers(app: &App) -> Vec<(String, String)> {
-    let mut listed: Vec<(String, String)> = language_model::known_providers(app)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| (p.info.id, p.info.name))
-        .collect();
-    if let Some(default) = default_model(app)
-        && !listed.iter().any(|(id, _)| *id == default.provider_id)
-    {
-        let name = tr_with(
-            "{provider} (not available)",
-            &[("provider", &default.provider_id)],
-        );
-        listed.push((default.provider_id, name));
-    }
-    listed
+    let known = language_model::known_providers(app).unwrap_or_default();
+    let default = default_model(app);
+    language_model::choices(&known, default.as_ref().map(|d| d.provider_id.as_str()))
 }
 
 fn provider(app: &App, id: &str) -> Option<Provider> {
-    language_model::known_providers(app)?
-        .into_iter()
-        .find(|p| p.info.id == id)
+    language_model::find(&language_model::known_providers(app)?, id).cloned()
 }
 
 /// The models of a provider as the rows list them, with a chosen one that it

@@ -781,10 +781,9 @@ impl Editor {
 
         editor.show_providers();
         editor.refresh();
-        // The language models may not be known yet.
-        if language_model::known_providers(app).is_none() {
-            workflows::shown(app);
-        }
+        // The language models may not be known yet, or a plugin may have
+        // fetched its models since.
+        workflows::shown(app);
         editor
     }
 
@@ -820,21 +819,11 @@ impl Editor {
         } else {
             Self::chosen(&self.providers, &self.provider)
         };
-        let known = self.known_providers();
         let mut ids: Vec<Option<String>> = vec![None];
         let mut titles = vec![tr("Default Language Model")];
-        for provider in &known {
-            ids.push(Some(provider.info.id.clone()));
-            titles.push(provider.info.name.clone());
-        }
-        if let Some(current) = &current
-            && !ids.iter().flatten().any(|id| id == current)
-        {
-            ids.push(Some(current.clone()));
-            titles.push(tr_with(
-                "{provider} (not available)",
-                &[("provider", current)],
-            ));
+        for (id, name) in language_model::choices(&self.known_providers(), current.as_deref()) {
+            ids.push(Some(id));
+            titles.push(name);
         }
         let selected = ids.iter().position(|id| *id == current).unwrap_or(0);
         self.filling.set(true);
@@ -845,14 +834,23 @@ impl Editor {
         self.refresh();
     }
 
-    /// The efforts the chosen provider lists for the chosen model.
+    /// The chosen provider, if it is known.
+    fn chosen_provider(&self) -> Option<Provider> {
+        let id = Self::chosen(&self.providers, &self.provider)?;
+        language_model::find(&self.known_providers(), &id).cloned()
+    }
+
+    /// The efforts the chosen provider lists for the chosen model; its own
+    /// for a model it does not list.
     fn offered_efforts(&self) -> Vec<tw_plugin_protocol::LlmChoice> {
-        let provider_id = Self::chosen(&self.providers, &self.provider);
         let model = Self::chosen(&self.models, &self.model);
-        provider_id
-            .as_deref()
-            .and_then(|id| self.known_providers().into_iter().find(|p| p.info.id == id))
-            .map(|p| p.info.efforts_for(model.as_deref()).to_vec())
+        self.chosen_provider()
+            .map(|p| {
+                let info = p.info;
+                info.efforts_for(model.as_deref())
+                    .unwrap_or(&info.efforts)
+                    .to_vec()
+            })
             .unwrap_or_default()
     }
 
@@ -883,9 +881,7 @@ impl Editor {
     /// Lists the chosen provider's models and efforts, keeping the choices.
     fn show_models(&self) {
         let provider_id = Self::chosen(&self.providers, &self.provider);
-        let provider = provider_id
-            .as_deref()
-            .and_then(|id| self.known_providers().into_iter().find(|p| p.info.id == id));
+        let provider = self.chosen_provider();
         let (original_provider, original_model, original_effort) = self.original.language_model();
         let own = || {
             if provider_id.as_deref() == original_provider {
