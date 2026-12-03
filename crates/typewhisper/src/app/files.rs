@@ -208,7 +208,7 @@ fn handle(app: &Rc<App>, request: Request) {
                 ));
             }
         }
-        Request::OpenDictation => app.ui.window.show(window::DICTATION),
+        Request::OpenDictation => app.present(Some(window::DICTATION), None),
     }
     refresh(app);
 }

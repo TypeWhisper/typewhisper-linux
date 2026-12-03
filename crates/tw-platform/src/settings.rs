@@ -163,6 +163,14 @@ pub const RESULT_PREVIEW_MILLISECONDS: &str = "previewBubbleAutoHideMilliseconds
 /// Whether screen recordings and screen shares show the indicator, where the
 /// desktop lets the app hide it from them. On by default, as on macOS.
 pub const INDICATOR_VISIBLE_IN_SCREEN_CAPTURES: &str = "indicatorVisibleInScreenCaptures";
+/// Save each dictation in History. On by default, as on macOS.
+pub const HISTORY_ENABLED: &str = "historyEnabled";
+/// Keep each dictation's recording with its History entry. Off by default,
+/// as on macOS.
+pub const SAVE_AUDIO_WITH_HISTORY: &str = "saveAudioWithHistory";
+/// How many days History entries stay: 0 (the default) for ever, or 30, 60,
+/// 90 or 180. The macOS key and values.
+pub const HISTORY_RETENTION_DAYS: &str = "historyRetentionDays";
 
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.

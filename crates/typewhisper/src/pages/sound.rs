@@ -202,8 +202,8 @@ fn icon_button(icon: &str, tooltip: &str, label: &str) -> gtk::Button {
         .icon_name(icon)
         .tooltip_text(tooltip)
         .valign(gtk::Align::Center)
-        .css_classes(["flat"])
         .build();
+    button.add_css_class("flat");
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
 }

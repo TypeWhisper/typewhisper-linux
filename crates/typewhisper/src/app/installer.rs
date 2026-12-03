@@ -1057,7 +1057,7 @@ fn installed(app: &Rc<App>, id: &str, name: &str, update: bool) {
     let opens = glib::clone!(
         #[weak]
         app,
-        move || app.ui.window.show(&page)
+        move || app.present(Some(&page), None)
     );
     app.notice_with_button(
         &tr_with("{plugin} is installed.", &[("plugin", name)]),
