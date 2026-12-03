@@ -448,7 +448,6 @@ pub enum ImportError {
     Format,
     /// An entry lacks a field, by its name.
     Missing(&'static str),
-    Regex,
     Empty,
     TooLarge,
 }
@@ -543,10 +542,10 @@ fn parse_import(bytes: &[u8]) -> Result<Vec<ImportItem>, ImportError> {
             let flag =
                 |name: &str, default: bool| field(name).and_then(Value::as_bool).unwrap_or(default);
             let is_regex = kind == Kind::Correction && flag("isRegex", false);
+            // A pattern the `regex` crate cannot compile, such as one with
+            // lookaround from the macOS or Windows app, is kept: it stays in
+            // the list and changes nothing (`Prepared::new` skips it).
             let case_sensitive = flag("caseSensitive", false);
-            if is_regex && compile(original, case_sensitive).is_none() {
-                return Err(ImportError::Regex);
-            }
             let ctc_min_similarity = (kind == Kind::Term)
                 .then(|| {
                     field("ctcMinSimilarity")
@@ -740,8 +739,12 @@ impl Prepared {
             return text.to_owned();
         }
         let mut result = String::with_capacity(text.len());
+        // Text before `start` is in `result`; the search goes on from `from`,
+        // which a rejected match moves only one character on, so it cannot
+        // hide an overlapping match that stands as a word.
         let mut start = 0;
-        while let Some(found) = search.find_at(text, start) {
+        let mut from = 0;
+        while let Some(found) = search.find_at(text, from) {
             if found.is_empty() {
                 break;
             }
@@ -761,9 +764,9 @@ impl Prepared {
                 result.push_str(&text[start..replaced.start]);
                 result.push_str(with);
                 start = replaced.end;
+                from = start;
             } else {
-                result.push_str(&text[start..range.end]);
-                start = range.end;
+                from = next_boundary(text, range.start);
             }
         }
         result.push_str(&text[start..]);
@@ -1022,6 +1025,14 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_match_does_not_hide_an_overlapping_word() {
+        let entries = || vec![correction("no no", "no")];
+        assert_eq!(corrected(entries(), "piano no no"), "piano no");
+        let entries = || vec![correction("no no", "")];
+        assert_eq!(corrected(entries(), "piano no no today"), "piano today");
+    }
+
+    #[test]
     fn the_longest_original_applies_first() {
         let entries = vec![
             correction("type", "Type"),
@@ -1197,13 +1208,20 @@ mod tests {
             dictionary.import_json(br#"[{"type": "correction", "original": "a"}]"#),
             Err(ImportError::Missing("replacement"))
         );
-        assert_eq!(
-            dictionary.import_json(
-                br#"[{"type": "correction", "original": "(", "replacement": "", "isRegex": true}]"#
-            ),
-            Err(ImportError::Regex)
-        );
         assert!(dictionary.entries().is_empty());
+    }
+
+    #[test]
+    fn keeps_imported_patterns_it_cannot_compile() {
+        let mut dictionary = Dictionary::default();
+        let json = br#"[
+            {"type": "correction", "original": "(?<=a)b", "replacement": "c", "isRegex": true},
+            {"type": "correction", "original": "(\\w)\\1", "replacement": "d", "isRegex": true},
+            {"type": "correction", "original": "teh", "replacement": "the"}
+        ]"#;
+        dictionary.import_json(json).unwrap();
+        assert_eq!(dictionary.entries().len(), 3);
+        assert_eq!(dictionary.apply_corrections("ab teh").0, "ab the");
     }
 
     #[test]

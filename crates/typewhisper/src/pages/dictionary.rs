@@ -558,7 +558,6 @@ fn import_error_text(error: &ImportError) -> String {
         ImportError::Missing(field) => {
             tr_with("Missing required field: {field}", &[("field", field)])
         }
-        ImportError::Regex => tr("Invalid regular expression."),
         ImportError::Empty => tr("The file contains no dictionary entries."),
     }
 }
