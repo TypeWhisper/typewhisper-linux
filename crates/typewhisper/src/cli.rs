@@ -5,6 +5,7 @@
 //!
 //! Its texts are English, as on macOS and Windows, since scripts read them.
 
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -46,22 +47,30 @@ const NOT_YET: [&str; 6] = ["history", "last", "export", "import", "audio", "pro
 /// passes them: a first word that names a command is one, and so is a word
 /// that names no file and has no `/`, so that a mistyped command gets the
 /// tool's message. A file named like a command needs a path, such as
-/// `./status`.
-pub fn wanted(args: &[String]) -> bool {
-    wanted_with(args, |word| Path::new(word).exists())
+/// `./status`. A word that is not UTF-8 names a file, never a command.
+pub fn wanted(args: &[OsString]) -> bool {
+    wanted_with(args, Path::exists)
 }
 
-fn wanted_with(args: &[String], exists: impl Fn(&str) -> bool) -> bool {
+fn wanted_with(args: &[OsString], exists: impl Fn(&Path) -> bool) -> bool {
     let Some(first) = args.get(1) else {
         return false;
     };
-    if first.starts_with('-') {
-        return CLI_OPTIONS
-            .iter()
-            .any(|o| first == o || first.starts_with(&format!("{o}=")));
+    // The word as it is: a file's name need not be UTF-8.
+    let bytes = first.as_encoded_bytes();
+    if bytes.starts_with(b"-") {
+        return CLI_OPTIONS.iter().any(|o| {
+            bytes
+                .strip_prefix(o.as_bytes())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"="))
+        });
     }
-    let word = first.as_str();
-    COMMANDS.contains(&word) || NOT_YET.contains(&word) || !word.contains('/') && !exists(word)
+    let Some(word) = first.to_str() else {
+        return false;
+    };
+    COMMANDS.contains(&word)
+        || NOT_YET.contains(&word)
+        || !word.contains('/') && !exists(Path::new(first))
 }
 
 /// Runs the command in `args`, the program's name first, and returns the
@@ -1168,8 +1177,8 @@ mod tests {
         // The files that exist here: `status` is a file and a command.
         let files = ["a.wav", "status"];
         let wanted = |args: &[&str]| {
-            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-            wanted_with(&args, |word| files.contains(&word))
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            wanted_with(&args, |path| files.iter().any(|f| Path::new(f) == path))
         };
         assert!(wanted(&["typewhisper", "status"]));
         assert!(wanted(&["typewhisper", "--json", "status"]));
@@ -1197,6 +1206,24 @@ mod tests {
         ] {
             assert!(!wanted(app), "{app:?}");
         }
+    }
+
+    #[test]
+    fn takes_a_name_that_is_not_utf8_for_a_file() {
+        use std::os::unix::ffi::OsStringExt;
+        let args = |word: &[u8]| {
+            vec![
+                OsString::from("typewhisper"),
+                OsString::from_vec(word.to_vec()),
+            ]
+        };
+        // A Latin-1 name in the current folder goes to File Transcription,
+        // found or not, and is never taken for a mistyped command.
+        let reunion = args(b"r\xe9union.wav");
+        assert!(!wanted_with(&reunion, |path| path == Path::new(&reunion[1])));
+        assert!(!wanted_with(&reunion, |_| false));
+        // An option of the tool with such a value still goes to the tool.
+        assert!(wanted_with(&args(b"--port=\xff"), |_| false));
     }
 
     #[test]

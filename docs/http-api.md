@@ -128,7 +128,7 @@ command against the running app instead of starting the app. The `.deb` and
 and fish. The app's own options, such as `--page` and `--setup`, start with
 dashes, and files given to the app, as Open With does, open File
 Transcription: a first word that is a command runs it, and another word that
-names an existing file or has a `/` goes to the app. A file named like a
+names an existing file, has a `/` or is not UTF-8 goes to the app. A file named like a
 command needs a path, such as `./status`. `typewhisper --help` lists the commands and the
 app's options.
 
