@@ -107,7 +107,7 @@ msgstr[0] "{failed} fehlgeschlagen"
 msgstr[1] "{failed} fehlgeschlagen"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
 
@@ -1399,7 +1399,7 @@ msgstr "Afrikaans"
 msgid "Amharic"
 msgstr "Amharisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr "Arabisch"
 
@@ -1455,19 +1455,19 @@ msgstr "Walisisch"
 msgid "Danish"
 msgstr "Dänisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr "Deutsch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr "Griechisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr "Englisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr "Spanisch"
 
@@ -1491,7 +1491,7 @@ msgstr "Finnisch"
 msgid "Faroese"
 msgstr "Färöisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr "Französisch"
 
@@ -1543,11 +1543,11 @@ msgstr "Indonesisch"
 msgid "Icelandic"
 msgstr "Isländisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr "Italienisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr "Japanisch"
 
@@ -1571,7 +1571,7 @@ msgstr "Khmer"
 msgid "Kannada"
 msgstr "Kannada"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr "Koreanisch"
 
@@ -1639,7 +1639,7 @@ msgstr "Birmanisch"
 msgid "Nepali"
 msgstr "Nepalesisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr "Niederländisch"
 
@@ -1659,7 +1659,7 @@ msgstr "Okzitanisch"
 msgid "Punjabi"
 msgstr "Punjabi"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr "Polnisch"
 
@@ -1667,7 +1667,7 @@ msgstr "Polnisch"
 msgid "Pashto"
 msgstr "Paschtu"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr "Portugiesisch"
 
@@ -1771,7 +1771,7 @@ msgstr "Urdu"
 msgid "Uzbek"
 msgstr "Usbekisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr "Vietnamesisch"
 
@@ -1791,7 +1791,7 @@ msgstr "Yoruba"
 msgid "Cantonese"
 msgstr "Kantonesisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr "Chinesisch"
 
@@ -2006,12 +2006,36 @@ msgid "Cancellation behavior"
 msgstr "Abbruchverhalten"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Strategy"
+msgstr "Strategie"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation…"
+msgstr "Gesprochene Satzzeichen testen …"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Spoken Punctuation"
+msgstr "Gesprochene Satzzeichen"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Clear Usage Statistics"
 msgstr "Nutzungsstatistik löschen"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Usage Statistics"
 msgstr "Nutzungsstatistik"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Set a spoken language to configure punctuation behavior."
+msgstr "Wähle eine gesprochene Sprache, um die Satzzeichenerkennung zu konfigurieren."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Select a transcription engine to configure punctuation behavior."
+msgstr "Wähle eine Transkriptions-Engine, um die Satzzeichenerkennung zu konfigurieren."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No punctuation profile is available for the current selection."
+msgstr "Für die aktuelle Auswahl ist kein Satzzeichenprofil verfügbar."
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
@@ -2028,6 +2052,76 @@ msgstr "Die Arbeitsumgebung hat dem Abbrechen mit Esc keine Taste zugewiesen. We
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "Ein anderes Tastenkürzel in den Tastatureinstellungen der Arbeitsumgebung nutzt Esc. Gib Esc dort frei, um damit abzubrechen; das Tastenkürzel „Abbrechen“ bricht weiterhin ab."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native"
+msgstr "Nativ"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Automatic"
+msgstr "Automatisch"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Fallback"
+msgstr "Fallback"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use the engine output unchanged."
+msgstr "Die Ausgabe der Engine unverändert übernehmen."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Prefer native punctuation and only fix visible spoken commands."
+msgstr "Native Satzzeichen bevorzugen und nur erkennbar gesprochene Befehle ersetzen."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Always apply spoken punctuation fallback rules."
+msgstr "Die Fallback-Regeln für gesprochene Satzzeichen immer anwenden."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Unverified"
+msgstr "Nicht geprüft"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Suggested default"
+msgstr "Empfohlene Voreinstellung"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: native works"
+msgstr "Geprüft: nativ funktioniert"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: fallback needed"
+msgstr "Geprüft: Fallback nötig"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation"
+msgstr "Gesprochene Satzzeichen testen"
+
+#. Leave {selection} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use these phrases with {selection} in any text field. If the native output already matches the expected result, keep Native. Otherwise use Fallback for this combination."
+msgstr "Diktiere diese Sätze mit {selection} in ein beliebiges Textfeld. Entspricht die native Ausgabe schon dem erwarteten Ergebnis, behalte „Nativ“. Sonst verwende für diese Kombination „Fallback“."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No guided phrases are available for this language yet."
+msgstr "Für diese Sprache gibt es noch keine Testsätze."
+
+#. Leave {text} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Expected: {text}"
+msgstr "Erwartet: {text}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep Automatic"
+msgstr "Automatisch beibehalten"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use Fallback"
+msgstr "Fallback verwenden"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native Works"
+msgstr "Nativ funktioniert"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Managed Settings"
@@ -2246,12 +2340,44 @@ msgid "When enabled, TypeWhisper uses target-app rules and available cursor cont
 msgstr "Wenn aktiviert, nutzt TypeWhisper Regeln der Ziel-App und verfügbaren Cursor-Kontext für intelligenteres Einfügen."
 
 #: crates/typewhisper/src/pages/dictation.rs
+msgid "Normalize spoken numbers to digits"
+msgstr "Gesprochene Zahlen in Ziffern umwandeln"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr "Immer"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "10 and above"
+msgstr "Ab 10"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "100 and above"
+msgstr "Ab 100"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Convert numbers to digits"
+msgstr "Zahlen in Ziffern umwandeln"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Smaller numbers stay as spoken words. Decimals and digit sequences still convert to digits. Existing digits stay unchanged."
+msgstr "Kleinere Zahlen bleiben ausgeschrieben. Dezimalzahlen und Ziffernfolgen werden weiterhin in Ziffern umgewandelt. Vorhandene Ziffern bleiben unverändert."
+
+#: crates/typewhisper/src/pages/dictation.rs
 msgid "Strip final period from standalone values"
 msgstr "Schlusspunkt bei alleinstehenden Werten entfernen"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
 msgstr "Entfernt einen vom Modell angehängten Punkt, wenn eine diktierte E-Mail-Adresse, URL, Zahl oder Versionsnummer allein eingefügt wird, damit der Wert in Formularfeldern brauchbar bleibt. Abkürzungen, Datumsangaben und Sätze bleiben unverändert."
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep punctuation in short phrases"
+msgstr "Satzzeichen in kurzen Phrasen behalten"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep model punctuation in one- or two-word phrases. When off, remove greeting commas and ending punctuation from these phrases."
+msgstr "Satzzeichen des Modells in Phrasen aus einem oder zwei Wörtern behalten. Wenn aus, werden Kommas nach Grußformeln und Satzzeichen am Ende dieser Phrasen entfernt."
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Output Formatting"
@@ -4135,6 +4261,14 @@ msgstr "Quellcode"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "Lizenziert unter {license}. TypeWhisper nutzt die int8-ONNX-Umwandlung von sherpa-onnx."
 
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr "Standardsprache"
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr "Cohere Transcribe kann die gesprochene Sprache nicht erkennen. Diktate ohne gewählte Sprache nutzen diese."
+
 #: plugins/gemini/manifest.json
 msgid "Transcription mode"
 msgstr "Transkriptionsmodus"
@@ -4187,6 +4321,14 @@ msgstr "Lokale Spracherkennung für 25 europäische Sprachen"
 msgid "Local speech recognition for 99 languages"
 msgstr "Lokale Spracherkennung für 99 Sprachen"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
+msgstr "Cloud-Spracherkennung mit Cohere"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr "Cloud-Spracherkennung mit Deepgram"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
 msgid "Cloud speech recognition with Gemini"
 msgstr "Cloud-Spracherkennung mit Gemini"
@@ -4202,3 +4344,7 @@ msgstr "Cloud-Spracherkennung mit OpenAI"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "Spracherkennung und Sprachmodelle von OpenAI-kompatiblen Servern"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr "Cloud-Spracherkennung mit OpenRouter"

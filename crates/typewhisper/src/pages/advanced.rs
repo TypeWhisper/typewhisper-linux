@@ -1,16 +1,18 @@
 //! Advanced, as on macOS: Managed Settings while an administrator manages
 //! any, then the Recording group: when a local model is unloaded, how short
 //! or quiet recordings are judged, and what Esc does while a dictation runs;
-//! and clearing the usage statistics.
+//! then Spoken Punctuation and clearing the usage statistics.
 
 use std::cell::RefCell;
 
 use adw::prelude::*;
-use tw_platform::i18n::tr;
+use tw_platform::i18n::{tr, tr_with};
 
 use crate::engine_setup::AutoUnload;
 use crate::hotkeys::CancellationBehavior;
 use crate::managed::Row;
+use crate::postprocessing::punctuation::Scenario;
+use crate::postprocessing::punctuation::profiles::{Strategy, Verification};
 
 /// Why Esc cannot cancel, if it cannot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +26,25 @@ pub enum EscapeNote {
     Taken,
 }
 
+/// What Spoken Punctuation lacks to offer a strategy, as on macOS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PunctuationMissing {
+    /// A single spoken language: the engine detects it, or picks among
+    /// several.
+    Language,
+    Engine,
+    /// A profile, while the engine is not running.
+    Profile,
+}
+
+/// What Spoken Punctuation shows for the engine, model and language in use.
+pub struct PunctuationView<'a> {
+    /// Such as "Whisper • Base • German".
+    pub summary: &'a str,
+    pub strategy: Strategy,
+    pub verification: Verification,
+}
+
 pub struct AdvancedPage {
     pub page: adw::PreferencesPage,
     pub managed: ManagedGroup,
@@ -32,6 +53,12 @@ pub struct AdvancedPage {
     pub auto_unload: adw::ComboRow,
     pub quiet_clips: adw::SwitchRow,
     pub cancellation: adw::ComboRow,
+    punctuation: adw::PreferencesGroup,
+    /// "Strategy", with the choices in the order of `Strategy::ALL`.
+    pub punctuation_strategy: adw::ComboRow,
+    punctuation_status: adw::ActionRow,
+    /// Opens the phrases to test the engine with.
+    pub punctuation_test: gtk::Button,
     /// "Clear Usage Statistics", which asks first.
     pub clear_statistics: adw::ButtonRow,
 }
@@ -70,6 +97,24 @@ impl AdvancedPage {
         recording.add(&auto_unload);
         recording.add(&quiet_clips);
         recording.add(&cancellation);
+        let titles: Vec<String> = Strategy::ALL.iter().map(|s| strategy_title(*s)).collect();
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let punctuation_strategy = adw::ComboRow::builder()
+            .title(tr("Strategy"))
+            .model(&gtk::StringList::new(&titles))
+            .build();
+        super::show_whole_choices(&punctuation_strategy);
+        let punctuation_test = gtk::Button::builder()
+            .label(tr("Test Spoken Punctuation…"))
+            .valign(gtk::Align::Center)
+            .build();
+        let punctuation_status = adw::ActionRow::new();
+        punctuation_status.add_suffix(&punctuation_test);
+        let punctuation = adw::PreferencesGroup::builder()
+            .title(tr("Spoken Punctuation"))
+            .build();
+        punctuation.add(&punctuation_strategy);
+        punctuation.add(&punctuation_status);
         let managed = ManagedGroup::new();
         let clear_statistics = adw::ButtonRow::builder()
             .title(tr("Clear Usage Statistics"))
@@ -82,6 +127,7 @@ impl AdvancedPage {
         let page = adw::PreferencesPage::new();
         page.add(&managed.group);
         page.add(&recording);
+        page.add(&punctuation);
         page.add(&statistics);
         let page = Self {
             page,
@@ -89,10 +135,59 @@ impl AdvancedPage {
             auto_unload,
             quiet_clips,
             cancellation,
+            punctuation,
+            punctuation_strategy,
+            punctuation_status,
+            punctuation_test,
             clear_statistics,
         };
         page.show_escape(EscapeNote::None);
+        page.show_punctuation(Err(PunctuationMissing::Language));
         page
+    }
+
+    /// Shows the strategy for the engine, model and language in use, or why
+    /// there is none.
+    pub fn show_punctuation(&self, view: Result<PunctuationView, PunctuationMissing>) {
+        let view = match view {
+            Ok(view) => view,
+            Err(note) => {
+                self.punctuation.set_description(Some(&match note {
+                    PunctuationMissing::Language => {
+                        tr("Set a spoken language to configure punctuation behavior.")
+                    }
+                    PunctuationMissing::Engine => {
+                        tr("Select a transcription engine to configure punctuation behavior.")
+                    }
+                    PunctuationMissing::Profile => {
+                        tr("No punctuation profile is available for the current selection.")
+                    }
+                }));
+                self.punctuation_strategy.set_visible(false);
+                self.punctuation_status.set_visible(false);
+                return;
+            }
+        };
+        self.punctuation.set_description(Some(view.summary));
+        let index = Strategy::ALL
+            .iter()
+            .position(|s| *s == view.strategy)
+            .unwrap_or_default();
+        self.punctuation_strategy.set_selected(index as u32);
+        self.punctuation_strategy
+            .set_subtitle(&strategy_description(view.strategy));
+        self.punctuation_status
+            .set_title(&verification_text(view.verification));
+        self.punctuation_strategy.set_visible(true);
+        self.punctuation_status.set_visible(true);
+    }
+
+    /// The strategy the user picked.
+    pub fn punctuation_strategy(&self) -> Strategy {
+        Strategy::ALL
+            .get(self.punctuation_strategy.selected() as usize)
+            .copied()
+            .unwrap_or(Strategy::Automatic)
     }
 
     pub fn show_auto_unload(&self, choice: AutoUnload) {
@@ -149,6 +244,87 @@ impl AdvancedPage {
         };
         self.cancellation.set_subtitle(&format!("{note} {choices}"));
     }
+}
+
+pub fn strategy_title(strategy: Strategy) -> String {
+    match strategy {
+        Strategy::NativeOnly => tr("Native"),
+        Strategy::Automatic => tr("Automatic"),
+        Strategy::FallbackOnly => tr("Fallback"),
+    }
+}
+
+fn strategy_description(strategy: Strategy) -> String {
+    match strategy {
+        Strategy::NativeOnly => tr("Use the engine output unchanged."),
+        Strategy::Automatic => {
+            tr("Prefer native punctuation and only fix visible spoken commands.")
+        }
+        Strategy::FallbackOnly => tr("Always apply spoken punctuation fallback rules."),
+    }
+}
+
+fn verification_text(verification: Verification) -> String {
+    match verification {
+        Verification::Unknown => tr("Unverified"),
+        Verification::VendorHint => tr("Suggested default"),
+        Verification::UserVerifiedGood => tr("Verified: native works"),
+        Verification::UserVerifiedBad => tr("Verified: fallback needed"),
+    }
+}
+
+/// The answers of the punctuation test: Keep Automatic, Use Fallback and
+/// Native Works.
+pub const TEST_KEEP: &str = "keep";
+pub const TEST_FALLBACK: &str = "fallback";
+pub const TEST_NATIVE: &str = "native";
+
+/// Phrases to dictate with the engine in use, and what each should give, as
+/// the macOS sheet. `summary` names the engine, model and language.
+pub fn punctuation_test(summary: &str, scenarios: &[Scenario]) -> adw::AlertDialog {
+    // Wide, so that the phrases fit on one line.
+    let dialog = adw::AlertDialog::builder()
+        .prefer_wide_layout(true)
+        .heading(tr("Test Spoken Punctuation"))
+        .body(tr_with(
+            "Use these phrases with {selection} in any text field. If the native output already \
+             matches the expected result, keep Native. Otherwise use Fallback for this \
+             combination.",
+            &[("selection", summary)],
+        ))
+        .build();
+    if scenarios.is_empty() {
+        let none = gtk::Label::builder()
+            .label(tr("No guided phrases are available for this language yet."))
+            .wrap(true)
+            .css_classes(["dim-label"])
+            .build();
+        dialog.set_extra_child(Some(&none));
+    } else {
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        for scenario in scenarios {
+            let row = adw::ActionRow::builder()
+                .title(&scenario.spoken)
+                .subtitle(tr_with("Expected: {text}", &[("text", &scenario.expected)]))
+                .title_selectable(true)
+                .use_markup(false)
+                .build();
+            list.append(&row);
+        }
+        dialog.set_extra_child(Some(&list));
+    }
+    dialog.add_responses(&[
+        (TEST_KEEP, &tr("Keep Automatic")),
+        (TEST_FALLBACK, &tr("Use Fallback")),
+        (TEST_NATIVE, &tr("Native Works")),
+    ]);
+    dialog.set_response_appearance(TEST_NATIVE, adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some(TEST_NATIVE));
+    dialog.set_close_response(TEST_KEEP);
+    dialog
 }
 
 /// Managed Settings: the values an administrator set, what is wrong with

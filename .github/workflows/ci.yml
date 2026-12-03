@@ -219,6 +219,14 @@ jobs:
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
           build-dir-whisper-cpp packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.json
+      - name: Build and install the Cohere add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-cohere packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.json
+      - name: Build and install the Deepgram add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-deepgram packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.json
       - name: Build and install the Gemini add-on
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
@@ -235,6 +243,10 @@ jobs:
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
           build-dir-openai-compatible packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.json
+      - name: Build and install the OpenRouter add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-openrouter packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.json
       - name: Start the plugins inside the app's sandbox
         # The Whisper add-on's executable picks one of its builds; each must start.
         run: |
@@ -253,15 +265,18 @@ jobs:
           for variant in $variants; do
             smoke "$whisper" "$whisper/libexec/tw-plugin-whisper-cpp-$variant"
           done
+          smoke /app/plugins/Cohere/com.typewhisper.cohere
+          smoke /app/plugins/Deepgram/com.typewhisper.deepgram
           smoke /app/plugins/Gemini/com.typewhisper.gemini
           smoke /app/plugins/Groq/com.typewhisper.groq
           smoke /app/plugins/OpenAI/com.typewhisper.openai
           smoke /app/plugins/OpenAICompatible/com.typewhisper.openai-compatible
+          smoke /app/plugins/OpenRouter/com.typewhisper.openrouter
       - name: Pack the plugins as catalog ZIPs and start them in the bare runtime
         # As the release workflow does. The app unpacks a ZIP outside /app, so
         # the plugin must not need anything of the app or its add-on.
         run: |
-          for slug in parakeet whisper-cpp gemini groq openai openai-compatible; do
+          for slug in parakeet whisper-cpp cohere deepgram gemini groq openai openai-compatible openrouter; do
             zip=$(python3 tools/catalog/plugin_release.py pack "$slug" "build-dir-$slug" zips)
             tools/catalog/test-plugin-zip.sh "$zip"
           done

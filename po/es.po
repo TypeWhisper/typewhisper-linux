@@ -107,7 +107,7 @@ msgstr[0] "{failed} con errores"
 msgstr[1] "{failed} con errores"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "No se pudo guardar el ajuste: {error}"
 
@@ -1399,7 +1399,7 @@ msgstr "afrikáans"
 msgid "Amharic"
 msgstr "amárico"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr "árabe"
 
@@ -1455,19 +1455,19 @@ msgstr "galés"
 msgid "Danish"
 msgstr "danés"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr "alemán"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr "griego"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr "inglés"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr "español"
 
@@ -1491,7 +1491,7 @@ msgstr "finés"
 msgid "Faroese"
 msgstr "feroés"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr "francés"
 
@@ -1543,11 +1543,11 @@ msgstr "indonesio"
 msgid "Icelandic"
 msgstr "islandés"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr "italiano"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr "japonés"
 
@@ -1571,7 +1571,7 @@ msgstr "jemer"
 msgid "Kannada"
 msgstr "canarés"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr "coreano"
 
@@ -1639,7 +1639,7 @@ msgstr "birmano"
 msgid "Nepali"
 msgstr "nepalí"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr "neerlandés"
 
@@ -1659,7 +1659,7 @@ msgstr "occitano"
 msgid "Punjabi"
 msgstr "panyabí"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr "polaco"
 
@@ -1667,7 +1667,7 @@ msgstr "polaco"
 msgid "Pashto"
 msgstr "pastún"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr "portugués"
 
@@ -1771,7 +1771,7 @@ msgstr "urdu"
 msgid "Uzbek"
 msgstr "uzbeko"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr "vietnamita"
 
@@ -1791,7 +1791,7 @@ msgstr "yoruba"
 msgid "Cantonese"
 msgstr "cantonés"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr "chino"
 
@@ -2006,12 +2006,36 @@ msgid "Cancellation behavior"
 msgstr "Comportamiento de cancelación"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Strategy"
+msgstr "Estrategia"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation…"
+msgstr "Probar la puntuación dictada…"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Spoken Punctuation"
+msgstr "Puntuación dictada"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Clear Usage Statistics"
 msgstr "Borrar estadísticas de uso"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Usage Statistics"
 msgstr "Estadísticas de uso"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Set a spoken language to configure punctuation behavior."
+msgstr "Elige un idioma hablado para configurar el comportamiento de la puntuación."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Select a transcription engine to configure punctuation behavior."
+msgstr "Selecciona un motor de transcripción para configurar el comportamiento de la puntuación."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No punctuation profile is available for the current selection."
+msgstr "No hay ningún perfil de puntuación disponible para la selección actual."
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
@@ -2028,6 +2052,76 @@ msgstr "El escritorio no asignó ninguna tecla para cancelar con Esc. Asigna una
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "Otro atajo de los ajustes de teclado del escritorio usa Esc. Libera Esc allí para cancelar con ella; el atajo Cancelar sigue cancelando."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native"
+msgstr "Nativo"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Automatic"
+msgstr "Automático"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Fallback"
+msgstr "Respaldo"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use the engine output unchanged."
+msgstr "Usar la salida del motor sin cambios."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Prefer native punctuation and only fix visible spoken commands."
+msgstr "Preferir la puntuación nativa y corregir solo los comandos dictados visibles."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Always apply spoken punctuation fallback rules."
+msgstr "Aplicar siempre las reglas de respaldo para la puntuación dictada."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Unverified"
+msgstr "Sin verificar"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Suggested default"
+msgstr "Valor predeterminado sugerido"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: native works"
+msgstr "Verificado: funciona de forma nativa"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: fallback needed"
+msgstr "Verificado: se necesita respaldo"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation"
+msgstr "Probar la puntuación dictada"
+
+#. Leave {selection} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use these phrases with {selection} in any text field. If the native output already matches the expected result, keep Native. Otherwise use Fallback for this combination."
+msgstr "Usa estas frases con {selection} en cualquier campo de texto. Si la salida nativa ya coincide con el resultado esperado, mantén Nativo. Si no, usa Respaldo para esta combinación."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No guided phrases are available for this language yet."
+msgstr "Todavía no hay frases guiadas disponibles para este idioma."
+
+#. Leave {text} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Expected: {text}"
+msgstr "Esperado: {text}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep Automatic"
+msgstr "Mantener automático"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use Fallback"
+msgstr "Usar respaldo"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native Works"
+msgstr "Funciona de forma nativa"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Managed Settings"
@@ -2246,12 +2340,44 @@ msgid "When enabled, TypeWhisper uses target-app rules and available cursor cont
 msgstr "Si está activado, TypeWhisper usa reglas de la app de destino y el contexto disponible del cursor para insertar de forma más inteligente."
 
 #: crates/typewhisper/src/pages/dictation.rs
+msgid "Normalize spoken numbers to digits"
+msgstr "Convertir los números dictados en cifras"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr "Siempre"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "10 and above"
+msgstr "10 o más"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "100 and above"
+msgstr "100 o más"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Convert numbers to digits"
+msgstr "Convertir números en cifras"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Smaller numbers stay as spoken words. Decimals and digit sequences still convert to digits. Existing digits stay unchanged."
+msgstr "Los números más pequeños se quedan escritos con palabras. Los decimales y las secuencias de dígitos se siguen convirtiendo en cifras. Las cifras existentes no cambian."
+
+#: crates/typewhisper/src/pages/dictation.rs
 msgid "Strip final period from standalone values"
 msgstr "Quitar el punto final de los valores sueltos"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
 msgstr "Quita el punto que añade el modelo cuando se inserta por sí solo un correo electrónico, una URL, un número o una versión dictados, para que el valor siga sirviendo en campos de formulario. Las abreviaturas, las fechas y las frases no se modifican."
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep punctuation in short phrases"
+msgstr "Mantener la puntuación en frases cortas"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep model punctuation in one- or two-word phrases. When off, remove greeting commas and ending punctuation from these phrases."
+msgstr "Mantiene la puntuación del modelo en frases de una o dos palabras. Si está desactivado, se quitan las comas tras los saludos y la puntuación final de estas frases."
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Output Formatting"
@@ -4135,6 +4261,14 @@ msgstr "Código fuente"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "Con licencia {license}. TypeWhisper usa la conversión a ONNX int8 de sherpa-onnx."
 
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr "Idioma predeterminado"
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr "Cohere Transcribe no puede detectar el idioma hablado. Los dictados sin un idioma elegido usan este."
+
 #: plugins/gemini/manifest.json
 msgid "Transcription mode"
 msgstr "Modo de transcripción"
@@ -4187,6 +4321,14 @@ msgstr "Reconocimiento de voz local para 25 idiomas europeos"
 msgid "Local speech recognition for 99 languages"
 msgstr "Reconocimiento de voz local para 99 idiomas"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
+msgstr "Reconocimiento de voz en la nube con Cohere"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr "Reconocimiento de voz en la nube con Deepgram"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
 msgid "Cloud speech recognition with Gemini"
 msgstr "Reconocimiento de voz en la nube con Gemini"
@@ -4202,3 +4344,7 @@ msgstr "Reconocimiento de voz en la nube con OpenAI"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "Reconocimiento de voz y modelos de lenguaje de servidores compatibles con OpenAI"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr "Reconocimiento de voz en la nube con OpenRouter"

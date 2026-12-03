@@ -15,6 +15,7 @@ use super::spoken_language::SpokenLanguageGroup;
 use super::{AccessRow, button, granted, row, switch_row};
 use crate::engine_setup::{ModelAction, ModelState};
 use crate::output::Mode;
+use crate::postprocessing::{DEFAULT_MINIMUM_NUMBER, MINIMUM_NUMBERS};
 use crate::silence;
 use crate::terminals;
 
@@ -47,7 +48,12 @@ pub struct DictationPage {
     /// Filled once the settings are loaded, see `TerminalApps`.
     pub terminal_apps: adw::PreferencesGroup,
     pub app_formatting: adw::SwitchRow,
+    pub number_normalization: adw::SwitchRow,
+    /// "Convert numbers to digits", with the thresholds of
+    /// `postprocessing::MINIMUM_NUMBERS`.
+    pub number_minimum: adw::ComboRow,
     pub standalone_value_period: adw::SwitchRow,
+    pub short_phrase_punctuation: adw::SwitchRow,
     pub ducking: DuckingGroup,
     pub media_pause: adw::SwitchRow,
     pub access: AccessRow,
@@ -191,6 +197,30 @@ impl DictationPage {
             ),
             "insert-text-symbolic",
         );
+        let number_normalization = adw::SwitchRow::builder()
+            .title(tr("Normalize spoken numbers to digits"))
+            .build();
+        number_normalization.add_prefix(&gtk::Image::from_icon_name(
+            "accessories-calculator-symbolic",
+        ));
+        let thresholds = [tr("Always"), tr("10 and above"), tr("100 and above")];
+        let thresholds: Vec<&str> = thresholds.iter().map(String::as_str).collect();
+        let number_minimum = adw::ComboRow::builder()
+            .title(tr("Convert numbers to digits"))
+            .subtitle(tr(
+                "Smaller numbers stay as spoken words. Decimals and digit sequences still \
+                 convert to digits. Existing digits stay unchanged.",
+            ))
+            .model(&gtk::StringList::new(&thresholds))
+            .build();
+        number_minimum.add_prefix(&gtk::Image::from_icon_name("view-list-ordered-symbolic"));
+        // The thresholds are short, the explanation is not.
+        super::show_whole_choices(&number_minimum);
+        // Picking a threshold only matters while numbers become digits.
+        number_normalization
+            .bind_property("active", &number_minimum, "sensitive")
+            .sync_create()
+            .build();
         let standalone_value_period = switch_row(
             &tr("Strip final period from standalone values"),
             &tr(
@@ -200,11 +230,23 @@ impl DictationPage {
             ),
             "format-text-plaintext-symbolic",
         );
+        // A Windows setting.
+        let short_phrase_punctuation = switch_row(
+            &tr("Keep punctuation in short phrases"),
+            &tr(
+                "Keep model punctuation in one- or two-word phrases. When off, remove greeting \
+                 commas and ending punctuation from these phrases.",
+            ),
+            "format-text-rich-symbolic",
+        );
         let formatting = adw::PreferencesGroup::builder()
             .title(tr("Output Formatting"))
             .build();
         formatting.add(&app_formatting);
+        formatting.add(&number_normalization);
+        formatting.add(&number_minimum);
         formatting.add(&standalone_value_period);
+        formatting.add(&short_phrase_punctuation);
 
         let sound = SoundGroup::new();
         let ducking = DuckingGroup::new();
@@ -256,11 +298,31 @@ impl DictationPage {
             lock_paste,
             terminal_apps,
             app_formatting,
+            number_normalization,
+            number_minimum,
             standalone_value_period,
+            short_phrase_punctuation,
             ducking,
             media_pause,
             access,
         }
+    }
+
+    /// Selects the threshold of "Convert numbers to digits".
+    pub fn show_number_minimum(&self, minimum: u64) {
+        let index = MINIMUM_NUMBERS
+            .iter()
+            .position(|m| *m == minimum)
+            .unwrap_or_default();
+        self.number_minimum.set_selected(index as u32);
+    }
+
+    /// The threshold the user picked.
+    pub fn number_minimum(&self) -> u64 {
+        MINIMUM_NUMBERS
+            .get(self.number_minimum.selected() as usize)
+            .copied()
+            .unwrap_or(DEFAULT_MINIMUM_NUMBER)
     }
 
     /// Selects `mode` and explains it. The field only matters while text is
