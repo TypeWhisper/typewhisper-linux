@@ -335,6 +335,10 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hello world.");
         assert_eq!(reply["result"]["noSpeechProbability"], 0.1);
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hello world.", "start": 0.0, "end": 1.0}])
+        );
         let request = received.recv().unwrap();
         assert_eq!(path(&request), "/v1/audio/translations");
         assert_eq!(

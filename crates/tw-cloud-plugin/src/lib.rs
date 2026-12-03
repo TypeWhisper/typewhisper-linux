@@ -389,6 +389,9 @@ impl<E: Engine> Plugin<E> {
             "text": transcript.text,
             "language": transcript.language,
             "noSpeechProbability": transcript.no_speech_probability(),
+            // The host builds subtitles from them; without them a file's
+            // subtitles are one block.
+            "segments": transcript.timed_segments(),
             "audioMs": audio.as_millis() as u64,
             "decodeMs": started.elapsed().as_millis() as u64
         }))
@@ -798,6 +801,47 @@ mod tests {
         assert_eq!(seen.terms, ["TypeWhisper", "Groq"]);
         assert_eq!(seen.context.as_deref(), Some("Notes"));
         assert!(!seen.clean);
+    }
+
+    #[test]
+    fn hands_the_timed_segments_to_the_host() {
+        let segment = |text: &str, start, end| Segment {
+            text: text.into(),
+            start,
+            end,
+            no_speech_probability: Some(0.1),
+        };
+        let fake = Fake::default();
+        fake.answers.lock().unwrap().push(Ok(Transcript {
+            text: "Hallo Welt. Wie geht's?".into(),
+            segments: vec![
+                segment(" Hallo Welt.", 0.0, 1.2),
+                // Blank, so no subtitle.
+                segment(" ", 1.2, 1.5),
+                segment(" Wie geht's?", 1.5, 2.75),
+            ],
+            ..Transcript::default()
+        }));
+        fake.answers.lock().unwrap().push(said("Hallo."));
+        let mut plugin = Plugin::new(fake);
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.1; 48000]);
+        let timed = |text: &str, start, end| tw_plugin_protocol::Segment {
+            text: text.into(),
+            start,
+            end,
+        };
+        assert_eq!(
+            tw_plugin_protocol::Segment::list_from(&reply["result"]),
+            [
+                timed("Hallo Welt.", 0.0, 1.2),
+                timed("Wie geht's?", 1.5, 2.75)
+            ]
+        );
+
+        // A service without times gives none.
+        let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.1; 16000]);
+        assert_eq!(reply["result"]["segments"], json!([]));
     }
 
     #[test]
