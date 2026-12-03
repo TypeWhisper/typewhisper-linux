@@ -23,7 +23,7 @@ use tw_openai_compatible::{
     secret_name,
 };
 use tw_plugin_protocol::{
-    CAPABILITY_LLM, CAPABILITY_SETTINGS, Frame, LLM_PROCESS, LlmChoice, LlmProvider,
+    CAPABILITY_LLM, CAPABILITY_SETTINGS, Frame, LLM_PROCESS, LlmChoice, LlmModel, LlmProvider,
     PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE, Temperature, read_frame, write_frame,
 };
 
@@ -124,19 +124,13 @@ impl Plugin {
             .iter()
             .map(|profile| {
                 let llm_model = profile.selected_llm_model_id.trim();
-                let mut models: Vec<LlmChoice> = profile
+                let mut models: Vec<LlmModel> = profile
                     .fetched_models
                     .iter()
-                    .map(|m| LlmChoice {
-                        id: m.id.clone(),
-                        name: m.id.clone(),
-                    })
+                    .map(|m| LlmModel::new(&m.id, &m.id))
                     .collect();
                 if models.is_empty() && !llm_model.is_empty() {
-                    models.push(LlmChoice {
-                        id: llm_model.to_owned(),
-                        name: llm_model.to_owned(),
-                    });
+                    models.push(LlmModel::new(llm_model, llm_model));
                 }
                 let responses = profile.text_api() == TextApi::Responses;
                 let efforts = if responses {

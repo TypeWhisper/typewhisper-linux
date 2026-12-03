@@ -337,14 +337,14 @@ msgstr "{plugin} 已安装。"
 msgid "Open"
 msgstr "打开"
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "No language model is set up. Add an API key on the page of a plugin with language models, such as Claude or Groq, or a server profile with a language model on the OpenAI Compatible page."
+msgstr "尚未设置语言模型。请在带有语言模型的插件（例如 Claude 或 Groq）页面中添加 API 密钥，或在“OpenAI Compatible”页面添加一个包含语言模型的服务器配置文件。"
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr "语言模型“{provider}”不可用。请为该工作流选择其他模型。"
-
-#: crates/typewhisper/src/app/language_model.rs
-msgid "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page."
-msgstr "尚未设置语言模型。请在“OpenAI Compatible”页面设置一个包含语言模型的服务器配置文件。"
 
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The plugin of the language model is no longer installed."
@@ -354,6 +354,11 @@ msgstr "该语言模型的插件已不再安装。"
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} 的回答中没有任何文本。"
+
+#. Leave {plugin} and {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "{provider} needs an API key. Add it on the {plugin} page."
+msgstr "{provider} 需要 API 密钥。请在“{plugin}”页面添加。"
 
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
@@ -400,6 +405,14 @@ msgstr "卸载 {plugin} 也会移除 {packages}。请使用软件包管理器将
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
 msgstr "嗯我觉得我们应该把会议改到周四三点，不对等一下，四点，还有你能让安娜把幻灯片带来吗。谢谢"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "关闭"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Minimal"
+msgstr "最小"
 
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
 msgid "Low"
@@ -827,8 +840,8 @@ msgid "Looking for language models…"
 msgstr "正在查找语言模型…"
 
 #: crates/typewhisper/src/app/workflows.rs
-msgid "No language models found. Add a server profile with a language model on the OpenAI Compatible page."
-msgstr "未找到语言模型。请在“OpenAI Compatible”页面添加一个包含语言模型的服务器配置文件。"
+msgid "No language models found. Install a plugin with language models, such as Claude or Groq, from Discover Plugins, or add a server profile with a language model on the OpenAI Compatible page."
+msgstr "未找到语言模型。请在“发现插件”中安装带有语言模型的插件（例如 Claude 或 Groq），或在“OpenAI Compatible”页面添加一个包含语言模型的服务器配置文件。"
 
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Workflows that choose no language model use this one. Automatic uses the first one that is set up."
@@ -1181,6 +1194,16 @@ msgstr "软件包管理器无法安装该插件。"
 #: crates/typewhisper/src/cloud.rs
 msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. The API key is stored in the desktop's keyring."
 msgstr "选择 {engine} 作为引擎时，录制的音频会发送到 {engine} 进行转录。API 密钥保存在桌面的密钥环中。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/cloud.rs
+msgid "Workflows that use {engine} send the dictated text to {engine}. The API key is stored in the desktop's keyring."
+msgstr "使用 {engine} 的工作流会将听写文本发送到 {engine}。API 密钥保存在桌面的密钥环中。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/cloud.rs
+msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. Workflows that use {engine} send the dictated text to {engine}. The API key is stored in the desktop's keyring."
+msgstr "选择 {engine} 作为引擎时，录制的音频会发送到 {engine} 进行转录。使用 {engine} 的工作流会将听写文本发送到 {engine}。API 密钥保存在桌面的密钥环中。"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -2483,10 +2506,6 @@ msgid "Stop Preview"
 msgstr "停止预览"
 
 #: crates/typewhisper/src/pages/microphone.rs
-msgid "Off"
-msgstr "关闭"
-
-#: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr "自动（Whisper 模式）"
 
@@ -3387,8 +3406,16 @@ msgid "Local speech recognition for 99 languages"
 msgstr "支持 99 种语言的本地语音识别"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
-msgid "Cloud speech recognition with Whisper on Groq"
-msgstr "通过 Groq 上的 Whisper 进行云端语音识别"
+msgid "Cloud speech recognition and language models on Groq"
+msgstr "Groq 上的云端语音识别和语言模型"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Claude.metainfo.xml.in
+msgid "Anthropic's Claude models for workflows"
+msgstr "用于工作流的 Anthropic Claude 模型"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cerebras.metainfo.xml.in
+msgid "Cerebras' fast language models for workflows"
+msgstr "用于工作流的 Cerebras 快速语言模型"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"

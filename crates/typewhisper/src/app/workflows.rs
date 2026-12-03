@@ -429,7 +429,7 @@ fn show_default_model(app: &App) {
     let description = match &known {
         None => tr("Looking for language models…"),
         Some(list) if list.is_empty() => tr(
-            "No language models found. Add a server profile with a language model on the OpenAI Compatible page.",
+            "No language models found. Install a plugin with language models, such as Claude or Groq, from Discover Plugins, or add a server profile with a language model on the OpenAI Compatible page.",
         ),
         Some(_) => tr(
             "Workflows that choose no language model use this one. Automatic uses the first one that is set up.",

@@ -65,10 +65,13 @@ from the status menu frees their keys until they are resumed.
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |
 | `crates/tw-plugin-catalog` | Reads and checks the plugin catalog and picks how this installation gets each plugin; the format is in [docs/plugin-catalog.md](docs/plugin-catalog.md) |
 | `crates/tw-openai-transcription` | Speech to text over OpenAI-style `/audio/transcriptions` endpoints, shared by the cloud plugins |
+| `crates/tw-cloud-llm` | The language models of the cloud plugins: requests to their services, model lists and the plugin process of a plugin that has only language models |
 | `crates/tw-openai-compatible` | Server profiles of the OpenAI-compatible engine and the rules its requests follow, shared by the app and the plugin |
 | `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |
 | `plugins/whisper-cpp` | OpenAI Whisper through whisper.cpp, as a plugin process |
-| `plugins/groq` | Groq's hosted Whisper models, as a plugin process |
+| `plugins/groq` | Groq's hosted Whisper models and language models, as a plugin process |
+| `plugins/claude` | Anthropic's Claude models for workflows, as a plugin process |
+| `plugins/cerebras` | Cerebras' language models for workflows, as a plugin process |
 | `plugins/openai-compatible` | Any server with OpenAI's API (LM Studio, Ollama, vLLM, OpenAI, Azure): transcription in batch or over the Realtime WebSocket, and language models |
 | `gnome-shell-extension` | Indicator overlay, status menu and focused-app reporting on GNOME |
 | `packaging` | Flatpak manifests, `.deb` and `.rpm` packages, desktop file, AppStream metadata |
@@ -134,7 +137,7 @@ target/release/typewhisper
 ```
 
 The script builds the release, installs a `.desktop` file that points at it and
-copies the Parakeet, Whisper, Groq and OpenAI-compatible plugins to
+copies the Parakeet, Whisper, Groq, Claude, Cerebras and OpenAI-compatible plugins to
 `~/.local/share/typewhisper/plugins`. The desktop portals refuse an app ID
 without a matching `.desktop` file. In the window, set up the hotkeys, allow
 typing (on GNOME, switch on "Allow Remote Interaction" in the dialog) and
@@ -142,7 +145,8 @@ download the speech model. Under Engine, pick Whisper and one of its models to
 dictate with it instead of Parakeet, or Groq with your Groq API key. For a
 server with OpenAI's API, such as LM Studio, Ollama or vLLM, add a profile
 under OpenAI Compatible, then pick OpenAI Compatible and the profile under
-Engine.
+Engine. Workflows use the language models of Claude, Cerebras, Groq or an
+OpenAI Compatible profile once their plugin has an API key.
 
 Flatpak:
 
@@ -163,6 +167,8 @@ manifests in `packaging/flatpak/`:
 | `com.typewhisper.TypeWhisper.Plugin.Parakeet` | NVIDIA Parakeet, on this computer |
 | `com.typewhisper.TypeWhisper.Plugin.Whisper` | Whisper through whisper.cpp, on this computer |
 | `com.typewhisper.TypeWhisper.Plugin.Groq` | Groq's cloud |
+| `com.typewhisper.TypeWhisper.Plugin.Claude` | Anthropic's cloud, for workflows only |
+| `com.typewhisper.TypeWhisper.Plugin.Cerebras` | Cerebras' cloud, for workflows only |
 | `com.typewhisper.TypeWhisper.Plugin.OpenAICompatible` | A server with OpenAI's API, such as LM Studio |
 
 An add-on runs with the app's permissions, so the cloud engines use its network

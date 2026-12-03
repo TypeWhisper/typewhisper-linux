@@ -54,6 +54,8 @@
 //!
 //! [`LLM_PROCESS`] takes an [`LlmRequest`] and answers `{"text": "…"}`. A
 //! request without `temperature` or `effort` uses the provider's own setting.
+//! A model may list its own efforts, for services that take one only for some
+//! models; a host that does not know them offers the provider's.
 //! Plugins from before these members took a `profileId` and a `model`, which
 //! still work.
 //!
@@ -133,12 +135,12 @@ pub struct LlmProvider {
     pub name: String,
     /// The models to choose from; may be empty when the provider picks one.
     #[serde(default)]
-    pub models: Vec<LlmChoice>,
+    pub models: Vec<LlmModel>,
     /// The model a request without one uses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
     /// The efforts the provider takes, such as `low` and `high`; empty when
-    /// it takes none.
+    /// it takes none. A model can name its own, see [`LlmModel::efforts`].
     #[serde(default)]
     pub efforts: Vec<LlmChoice>,
     /// The effort a request without one uses, if the provider sets one.
@@ -156,14 +158,54 @@ pub struct LlmProvider {
     pub timeout_seconds: Option<u32>,
 }
 
-/// A model or an effort of an [`LlmProvider`].
+/// An effort of an [`LlmProvider`] or an [`LlmModel`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmChoice {
     pub id: String,
     pub name: String,
 }
 
+/// A model of an [`LlmProvider`]. Most services offer an effort only for some
+/// of their models, as the macOS SDK's `supportedEfforts(for:)` says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmModel {
+    pub id: String,
+    pub name: String,
+    /// The efforts this model takes, empty for none; `None` takes the
+    /// provider's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<LlmChoice>>,
+    /// The effort this model uses without one, if the service sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+impl LlmModel {
+    /// A model with the provider's efforts.
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            efforts: None,
+            default_effort: None,
+        }
+    }
+}
+
 impl LlmProvider {
+    /// The efforts a request with `model` can take: the model's own, else
+    /// the provider's. Without a model, those of the provider's default
+    /// model.
+    pub fn efforts_for(&self, model: Option<&str>) -> &[LlmChoice] {
+        let model = model.or(self.default_model.as_deref());
+        self.models
+            .iter()
+            .find(|m| Some(m.id.as_str()) == model)
+            .and_then(|m| m.efforts.as_deref())
+            .unwrap_or(&self.efforts)
+    }
+
     /// The `llmProviders` of a plugin's answer. Entries without an ID are
     /// left out, so that one mistake does not hide the others.
     pub fn list(answer: &Value) -> Vec<LlmProvider> {
@@ -184,33 +226,31 @@ impl LlmProvider {
                 .map(str::to_owned)
         };
         let id = text("id")?;
-        let choices = |name: &str| -> Vec<LlmChoice> {
-            entry[name]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|choice| {
-                    let id = choice["id"].as_str()?.trim();
-                    if id.is_empty() {
-                        return None;
-                    }
-                    let name = choice["name"]
+        let models = entry["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|model| {
+                let choice = choice(model)?;
+                Some(LlmModel {
+                    id: choice.id,
+                    name: choice.name,
+                    efforts: model["efforts"]
+                        .is_array()
+                        .then(|| choices(model, "efforts")),
+                    default_effort: model["defaultEffort"]
                         .as_str()
                         .map(str::trim)
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or(id);
-                    Some(LlmChoice {
-                        id: id.to_owned(),
-                        name: name.to_owned(),
-                    })
+                        .filter(|e| !e.is_empty())
+                        .map(str::to_owned),
                 })
-                .collect()
-        };
+            })
+            .collect();
         Some(Self {
             name: text("name").unwrap_or_else(|| id.clone()),
-            models: choices("models"),
+            models,
             default_model: text("defaultModel"),
-            efforts: choices("efforts"),
+            efforts: choices(entry, "efforts"),
             default_effort: text("defaultEffort"),
             temperature: entry["temperature"].as_bool().unwrap_or(false),
             ready: entry["ready"].as_bool().unwrap_or(false),
@@ -220,6 +260,32 @@ impl LlmProvider {
             id,
         })
     }
+}
+
+/// An entry with an `id` and a `name`, which is the ID when missing.
+fn choice(entry: &Value) -> Option<LlmChoice> {
+    let id = entry["id"].as_str()?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let name = entry["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(id);
+    Some(LlmChoice {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
+fn choices(entry: &Value, name: &str) -> Vec<LlmChoice> {
+    entry[name]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(choice)
+        .collect()
 }
 
 /// The temperature of a language model request, as the macOS SDK's
@@ -624,14 +690,8 @@ mod tests {
         assert_eq!(
             first.models,
             [
-                LlmChoice {
-                    id: "gemma".into(),
-                    name: "Gemma".into()
-                },
-                LlmChoice {
-                    id: "qwen".into(),
-                    name: "qwen".into()
-                }
+                LlmModel::new("gemma", "Gemma"),
+                LlmModel::new("qwen", "qwen")
             ]
         );
         assert_eq!(first.default_effort.as_deref(), Some("low"));
@@ -644,6 +704,42 @@ mod tests {
         let written = json!({"llmProviders": [serde_json::to_value(first).unwrap()]});
         assert_eq!(LlmProvider::list(&written), std::slice::from_ref(first));
         assert!(LlmProvider::list(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn reads_the_efforts_of_each_model() {
+        let answer = json!({"llmProviders": [{
+            "id": "Groq", "name": "Groq", "defaultModel": "gpt-oss",
+            "efforts": [{"id": "low"}],
+            "models": [
+                {"id": "llama", "name": "Llama", "efforts": []},
+                {"id": "gpt-oss", "efforts": [{"id": "low", "name": "Low"}, {"id": "high"}],
+                 "defaultEffort": "low"},
+                {"id": "other", "efforts": "none"}
+            ]
+        }]});
+        let provider = &LlmProvider::list(&answer)[0];
+        let ids = |efforts: &[LlmChoice]| -> Vec<String> {
+            efforts.iter().map(|e| e.id.clone()).collect()
+        };
+        assert_eq!(provider.models[0].efforts, Some(Vec::new()));
+        assert_eq!(provider.models[1].default_effort.as_deref(), Some("low"));
+        assert_eq!(provider.models[2].efforts, None);
+        assert!(provider.efforts_for(Some("llama")).is_empty());
+        assert_eq!(ids(provider.efforts_for(Some("gpt-oss"))), ["low", "high"]);
+        // A model without its own, or one not listed, takes the provider's.
+        assert_eq!(ids(provider.efforts_for(Some("other"))), ["low"]);
+        assert_eq!(ids(provider.efforts_for(Some("unknown"))), ["low"]);
+        // No model: the default model's.
+        assert_eq!(ids(provider.efforts_for(None)), ["low", "high"]);
+        // Written and read back the same; a model without its own efforts
+        // writes none.
+        let written = serde_json::to_value(provider).unwrap();
+        assert!(written["models"][2].get("efforts").is_none());
+        assert_eq!(
+            LlmProvider::list(&json!({"llmProviders": [written]})),
+            std::slice::from_ref(provider)
+        );
     }
 
     #[test]

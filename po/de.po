@@ -337,14 +337,14 @@ msgstr "{plugin} ist installiert."
 msgid "Open"
 msgstr "Öffnen"
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "No language model is set up. Add an API key on the page of a plugin with language models, such as Claude or Groq, or a server profile with a language model on the OpenAI Compatible page."
+msgstr "Es ist kein Sprachmodell eingerichtet. Füge auf der Seite eines Plugins mit Sprachmodellen, etwa Claude oder Groq, einen API-Schlüssel hinzu oder auf der Seite „OpenAI Compatible“ ein Serverprofil mit einem Sprachmodell."
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr "Das Sprachmodell „{provider}“ ist nicht verfügbar. Wähle für den Workflow ein anderes."
-
-#: crates/typewhisper/src/app/language_model.rs
-msgid "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page."
-msgstr "Es ist kein Sprachmodell eingerichtet. Richte auf der Seite „OpenAI Compatible“ ein Serverprofil mit einem Sprachmodell ein."
 
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The plugin of the language model is no longer installed."
@@ -354,6 +354,11 @@ msgstr "Das Plugin des Sprachmodells ist nicht mehr installiert."
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} hat ohne Text geantwortet."
+
+#. Leave {plugin} and {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "{provider} needs an API key. Add it on the {plugin} page."
+msgstr "{provider} braucht einen API-Schlüssel. Füge ihn auf der Seite „{plugin}“ hinzu."
 
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
@@ -400,6 +405,14 @@ msgstr "Beim Deinstallieren von {plugin} würde auch {packages} entfernt. Entfer
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
 msgstr "ähm also ich denke wir sollten das Meeting auf Donnerstag um drei verschieben, nee warte, um vier, und kannst du Anna bitten die Folien mitzubringen. danke"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "Aus"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Minimal"
+msgstr "Minimal"
 
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
 msgid "Low"
@@ -827,8 +840,8 @@ msgid "Looking for language models…"
 msgstr "Sprachmodelle werden gesucht …"
 
 #: crates/typewhisper/src/app/workflows.rs
-msgid "No language models found. Add a server profile with a language model on the OpenAI Compatible page."
-msgstr "Keine Sprachmodelle gefunden. Füge auf der Seite „OpenAI Compatible“ ein Serverprofil mit einem Sprachmodell hinzu."
+msgid "No language models found. Install a plugin with language models, such as Claude or Groq, from Discover Plugins, or add a server profile with a language model on the OpenAI Compatible page."
+msgstr "Keine Sprachmodelle gefunden. Installiere unter „Plugins entdecken“ ein Plugin mit Sprachmodellen, etwa Claude oder Groq, oder füge auf der Seite „OpenAI Compatible“ ein Serverprofil mit einem Sprachmodell hinzu."
 
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Workflows that choose no language model use this one. Automatic uses the first one that is set up."
@@ -1181,6 +1194,16 @@ msgstr "Die Paketverwaltung konnte das Plugin nicht installieren."
 #: crates/typewhisper/src/cloud.rs
 msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. The API key is stored in the desktop's keyring."
 msgstr "Wenn {engine} als Engine ausgewählt ist, wird aufgenommenes Audio zur Transkription an {engine} gesendet. Der API-Schlüssel wird im Schlüsselbund des Desktops gespeichert."
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/cloud.rs
+msgid "Workflows that use {engine} send the dictated text to {engine}. The API key is stored in the desktop's keyring."
+msgstr "Workflows, die {engine} nutzen, senden den diktierten Text an {engine}. Der API-Schlüssel wird im Schlüsselbund des Desktops gespeichert."
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/cloud.rs
+msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. Workflows that use {engine} send the dictated text to {engine}. The API key is stored in the desktop's keyring."
+msgstr "Wenn {engine} als Engine ausgewählt ist, wird aufgenommenes Audio zur Transkription an {engine} gesendet. Workflows, die {engine} nutzen, senden den diktierten Text an {engine}. Der API-Schlüssel wird im Schlüsselbund des Desktops gespeichert."
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -2483,10 +2506,6 @@ msgid "Stop Preview"
 msgstr "Vorschau stoppen"
 
 #: crates/typewhisper/src/pages/microphone.rs
-msgid "Off"
-msgstr "Aus"
-
-#: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr "Automatisch (Whisper-Modus)"
 
@@ -3387,8 +3406,16 @@ msgid "Local speech recognition for 99 languages"
 msgstr "Lokale Spracherkennung für 99 Sprachen"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
-msgid "Cloud speech recognition with Whisper on Groq"
-msgstr "Cloud-Spracherkennung mit Whisper auf Groq"
+msgid "Cloud speech recognition and language models on Groq"
+msgstr "Cloud-Spracherkennung und Sprachmodelle auf Groq"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Claude.metainfo.xml.in
+msgid "Anthropic's Claude models for workflows"
+msgstr "Die Claude-Modelle von Anthropic für Workflows"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cerebras.metainfo.xml.in
+msgid "Cerebras' fast language models for workflows"
+msgstr "Die schnellen Sprachmodelle von Cerebras für Workflows"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"

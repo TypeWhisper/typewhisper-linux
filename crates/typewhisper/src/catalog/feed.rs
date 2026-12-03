@@ -308,7 +308,7 @@ mod tests {
             ok(200, Some("\"v1\""), FIXTURE)
         });
         assert!(matches!(first, Loaded::Fresh(_)));
-        assert_eq!(plugins(&first), 14);
+        assert_eq!(plugins(&first), 15);
         // Pretend the copy is old; the server confirms it.
         let old = SystemTime::now() - Duration::from_secs(86_400);
         File::options()
@@ -322,13 +322,13 @@ mod tests {
             ok(304, None, "")
         });
         assert!(matches!(second, Loaded::Fresh(_)));
-        assert_eq!(plugins(&second), 14);
+        assert_eq!(plugins(&second), 15);
         let confirmed = std::fs::metadata(dir.join(FEED_FILE))
             .unwrap()
             .modified()
             .unwrap();
         assert!(confirmed > old + Duration::from_secs(3600));
-        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 14);
+        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 15);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -355,14 +355,14 @@ mod tests {
             let Loaded::Cached { catalog, error, .. } = loaded else {
                 panic!("{loaded:?}");
             };
-            assert_eq!(catalog.plugins.len(), 14);
+            assert_eq!(catalog.plugins.len(), 15);
             match expected {
                 Some(expected) => assert_eq!(error, expected),
                 None => assert!(matches!(error, LoadError::Feed(_))),
             }
         }
         // The broken feed did not replace the copy.
-        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 14);
+        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 15);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -377,7 +377,7 @@ mod tests {
         let loaded = load_with(URL, Some(&cache), |_, _| ok(200, Some("\"v2\""), empty));
         // The server's feed shows; the copy stays the old one, with its ETag.
         assert_eq!(plugins(&loaded), 0);
-        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 14);
+        assert_eq!(load_cached(URL, Some(&cache)).unwrap().plugins.len(), 15);
         load_with(URL, Some(&cache), |_, etag| {
             assert_eq!(etag, Some("\"v1\""));
             ok(304, None, "")
@@ -423,8 +423,8 @@ mod tests {
         let url = format!("file://{}", path.display());
         let never =
             |_: &str, _: Option<&str>| -> Result<Response, LoadError> { panic!("asked a server") };
-        assert_eq!(plugins(&load_with(&url, None, never)), 14);
-        assert_eq!(load_cached(&url, None).unwrap().plugins.len(), 14);
+        assert_eq!(plugins(&load_with(&url, None, never)), 15);
+        assert_eq!(load_cached(&url, None).unwrap().plugins.len(), 15);
         let gone = format!("file://{}", dir.join("gone.json").display());
         assert!(matches!(
             load_with(&gone, None, never),

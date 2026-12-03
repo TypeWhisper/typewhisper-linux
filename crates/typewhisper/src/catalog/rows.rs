@@ -259,7 +259,7 @@ mod tests {
         Version::parse(text).unwrap()
     }
 
-    /// The four plugins of this repository, with Whisper one version behind.
+    /// Four plugins of this repository, with Whisper one version behind.
     fn installed() -> HashMap<String, Option<Version>> {
         [
             ("com.typewhisper.parakeet", "0.1.0"),
@@ -305,6 +305,7 @@ mod tests {
         assert_eq!(
             table(&rows),
             [
+                "Cerebras: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Cerebras",
                 "Claude: restart",
                 "Deepgram: DownloadsDisabled",
                 "File Memory: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FileMemory",
@@ -322,7 +323,7 @@ mod tests {
             Counts {
                 installed: 4,
                 updates: 1,
-                available: 6
+                available: 7
             }
         );
     }
@@ -343,14 +344,15 @@ mod tests {
         let rows = rows(&catalog, &context);
         let offers: Vec<_> = rows.iter().map(|r| r.offer.clone()).collect();
         assert_eq!(
-            offers[..3],
+            offers[..4],
             [
+                Offer::Command("sudo dnf install typewhisper-plugin-cerebras".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-claude".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-deepgram".into()),
                 Offer::Unavailable(Unavailable::PackageForm),
             ]
         );
-        assert_eq!(rows[2].entry.name, "File Memory");
+        assert_eq!(rows[3].entry.name, "File Memory");
         let arch = host(Installation::ArchLinux);
         let context = Context {
             host: &arch,
@@ -475,7 +477,14 @@ mod tests {
         };
         assert_eq!(
             shown(&cloud_llm, "en"),
-            ["Claude", "Gemini", "OpenAI", "OpenAI Compatible"]
+            [
+                "Cerebras",
+                "Claude",
+                "Gemini",
+                "Groq",
+                "OpenAI",
+                "OpenAI Compatible"
+            ]
         );
         let search = |query: &str| Filter {
             query: query.into(),
@@ -488,7 +497,7 @@ mod tests {
         // Functions in the app's words and the catalog's; the author.
         assert_eq!(shown(&search("nachbearb"), "de"), ["Filler Words"]);
         assert_eq!(shown(&search("post-proc"), "de"), ["Filler Words"]);
-        assert_eq!(shown(&search("typewhisper"), "en").len(), 14);
+        assert_eq!(shown(&search("typewhisper"), "en").len(), 15);
         assert_eq!(shown(&search("anthropic"), "en"), ["Claude"]);
     }
 
@@ -547,7 +556,7 @@ mod tests {
             .into_iter()
             .map(|row| row.entry.name)
             .collect();
-        assert_eq!(names[..3], ["aardvark", "Claude", "Deepgram"]);
+        assert_eq!(names[..3], ["aardvark", "Cerebras", "Claude"]);
     }
 
     #[test]

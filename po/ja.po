@@ -337,14 +337,14 @@ msgstr "{plugin} をインストールしました。"
 msgid "Open"
 msgstr "開く"
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "No language model is set up. Add an API key on the page of a plugin with language models, such as Claude or Groq, or a server profile with a language model on the OpenAI Compatible page."
+msgstr "言語モデルが設定されていません。Claude や Groq など言語モデルを備えたプラグインのページで APIキーを追加するか、「OpenAI Compatible」ページで言語モデルを含むサーバープロファイルを追加してください。"
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr "言語モデル「{provider}」は利用できません。ワークフローに別のモデルを選んでください。"
-
-#: crates/typewhisper/src/app/language_model.rs
-msgid "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page."
-msgstr "言語モデルが設定されていません。「OpenAI Compatible」ページで、言語モデルを含むサーバープロファイルを設定してください。"
 
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The plugin of the language model is no longer installed."
@@ -354,6 +354,11 @@ msgstr "言語モデルのプラグインはインストールされていませ
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} がテキストなしで応答しました。"
+
+#. Leave {plugin} and {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "{provider} needs an API key. Add it on the {plugin} page."
+msgstr "{provider} には APIキーが必要です。「{plugin}」ページで追加してください。"
 
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
@@ -400,6 +405,14 @@ msgstr "{plugin} をアンインストールすると {packages} も削除され
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
 msgstr "えーと、会議を木曜の3時に、いや待って、4時に移したほうがいいと思う。あと、アンナにスライドを持ってくるよう頼んでくれる？ありがとう"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr "オフ"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Minimal"
+msgstr "最小"
 
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
 msgid "Low"
@@ -827,8 +840,8 @@ msgid "Looking for language models…"
 msgstr "言語モデルを検索しています…"
 
 #: crates/typewhisper/src/app/workflows.rs
-msgid "No language models found. Add a server profile with a language model on the OpenAI Compatible page."
-msgstr "言語モデルが見つかりません。「OpenAI Compatible」ページで、言語モデルを含むサーバープロファイルを追加してください。"
+msgid "No language models found. Install a plugin with language models, such as Claude or Groq, from Discover Plugins, or add a server profile with a language model on the OpenAI Compatible page."
+msgstr "言語モデルが見つかりません。「プラグインを見つける」から Claude や Groq など言語モデルを備えたプラグインをインストールするか、「OpenAI Compatible」ページで言語モデルを含むサーバープロファイルを追加してください。"
 
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Workflows that choose no language model use this one. Automatic uses the first one that is set up."
@@ -1181,6 +1194,16 @@ msgstr "パッケージマネージャーでプラグインをインストール
 #: crates/typewhisper/src/cloud.rs
 msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. The API key is stored in the desktop's keyring."
 msgstr "{engine} をエンジンとして選択している場合、録音した音声は文字起こしのため {engine} に送信されます。APIキーはデスクトップのキーリングに保存されます。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/cloud.rs
+msgid "Workflows that use {engine} send the dictated text to {engine}. The API key is stored in the desktop's keyring."
+msgstr "{engine} を使うワークフローは、音声入力したテキストを {engine} に送信します。APIキーはデスクトップのキーリングに保存されます。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/cloud.rs
+msgid "When {engine} is the selected engine, recorded audio is sent to {engine} for transcription. Workflows that use {engine} send the dictated text to {engine}. The API key is stored in the desktop's keyring."
+msgstr "{engine} をエンジンとして選択している場合、録音した音声は文字起こしのため {engine} に送信されます。{engine} を使うワークフローは、音声入力したテキストを {engine} に送信します。APIキーはデスクトップのキーリングに保存されます。"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -2483,10 +2506,6 @@ msgid "Stop Preview"
 msgstr "プレビューを停止"
 
 #: crates/typewhisper/src/pages/microphone.rs
-msgid "Off"
-msgstr "オフ"
-
-#: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr "自動（Whisperモード）"
 
@@ -3387,8 +3406,16 @@ msgid "Local speech recognition for 99 languages"
 msgstr "99 言語に対応したローカル音声認識"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
-msgid "Cloud speech recognition with Whisper on Groq"
-msgstr "Groq 上の Whisper によるクラウド音声認識"
+msgid "Cloud speech recognition and language models on Groq"
+msgstr "Groq 上のクラウド音声認識と言語モデル"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Claude.metainfo.xml.in
+msgid "Anthropic's Claude models for workflows"
+msgstr "ワークフロー向けの Anthropic の Claude モデル"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cerebras.metainfo.xml.in
+msgid "Cerebras' fast language models for workflows"
+msgstr "ワークフロー向けの Cerebras の高速な言語モデル"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"

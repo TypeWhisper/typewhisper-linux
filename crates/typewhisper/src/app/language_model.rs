@@ -12,16 +12,22 @@ use std::time::Duration;
 
 use gtk::gio;
 use serde_json::{Value, json};
-use tw_platform::i18n::{tr, tr_with};
+use tw_platform::i18n::{n_, tr, tr_with};
 use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess};
 use tw_plugin_protocol::{
-    LLM_PROCESS, LlmProvider, LlmRequest, PluginSettings, Temperature, error_kind,
+    LLM_PROCESS, LlmProvider, LlmRequest, Manifest, PluginSettings, Temperature, error_kind,
 };
 
 use super::{App, secret_store};
 
 /// The category of plugins with language models.
 const CATEGORY: &str = "llm";
+/// Why a workflow without a provider of its own finds none.
+pub(super) const NO_PROVIDER: &str = n_(
+    "No language model is set up. Add an API key on the page of a plugin with language \
+     models, such as Claude or Groq, or a server profile with a language model on the OpenAI \
+     Compatible page.",
+);
 /// How long a provider's request may take when it names no timeout.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Time beyond the provider's own timeout, to start the plugin and for it to
@@ -121,10 +127,17 @@ pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
     if let Some(providers) = known_providers(app) {
         return providers;
     }
+    list(app, false).await
+}
+
+/// Asks every plugin for its providers; with `keys`, after reading their keys
+/// from the keyring, so that providers that need a key know whether they
+/// have one.
+async fn list(app: &Rc<App>, keys: bool) -> Vec<Provider> {
     let generation = app.language_models.borrow().generation;
     let mut providers = Vec::new();
     for plugin in plugins(app) {
-        match configure(app, &plugin).await {
+        match configure(app, &plugin, keys).await {
             Ok(answer) => providers.extend(listed(&plugin, &answer)),
             Err(error) => eprintln!(
                 "typewhisper: {} lists no language models: {error}",
@@ -151,13 +164,19 @@ fn listed(plugin: &InstalledPlugin, answer: &Value) -> Vec<Provider> {
 
 /// The provider a workflow uses: its own choice, else the default language
 /// model, else the first provider that is ready, as macOS falls back to its
-/// default provider.
+/// default provider. A choice is the provider's ID as macOS saves it, or the
+/// plugin's ID as Windows saves it.
 pub(super) fn resolve<'a>(
     providers: &'a [Provider],
     chosen: Option<&str>,
     default: Option<&str>,
 ) -> Option<&'a Provider> {
-    let by_id = |id: &str| providers.iter().find(|p| p.info.id == id);
+    let by_id = |id: &str| {
+        providers
+            .iter()
+            .find(|p| p.info.id == id)
+            .or_else(|| providers.iter().find(|p| p.plugin_id == id))
+    };
     match chosen {
         Some(id) => by_id(id),
         None => default
@@ -213,13 +232,14 @@ fn slot(app: &App, plugin_id: &str) -> Slot {
 
 /// Gives the plugin its settings and, with `call`, sends it a request off
 /// the main thread. Returns the answer to the settings and to the request.
-/// Only a request reads the keys from the keyring.
+/// Only a request, or a listing with `keys`, reads the keys from the keyring.
 async fn run(
     app: &App,
     plugin: &InstalledPlugin,
     call: Option<(&'static str, Value, Duration)>,
+    keys: bool,
 ) -> Result<(Value, Value), PluginError> {
-    let settings = plugin_settings(app, plugin, call.is_some()).await;
+    let settings = plugin_settings(app, plugin, keys || call.is_some()).await;
     let slot = slot(app, &plugin.manifest.id);
     let installed = plugin.clone();
     gio::spawn_blocking(move || {
@@ -256,8 +276,8 @@ async fn run(
     .unwrap_or_else(|_| Err(PluginError::Protocol("the plugin host crashed".into())))
 }
 
-async fn configure(app: &App, plugin: &InstalledPlugin) -> Result<Value, PluginError> {
-    run(app, plugin, None)
+async fn configure(app: &App, plugin: &InstalledPlugin, keys: bool) -> Result<Value, PluginError> {
+    run(app, plugin, None, keys)
         .await
         .map(|(configured, _)| configured)
 }
@@ -265,22 +285,25 @@ async fn configure(app: &App, plugin: &InstalledPlugin) -> Result<Value, PluginE
 /// Sends a workflow's request to its provider. Returns the model's text, or
 /// why there is none, in the app's language.
 pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, String> {
-    let providers = providers(app).await;
+    let mut providers = providers(app).await;
     let default = super::workflows::default_model(app);
     let chosen = request.provider_id.as_deref();
-    let Some(provider) = resolve(
-        &providers,
-        chosen,
-        default.as_ref().map(|d| d.provider_id.as_str()),
-    ) else {
+    let default_id = default.as_ref().map(|d| d.provider_id.as_str());
+    // Listed without the keyring, a provider that needs a key does not know
+    // it has one; the first that is ready may be one of them.
+    if resolve(&providers, chosen, default_id).is_none()
+        && chosen.is_none()
+        && app.state.borrow().secrets.is_none()
+    {
+        providers = list(app, true).await;
+    }
+    let Some(provider) = resolve(&providers, chosen, default_id) else {
         return Err(match chosen {
             Some(id) => tr_with(
                 "The language model “{provider}” is not available. Choose another one for the workflow.",
                 &[("provider", id)],
             ),
-            None => tr(
-                "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page.",
-            ),
+            None => tr(NO_PROVIDER),
         });
     };
     // The default language model's own model and effort count only for it.
@@ -299,13 +322,22 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
             "The plugin of the language model is no longer installed.",
         ));
     };
+    // An effort the model does not take stays out, as the macOS app sends
+    // none when a model's picker has no efforts.
+    let effort = effort.filter(|e| {
+        provider
+            .info
+            .efforts_for(model.as_deref())
+            .iter()
+            .any(|c| &c.id == e)
+    });
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
         model,
         system_prompt: request.system_prompt,
         user_text: request.user_text,
         temperature: request.temperature.filter(|_| provider.info.temperature),
-        effort: effort.filter(|e| provider.info.efforts.iter().any(|c| &c.id == e)),
+        effort,
     };
     let params = serde_json::to_value(&llm).unwrap_or_else(|_| json!({}));
     let timeout = provider
@@ -317,6 +349,7 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
         app,
         &plugin,
         Some((LLM_PROCESS, params, timeout + PLUGIN_MARGIN)),
+        true,
     )
     .await
     {
@@ -336,7 +369,7 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
                 Ok(text)
             }
         }
-        Err(error) => Err(explain(&error, &name, &plugin.manifest.name)),
+        Err(error) => Err(explain(&error, &name, &plugin.manifest)),
     }
 }
 
@@ -368,9 +401,16 @@ fn remember(app: &Rc<App>, plugin: &InstalledPlugin, configured: &Value) {
     }
 }
 
-/// Why a request failed, in the app's language.
-fn explain(error: &PluginError, provider: &str, plugin: &str) -> String {
+/// Why a request failed, in the app's language. A provider of a server
+/// profile misses a model; a cloud service's misses its API key.
+fn explain(error: &PluginError, provider: &str, plugin: &Manifest) -> String {
     match error {
+        PluginError::Plugin {
+            kind: Some(kind), ..
+        } if kind == error_kind::NOT_CONFIGURED && plugin.locality == "cloud" => tr_with(
+            "{provider} needs an API key. Add it on the {plugin} page.",
+            &[("provider", provider), ("plugin", &plugin.name)],
+        ),
         PluginError::Plugin {
             kind: Some(kind), ..
         } if kind == error_kind::NOT_CONFIGURED => tr_with(
@@ -383,7 +423,7 @@ fn explain(error: &PluginError, provider: &str, plugin: &str) -> String {
         }
         other => tr_with(
             "The {plugin} plugin stopped: {error}",
-            &[("plugin", plugin), ("error", &other.to_string())],
+            &[("plugin", &plugin.name), ("error", &other.to_string())],
         ),
     }
 }
@@ -429,5 +469,10 @@ mod tests {
         );
         assert_eq!(id(resolve(&providers, None, None)), Some("b".into()));
         assert_eq!(id(resolve(&[provider("a", false)], None, None)), None);
+        // Windows saves the plugin's ID.
+        assert_eq!(
+            id(resolve(&providers, Some("plugin"), None)),
+            Some("a".into())
+        );
     }
 }

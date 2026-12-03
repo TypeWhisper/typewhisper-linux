@@ -118,6 +118,8 @@ fn text_of(view: &gtk::TextView) -> String {
 
 fn effort_name(id: &str, name: &str) -> String {
     match id {
+        "none" => tr("Off"),
+        "minimal" => tr("Minimal"),
         "low" => tr("Low"),
         "medium" => tr("Medium"),
         "high" => tr("High"),
@@ -676,7 +678,6 @@ impl Editor {
         }
         for row in [
             &editor.tone,
-            &editor.model,
             &editor.effort,
             &editor.temperature_mode,
             &editor.format,
@@ -694,6 +695,22 @@ impl Editor {
                     editor.show_models();
                     editor.refresh();
                 }
+            }
+        ));
+        // Most services take an effort only with some of their models.
+        editor.model.connect_selected_notify(glib::clone!(
+            #[weak]
+            editor,
+            move |_| {
+                if !editor.filling.get() {
+                    // An effort the new model does not take goes back to
+                    // the provider's default.
+                    let offered = editor.offered_efforts();
+                    let effort = Self::chosen(&editor.efforts, &editor.effort)
+                        .filter(|effort| offered.iter().any(|choice| &choice.id == effort));
+                    editor.show_efforts(effort);
+                }
+                editor.refresh();
             }
         ));
         editor.temperature.connect_value_notify({
@@ -828,6 +845,41 @@ impl Editor {
         self.refresh();
     }
 
+    /// The efforts the chosen provider lists for the chosen model.
+    fn offered_efforts(&self) -> Vec<tw_plugin_protocol::LlmChoice> {
+        let provider_id = Self::chosen(&self.providers, &self.provider);
+        let model = Self::chosen(&self.models, &self.model);
+        provider_id
+            .as_deref()
+            .and_then(|id| self.known_providers().into_iter().find(|p| p.info.id == id))
+            .map(|p| p.info.efforts_for(model.as_deref()).to_vec())
+            .unwrap_or_default()
+    }
+
+    /// Lists the efforts of the chosen provider and model, with `effort`
+    /// chosen, also when they do not list it.
+    fn show_efforts(&self, effort: Option<String>) {
+        let mut ids: Vec<Option<String>> = vec![None];
+        let mut titles = vec![tr("Provider Default")];
+        for choice in self.offered_efforts() {
+            ids.push(Some(choice.id.clone()));
+            titles.push(effort_name(&choice.id, &choice.name));
+        }
+        if let Some(effort) = &effort
+            && !ids.iter().flatten().any(|id| id == effort)
+        {
+            ids.push(Some(effort.clone()));
+            titles.push(effort_name(effort, effort));
+        }
+        let selected = ids.iter().position(|id| *id == effort).unwrap_or(0);
+        let has_efforts = ids.len() > 1;
+        self.filling.set(true);
+        *self.efforts.borrow_mut() = ids;
+        crate::pages::set_choices(&self.effort, &titles, selected as u32);
+        self.filling.set(false);
+        self.effort.set_visible(has_efforts);
+    }
+
     /// Lists the chosen provider's models and efforts, keeping the choices.
     fn show_models(&self) {
         let provider_id = Self::chosen(&self.providers, &self.provider);
@@ -868,27 +920,10 @@ impl Editor {
         self.filling.set(true);
         *self.models.borrow_mut() = ids;
         crate::pages::set_choices(&self.model, &titles, selected as u32);
-
-        let mut ids: Vec<Option<String>> = vec![None];
-        let mut titles = vec![tr("Provider Default")];
-        for choice in provider.iter().flat_map(|p| p.info.efforts.iter()) {
-            ids.push(Some(choice.id.clone()));
-            titles.push(effort_name(&choice.id, &choice.name));
-        }
-        if let Some(effort) = &effort
-            && !ids.iter().flatten().any(|id| id == effort)
-        {
-            ids.push(Some(effort.clone()));
-            titles.push(effort_name(effort, effort));
-        }
-        let selected = ids.iter().position(|id| *id == effort).unwrap_or(0);
-        let has_efforts = ids.len() > 1;
-        *self.efforts.borrow_mut() = ids;
-        crate::pages::set_choices(&self.effort, &titles, selected as u32);
         self.filling.set(false);
+        self.show_efforts(effort);
 
         self.model.set_sensitive(provider_id.is_some());
-        self.effort.set_visible(has_efforts);
         let temperature = provider.as_ref().is_none_or(|p| p.info.temperature);
         self.temperature_mode.set_visible(temperature);
         self.provider

@@ -1,4 +1,15 @@
 {
+  "cerebras": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Cerebras",
+    "detailsURL": "https://www.typewhisper.com/addons/cerebras/",
+    "packageName": "typewhisper-plugin-cerebras"
+  },
+  "claude": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Claude",
+    "detailsURL": "https://www.typewhisper.com/addons/claude/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/claude-ai/logo.svg",
+    "packageName": "typewhisper-plugin-claude"
+  },
   "groq": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Groq",
     "detailsURL": "https://www.typewhisper.com/addons/groq/",
