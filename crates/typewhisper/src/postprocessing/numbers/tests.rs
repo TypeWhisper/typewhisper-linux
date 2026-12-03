@@ -169,6 +169,15 @@ fn english_hundred_and_scale_and_still_normalize() {
     assert_eq!(n("one thousand and five", "en"), "1005");
 }
 
+// Linux addition: "and" without a number after it is no part of the number.
+#[test]
+fn english_and_without_a_following_number_stays() {
+    assert_eq!(n("one hundred and counting", "en"), "100 and counting");
+    assert_eq!(n("one thousand and growing", "en"), "1000 and growing");
+    assert_eq!(n("two hundred and", "en"), "200 and");
+    assert_eq!(n("one thousand and one hundred", "en"), "1100");
+}
+
 #[test]
 fn english_compound_ordinal_normalizes_to_digits() {
     assert_eq!(n("twenty eighth", "en"), "28th");
@@ -300,6 +309,30 @@ fn french_point_is_preserved_outside_digit_decimals() {
     assert_eq!(n("3 point 6", "en"), "3 point 6");
 }
 
+// Linux addition: plural scales need a number word before them.
+#[test]
+fn plural_scales_without_a_number_word_stay_words() {
+    for (spoken, language, expected) in [
+        (
+            "des millions de personnes",
+            "fr",
+            "des millions de personnes",
+        ),
+        ("200 millions d'euros", "fr", "200 millions d'euros"),
+        ("50 cents", "fr", "50 cents"),
+        ("deux millions d'euros", "fr", "2000000 d'euros"),
+        ("trois cents euros", "fr", "300 euros"),
+        ("millones de personas", "es", "millones de personas"),
+        ("200 millones de euros", "es", "200 millones de euros"),
+        ("dos millones de euros", "es", "2000000 de euros"),
+        ("miljoenen mensen", "nl", "miljoenen mensen"),
+        ("200 miljoenen euro", "nl", "200 miljoenen euro"),
+        ("drie miljoen mensen", "nl", "3000000 mensen"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
 #[test]
 fn french_article_one_is_preserved_outside_clear_number_constructs() {
     assert_eq!(n("j'ai un problème", "fr"), "j'ai un problème");
@@ -412,6 +445,24 @@ fn chinese_spoken_tail_does_not_scale_multi_digit_tails() {
     assert_eq!(n("1万23", "zh"), "10023");
     assert_eq!(n("2千345", "zh"), "2345");
     assert_eq!(n("10万5", "zh"), "105000");
+}
+
+// Linux addition: Han digits in a row are places of one number, while
+// neighbouring digits next to a unit give a range and stay as said.
+#[test]
+fn han_digits_in_a_row_are_places_of_one_number() {
+    assert_eq!(n("二〇二六点五", "zh"), "2026.5");
+    assert_eq!(n("二零二六点五", "ja"), "2026.5");
+    assert_eq!(n("两千零二十六", "zh"), "2026");
+    assert_eq!(n("一千零五十", "zh"), "1050");
+}
+
+#[test]
+fn han_digit_ranges_next_to_units_stay_unchanged() {
+    for spoken in ["一二三万", "五六万人", "三四十个", "七八百", "一百二三"] {
+        assert_eq!(n(spoken, "zh"), spoken);
+        assert_eq!(n(spoken, "ja"), spoken);
+    }
 }
 
 #[test]
@@ -565,4 +616,26 @@ fn already_digit_text_is_no_op() {
 fn german_article_one_is_preserved_outside_clear_number_constructs() {
     assert_eq!(n("ich habe ein Problem", "de"), "ich habe ein Problem");
     assert_eq!(n("ein hundert Euro", "de"), "100 Euro");
+}
+
+// Linux addition: a run of words without punctuation is read once, not once
+// per word. Building each candidate from the whole rest of the run took
+// minutes for this text.
+#[test]
+fn a_long_transcript_without_punctuation_stays_fast() {
+    let words = [
+        "we", "talked", "about", "the", "plan", "for", "twenty", "minutes",
+    ];
+    let spoken = words
+        .iter()
+        .cycle()
+        .take(40_000)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let started = std::time::Instant::now();
+    let normalized = n(&spoken, "en");
+    let elapsed = started.elapsed();
+    assert_eq!(normalized.matches("for 20 minutes").count(), 5_000);
+    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
 }

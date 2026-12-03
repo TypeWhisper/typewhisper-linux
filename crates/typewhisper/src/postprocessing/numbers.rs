@@ -75,17 +75,15 @@ pub fn normalize(
     }
 
     let parser = latin_parser(&code);
-    // A number candidate runs from a word to the next punctuation, so every
-    // word takes part in many candidates. Each is normalized only once.
-    let mut normalized_words: Vec<Option<String>> = vec![None; tokens.len()];
+    let words = Words::new(&tokens, parser);
     let mut result = String::with_capacity(text.len());
     let mut index = 0;
     while index < tokens.len() {
         if let Some(decimal) = parse_digit_decimal(index, &tokens, &code) {
             result.push_str(&decimal.words.value);
             index = decimal.end_index;
-        } else if tokens[index].kind.is_word()
-            && let Some(parsed) = parse_number(index, &tokens, &code, parser, &mut normalized_words)
+        } else if let Some(word) = words.of_token[index]
+            && let Some(parsed) = parse_number(word, &words, &tokens, &code, parser)
         {
             let preserved = parsed.end_index == index + 1
                 && preserved_standalone_words.contains(&tokens[index].text.to_lowercase());
@@ -240,35 +238,78 @@ fn latin_parser(code: &str) -> Option<LatinParser> {
     })
 }
 
+/// The words of a text. A number candidate runs from a word to the end of
+/// its run, the words that only spaces or hyphens separate, so a run without
+/// punctuation can span the whole text. Its words are prepared once and the
+/// parsers borrow them.
+struct Words<'a> {
+    /// The token of each word.
+    tokens: Vec<usize>,
+    /// The word of each token that is one.
+    of_token: Vec<Option<usize>>,
+    /// The end of the run of each word, as a word index.
+    run_ends: Vec<usize>,
+    /// The words as the Latin parser expects them, or as they are for Han.
+    normalized: Vec<String>,
+    texts: Vec<&'a str>,
+}
+
+impl<'a> Words<'a> {
+    fn new(tokens: &'a [Token], parser: Option<LatinParser>) -> Self {
+        let word_tokens: Vec<usize> = (0..tokens.len())
+            .filter(|&index| tokens[index].kind.is_word())
+            .collect();
+        let mut of_token = vec![None; tokens.len()];
+        for (word, &token) in word_tokens.iter().enumerate() {
+            of_token[token] = Some(word);
+        }
+        let mut run_ends = vec![0; word_tokens.len()];
+        for word in (0..word_tokens.len()).rev() {
+            let token = word_tokens[word];
+            let joined = word_tokens.get(word + 1) == Some(&(token + 2))
+                && is_word_connector(&tokens[token + 1].text);
+            run_ends[word] = if joined { run_ends[word + 1] } else { word + 1 };
+        }
+        let (normalized, texts) = match parser {
+            Some(parser) => (
+                word_tokens
+                    .iter()
+                    .map(|&token| (parser.normalize_word)(&tokens[token].text))
+                    .collect(),
+                Vec::new(),
+            ),
+            None => (
+                Vec::new(),
+                word_tokens
+                    .iter()
+                    .map(|&token| tokens[token].text.as_str())
+                    .collect(),
+            ),
+        };
+        Self {
+            tokens: word_tokens,
+            of_token,
+            run_ends,
+            normalized,
+            texts,
+        }
+    }
+}
+
 fn parse_number(
-    index: usize,
+    word: usize,
+    words: &Words,
     tokens: &[Token],
     code: &str,
     parser: Option<LatinParser>,
-    normalized_words: &mut [Option<String>],
 ) -> Option<ParsedNumber> {
-    let words = word_candidates(index, tokens);
-    if words.is_empty() {
-        return None;
-    }
+    let index = words.tokens[word];
+    let run = word..words.run_ends[word];
 
     let parsed = match parser {
-        Some(parser) => {
-            let normalized: Vec<String> = words
-                .iter()
-                .map(|&word| {
-                    normalized_words[word]
-                        .get_or_insert_with(|| (parser.normalize_word)(&tokens[word].text))
-                        .clone()
-                })
-                .collect();
-            (parser.parse)(&normalized)
-        }
+        Some(parser) => (parser.parse)(&words.normalized[run.clone()]),
         None => {
-            let texts: Vec<&str> = words
-                .iter()
-                .map(|&word| tokens[word].text.as_str())
-                .collect();
+            let texts = &words.texts[run.clone()];
             if code == "zh" || code == "ja" {
                 if is_han_lexical_number_word(index, texts[0], tokens) {
                     return None;
@@ -283,41 +324,21 @@ fn parse_number(
                 }
             }
             match code {
-                "zh" => han::parse(&texts, true),
-                "ja" => han::parse(&texts, false),
+                "zh" => han::parse(texts, true),
+                "ja" => han::parse(texts, false),
                 _ => None,
             }
         }
     }?;
 
-    if parsed.consumed_words == 0 || parsed.consumed_words > words.len() {
+    if parsed.consumed_words == 0 || parsed.consumed_words > run.len() {
         return None;
     }
-    let final_token = words[parsed.consumed_words - 1];
+    let final_token = words.tokens[word + parsed.consumed_words - 1];
     Some(ParsedNumber {
         words: parsed,
         end_index: final_token + 1,
     })
-}
-
-/// The indexes of the words from `index` on that only spaces or hyphens
-/// separate.
-fn word_candidates(index: usize, tokens: &[Token]) -> Vec<usize> {
-    let mut words = Vec::new();
-    let mut current = index;
-    while current < tokens.len() && tokens[current].kind.is_word() {
-        words.push(current);
-        let separator = current + 1;
-        let next = current + 2;
-        if !(next < tokens.len()
-            && tokens[next].kind.is_word()
-            && is_word_connector(&tokens[separator].text))
-        {
-            break;
-        }
-        current = next;
-    }
-    words
 }
 
 fn tokenize(text: &str) -> Vec<Token> {

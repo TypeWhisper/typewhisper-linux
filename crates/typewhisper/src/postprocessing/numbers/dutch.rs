@@ -108,6 +108,12 @@ fn parse_integer(
             last_was_plain_small_number = false;
             continue;
         }
+        // "Miljoenen" always counts something said before it. Without a
+        // number word there, as in "200 miljoenen" or "miljoenen mensen", it
+        // is no number of its own.
+        if word == "miljoenen" && !consumed {
+            break;
+        }
         if matches!(word, "miljoen" | "miljoenen") {
             total = total.saturating_add(current.max(1).saturating_mul(1_000_000));
             current = 0;

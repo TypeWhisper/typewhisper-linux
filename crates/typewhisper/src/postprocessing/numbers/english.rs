@@ -233,10 +233,10 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         current = 0;
         consumed_scale = true;
         index += 1;
-        if index < words.len() && words[index] == "and" {
-            index += 1;
-        }
-        if let Some((value, next)) = parse_group(words, index) {
+        // "and" belongs to the number only before its next group, so in
+        // "one thousand and growing" it stays.
+        let group_start = index + usize::from(is_and_before_group(words, index));
+        if let Some((value, next)) = parse_group(words, group_start) {
             current = value;
             index = next;
         }
@@ -264,7 +264,7 @@ fn parse_group(words: &[String], start: usize) -> Option<(i64, usize)> {
         value = base * 100;
         index += 2;
         consumed = true;
-        if index < words.len() && words[index] == "and" {
+        if is_and_before_group(words, index) {
             index += 1;
         }
     }
@@ -291,6 +291,15 @@ fn parse_group(words: &[String], start: usize) -> Option<(i64, usize)> {
     }
 
     consumed.then_some((value, index))
+}
+
+/// Whether the word at `index` is an "and" that a tens or small number word
+/// follows, as in "one hundred and five" but not "one hundred and counting".
+fn is_and_before_group(words: &[String], index: usize) -> bool {
+    words.get(index).is_some_and(|word| word == "and")
+        && words
+            .get(index + 1)
+            .is_some_and(|next| tens_value(next).is_some() || small_number_value(next).is_some())
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {

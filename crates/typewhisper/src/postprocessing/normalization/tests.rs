@@ -152,6 +152,33 @@ fn orders_detected_then_configured_then_candidates_once_each() {
 }
 
 #[test]
+fn detected_language_names_count_as_their_codes() {
+    // Groq reports the detected language as "German", OpenAI as "german".
+    for detected in ["German", "german"] {
+        let languages = languages(false, Some(detected), None, &[]);
+        assert_eq!(languages, langs(&["de"]));
+        assert_eq!(
+            normalize_text("Es kostet dreiundzwanzig Euro", &languages, DEFAULT),
+            "Es kostet 23 Euro"
+        );
+        assert_eq!(
+            normalize_time_notation("um 20.45 Uhr", &languages),
+            "um 20:45 Uhr"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_detected_language_falls_back_to_the_configured_one() {
+    let languages = languages(false, Some("Klingon"), Some("de"), &[]);
+    assert_eq!(languages, langs(&["de"]));
+    assert_eq!(
+        normalize_text("Es kostet dreiundzwanzig Euro", &languages, DEFAULT),
+        "Es kostet 23 Euro"
+    );
+}
+
+#[test]
 fn a_translation_is_normalized_as_english() {
     assert_eq!(
         languages(true, Some("de"), Some("de"), &langs(&["de"])),

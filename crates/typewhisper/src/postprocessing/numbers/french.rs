@@ -92,6 +92,12 @@ fn parse_integer(
     while index < words.len() {
         let word = words[index].as_str();
 
+        // The plurals always count something said before them. Without a
+        // number word there, as in "200 millions" or "des millions de
+        // personnes", they are no number of their own.
+        if matches!(word, "millions" | "cents") && !consumed {
+            break;
+        }
         if matches!(word, "million" | "millions") {
             total = total.saturating_add(current.max(1).saturating_mul(1_000_000));
             current = 0;

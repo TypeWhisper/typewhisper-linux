@@ -128,40 +128,50 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
     let mut last_large_unit: Option<i64> = None;
     let mut last_unit_had_explicit_zero = false;
     let mut last_character_was_digit = false;
-    let mut previous_was_ascii_digit = false;
     // Length of the digit run after the latest unit. The spoken tail only
     // exists for a single trailing digit; longer runs such as the 2345 in
     // 1万2345 or the 05 in 1万05 keep their literal place values.
     let mut trailing_digits = 0;
+    // Digits of the current run from its first nonzero one, and whether one
+    // of them is a Han digit.
+    let mut significant_digits = 0;
+    let mut run_has_han_digit = false;
 
     for &character in characters {
-        if let Some(digit) = character
+        let ascii_digit = character
             .to_digit(10)
             .filter(|_| character.is_ascii_digit())
-        {
-            let digit = i64::from(digit);
-            if previous_was_ascii_digit {
-                number = number.checked_mul(10)?.checked_add(digit)?;
-                trailing_digits += 1;
+            .map(i64::from);
+        if let Some(digit) = ascii_digit.or_else(|| digit_value(character)) {
+            // Digits in a row are places of one number: 二〇二六 = 2026.
+            number = if last_character_was_digit {
+                number.checked_mul(10)?.checked_add(digit)?
             } else {
-                number = digit;
-                trailing_digits = 1;
+                digit
+            };
+            if ascii_digit.is_none() {
+                run_has_han_digit = true;
+                if digit == 0 {
+                    last_unit_had_explicit_zero = true;
+                }
+            }
+            if number > 0 {
+                significant_digits += 1;
             }
             last_character_was_digit = true;
-            previous_was_ascii_digit = true;
-            continue;
-        }
-
-        if let Some(digit) = digit_value(character) {
-            number = digit;
-            if digit == 0 {
-                last_unit_had_explicit_zero = true;
-            }
-            last_character_was_digit = true;
-            previous_was_ascii_digit = false;
             trailing_digits += 1;
             continue;
         }
+
+        // Neighbouring Han digits next to a unit give a range, not places:
+        // 五六万 is 50,000 to 60,000 and 一百二三 is about 120 or 130. Such
+        // a run stays as it was said. A zero after a unit only holds a place,
+        // as in 一千零五十.
+        if run_has_han_digit && significant_digits > 1 {
+            return None;
+        }
+        significant_digits = 0;
+        run_has_han_digit = false;
 
         if let Some(unit) = unit_value(character) {
             let magnitude = if number == 0 { 1 } else { number };
@@ -170,7 +180,6 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
             last_unit = Some(unit);
             last_unit_had_explicit_zero = false;
             last_character_was_digit = false;
-            previous_was_ascii_digit = false;
             trailing_digits = 0;
             continue;
         }
@@ -197,11 +206,13 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
             last_large_unit = Some(large_unit);
             last_unit_had_explicit_zero = false;
             last_character_was_digit = false;
-            previous_was_ascii_digit = false;
             trailing_digits = 0;
             continue;
         }
 
+        return None;
+    }
+    if last_unit.is_some() && run_has_han_digit && significant_digits > 1 {
         return None;
     }
 
