@@ -4751,10 +4751,13 @@ async fn transcribe_dictation(
     // cancelled. Text the engine or the rules left empty skips them.
     let heard = match (heard, workflow) {
         (Ok(Heard::Text(text, detected)), Some((destination, run))) if !text.is_empty() => {
-            let language = processing.text_languages.language.as_deref();
+            let (detected_language, language) = workflow_languages(
+                processing.translate,
+                detected.as_deref(),
+                processing.text_languages.language.as_deref(),
+            );
             let done =
-                workflows::process(app, text, destination, detected.as_deref(), language, run)
-                    .await;
+                workflows::process(app, text, destination, detected_language, language, run).await;
             processing.previewed = done.previewed;
             processing.workflow_failed = done.failed;
             Ok(Heard::Text(done.text, detected))
@@ -4762,6 +4765,22 @@ async fn transcribe_dictation(
         (heard, _) => heard,
     };
     (heard, Some(id), Some(processing))
+}
+
+/// The languages a workflow's prompt names for a dictation's text: the one
+/// the engine detected and the one the dictation asked for. A translation is
+/// in English, whatever language was spoken, so that a workflow does not ask
+/// for the result in the spoken language.
+fn workflow_languages<'a>(
+    translate: bool,
+    detected: Option<&'a str>,
+    configured: Option<&'a str>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    if translate {
+        (Some("en"), Some("en"))
+    } else {
+        (detected, configured)
+    }
 }
 
 /// What the engine made of a dictation's samples, with the rules applied
@@ -5259,6 +5278,37 @@ impl CallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_translated_dictation_tells_the_workflow_it_is_english() {
+        assert_eq!(
+            workflow_languages(true, Some("de"), Some("de")),
+            (Some("en"), Some("en"))
+        );
+        assert_eq!(
+            workflow_languages(false, Some("de"), Some("auto")),
+            (Some("de"), Some("auto"))
+        );
+        // The prompt then asks for an English result.
+        let workflow = tw_workflows::Workflow::new(
+            "W".to_owned(),
+            "Clean".to_owned(),
+            tw_workflows::Template::CleanedText,
+            tw_workflows::Trigger::always(Vec::new()),
+            "",
+        );
+        let (detected_language, configured_language) =
+            workflow_languages(true, Some("de"), Some("de"));
+        let prompt = workflow
+            .system_prompt(&tw_workflows::PromptContext {
+                detected_language,
+                configured_language,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(prompt.contains("Write the result in English (en)."));
+        assert!(!prompt.contains("German"));
+    }
 
     #[test]
     fn a_dictation_that_corrections_empty_is_kept_as_failed() {
