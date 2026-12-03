@@ -368,7 +368,11 @@ fn change_launch_at_login(app: &Rc<App>, enable: bool) {
 /// alone; one by the managed settings is not.
 fn set_launch_at_login(app: &Rc<App>, enable: bool, change: Change) {
     if autostart::sandboxed() {
-        glib::spawn_future_local(ask_portal(Rc::clone(app), enable, change));
+        // The request waits from here on, so a second change or the
+        // managed settings wait for it before its future first runs.
+        let request = app.state.borrow_mut().launch_requests.begin();
+        app.ui.general.launch_at_login.set_sensitive(false);
+        glib::spawn_future_local(ask_portal(Rc::clone(app), request, enable, change));
         return;
     }
     let changed = AutostartFile::new(APP_ID).and_then(|file| {
@@ -459,7 +463,7 @@ struct Answered {
 }
 
 impl PortalRequests {
-    /// Numbers a new request.
+    /// Numbers a new request, which waits from now on.
     fn begin(&mut self) -> u64 {
         self.latest += 1;
         self.pending += 1;
@@ -490,10 +494,8 @@ impl PortalRequests {
 }
 
 /// Asks the Background portal for the Flatpak, and remembers what it
-/// confirms. The switch waits for it.
-async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
-    let request = app.state.borrow_mut().launch_requests.begin();
-    app.ui.general.launch_at_login.set_sensitive(false);
+/// confirms. The switch waits for it, see `set_launch_at_login`.
+async fn ask_portal(app: Rc<App>, request: u64, enable: bool, change: Change) {
     let connection = app.state.borrow().connection.clone();
     let connection = match connection {
         Some(connection) => Ok(connection),
