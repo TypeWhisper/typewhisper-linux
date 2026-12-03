@@ -1,7 +1,8 @@
 //! Workflows, as on macOS: kept in `workflows.json` in the format of the
 //! macOS backup, listed and edited on Workflows, and run after a dictation
-//! in place of the macOS pipeline's language model step (300), between the
-//! steps before and after it.
+//! as the macOS pipeline's language model step (300), with the dictionary
+//! pass before it (250), between the rules (`postprocessing::apply_rules`)
+//! and the snippets (`postprocessing::apply_vocabulary`).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use tw_workflows::{
 
 use super::language_model::{self, Provider};
 use super::{App, workflow_editor};
+use crate::dictionary;
 use crate::pages::workflows::{Request, RowView};
 use crate::terminals;
 
@@ -43,6 +45,9 @@ pub(super) struct Processed {
     pub text: String,
     /// The language model failed, so the text is the dictation without it.
     pub failed: bool,
+    /// The IDs of the dictionary corrections that changed the text before
+    /// the language model, which count once the dictation is done.
+    pub previewed: Vec<String>,
 }
 
 fn path() -> std::io::Result<PathBuf> {
@@ -554,10 +559,12 @@ pub(super) fn configured_language<'a>(
 
 /// Runs the workflow for a dictation into `destination` on its text, as
 /// macOS does after its steps before the language model: the first enabled
-/// workflow for the app, else the first that runs always. Dictation Only and
-/// short dictations keep the text. When the language model fails, the text
-/// stays as it was, as on macOS. `run` is the dictation, which may be
-/// cancelled meanwhile.
+/// workflow for the app, else the first that runs always. A workflow with a
+/// language model first corrects the text with the dictionary, without its
+/// regular expressions (250). Dictation Only and short dictations then keep
+/// the text. When the language model fails, the text stays as it was before
+/// both steps, as on macOS. `run` is the dictation, which may be cancelled
+/// meanwhile.
 pub(super) async fn process(
     app: &Rc<App>,
     text: String,
@@ -569,6 +576,7 @@ pub(super) async fn process(
     let unchanged = |text: String| Processed {
         text,
         failed: false,
+        previewed: Vec::new(),
     };
     if text.trim().is_empty() {
         return unchanged(text);
@@ -580,9 +588,7 @@ pub(super) async fn process(
             None => return unchanged(text),
         }
     };
-    if !workflow.template().uses_language_model()
-        || wf::is_short_dictation(&text, short_dictation_words(app))
-    {
+    if !workflow.template().uses_language_model() {
         return unchanged(text);
     }
     let format = wf::resolved_output_format(
@@ -590,30 +596,48 @@ pub(super) async fn process(
         destination.app_id.as_deref(),
         destination.terminal,
     );
+    let (corrected, previewed, vocabulary) = {
+        let dictionary = app.vocabulary.dictionary.borrow();
+        let (corrected, previewed) = dictionary.preview_corrections(&text);
+        let vocabulary = dictionary.prompt_vocabulary(dictionary::PROMPT_VOCABULARY_MAX);
+        (corrected, previewed, vocabulary)
+    };
     let context = PromptContext {
         detected_language,
         configured_language: configured_language(&workflow, dictation_language),
         output_format: format.as_deref(),
-        vocabulary: &[],
+        vocabulary: &vocabulary,
     };
     let Some(prompt) = workflow.system_prompt(&context) else {
         return unchanged(text);
     };
+    if wf::is_short_dictation(&corrected, short_dictation_words(app)) {
+        return Processed {
+            text: corrected,
+            failed: false,
+            previewed,
+        };
+    }
     if !app.state.borrow().runs.is_current(run) {
         return unchanged(text);
     }
     app.show_step(&tr("Processing…"));
-    match language_model::process(app, request(&workflow, prompt, &text)).await {
+    match language_model::process(app, request(&workflow, prompt, &corrected)).await {
         Ok(result) => Processed {
             text: workflow.finished_result(&result),
             failed: false,
+            previewed,
         },
         Err(error) => {
             eprintln!(
                 "typewhisper: the workflow “{}” failed: {error}",
                 workflow.name
             );
-            Processed { text, failed: true }
+            Processed {
+                text,
+                failed: true,
+                previewed: Vec::new(),
+            }
         }
     }
 }

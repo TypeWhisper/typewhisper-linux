@@ -253,9 +253,9 @@ pub fn apply_rules(text: &str, source: &Source, options: &Options) -> String {
 /// The snippets (500), the dictionary corrections (600) and then the times
 /// that they wrote (700), after `apply_rules` for a dictation and after
 /// `normalize_transcription` for a recovered recording. Between
-/// `apply_rules` and these, a dictation's workflow runs its language model
-/// (300), see `app::workflows`. The dictionary before the language model
-/// (250) and plugins come there too once the app has them.
+/// `apply_rules` and these, a dictation's workflow corrects the text with
+/// the dictionary (250) and runs its language model (300), see
+/// `app::workflows`. Plugins come there too once the app has them.
 pub async fn apply_vocabulary(
     text: &str,
     source: &Source<'_>,
@@ -598,7 +598,7 @@ mod tests {
 
         fn corrections(&mut self, text: &str) -> String {
             self.ran.push("corrections");
-            self.dictionary.apply_corrections(text).0
+            self.dictionary.apply_corrections(text, &[]).0
         }
     }
 

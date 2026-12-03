@@ -4720,6 +4720,7 @@ async fn transcribe_dictation(
         model_id: app.current_model().map(|m| m.id),
         text_languages,
         translate: options.translate,
+        previewed: Vec::new(),
         workflow_failed: false,
     };
     let transcribed = gio::spawn_blocking(move || {
@@ -4730,15 +4731,16 @@ async fn transcribe_dictation(
     let Ok((heard, mut processing)) = transcribed else {
         return (Err(CallError::Lost), Some(id), None);
     };
-    // The workflow's language model (300) runs on the main loop, which only
-    // waits for it, while the dictation can still be cancelled. Text the
-    // engine or the rules left empty skips it.
+    // The workflow's steps 250 and 300 run on the main loop, which only
+    // waits for the language model, while the dictation can still be
+    // cancelled. Text the engine or the rules left empty skips them.
     let heard = match (heard, workflow) {
         (Ok(Heard::Text(text, detected)), Some((destination, run))) if !text.is_empty() => {
             let language = processing.text_languages.language.as_deref();
             let done =
                 workflows::process(app, text, destination, detected.as_deref(), language, run)
                     .await;
+            processing.previewed = done.previewed;
             processing.workflow_failed = done.failed;
             Ok(Heard::Text(done.text, detected))
         }
@@ -4781,6 +4783,9 @@ struct Processing {
     model_id: Option<String>,
     text_languages: TextLanguages,
     translate: bool,
+    /// The IDs of the dictionary corrections that changed the text before a
+    /// workflow's language model (250), which count with those after it.
+    previewed: Vec<String>,
     /// The workflow's language model failed, so the text went on without it.
     workflow_failed: bool,
 }
@@ -4809,7 +4814,11 @@ impl Processing {
     /// the corrections, which need the main thread.
     async fn vocabulary(&self, app: &Rc<App>, text: &str, detected: Option<&str>) -> String {
         let source = self.source(detected);
-        postprocessing::apply_vocabulary(text, &source, &mut vocabulary::Steps(app)).await
+        let mut steps = vocabulary::Steps {
+            app,
+            previewed: &self.previewed,
+        };
+        postprocessing::apply_vocabulary(text, &source, &mut steps).await
     }
 }
 
@@ -5115,7 +5124,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                     translate,
                     ..postprocessing::Source::default()
                 };
-                let steps = &mut vocabulary::Steps(&app);
+                let steps = &mut vocabulary::Steps {
+                    app: &app,
+                    previewed: &[],
+                };
                 Ok(postprocessing::apply_vocabulary(&text, &origin, steps).await)
             }
             other => other.map(|(text, _)| text),
