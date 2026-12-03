@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,19 @@ const NOT_WANTED: &str = "The request is no longer wanted.";
 /// another version. Its request starts over with the plugin and settings
 /// of the moment, so no text goes out with superseded ones. Not shown.
 const CHANGED: &str = "The plugin or its settings changed.";
+
+/// Counts the plugins' answers that list their providers. Each is counted
+/// while its plugin's process is held, so per plugin the count follows the
+/// order the answers were given in.
+static ANSWERS: AtomicU64 = AtomicU64::new(0);
+
+/// A plugin's answer that lists its providers, and its count in
+/// [`ANSWERS`]; 0 for a run that gave the plugin nothing.
+#[derive(Debug, Default, PartialEq)]
+struct Observation {
+    listing: Value,
+    order: u64,
+}
 
 /// A provider with the plugin that offers it.
 #[derive(Clone, Debug)]
@@ -139,6 +153,9 @@ pub(super) struct LanguageModels {
     /// Counts each plugin's changes of settings, profiles and keys, by
     /// plugin ID, so that settings read while one changed are read again.
     revisions: HashMap<String, u64>,
+    /// The count of the newest answer kept in `providers`, by plugin ID, so
+    /// that an older answer published later does not replace it.
+    observed: HashMap<String, u64>,
 }
 
 /// A workflow's request.
@@ -198,6 +215,7 @@ pub(super) fn changed(app: &Rc<App>) {
         let mut models = app.language_models.borrow_mut();
         models.providers = None;
         models.incomplete = None;
+        models.observed.clear();
         models.generation += 1;
         let (keep, gone) = std::mem::take(&mut models.processes)
             .into_iter()
@@ -392,16 +410,57 @@ pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
     let mut providers = Vec::new();
     for _ in 0..LIST_ATTEMPTS {
         let generation = app.language_models.borrow().generation;
-        let (listed, failed) = list(app.as_ref(), generation).await;
-        providers = listed;
+        let found = list(app.as_ref(), generation).await;
+        providers = found.providers;
         let mut models = app.language_models.borrow_mut();
         if models.generation == generation {
+            let models = &mut *models;
+            providers = merge_listing(
+                models.providers.as_deref(),
+                &mut models.observed,
+                providers,
+                found.observed,
+            );
             models.providers = Some(providers.clone());
-            models.incomplete = failed.then(Instant::now);
+            models.incomplete = found.failed.then(Instant::now);
             break;
         }
     }
     providers
+}
+
+/// Whether the answer of the plugin `plugin` counted `order` in [`ANSWERS`]
+/// is newer than the one kept, as counted in `newest`, which it then is.
+fn newer(newest: &mut HashMap<String, u64>, plugin: &str, order: u64) -> bool {
+    let kept = newest.entry(plugin.to_owned()).or_default();
+    if order <= *kept {
+        return false;
+    }
+    *kept = order;
+    true
+}
+
+/// The new list of providers, `fresh`, with each plugin's answer counted in
+/// `observed`, to put in place of `known`. A plugin that answered a request
+/// after it answered the list keeps its newer providers from `known`.
+fn merge_listing(
+    known: Option<&[Provider]>,
+    newest: &mut HashMap<String, u64>,
+    mut fresh: Vec<Provider>,
+    observed: HashMap<String, u64>,
+) -> Vec<Provider> {
+    for (plugin, order) in observed {
+        if !newer(newest, &plugin, order) {
+            let kept = known
+                .into_iter()
+                .flatten()
+                .filter(|p| p.plugin_id == plugin)
+                .cloned()
+                .collect();
+            replace_providers(&mut fresh, &plugin, kept);
+        }
+    }
+    fresh
 }
 
 /// What listing the providers needs of the app, so that a test can stand
@@ -424,7 +483,7 @@ trait Listing {
         plugin: &InstalledPlugin,
         settings: PluginSettings,
         refused: Refused,
-    ) -> Result<Value, PluginError>;
+    ) -> Result<Observation, PluginError>;
 }
 
 impl Listing for App {
@@ -449,19 +508,28 @@ impl Listing for App {
         plugin: &InstalledPlugin,
         settings: PluginSettings,
         refused: Refused,
-    ) -> Result<Value, PluginError> {
+    ) -> Result<Observation, PluginError> {
         run(self, plugin, settings, None, refused)
             .await
             .map(|(configured, _)| configured)
     }
 }
 
+/// The providers [`list`] found.
+#[derive(Default)]
+struct Found {
+    providers: Vec<Provider>,
+    /// Each plugin's answer as counted in [`ANSWERS`], by plugin ID.
+    observed: HashMap<String, u64>,
+    /// Whether a plugin did not answer.
+    failed: bool,
+}
+
 /// Asks each plugin for its providers. Also returns whether one did not
 /// answer. Stops early once a change makes the list out of date, so that a
 /// plugin turned off meanwhile is not started.
-async fn list(app: &impl Listing, generation: u64) -> (Vec<Provider>, bool) {
-    let mut providers = Vec::new();
-    let mut failed = false;
+async fn list(app: &impl Listing, generation: u64) -> Found {
+    let mut found = Found::default();
     for plugin in app.plugins() {
         if app.generation() != generation {
             break;
@@ -478,9 +546,16 @@ async fn list(app: &impl Listing, generation: u64) -> (Vec<Provider>, bool) {
             continue;
         };
         match app.configure(&plugin, settings, refused).await {
-            Ok(answer) => providers.extend(listed(&plugin, &answer)),
+            Ok(answer) => {
+                found.providers.extend(listed(&plugin, &answer.listing));
+                if answer.order > 0 {
+                    found
+                        .observed
+                        .insert(plugin.manifest.id.clone(), answer.order);
+                }
+            }
             Err(error) => {
-                failed = true;
+                found.failed = true;
                 eprintln!(
                     "typewhisper: {} lists no language models: {error}",
                     plugin.manifest.name
@@ -488,7 +563,7 @@ async fn list(app: &impl Listing, generation: u64) -> (Vec<Provider>, bool) {
             }
         }
     }
-    (providers, failed)
+    found
 }
 
 fn listed(plugin: &InstalledPlugin, answer: &Value) -> Vec<Provider> {
@@ -660,7 +735,8 @@ fn slot(app: &App, plugin_id: &str) -> Slot {
 /// Gives the plugin its `settings` and, with `call`, sends it a request off
 /// the main thread. Returns the answer to the settings and to the request.
 /// A run that `refused` stops by the time the plugin is free does not
-/// start the plugin or give it anything, and both answers are `null`. A
+/// start the plugin or give it anything, and both answers are `null`, the
+/// first counted 0. A
 /// request it stops while the plugin gets its settings is not sent, and
 /// its answer is `null`.
 async fn run(
@@ -669,7 +745,7 @@ async fn run(
     settings: PluginSettings,
     call: Option<(&'static str, Value, Duration)>,
     refused: Refused,
-) -> Result<(Value, Value), PluginError> {
+) -> Result<(Observation, Value), PluginError> {
     let slot = slot(app, &plugin.manifest.id);
     let installed = plugin.clone();
     gio::spawn_blocking(move || {
@@ -698,14 +774,14 @@ fn run_in<P: Talk>(
     settings: &PluginSettings,
     call: Option<(&str, Value, Duration)>,
     refused: &Refused,
-) -> Result<(Value, Value), PluginError> {
+) -> Result<(Observation, Value), PluginError> {
     let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    let result = (|| -> Result<(Value, Value), PluginError> {
+    let result = (|| -> Result<(Observation, Value), PluginError> {
         // While this waited for the plugin, such as for a request that ran,
         // a change may have turned it off or refused it, or the request may
         // have been cancelled.
         if !still_allowed(refused) {
-            return Ok((Value::Null, Value::Null));
+            return Ok((Observation::default(), Value::Null));
         }
         if slot.is_none() {
             *slot = Some(start()?);
@@ -714,16 +790,20 @@ fn run_in<P: Talk>(
             // have been cancelled. The process stays for the next run, and
             // a change that turned the plugin off stops it.
             if !still_allowed(refused) {
-                return Ok((Value::Null, Value::Null));
+                return Ok((Observation::default(), Value::Null));
             }
         }
         let started = slot.as_mut().expect("started above");
         let process = &mut started.process;
-        let configured = listing(
-            process.takes_settings(),
-            process.configure(settings)?,
-            &started.initialized,
-        );
+        let configured = Observation {
+            listing: listing(
+                process.takes_settings(),
+                process.configure(settings)?,
+                &started.initialized,
+            ),
+            // While the plugin is held, so in the order it answered.
+            order: ANSWERS.fetch_add(1, Ordering::Relaxed) + 1,
+        };
         let answer = match call {
             // Right before the text goes out: while the plugin got its
             // settings, a change may have refused it, or the request may
@@ -915,17 +995,22 @@ fn model_and_effort(
 
 /// Keeps the providers a plugin listed with its settings, which may have
 /// changed since they were last asked for. A request that began before a
-/// change, `generation`, keeps nothing, as its answer is out of date.
-fn remember(app: &Rc<App>, plugin: &InstalledPlugin, configured: &Value, generation: u64) {
-    let fresh = listed(plugin, configured);
+/// change, `generation`, keeps nothing, as its answer is out of date, and
+/// neither does an answer older than the one kept for the plugin.
+fn remember(app: &Rc<App>, plugin: &InstalledPlugin, configured: &Observation, generation: u64) {
+    let fresh = listed(plugin, &configured.listing);
     let changed = {
         let mut models = app.language_models.borrow_mut();
         if models.generation != generation {
             return;
         }
+        let models = &mut *models;
         let Some(providers) = models.providers.as_mut() else {
             return;
         };
+        if !newer(&mut models.observed, &plugin.manifest.id, configured.order) {
+            return;
+        }
         replace_providers(providers, &plugin.manifest.id, fresh)
     };
     if changed {
@@ -1257,7 +1342,7 @@ mod tests {
         let result = run.join().unwrap();
         let noted = plugin.noted();
         if noted.is_empty() {
-            assert_eq!(result.unwrap(), (Value::Null, Value::Null));
+            assert_eq!(result.unwrap(), (Observation::default(), Value::Null));
         }
         noted
     }
@@ -1359,7 +1444,7 @@ mod tests {
         );
         let noted = plugin.noted();
         if noted.is_empty() {
-            assert_eq!(result.unwrap(), (Value::Null, Value::Null));
+            assert_eq!(result.unwrap(), (Observation::default(), Value::Null));
         }
         noted
     }
@@ -1426,11 +1511,11 @@ mod tests {
             plugin: &InstalledPlugin,
             settings: PluginSettings,
             _refused: Refused,
-        ) -> Result<Value, PluginError> {
+        ) -> Result<Observation, PluginError> {
             let id = plugin.manifest.id.clone();
-            let answer = json!({"llmProviders": [{"id": format!("{id}-model"), "ready": true}]});
+            let listing = json!({"llmProviders": [{"id": format!("{id}-model"), "ready": true}]});
             self.configured.borrow_mut().push((id, settings));
-            Ok(answer)
+            Ok(Observation { listing, order: 1 })
         }
     }
 
@@ -1456,15 +1541,15 @@ mod tests {
             // Unlocked for this read and any after it.
             drop(unlock);
         };
-        let ((providers, failed), ()) = glib::MainContext::new()
+        let (found, ()) = glib::MainContext::new()
             .block_on(async { futures_util::join!(list(&app, 1), unlock_later) });
-        assert!(!failed);
+        assert!(!found.failed);
         let configured = app.configured.take();
         for (_, settings) in &configured {
             assert_eq!(settings.secret("api-key"), Some("secret"));
         }
         (
-            providers.into_iter().map(|p| p.info.id).collect(),
+            found.providers.into_iter().map(|p| p.info.id).collect(),
             configured.into_iter().map(|(id, _)| id).collect(),
         )
     }
@@ -1512,6 +1597,38 @@ mod tests {
         let settings = json!({"llmProviders": [{"id": "profile", "ready": true}]});
         assert_eq!(listing(false, Value::Null, &initialized), initialized);
         assert_eq!(listing(true, settings.clone(), &initialized), settings);
+    }
+
+    #[test]
+    fn an_older_answer_published_later_keeps_the_newer_providers() {
+        let of = |plugin: &str, id: &str, ready: bool| Provider {
+            plugin_id: plugin.to_owned(),
+            ..provider(id, ready)
+        };
+        let ready = |providers: &[Provider]| -> Vec<bool> {
+            providers.iter().map(|p| p.info.ready).collect()
+        };
+        let mut newest = HashMap::new();
+        // Two requests: the plugin's provider is ready at the first answer
+        // and no longer at the second, which is published first.
+        assert!(newer(&mut newest, "p1", 2));
+        assert!(!newer(&mut newest, "p1", 1));
+        assert!(!newer(&mut newest, "p1", 2));
+        // Another plugin counts on its own.
+        assert!(newer(&mut newest, "p2", 1));
+        // A list whose answer from p1 is older than the request's keeps
+        // p1's newer providers, in the list's order, and takes p2's.
+        let known = [of("p1", "a", false), of("p2", "b", false)];
+        let fresh = vec![of("p1", "a", true), of("p2", "b", true)];
+        let observed = HashMap::from([("p1".to_owned(), 1), ("p2".to_owned(), 3)]);
+        let merged = merge_listing(Some(&known), &mut newest, fresh, observed);
+        assert_eq!(ready(&merged), [false, true]);
+        assert_eq!(newest["p2"], 3);
+        // Newer than all, the list counts as it is.
+        let fresh = vec![of("p1", "a", true), of("p2", "b", true)];
+        let observed = HashMap::from([("p1".to_owned(), 4), ("p2".to_owned(), 5)]);
+        let merged = merge_listing(Some(&known), &mut newest, fresh, observed);
+        assert_eq!(ready(&merged), [true, true]);
     }
 
     #[test]
