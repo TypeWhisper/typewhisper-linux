@@ -165,8 +165,8 @@ pub struct SetupWizard {
 
     pub language: adw::ComboRow,
     language_names: gtk::StringList,
-    /// The choices of the language picker, in its order.
-    language_choices: RefCell<Vec<LanguageChoice>>,
+    /// The choices of the language picker and their names, in its order.
+    language_choices: RefCell<Vec<(LanguageChoice, String)>>,
     /// Set while the app fills the language picker.
     filling: Cell<bool>,
     pub engine: EngineGroup,
@@ -687,46 +687,16 @@ impl SetupWizard {
     /// while there is one, then the languages the model knows, those shown
     /// first at the top, as in the status menu, and the others by name.
     pub fn show_languages(&self, selection: &LanguageSelection, supported: &[String]) {
-        let mut choices = vec![(LanguageChoice::Auto, tr("Auto-detect"))];
-        if let LanguageSelection::Hints(codes) = selection {
-            choices.push((LanguageChoice::Selection, languages::list(codes)));
-        }
-        let mut codes = supported.to_vec();
-        if let LanguageSelection::Exact(code) = selection
-            && !codes.contains(code)
-        {
-            codes.push(code.clone());
-        }
-        let sorted = languages::sorted_by_name(&codes);
-        let (mut featured, rest): (Vec<String>, Vec<String>) = sorted
-            .into_iter()
-            .partition(|code| languages::featured_rank(code).is_some());
-        featured.sort_by_key(|code| languages::featured_rank(code).unwrap_or(usize::MAX));
-        for code in featured.into_iter().chain(rest) {
-            let name = languages::name(&code);
-            choices.push((LanguageChoice::Language(code), name));
-        }
-        let selected = choices
-            .iter()
-            .position(|(choice, _)| match (choice, selection) {
-                (LanguageChoice::Auto, LanguageSelection::Auto) => true,
-                (LanguageChoice::Selection, LanguageSelection::Hints(_)) => true,
-                (LanguageChoice::Language(code), LanguageSelection::Exact(chosen)) => {
-                    code == chosen
-                }
-                _ => false,
-            });
-        let changed = {
-            let current = self.language_choices.borrow();
-            current.len() != choices.len() || current.iter().zip(&choices).any(|(a, (b, _))| a != b)
-        };
+        let (choices, selected) = language_choices(selection, supported);
+        // The user's list is one choice whatever languages it holds, so its
+        // name tells a new list apart.
+        let changed = *self.language_choices.borrow() != choices;
         self.filling.set(true);
         if changed {
             let names: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
             self.language_names
                 .splice(0, self.language_names.n_items(), &names);
-            *self.language_choices.borrow_mut() =
-                choices.into_iter().map(|(choice, _)| choice).collect();
+            *self.language_choices.borrow_mut() = choices;
         }
         self.language
             .set_selected(selected.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
@@ -741,7 +711,7 @@ impl SetupWizard {
         self.language_choices
             .borrow()
             .get(self.language.selected() as usize)
-            .cloned()
+            .map(|(choice, _)| choice.clone())
     }
 
     /// Shows the card on the last step, and what the button does.
@@ -794,6 +764,42 @@ impl SetupWizard {
     }
 }
 
+/// The language picker's choices with their names, and which one is
+/// `selection`.
+fn language_choices(
+    selection: &LanguageSelection,
+    supported: &[String],
+) -> (Vec<(LanguageChoice, String)>, Option<usize>) {
+    let mut choices = vec![(LanguageChoice::Auto, tr("Auto-detect"))];
+    if let LanguageSelection::Hints(codes) = selection {
+        choices.push((LanguageChoice::Selection, languages::list(codes)));
+    }
+    let mut codes = supported.to_vec();
+    if let LanguageSelection::Exact(code) = selection
+        && !codes.contains(code)
+    {
+        codes.push(code.clone());
+    }
+    let sorted = languages::sorted_by_name(&codes);
+    let (mut featured, rest): (Vec<String>, Vec<String>) = sorted
+        .into_iter()
+        .partition(|code| languages::featured_rank(code).is_some());
+    featured.sort_by_key(|code| languages::featured_rank(code).unwrap_or(usize::MAX));
+    for code in featured.into_iter().chain(rest) {
+        let name = languages::name(&code);
+        choices.push((LanguageChoice::Language(code), name));
+    }
+    let selected = choices
+        .iter()
+        .position(|(choice, _)| match (choice, selection) {
+            (LanguageChoice::Auto, LanguageSelection::Auto) => true,
+            (LanguageChoice::Selection, LanguageSelection::Hints(_)) => true,
+            (LanguageChoice::Language(code), LanguageSelection::Exact(chosen)) => code == chosen,
+            _ => false,
+        });
+    (choices, selected)
+}
+
 /// A step's content: rows and texts below each other.
 fn column() -> gtk::Box {
     gtk::Box::builder()
@@ -832,5 +838,32 @@ mod tests {
         for step in Step::ALL {
             assert_eq!(Step::from_index(step.index() as i64), step);
         }
+    }
+
+    #[test]
+    fn a_new_list_of_languages_gets_its_own_name() {
+        let codes = |codes: &[&str]| codes.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        let supported = codes(&["de", "en", "fr"]);
+        let (before, selected) =
+            language_choices(&LanguageSelection::Hints(codes(&["de", "en"])), &supported);
+        let (after, _) =
+            language_choices(&LanguageSelection::Hints(codes(&["de", "fr"])), &supported);
+        assert_eq!(selected, Some(1));
+        assert_eq!(before[1].0, LanguageChoice::Selection);
+        // The same choices in the same order, under another name.
+        assert!(
+            before
+                .iter()
+                .map(|(c, _)| c)
+                .eq(after.iter().map(|(c, _)| c))
+        );
+        assert_ne!(before[1].1, after[1].1);
+        assert_ne!(before, after);
+        let (exact, selected) =
+            language_choices(&LanguageSelection::Exact("fr".to_owned()), &supported);
+        assert_eq!(
+            exact[selected.unwrap()].0,
+            LanguageChoice::Language("fr".to_owned())
+        );
     }
 }

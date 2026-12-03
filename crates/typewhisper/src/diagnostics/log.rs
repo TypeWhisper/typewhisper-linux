@@ -116,7 +116,8 @@ pub struct DiagnosticLog {
 }
 
 impl DiagnosticLog {
-    /// The log in the state folder; nothing is read or written yet.
+    /// The log in the state folder; nothing is read or written yet. While
+    /// the log is off, a file that an earlier run left is deleted.
     pub fn open(preferences: Preferences) -> Self {
         let path = match tw_platform::state_dir() {
             Ok(dir) => Some(dir.join(FILE)),
@@ -129,11 +130,19 @@ impl DiagnosticLog {
     }
 
     fn at(path: Option<PathBuf>, preferences: Preferences) -> Self {
-        Self {
+        let mut log = Self {
             path,
             preferences,
             next_prune: i64::MIN,
+        };
+        // Turning the log off saves the setting before it deletes the file,
+        // so a run that ended in between leaves it behind.
+        if !preferences.enabled
+            && let Err(error) = log.delete()
+        {
+            eprintln!("typewhisper: deleting the diagnostic log: {error}");
         }
+        log
     }
 
     pub fn preferences(&self) -> Preferences {
@@ -454,6 +463,30 @@ mod tests {
         log.write("app.started", None, &[]);
         assert!(!path.exists());
         assert!(log.snapshot().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deletes_a_leftover_log_at_a_start_while_it_is_off() {
+        let dir = folder();
+        let path = dir.join(FILE);
+        std::fs::write(
+            &path,
+            format!("{}\n", line("2026-12-03T14:00:00Z", "app.started")),
+        )
+        .unwrap();
+        let off = Preferences {
+            enabled: false,
+            retention_days: 7,
+        };
+        let log = DiagnosticLog::at(Some(path.clone()), off);
+        assert!(!path.exists());
+        assert!(log.snapshot().is_empty());
+        // Nothing to delete is no error, and a log that is on stays.
+        DiagnosticLog::at(Some(path.clone()), off);
+        std::fs::write(&path, "").unwrap();
+        DiagnosticLog::at(Some(path.clone()), Preferences::default());
+        assert!(path.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

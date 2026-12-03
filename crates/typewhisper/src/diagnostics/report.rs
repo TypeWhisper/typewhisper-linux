@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
+use tw_platform::files;
 use tw_platform::settings::{self, Settings};
 
 use super::log::is_token;
@@ -172,6 +173,13 @@ pub fn file_name(iso8601: &str) -> String {
     format!("typewhisper-diagnostics-{time}Z.json")
 }
 
+/// Saves the report for the user alone, also over an existing file: it
+/// names microphones, errors and settings.
+pub fn write(path: &Path, report: &Value) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(report).map_err(std::io::Error::other)? + "\n";
+    files::write_private(path, text.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +280,25 @@ mod tests {
             "development"
         );
         assert_eq!(packaging(None), "development");
+    }
+
+    #[test]
+    fn saves_the_report_for_the_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("tw-report-{}", gtk::glib::uuid_string_random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(file_name("2026-12-03T14:00:00Z"));
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        write(&path, &json!({ "schemaVersion": SCHEMA_VERSION })).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        // A file that others can read is replaced, not kept as it was.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write(&path, &json!({ "schemaVersion": SCHEMA_VERSION })).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["schemaVersion"], SCHEMA_VERSION);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

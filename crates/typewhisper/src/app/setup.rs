@@ -242,19 +242,25 @@ pub(super) fn trial(app: &App, text: &str) {
     support::event(app, "setup.trial", &[]);
 }
 
-/// Whether a dictation can run now: the portals are there, a hotkey has a
-/// key and the model is ready, or loads again when needed.
+/// Whether a dictation can run now and paste its text, as Home sees it.
 fn can_dictate(app: &App) -> bool {
+    let typing = app.typing_approved();
     let state = app.state.borrow();
     let hotkeys = app.hotkeys.borrow();
-    state.connection.is_some()
-        && state.portal_error.is_none()
-        && !hotkeys.is_paused()
-        && !hotkeys.blocks_dictation()
-        && matches!(
-            app.setup.borrow().state(),
-            ModelState::Ready | ModelState::Unloaded
-        )
+    is_ready(
+        state.connection.is_some() && state.portal_error.is_none(),
+        typing,
+        !hotkeys.is_paused() && !hotkeys.blocks_dictation(),
+        app.setup.borrow().state(),
+    )
+}
+
+/// The portals are there, the desktop lets the app paste, a hotkey has a
+/// key and the model is ready, or loads again when needed. The test field
+/// takes a dictation without the desktop's paste, so a test alone does not
+/// show that access is missing.
+fn is_ready(desktop: bool, typing: bool, hotkey: bool, model: &ModelState) -> bool {
+    desktop && typing && hotkey && matches!(model, ModelState::Ready | ModelState::Unloaded)
 }
 
 /// Shows the app's state in the open wizard; Home's card stands for what
@@ -299,21 +305,21 @@ fn readiness(app: &App, hero: &Hero, key: &str) -> Readiness {
         title,
         text,
     };
-    match phase {
-        Phase::Recording => card(
+    match Card::of(phase, succeeded, ready) {
+        Card::Recording => card(
             Some("media-record-symbolic"),
             "error",
             tr("Recording"),
             String::new(),
         ),
-        Phase::Transcribing => card(None, "", tr("Transcribing…"), String::new()),
-        Phase::Idle if succeeded => card(
+        Card::Transcribing => card(None, "", tr("Transcribing…"), String::new()),
+        Card::Done => card(
             Some("object-select-symbolic"),
             "success",
             tr("You're all set!"),
             tr("TypeWhisper is ready to help you work faster."),
         ),
-        Phase::Idle if ready => card(
+        Card::Invitation => card(
             Some("audio-input-microphone-symbolic"),
             "accent",
             tr("Try it out"),
@@ -322,7 +328,35 @@ fn readiness(app: &App, hero: &Hero, key: &str) -> Readiness {
                 &[("key", key)],
             ),
         ),
-        Phase::Idle => card(hero.icon, hero.tone, hero.title.clone(), hero.text.clone()),
+        Card::Missing => card(hero.icon, hero.tone, hero.title.clone(), hero.text.clone()),
+    }
+}
+
+/// What the last step's card says.
+#[derive(Debug, PartialEq)]
+enum Card {
+    Recording,
+    Transcribing,
+    /// A test went into the field and the app can dictate.
+    Done,
+    /// The app can dictate and waits for a test.
+    Invitation,
+    /// Home's card: what still keeps the app from dictating, such as the
+    /// access to paste.
+    Missing,
+}
+
+impl Card {
+    fn of(phase: Phase, succeeded: bool, ready: bool) -> Self {
+        match phase {
+            Phase::Recording => Card::Recording,
+            Phase::Transcribing => Card::Transcribing,
+            // A test in the field needs neither the desktop's paste nor,
+            // after it, a model that still loads.
+            Phase::Idle if succeeded && ready => Card::Done,
+            Phase::Idle if ready => Card::Invitation,
+            Phase::Idle => Card::Missing,
+        }
     }
 }
 
@@ -461,7 +495,7 @@ fn enable_extension(app: &Rc<App>) {
 
 #[cfg(test)]
 mod tests {
-    use super::is_due;
+    use super::{Card, ModelState, Phase, is_due, is_ready};
 
     #[test]
     fn opens_at_the_first_start_and_until_it_is_done() {
@@ -475,5 +509,24 @@ mod tests {
         // Started in the background, or restarted into a page.
         assert!(!is_due(None, || false, true));
         assert!(!is_due(Some(false), || false, true));
+    }
+
+    #[test]
+    fn setup_is_not_done_without_access_to_paste() {
+        assert!(is_ready(true, true, true, &ModelState::Ready));
+        assert!(is_ready(true, true, true, &ModelState::Unloaded));
+        assert!(!is_ready(true, false, true, &ModelState::Ready));
+        assert!(!is_ready(false, true, true, &ModelState::Ready));
+        assert!(!is_ready(true, true, false, &ModelState::Ready));
+        assert!(!is_ready(true, true, true, &ModelState::Loading));
+    }
+
+    #[test]
+    fn a_test_without_access_still_shows_what_is_missing() {
+        assert_eq!(Card::of(Phase::Idle, true, true), Card::Done);
+        assert_eq!(Card::of(Phase::Idle, true, false), Card::Missing);
+        assert_eq!(Card::of(Phase::Idle, false, true), Card::Invitation);
+        assert_eq!(Card::of(Phase::Idle, false, false), Card::Missing);
+        assert_eq!(Card::of(Phase::Recording, true, false), Card::Recording);
     }
 }

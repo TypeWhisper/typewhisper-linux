@@ -184,9 +184,15 @@ impl ErrorLog {
         self.save()
     }
 
+    /// Empties the log. The entries stay when the file cannot be written,
+    /// so that they do not come back at the next start unseen and the user
+    /// can try again.
     pub fn clear(&mut self) -> std::io::Result<()> {
+        if let Some(path) = self.path.as_deref() {
+            write(path, &[])?;
+        }
         self.entries.clear();
-        self.save()
+        Ok(())
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -278,6 +284,21 @@ mod tests {
         let log = ErrorLog::load_from(path);
         let categories: Vec<Category> = log.entries().iter().map(|e| e.category).collect();
         assert_eq!(categories, [Category::General, Category::Plugin]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_entries_when_clearing_fails() {
+        let dir = folder();
+        let path = dir.join(FILE);
+        let mut log = ErrorLog::load_from(path.clone());
+        log.add_at("Failed", Category::General, None, "2026-12-03T14:00:00Z")
+            .unwrap();
+        // A folder in place of the temporary file stops the write.
+        std::fs::create_dir(dir.join(format!("{FILE}.tmp"))).unwrap();
+        assert!(log.clear().is_err());
+        assert_eq!(log.entries().len(), 1);
+        assert_eq!(ErrorLog::load_from(path).entries().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

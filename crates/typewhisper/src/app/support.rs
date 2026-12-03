@@ -41,7 +41,7 @@ pub(super) struct Support {
     log: DiagnosticLog,
     /// The model's state as the log last named it, so that each change
     /// shows once.
-    model_state: Option<&'static str>,
+    model_state: Option<ModelState>,
     started: Instant,
 }
 
@@ -171,10 +171,16 @@ pub(super) fn record_error(app: &App, message: &str, category: Category) {
 
 /// Notes a change of the model's state; a failure goes to the Error Log.
 pub(super) fn model_changed(app: &App, model: &ModelState) {
-    let token = state_token(model);
-    if app.support.borrow().model_state == Some(token) {
+    let seen = app
+        .support
+        .borrow()
+        .model_state
+        .as_ref()
+        .is_some_and(|seen| same_state(seen, model));
+    if seen {
         return;
     }
+    let token = state_token(model);
     let (engine, model_id) = {
         let setup = app.setup.borrow();
         (
@@ -184,7 +190,7 @@ pub(super) fn model_changed(app: &App, model: &ModelState) {
     };
     {
         let mut support = app.support.borrow_mut();
-        support.model_state = Some(token);
+        support.model_state = Some(model.clone());
         support.log.write(
             "model.state",
             None,
@@ -332,10 +338,9 @@ fn export_report(app: &Rc<App>, place: Place) {
             let Some(path) = file.path() else {
                 return;
             };
-            let report = build_report(&app).await;
-            let text = serde_json::to_string_pretty(&report).unwrap_or_default() + "\n";
+            let contents = build_report(&app).await;
             let target = path.clone();
-            let written = gio::spawn_blocking(move || std::fs::write(&target, text))
+            let written = gio::spawn_blocking(move || report::write(&target, &contents))
                 .await
                 .unwrap_or_else(|_| Err(std::io::Error::other("the export stopped")));
             let file_name = path
@@ -429,6 +434,15 @@ fn desktop() -> String {
 /// `wayland` or `x11`.
 fn session_type() -> String {
     std::env::var("XDG_SESSION_TYPE").unwrap_or_default()
+}
+
+/// Whether the log already named `model`: a failure with another message
+/// is a change, a download's progress is not.
+fn same_state(seen: &ModelState, model: &ModelState) -> bool {
+    match (seen, model) {
+        (ModelState::Downloading(_), ModelState::Downloading(_)) => true,
+        _ => seen == model,
+    }
 }
 
 /// The model's state as one word, for the log and the report.
@@ -682,4 +696,25 @@ async fn build_report(app: &Rc<App>) -> Value {
         "errors": errors,
         "diagnosticLog": log_lines,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelState, same_state};
+
+    #[test]
+    fn a_new_failure_message_is_a_change() {
+        let unavailable = |m: &str| ModelState::Unavailable(m.to_owned());
+        assert!(!same_state(&unavailable("first"), &unavailable("second")));
+        assert!(same_state(&unavailable("first"), &unavailable("first")));
+        let failed = |m: &str| ModelState::Failed(m.to_owned());
+        assert!(!same_state(&failed("first"), &failed("second")));
+        assert!(!same_state(&unavailable("first"), &failed("first")));
+        assert!(same_state(
+            &ModelState::Downloading(Some(0.1)),
+            &ModelState::Downloading(None)
+        ));
+        assert!(same_state(&ModelState::Ready, &ModelState::Ready));
+        assert!(!same_state(&ModelState::Ready, &ModelState::Unloaded));
+    }
 }
