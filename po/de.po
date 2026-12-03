@@ -1876,7 +1876,7 @@ msgstr "Berechtigungen"
 msgid "Restart"
 msgstr "Neu starten"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
 msgid "Try Again"
 msgstr "Erneut versuchen"
 
@@ -1925,12 +1925,20 @@ msgid "Terms help only on engines that support transcription-time biasing. Corre
 msgstr "Begriffe helfen nur bei Engines, die sie schon beim Transkribieren berücksichtigen. Korrekturen laufen immer nach der Transkription und gelten für alle Engines."
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr "Das Wörterbuch konnte nicht geladen werden"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "Engine-Unterstützung"
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "Terms depend on engine support. Corrections always run after transcription."
 msgstr "Ob Begriffe wirken, hängt von der Engine ab. Korrekturen laufen immer nach der Transkription."
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
+msgstr "Die Datei konnte weiterhin nicht geladen werden."
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "No dictionary entries"
@@ -2621,6 +2629,20 @@ msgstr "Automatisch (Whisper-Modus)"
 msgid "Manual"
 msgstr "Manuell"
 
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr "TypeWhisper konnte {path} nicht lesen: {error}"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr "{path} ist beschädigt und konnte nicht beiseitegelegt werden: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr "TypeWhisper lässt die Datei unverändert und speichert hier keine Änderungen, bis das Problem behoben ist."
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
 msgstr "JSON-Dateien"
@@ -2838,6 +2860,10 @@ msgstr "Erstelle Snippets, um kurze Auslöser automatisch in längeren Text zu e
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "No snippets yet"
 msgstr "Noch keine Snippets"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
+msgstr "Die Snippets konnten nicht geladen werden"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs

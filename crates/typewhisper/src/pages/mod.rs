@@ -21,7 +21,9 @@ pub mod statistics;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use tw_platform::i18n::tr;
+use tw_platform::i18n::{tr, tr_with};
+
+use crate::dictionary::{LoadError, LoadProblem};
 
 /// A row with an icon. Titles and subtitles show text from the desktop, from
 /// errors and from dictations, none of which is markup.
@@ -106,6 +108,70 @@ pub fn show_error(label: &gtk::Label, text: Option<&str>) {
         label.set_label(text);
         label.announce(text, gtk::AccessibleAnnouncementPriority::High);
     }
+}
+
+/// What the Dictionary and Snippets pages show instead of their entries
+/// while their file cannot be read.
+pub struct LoadFailed {
+    pub group: adw::PreferencesGroup,
+    status: adw::StatusPage,
+    pub retry: gtk::Button,
+}
+
+impl LoadFailed {
+    pub fn new(title: &str) -> Self {
+        let retry = gtk::Button::builder()
+            .label(tr("Try Again"))
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .build();
+        let status = adw::StatusPage::builder()
+            .icon_name("dialog-warning-symbolic")
+            .title(title)
+            .css_classes(["compact"])
+            .child(&retry)
+            .build();
+        let group = adw::PreferencesGroup::new();
+        group.add(&status);
+        group.set_visible(false);
+        Self {
+            group,
+            status,
+            retry,
+        }
+    }
+
+    /// Shows `error`, or hides itself without one. Returns whether it shows.
+    pub fn show(&self, error: Option<&LoadError>) -> bool {
+        self.group.set_visible(error.is_some());
+        if let Some(error) = error {
+            // The description is markup; a path may hold `&` or `<`.
+            let text = load_error_text(error);
+            self.status
+                .set_description(Some(&glib::markup_escape_text(&text)));
+        }
+        error.is_some()
+    }
+}
+
+fn load_error_text(error: &LoadError) -> String {
+    let path = error.path.display().to_string();
+    let reason = match &error.problem {
+        LoadProblem::Unreadable(reason) => tr_with(
+            "TypeWhisper could not read {path}: {error}",
+            &[("path", &path), ("error", reason)],
+        ),
+        LoadProblem::Damaged(reason) => tr_with(
+            "{path} is damaged and could not be moved aside: {error}",
+            &[("path", &path), ("error", reason)],
+        ),
+    };
+    format!(
+        "{reason}\n\n{}",
+        tr(
+            "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+        )
+    )
 }
 
 fn json_filters() -> gio::ListStore {

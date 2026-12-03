@@ -1876,7 +1876,7 @@ msgstr "権限"
 msgid "Restart"
 msgstr "再起動"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
 msgid "Try Again"
 msgstr "再試行"
 
@@ -1925,12 +1925,20 @@ msgid "Terms help only on engines that support transcription-time biasing. Corre
 msgstr "用語は文字起こし時のバイアス指定に対応するエンジンでのみ有効です。修正は常に文字起こし後に実行され、すべてのエンジンに適用されます。"
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr "辞書を読み込めませんでした"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "エンジン対応"
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "Terms depend on engine support. Corrections always run after transcription."
 msgstr "用語はエンジンの対応状況に依存します。修正は文字起こし後に常に実行されます。"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
+msgstr "ファイルはまだ読み込めません。"
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "No dictionary entries"
@@ -2621,6 +2629,20 @@ msgstr "自動（Whisperモード）"
 msgid "Manual"
 msgstr "手動"
 
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr "TypeWhisper は {path} を読み込めませんでした: {error}"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr "{path} は破損しており、別の場所に移動できませんでした: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr "問題が解決するまで、TypeWhisper はファイルを変更せず、ここでの変更も保存しません。"
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
 msgstr "JSONファイル"
@@ -2838,6 +2860,10 @@ msgstr "短いトリガーを長いテキストへ自動展開するスニペッ
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "No snippets yet"
 msgstr "スニペットがまだありません"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
+msgstr "スニペットを読み込めませんでした"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs

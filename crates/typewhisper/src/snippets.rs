@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-use crate::dictionary::{IMPORT_MAX_BYTES, new_id, now};
+use crate::dictionary::{IMPORT_MAX_BYTES, LoadError, new_id, now, read_json};
 
 pub const FILE: &str = "snippets.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -88,38 +88,51 @@ struct Stored {
 #[derive(Default)]
 pub struct Snippets {
     path: Option<PathBuf>,
+    /// Set while the file cannot be read; nothing is saved then.
+    load_error: Option<LoadError>,
     /// By trigger, the order in which they apply on macOS.
     snippets: Vec<Snippet>,
     extra: Map<String, Value>,
 }
 
 impl Snippets {
-    /// Reads the file in `dir`; one that cannot be read is moved aside.
+    /// Reads the file in `dir`, as the dictionary does: a damaged file is
+    /// moved aside, and one that cannot be read or moved stays as it is
+    /// while nothing is saved.
     pub fn load(dir: &Path) -> Self {
-        let path = dir.join(FILE);
-        let mut snippets = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<Stored>(&bytes) {
-                Ok(stored) => Self {
-                    snippets: stored.snippets,
-                    extra: stored.extra,
-                    ..Self::default()
-                },
-                Err(error) => {
-                    eprintln!("typewhisper: {} is damaged: {error}", path.display());
-                    let _ = std::fs::rename(&path, path.with_extension("json.damaged"));
-                    Self::default()
-                }
+        Self::read(dir.join(FILE))
+    }
+
+    fn read(path: PathBuf) -> Self {
+        let mut snippets = match read_json::<Stored>(&path) {
+            Ok(Some(stored)) => Self {
+                snippets: stored.snippets,
+                extra: stored.extra,
+                ..Self::default()
             },
-            Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound {
-                    eprintln!("typewhisper: {} cannot be read: {error}", path.display());
-                }
-                Self::default()
-            }
+            Ok(None) => Self::default(),
+            Err(error) => Self {
+                load_error: Some(error),
+                ..Self::default()
+            },
         };
         snippets.path = Some(path);
         snippets.sort();
         snippets
+    }
+
+    /// Why the file could not be read, while it cannot.
+    pub fn load_error(&self) -> Option<&LoadError> {
+        self.load_error.as_ref()
+    }
+
+    /// Reads the file again after it could not be read.
+    pub fn retry_load(&mut self) {
+        if self.load_error.is_some()
+            && let Some(path) = self.path.clone()
+        {
+            *self = Self::read(path);
+        }
     }
 
     #[cfg(test)]
@@ -145,6 +158,12 @@ impl Snippets {
     }
 
     pub fn save(&self) -> io::Result<()> {
+        if let Some(error) = &self.load_error {
+            return Err(io::Error::other(format!(
+                "{} could not be read, so it is not written over",
+                error.path.display()
+            )));
+        }
         let Some(path) = &self.path else {
             return Ok(());
         };
@@ -746,6 +765,9 @@ fn gmt_offset(offset: i64, long: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
     use serde_json::json;
 
@@ -928,6 +950,41 @@ mod tests {
         ]);
         assert!(snippets.need_clipboard("address", &time()));
         assert_eq!(snippets.apply("address", &time(), "copied").0, "copied");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("tw-snippets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let text = json!({"schemaVersion": 1, "snippets": [snippet("sig", "Ada")]}).to_string();
+        fs::write(&path, &text).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+        // Root reads it anyway, and the case cannot happen.
+        let readable = fs::read(&path).is_ok();
+        let mut snippets = Snippets::load(&dir);
+        let draft = Draft {
+            trigger: "addr".into(),
+            replacement: "Main Street 1".into(),
+            case_sensitive: false,
+        };
+        snippets.add(&draft).unwrap();
+        let saved = snippets.save();
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        if !readable {
+            assert!(snippets.load_error().is_some());
+            snippets.retry_load();
+            assert_eq!(snippets.load_error(), None);
+            assert_eq!(snippets.all()[0].trigger(), "sig");
+        }
+        let _ = fs::remove_dir_all(&dir);
+        if readable {
+            return;
+        }
+        assert!(saved.is_err());
+        assert_eq!(after, text);
     }
 
     #[test]

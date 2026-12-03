@@ -1876,7 +1876,7 @@ msgstr ""
 msgid "Restart"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
 msgid "Try Again"
 msgstr ""
 
@@ -1925,11 +1925,19 @@ msgid "Terms help only on engines that support transcription-time biasing. Corre
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "Terms depend on engine support. Corrections always run after transcription."
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictionary.rs
@@ -2621,6 +2629,20 @@ msgstr ""
 msgid "Manual"
 msgstr ""
 
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr ""
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr ""
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
 msgstr ""
@@ -2837,6 +2859,10 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "No snippets yet"
+msgstr ""
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
 msgstr ""
 
 #. Leave {replacement} and {trigger} as it is.

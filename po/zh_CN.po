@@ -1876,7 +1876,7 @@ msgstr "权限"
 msgid "Restart"
 msgstr "重新启动"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
 msgid "Try Again"
 msgstr "重试"
 
@@ -1925,12 +1925,20 @@ msgid "Terms help only on engines that support transcription-time biasing. Corre
 msgstr "词条仅在支持转录时偏置的引擎上有效。词典纠正始终在转录后运行，并适用于所有引擎。"
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr "无法加载词典"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "引擎支持"
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "Terms depend on engine support. Corrections always run after transcription."
 msgstr "词条功能取决于引擎支持情况；修正始终在转录后执行。"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
+msgstr "仍无法加载该文件。"
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "No dictionary entries"
@@ -2621,6 +2629,20 @@ msgstr "自动（Whisper 模式）"
 msgid "Manual"
 msgstr "手动"
 
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr "TypeWhisper 无法读取 {path}：{error}"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr "{path} 已损坏，且无法移到一旁：{error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr "在问题解决之前，TypeWhisper 不会改动该文件，也不会保存此处的更改。"
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
 msgstr "JSON 文件"
@@ -2838,6 +2860,10 @@ msgstr "创建快捷短语，将简短触发词自动展开为完整文本"
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "No snippets yet"
 msgstr "暂无快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
+msgstr "无法加载快捷短语"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs

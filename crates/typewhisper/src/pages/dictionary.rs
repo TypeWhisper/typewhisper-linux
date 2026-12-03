@@ -10,8 +10,8 @@ use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 
 use super::{
-    editor_content, error_label, icon_button, name_for_screen_readers, open_json, save_json,
-    show_error, spawn,
+    LoadFailed, editor_content, error_label, icon_button, name_for_screen_readers, open_json,
+    save_json, show_error, spawn,
 };
 use crate::dictionary::{self, Dictionary, Draft, Entry, ImportError, Invalid, Kind};
 
@@ -62,6 +62,9 @@ type OnSetting = Box<dyn Fn(&str, &str, bool)>;
 pub struct DictionaryPage {
     pub page: adw::PreferencesPage,
     store: Rc<RefCell<Dictionary>>,
+    /// Shown instead of everything else but the engines while the file
+    /// cannot be read.
+    failed: LoadFailed,
     controls: adw::PreferencesGroup,
     search: gtk::SearchEntry,
     filter: adw::ToggleGroup,
@@ -153,6 +156,7 @@ impl DictionaryPage {
         empty.set_child(Some(&empty_actions));
         let empty_group = adw::PreferencesGroup::new();
         empty_group.add(&empty);
+        let failed = LoadFailed::new(&tr("The dictionary could not be loaded"));
 
         let engines = adw::PreferencesGroup::builder()
             .title(tr("Engine Support"))
@@ -162,6 +166,7 @@ impl DictionaryPage {
             .build();
 
         let page = adw::PreferencesPage::new();
+        page.add(&failed.group);
         page.add(&controls);
         page.add(&list);
         page.add(&empty_group);
@@ -170,6 +175,7 @@ impl DictionaryPage {
         let this = Rc::new(Self {
             page,
             store,
+            failed,
             controls,
             search,
             filter,
@@ -212,6 +218,17 @@ impl DictionaryPage {
                 move |_| Editor::open(&this, kind, None)
             ));
         }
+        this.failed.retry.connect_clicked(glib::clone!(
+            #[weak]
+            this,
+            move |_| {
+                this.store.borrow_mut().retry_load();
+                this.show_entries();
+                if this.store.borrow().load_error().is_some() {
+                    this.toast(&tr("The file still could not be loaded."));
+                }
+            }
+        ));
         this.search.connect_search_changed(glib::clone!(
             #[weak]
             this,
@@ -255,6 +272,12 @@ impl DictionaryPage {
             self.list.remove(&row);
         }
         let store = self.store.borrow();
+        if self.failed.show(store.load_error()) {
+            self.controls.set_visible(false);
+            self.list.set_visible(false);
+            self.empty.set_visible(false);
+            return;
+        }
         let all = store.entries();
         let query = self.search.text().to_lowercase();
         let filter = self.filter();

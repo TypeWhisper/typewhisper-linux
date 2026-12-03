@@ -1876,7 +1876,7 @@ msgstr "Permisos"
 msgid "Restart"
 msgstr "Reiniciar"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
 msgid "Try Again"
 msgstr "Volver a intentarlo"
 
@@ -1925,12 +1925,20 @@ msgid "Terms help only on engines that support transcription-time biasing. Corre
 msgstr "Los términos solo ayudan con los motores que pueden priorizarlos durante la transcripción. Las correcciones siempre se aplican después de la transcripción y en todos los motores."
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr "No se pudo cargar el diccionario"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "Compatibilidad del motor"
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "Terms depend on engine support. Corrections always run after transcription."
 msgstr "Los términos dependen de la compatibilidad del motor. Las correcciones siempre se aplican después de la transcripción."
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
+msgstr "Todavía no se pudo cargar el archivo."
 
 #: crates/typewhisper/src/pages/dictionary.rs
 msgid "No dictionary entries"
@@ -2621,6 +2629,20 @@ msgstr "Automático (modo Whisper)"
 msgid "Manual"
 msgstr "Manual"
 
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr "TypeWhisper no pudo leer {path}: {error}"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr "{path} está dañado y no se pudo apartar: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr "TypeWhisper deja el archivo tal como está y no guarda cambios aquí hasta que se resuelva el problema."
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
 msgstr "Archivos JSON"
@@ -2838,6 +2860,10 @@ msgstr "Crea fragmentos para expandir automáticamente activadores cortos en tex
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "No snippets yet"
 msgstr "Todavía no hay fragmentos"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
+msgstr "No se pudieron cargar los fragmentos"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs

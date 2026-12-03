@@ -10,14 +10,19 @@
 //! original first, literal text only where it stands as a word, never again
 //! inside a place that already reads as the replacement, and regular
 //! expressions with a literal replacement.
+//!
+//! A file that cannot be read is never written over: until it can be read,
+//! or a damaged one has been moved aside, nothing is saved to it.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gtk::glib;
 use regex::{NoExpand, Regex, RegexBuilder};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -163,10 +168,95 @@ struct Stored {
     extra: Map<String, Value>,
 }
 
+/// Why the dictionary or the snippets could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadError {
+    pub path: PathBuf,
+    pub problem: LoadProblem,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadProblem {
+    /// The file is there but cannot be read, with the system's reason.
+    Unreadable(String),
+    /// The file is damaged and cannot be moved aside, with the reason.
+    Damaged(String),
+}
+
+impl LoadError {
+    /// What `save` returns while the file stays unread.
+    fn refused(&self) -> io::Error {
+        io::Error::other(format!(
+            "{} could not be read, so it is not written over",
+            self.path.display()
+        ))
+    }
+}
+
+/// Reads the JSON file at `path`. `Ok(None)` means a new file may be
+/// written there: there is none, or a damaged one was moved aside.
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, LoadError> {
+    let failed = |problem| LoadError {
+        path: path.to_owned(),
+        problem,
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            eprintln!("typewhisper: {} cannot be read: {error}", path.display());
+            return Err(failed(LoadProblem::Unreadable(error.to_string())));
+        }
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => {
+            eprintln!("typewhisper: {} is damaged: {error}", path.display());
+            match move_aside(path) {
+                Ok(aside) => {
+                    eprintln!("typewhisper: it was moved to {}", aside.display());
+                    Ok(None)
+                }
+                Err(error) => {
+                    eprintln!("typewhisper: it cannot be moved aside: {error}");
+                    Err(failed(LoadProblem::Damaged(error.to_string())))
+                }
+            }
+        }
+    }
+}
+
+/// Renames a damaged file to `<name>.damaged`, or `<name>.damaged-2` and
+/// so on, so that an earlier damaged copy stays.
+fn move_aside(path: &Path) -> io::Result<PathBuf> {
+    let name = path.file_name().unwrap_or_default();
+    for number in 1..=100 {
+        let mut aside = OsString::from(name);
+        aside.push(".damaged");
+        if number > 1 {
+            aside.push(format!("-{number}"));
+        }
+        let aside = path.with_file_name(aside);
+        match std::fs::symlink_metadata(&aside) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return std::fs::rename(path, &aside).map(|()| aside);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "there are 100 damaged copies already",
+    ))
+}
+
 /// The dictionary and its file.
 #[derive(Default)]
 pub struct Dictionary {
     path: Option<PathBuf>,
+    /// Set while the file cannot be read; nothing is saved then.
+    load_error: Option<LoadError>,
     entries: Vec<Entry>,
     extra: Map<String, Value>,
     /// The enabled corrections in the order they apply.
@@ -174,33 +264,43 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
-    /// Reads the file in `dir`. A file that cannot be read is moved aside, so
-    /// that the next save does not lose it.
+    /// Reads the file in `dir`. A damaged file is moved aside; one that
+    /// cannot be read or moved stays as it is, and the dictionary starts
+    /// empty without saving until [`Self::load_error`] is gone.
     pub fn load(dir: &Path) -> Self {
-        let path = dir.join(FILE);
-        let mut dictionary = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<Stored>(&bytes) {
-                Ok(stored) => Self {
-                    entries: stored.entries,
-                    extra: stored.extra,
-                    ..Self::default()
-                },
-                Err(error) => {
-                    eprintln!("typewhisper: {} is damaged: {error}", path.display());
-                    let _ = std::fs::rename(&path, path.with_extension("json.damaged"));
-                    Self::default()
-                }
+        Self::read(dir.join(FILE))
+    }
+
+    fn read(path: PathBuf) -> Self {
+        let mut dictionary = match read_json::<Stored>(&path) {
+            Ok(Some(stored)) => Self {
+                entries: stored.entries,
+                extra: stored.extra,
+                ..Self::default()
             },
-            Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound {
-                    eprintln!("typewhisper: {} cannot be read: {error}", path.display());
-                }
-                Self::default()
-            }
+            Ok(None) => Self::default(),
+            Err(error) => Self {
+                load_error: Some(error),
+                ..Self::default()
+            },
         };
         dictionary.path = Some(path);
         dictionary.prepare();
         dictionary
+    }
+
+    /// Why the file could not be read, while it cannot.
+    pub fn load_error(&self) -> Option<&LoadError> {
+        self.load_error.as_ref()
+    }
+
+    /// Reads the file again after it could not be read.
+    pub fn retry_load(&mut self) {
+        if self.load_error.is_some()
+            && let Some(path) = self.path.clone()
+        {
+            *self = Self::read(path);
+        }
     }
 
     #[cfg(test)]
@@ -222,6 +322,9 @@ impl Dictionary {
     }
 
     pub fn save(&self) -> io::Result<()> {
+        if let Some(error) = &self.load_error {
+            return Err(error.refused());
+        }
         let Some(path) = &self.path else {
             return Ok(());
         };
@@ -958,8 +1061,38 @@ fn starts_with_particle(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
     use serde_json::json;
+
+    /// A folder of its own for a test, gone after it.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("tw-dictionary-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, Permissions::from_mode(0o700));
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn term(original: &str) -> Draft {
+        Draft {
+            original: original.into(),
+            ..Draft::default()
+        }
+    }
 
     fn entry(kind: Kind, original: &str, replacement: Option<&str>) -> Entry {
         Entry {
@@ -1013,6 +1146,85 @@ mod tests {
         assert_eq!(corrected(entries(), "on GitHub.com"), "on GitHub.com");
         let dots = || vec![correction("...", "…")];
         assert_eq!(corrected(dots(), "wait... now"), "wait… now");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        let folder = Folder::new("unreadable");
+        let path = folder.0.join(FILE);
+        let text = json!({"schemaVersion": 1, "entries": [correction("teh", "the")]}).to_string();
+        fs::write(&path, &text).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+        // Root reads it anyway, and the case cannot happen.
+        let readable = fs::read(&path).is_ok();
+        let mut dictionary = Dictionary::load(&folder.0);
+        dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
+        let saved = dictionary.save();
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        if readable {
+            return;
+        }
+        assert!(saved.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn says_why_the_file_cannot_be_read_and_reads_it_once_it_can() {
+        let folder = Folder::new("retry");
+        let path = folder.0.join(FILE);
+        let text = json!({"schemaVersion": 1, "entries": [correction("teh", "the")]}).to_string();
+        fs::write(&path, &text).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+        let readable = fs::read(&path).is_ok();
+        let mut dictionary = Dictionary::load(&folder.0);
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        if readable {
+            return;
+        }
+        let error = dictionary.load_error().cloned().unwrap();
+        assert_eq!(error.path, path);
+        assert!(matches!(error.problem, LoadProblem::Unreadable(_)));
+        assert!(dictionary.entries().is_empty());
+        dictionary.retry_load();
+        assert_eq!(dictionary.load_error(), None);
+        assert_eq!(dictionary.entries()[0].original(), "teh");
+        dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
+        assert!(dictionary.save().is_ok());
+    }
+
+    #[test]
+    fn a_damaged_file_that_cannot_be_moved_aside_is_not_written_over() {
+        let folder = Folder::new("stuck");
+        let path = folder.0.join(FILE);
+        fs::write(&path, "{ damaged").unwrap();
+        fs::set_permissions(&folder.0, Permissions::from_mode(0o500)).unwrap();
+        // Root may rename anyway, and the case cannot happen.
+        let writable = fs::File::create(folder.0.join("probe")).is_ok();
+        let mut dictionary = Dictionary::load(&folder.0);
+        fs::set_permissions(&folder.0, Permissions::from_mode(0o700)).unwrap();
+        if writable {
+            return;
+        }
+        dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
+        let _ = dictionary.save();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ damaged");
+    }
+
+    #[test]
+    fn a_damaged_file_is_moved_aside_next_to_an_earlier_one() {
+        let folder = Folder::new("damaged");
+        let path = folder.0.join(FILE);
+        let earlier = folder.0.join("dictionary.json.damaged");
+        fs::write(&earlier, "earlier").unwrap();
+        fs::write(&path, "{ damaged").unwrap();
+        let mut dictionary = Dictionary::load(&folder.0);
+        assert_eq!(fs::read_to_string(&earlier).unwrap(), "earlier");
+        let aside = folder.0.join("dictionary.json.damaged-2");
+        assert_eq!(fs::read_to_string(aside).unwrap(), "{ damaged");
+        // A new file may be written once the damaged one is aside.
+        dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
+        assert!(dictionary.save().is_ok());
+        assert_eq!(Dictionary::load(&folder.0).entries().len(), 1);
     }
 
     #[test]

@@ -10,8 +10,8 @@ use tw_platform::i18n::{tr, tr_with};
 
 use super::dictionary::badge;
 use super::{
-    editor_content, error_label, icon_button, name_for_screen_readers, open_json, save_json,
-    show_error, spawn,
+    LoadFailed, editor_content, error_label, icon_button, name_for_screen_readers, open_json,
+    save_json, show_error, spawn,
 };
 use crate::snippets::{self, Draft, ImportError, Invalid, Snippet, Snippets};
 
@@ -20,6 +20,8 @@ type OnToast = Box<dyn Fn(&str)>;
 pub struct SnippetsPage {
     pub page: adw::PreferencesPage,
     store: Rc<RefCell<Snippets>>,
+    /// Shown instead of the snippets while the file cannot be read.
+    failed: LoadFailed,
     controls: adw::PreferencesGroup,
     list: adw::PreferencesGroup,
     rows: RefCell<Vec<adw::ActionRow>>,
@@ -78,14 +80,17 @@ impl SnippetsPage {
             .build();
         let empty_group = adw::PreferencesGroup::new();
         empty_group.add(&empty);
+        let failed = LoadFailed::new(&tr("The snippets could not be loaded"));
 
         let page = adw::PreferencesPage::new();
+        page.add(&failed.group);
         page.add(&controls);
         page.add(&list);
         page.add(&empty_group);
         let this = Rc::new(Self {
             page,
             store,
+            failed,
             controls,
             list,
             rows: RefCell::default(),
@@ -109,6 +114,17 @@ impl SnippetsPage {
         actions.add_action(&export);
         actions.add_action(&import);
         this.page.insert_action_group("snippets", Some(&actions));
+        this.failed.retry.connect_clicked(glib::clone!(
+            #[weak]
+            this,
+            move |_| {
+                this.store.borrow_mut().retry_load();
+                this.show_snippets();
+                if this.store.borrow().load_error().is_some() {
+                    this.toast(&tr("The file still could not be loaded."));
+                }
+            }
+        ));
         for button in [&add, &empty_add] {
             button.connect_clicked(glib::clone!(
                 #[weak]
@@ -133,6 +149,12 @@ impl SnippetsPage {
     pub fn show_snippets(self: &Rc<Self>) {
         for row in self.rows.take() {
             self.list.remove(&row);
+        }
+        if self.failed.show(self.store.borrow().load_error()) {
+            self.controls.set_visible(false);
+            self.list.set_visible(false);
+            self.empty.set_visible(false);
+            return;
         }
         let rows: Vec<adw::ActionRow> = self
             .store
