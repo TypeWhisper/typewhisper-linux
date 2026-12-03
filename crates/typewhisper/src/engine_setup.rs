@@ -646,6 +646,12 @@ impl<P: Clone> EngineSetup<P> {
         self.model_index
     }
 
+    /// Whether the engine that ran last takes settings, such as an API key,
+    /// and keeps its model in them.
+    pub fn takes_settings(&self) -> bool {
+        self.takes_settings
+    }
+
     /// The chosen model.
     pub fn current_model(&self) -> Option<&ModelInfo> {
         self.model_index.and_then(|i| self.models.get(i))

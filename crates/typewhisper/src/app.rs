@@ -3445,6 +3445,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
     if pickers {
         app.refresh_pickers();
     }
+    apply_ready_recommendation(app);
     app.refresh_model();
     app.refresh_unload(false);
     files::refresh(app);
@@ -3598,10 +3599,8 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
         return Err(error);
     }
     let takes_settings = process.takes_settings();
-    // A cloud engine keeps its model as its macOS plugin does. Its
-    // recommended model waits for its settings, such as its key.
-    let ready = !takes_settings;
-    let saved_model = managed_model(app, &engine, &models, ready, takes_settings).or_else(|| {
+    // A cloud engine keeps its model as its macOS plugin does.
+    let saved_model = managed_model(app, &engine, &models).or_else(|| {
         takes_settings
             .then(|| app.plugin_model(&engine))
             .flatten()
@@ -3807,7 +3806,7 @@ async fn configure_plugin(
     // Without a new list, the model picked when the plugin started.
     let listed = models.as_deref().or(model.map(std::slice::from_ref));
     let saved_model = listed
-        .and_then(|models| managed_model(app, engine, models, configured, true))
+        .and_then(|models| managed_model(app, engine, models))
         .or_else(|| app.plugin_model(engine));
     Ok(Configured {
         configured,
@@ -3837,30 +3836,44 @@ fn managed_models(
 
 /// The model the managed settings pick from the engine's list: the
 /// enforced one, or the recommended one while the recommendation waits, see
-/// [`pending_recommendation`]. As on macOS, a recommendation applies once
-/// its model is downloaded and its engine `ready`, such as a cloud engine
-/// with its key, and the pair is then saved as the user's choice.
-fn managed_model(
-    app: &App,
-    engine: &InstalledPlugin,
-    models: &[ModelInfo],
-    ready: bool,
-    takes_settings: bool,
-) -> Option<String> {
+/// [`pending_recommendation`]. The recommendation is saved once the model
+/// is loaded, see [`apply_ready_recommendation`].
+fn managed_model(app: &App, engine: &InstalledPlugin, models: &[ModelInfo]) -> Option<String> {
     let restrictions = app.restrictions();
     let id = &engine.manifest.id;
     if let Some(pair) = restrictions.enforced() {
         return pair.pick(id, models).map(|m| m.id.clone());
     }
     let (chosen, applied) = recommendation_state(app);
-    let model = restrictions
-        .recommended_model(id, models, chosen, applied)?
-        .id
-        .clone();
-    if ready {
-        apply_recommendation(app, engine, &model, takes_settings);
+    restrictions
+        .recommended_model(id, models, chosen, applied)
+        .map(|m| m.id.clone())
+}
+
+/// Saves the waiting recommendation as the user's choice once the setup has
+/// its engine set up and its model loaded, also a model the user downloaded
+/// meanwhile. The recommendation and the user's choice are checked then,
+/// see [`crate::managed::Restrictions::recommendation_ready`].
+fn apply_ready_recommendation(app: &App) {
+    let ready = {
+        let setup = app.setup.borrow();
+        let ready = *setup.state() == ModelState::Ready && setup.is_set_up();
+        setup
+            .engine()
+            .zip(setup.current_model())
+            .filter(|_| ready)
+            .map(|(engine, model)| (engine.clone(), model.id.clone(), setup.takes_settings()))
+    };
+    let Some((engine, model, takes_settings)) = ready else {
+        return;
+    };
+    let (chosen, applied) = recommendation_state(app);
+    if app
+        .restrictions()
+        .recommendation_ready(&engine, &model, chosen, applied)
+    {
+        apply_recommendation(app, &engine, &model, takes_settings);
     }
-    Some(model)
 }
 
 /// The engine and model the managed settings recommend, while that waits to

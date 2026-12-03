@@ -5,6 +5,7 @@
 
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::policy::{self, Definition, OnLinux, Snapshot, Status, Value};
+use tw_plugin_host::InstalledPlugin;
 
 use crate::engine_setup::ModelInfo;
 
@@ -249,6 +250,31 @@ impl Restrictions {
         self.waiting_recommendation(engine_chosen, applied)?
             .pick(engine, models)
             .filter(|m| m.installed)
+    }
+
+    /// Whether the engine `engine`, set up with its `model` loaded, is the
+    /// waiting recommendation, which is then saved as the user's choice. As
+    /// on macOS it waits for its model to be downloaded and its engine set
+    /// up, such as a cloud engine with its key; here also for the model to
+    /// load, so a model that does not load is not saved.
+    pub fn recommendation_ready(
+        &self,
+        engine: &InstalledPlugin,
+        model: &str,
+        engine_chosen: bool,
+        applied: bool,
+    ) -> bool {
+        let manifest = &engine.manifest;
+        self.waiting_recommendation(engine_chosen, applied)
+            .is_some_and(|pair| pair.names_engine(&manifest.id) && pair.names_model(model))
+            && self
+                .audio(
+                    &manifest.id,
+                    &manifest.locality,
+                    &manifest.categories,
+                    Some(model),
+                )
+                .is_none()
     }
 
     /// Whether the engine and model are the policy's, so the pickers are
@@ -994,6 +1020,45 @@ mod tests {
         }));
         assert_eq!(enforced.waiting_recommendation(false, false), None);
         assert_eq!(picked(&enforced, false, false), None);
+    }
+
+    fn engine(id: &str, locality: &str) -> InstalledPlugin {
+        let manifest = json!({
+            "id": id, "name": id, "version": "0.1.0", "protocolVersion": 1,
+            "minHostVersion": "0.1.0", "executable": "bin/plugin",
+            "categories": ["transcription"], "locality": locality,
+            "architectures": ["x64", "arm64"]
+        });
+        InstalledPlugin {
+            manifest: serde_json::from_value(manifest).unwrap(),
+            dir: id.into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        }
+    }
+
+    #[test]
+    fn a_recommendation_is_saved_once_its_model_is_loaded() {
+        let pair = json!({
+            "TranscriptionProviderId": "com.typewhisper.groq",
+            "TranscriptionModelId": "whisper-large-v3",
+        });
+        let r = restrictions(json!({"Recommended": pair}));
+        let groq = engine("com.typewhisper.groq", "cloud");
+        assert!(r.recommendation_ready(&groq, "Whisper-Large-V3", false, false));
+        // Another model or engine that loaded is not the recommendation.
+        assert!(!r.recommendation_ready(&groq, "whisper-large-v3-turbo", false, false));
+        let whisper = engine("com.typewhisper.whisper-cpp", "local");
+        assert!(!r.recommendation_ready(&whisper, "whisper-large-v3", false, false));
+        // Not after the user chose an engine, and only once.
+        assert!(!r.recommendation_ready(&groq, "whisper-large-v3", true, false));
+        assert!(!r.recommendation_ready(&groq, "whisper-large-v3", false, true));
+        // Not while the managed settings refuse the engine.
+        let refused = restrictions(json!({
+            "AllowCloudTranscription": false,
+            "Recommended": pair,
+        }));
+        assert!(!refused.recommendation_ready(&groq, "whisper-large-v3", false, false));
     }
 
     fn state(current: bool) -> LaunchState {

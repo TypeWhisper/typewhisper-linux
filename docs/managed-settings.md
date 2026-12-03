@@ -123,9 +123,9 @@ batch on File Transcription that runs when a key changes sends nothing more
 to an engine the key refuses, or to another model than the enforced one.
 
 A recommended engine and model apply once, for a user who has not chosen an
-engine, as soon as the model is downloaded and the engine is set up, for
-example with its API key. They are then saved as the user's choice. A model
-the user picks counts as a choice of its engine.
+engine, as soon as the model is downloaded. They are saved as the user's
+choice once the engine is set up, for example with its API key, and has
+loaded the model. A model the user picks counts as a choice of its engine.
 
 `AllowedPlugins`, `AllowCloudTranscription` and `AllowCloudTextProcessing`
 judge a plugin by its manifest: its ID, whether it runs on the computer
