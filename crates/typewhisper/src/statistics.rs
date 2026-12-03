@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -91,6 +92,23 @@ pub fn local(time: Timestamp) -> (Day, u32) {
             )
         })
         .unwrap_or((Day(time.seconds().div_euclid(86_400)), 0))
+}
+
+/// How long from `time` until the next local day begins, and a second
+/// more, so that a timer set to it runs on the new day.
+pub fn until_next_day(time: Timestamp) -> Duration {
+    use gtk::glib::DateTime;
+    let midnight = DateTime::from_unix_local(time.seconds())
+        .and_then(|now| now.add_days(1))
+        .and_then(|next| {
+            DateTime::from_local(next.year(), next.month(), next.day_of_month(), 0, 0, 0.0)
+        });
+    let seconds = match midnight {
+        Ok(midnight) => midnight.to_unix() - time.seconds(),
+        // Without the local time, look again within the hour.
+        Err(_) => 3_600,
+    };
+    Duration::from_secs(seconds.clamp(1, 26 * 3_600).unsigned_abs() + 1)
 }
 
 /// What one day counts, with the macOS app's field names.
@@ -700,6 +718,23 @@ mod tests {
         assert_eq!(time_saved(-3.0), None);
         assert_eq!(time_saved(12.7).as_deref(), Some("12m"));
         assert_eq!(time_saved(65.0).as_deref(), Some("1h 5m"));
+    }
+
+    #[test]
+    fn waits_until_the_next_day() {
+        for iso in [
+            "2026-12-03T00:00:00Z",
+            "2026-12-03T13:05:09Z",
+            "2026-12-31T23:59:30Z",
+            "2026-03-29T00:30:00Z",
+        ] {
+            let now = Timestamp::parse(iso).unwrap();
+            let wait = until_next_day(now).as_secs();
+            let after = |seconds: u64| local(Timestamp(now.0 + seconds as i64 * 1000)).0;
+            let (today, _) = local(now);
+            assert_eq!(after(wait), Day(today.0 + 1), "{iso}");
+            assert_eq!(after(wait - 2), today, "{iso}");
+        }
     }
 
     #[test]

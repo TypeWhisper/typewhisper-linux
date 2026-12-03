@@ -41,8 +41,8 @@ pub enum Request {
     Delete(String),
 }
 
-/// Where the window's requests go.
-type Listener<T> = RefCell<Option<Box<dyn Fn(T)>>>;
+/// Where the window's requests go; the answer is whether the app did it.
+type Listener<T> = RefCell<Option<Box<dyn Fn(T) -> bool>>>;
 
 /// A row of the list.
 struct Row {
@@ -53,11 +53,52 @@ struct Row {
 }
 
 /// What happens to an entry's edited text.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unsaved {
     Save,
     Discard,
     Keep,
+}
+
+/// Does what the user answered about the edited text. A save that fails
+/// keeps the text, so that leaving the entry cannot lose it.
+fn settle(answer: Unsaved, save: impl FnOnce() -> bool, discard: impl FnOnce()) -> Unsaved {
+    match answer {
+        Unsaved::Save => {
+            if save() {
+                Unsaved::Save
+            } else {
+                Unsaved::Keep
+            }
+        }
+        Unsaved::Keep => Unsaved::Keep,
+        Unsaved::Discard => {
+            discard();
+            Unsaved::Discard
+        }
+    }
+}
+
+/// Numbers each Play, so that a recording still being read when playback
+/// stops, or when Play is pressed again, does not start.
+#[derive(Default)]
+struct Tickets(Cell<u64>);
+
+impl Tickets {
+    /// A new ticket; those issued before are no longer valid.
+    fn issue(&self) -> u64 {
+        let ticket = self.0.get().wrapping_add(1);
+        self.0.set(ticket);
+        ticket
+    }
+
+    fn cancel(&self) {
+        self.issue();
+    }
+
+    fn valid(&self, ticket: u64) -> bool {
+        self.0.get() == ticket
+    }
 }
 
 pub struct HistoryWindow {
@@ -90,6 +131,8 @@ pub struct HistoryWindow {
     /// Set while the window changes the text or the selection itself.
     filling: Cell<bool>,
     playback: RefCell<Option<(Playback, glib::SourceId)>>,
+    /// The Play whose recording is being read.
+    playback_tickets: Tickets,
     requests: Listener<Request>,
 }
 
@@ -428,6 +471,7 @@ impl HistoryWindow {
             shown: RefCell::default(),
             filling: Cell::new(false),
             playback: RefCell::default(),
+            playback_tickets: Tickets::default(),
             requests: RefCell::default(),
         });
         this.connect(&list, &save, &discard);
@@ -516,7 +560,10 @@ impl HistoryWindow {
         save.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |_| this.save_text()
+            move |_| {
+                // The app shows why when it fails.
+                this.save_text();
+            }
         ));
         discard.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
@@ -552,15 +599,17 @@ impl HistoryWindow {
         ));
     }
 
-    /// Calls `requests` with each edit and deletion.
-    pub fn connect_requests(&self, requests: impl Fn(Request) + 'static) {
+    /// Calls `requests` with each edit and deletion; it returns whether
+    /// the change was saved.
+    pub fn connect_requests(&self, requests: impl Fn(Request) -> bool + 'static) {
         *self.requests.borrow_mut() = Some(Box::new(requests));
     }
 
-    fn request(&self, request: Request) {
-        if let Some(requests) = self.requests.borrow().as_ref() {
-            requests(request);
-        }
+    fn request(&self, request: Request) -> bool {
+        self.requests
+            .borrow()
+            .as_ref()
+            .is_some_and(|requests| requests(request))
     }
 
     /// Shows History as it is now. The entry on the right stays, with the
@@ -718,11 +767,12 @@ impl HistoryWindow {
         (text != entry.record.final_text).then_some(text)
     }
 
-    fn save_text(&self) {
+    /// Saves the edited text. False when that failed.
+    fn save_text(&self) -> bool {
         let (Some(id), Some(text)) = (self.shown.borrow().clone(), self.unsaved_text()) else {
-            return;
+            return true;
         };
-        self.request(Request::SaveText { id, text });
+        self.request(Request::SaveText { id, text })
     }
 
     fn discard_text(&self) {
@@ -752,12 +802,7 @@ impl HistoryWindow {
             "discard" => Unsaved::Discard,
             _ => Unsaved::Keep,
         };
-        match answer {
-            Unsaved::Save => self.save_text(),
-            Unsaved::Discard => self.discard_text(),
-            Unsaved::Keep => {}
-        }
-        answer
+        settle(answer, || self.save_text(), || self.discard_text())
     }
 
     /// Moves to the entry `id`, once the edited text of the one shown is
@@ -886,12 +931,17 @@ impl HistoryWindow {
         let Some(path) = entry.audio else {
             return;
         };
-        let id = entry.record.id;
+        let ticket = self.playback_tickets.issue();
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to = this)]
             self,
             async move {
                 let read = gio::spawn_blocking(move || recovery::read_samples(&path)).await;
+                // Stopped meanwhile: by Stop, another entry or the window
+                // closing.
+                if !this.playback_tickets.valid(ticket) {
+                    return;
+                }
                 let samples = match read {
                     Ok(Ok(samples)) => samples,
                     Ok(Err(error)) => {
@@ -903,12 +953,6 @@ impl HistoryWindow {
                     }
                     Err(_) => return,
                 };
-                // Another entry may be shown by now.
-                if this.shown.borrow().as_deref() != Some(id.as_str())
-                    || this.playback.borrow().is_some()
-                {
-                    return;
-                }
                 this.start_playback(samples);
             }
         ));
@@ -955,6 +999,7 @@ impl HistoryWindow {
     }
 
     fn stop_playback(&self) {
+        self.playback_tickets.cancel();
         if let Some((playback, tick)) = self.playback.take() {
             playback.stop();
             tick.remove();
@@ -1046,6 +1091,37 @@ pub fn meta_line(record: &Record, length: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_save_keeps_the_edited_text() {
+        let discarded = Cell::new(false);
+        let discard = || discarded.set(true);
+        assert_eq!(settle(Unsaved::Save, || true, discard), Unsaved::Save);
+        assert_eq!(settle(Unsaved::Save, || false, discard), Unsaved::Keep);
+        assert!(!discarded.get());
+        assert_eq!(
+            settle(Unsaved::Keep, || unreachable!(), discard),
+            Unsaved::Keep
+        );
+        assert_eq!(
+            settle(Unsaved::Discard, || unreachable!(), discard),
+            Unsaved::Discard
+        );
+        assert!(discarded.get());
+    }
+
+    #[test]
+    fn stopping_cancels_a_pending_playback() {
+        let tickets = Tickets::default();
+        let first = tickets.issue();
+        assert!(tickets.valid(first));
+        tickets.cancel();
+        assert!(!tickets.valid(first));
+        let second = tickets.issue();
+        let third = tickets.issue();
+        assert!(!tickets.valid(second));
+        assert!(tickets.valid(third));
+    }
 
     #[test]
     fn clocks_read_like_the_indicator() {

@@ -252,6 +252,8 @@ pub struct History {
     unreadable: Vec<Value>,
     /// The file's other fields.
     extra: Map<String, Value>,
+    /// How often History was cleared while the app runs.
+    generation: u64,
 }
 
 impl History {
@@ -265,6 +267,7 @@ impl History {
             records: Vec::new(),
             unreadable: Vec::new(),
             extra: Map::new(),
+            generation: 0,
         };
         let text = match std::fs::read_to_string(&history.file) {
             Ok(text) => text,
@@ -377,6 +380,23 @@ impl History {
         saved
     }
 
+    /// Changes each time History is cleared. An entry whose recording is
+    /// written meanwhile is added with [`History::add_begun`].
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Adds an entry begun when History was at `generation`, as
+    /// [`History::add`] does. If History was cleared since, the entry and
+    /// its recording go instead, and the result is false.
+    pub fn add_begun(&mut self, record: Record, generation: u64) -> io::Result<bool> {
+        if generation != self.generation {
+            self.remove_audio(&[record]);
+            return Ok(false);
+        }
+        self.add(record).map(|()| true)
+    }
+
     /// Replaces an entry's text, as the user edited it. False when there is
     /// no such entry or the text is the same.
     pub fn set_text(&mut self, id: &str, text: &str, now: Timestamp) -> io::Result<bool> {
@@ -418,6 +438,7 @@ impl History {
     pub fn clear(&mut self) -> io::Result<()> {
         let ids: Vec<String> = self.records.iter().map(|r| r.id.clone()).collect();
         self.delete(&ids)?;
+        self.generation += 1;
         self.unreadable.clear();
         self.save()?;
         // Recordings no entry names, such as those of entries removed by
@@ -834,6 +855,35 @@ mod tests {
         assert!(history.get("A").is_none());
         history.clear().unwrap();
         assert!(History::load(&folder.0).records().is_empty());
+    }
+
+    #[test]
+    fn entries_begun_before_a_clear_stay_gone() {
+        let folder = Folder::new("begun");
+        let mut history = History::load(&folder.0);
+        history
+            .add(record("A", "2026-12-01T10:00:00Z", "one"))
+            .unwrap();
+        let begun = history.generation();
+        history.clear().unwrap();
+
+        // Its recording is written after History was cleared.
+        let audio = history.audio_dir().to_owned();
+        let mut late = record("B", "2026-12-02T10:00:00Z", "two");
+        late.audio_file_name = Some(History::write_audio(&audio, "B", &[0.0, 0.5]).unwrap());
+        let path = audio.join(late.audio_file_name.as_deref().unwrap());
+        assert!(!history.add_begun(late, begun).unwrap());
+        assert!(!path.exists());
+        assert!(history.records().is_empty());
+        assert!(History::load(&folder.0).records().is_empty());
+
+        let now = history.generation();
+        assert!(
+            history
+                .add_begun(record("C", "2026-12-03T10:00:00Z", "three"), now)
+                .unwrap()
+        );
+        assert_eq!(History::load(&folder.0).records().len(), 1);
     }
 
     #[test]

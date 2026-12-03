@@ -2,7 +2,7 @@
 //! dictation, the two pages, the History window, and Home's activity and
 //! recent transcriptions.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -20,7 +20,7 @@ use crate::history::{self, History, Record, Retention, Timestamp};
 use crate::history_window::{Entry, HistoryWindow, Request};
 use crate::pages::home::Recent;
 use crate::shell_bridge::FocusedApp;
-use crate::statistics::{self, Report, Statistics, Use};
+use crate::statistics::{self, Day, Report, Statistics, Use};
 use crate::window;
 
 /// How often entries past their time are removed while the app runs; it
@@ -41,6 +41,8 @@ pub struct Usage {
     history: RefCell<History>,
     statistics: RefCell<Statistics>,
     window: RefCell<Option<Rc<HistoryWindow>>>,
+    /// The day the statistics shown end with.
+    shown_day: Cell<Option<Day>>,
 }
 
 impl Usage {
@@ -50,6 +52,7 @@ impl Usage {
             history: RefCell::new(History::load(dir)),
             statistics: RefCell::new(Statistics::load(dir)),
             window: RefCell::default(),
+            shown_day: Cell::default(),
         }
     }
 }
@@ -211,7 +214,10 @@ pub fn record_dictation(app: &Rc<App>, dictated: Dictated) {
         add(app, record);
         return;
     };
-    let audio_dir = app.usage.history.borrow().audio_dir().to_path_buf();
+    let (audio_dir, generation) = {
+        let history = app.usage.history.borrow();
+        (history.audio_dir().to_path_buf(), history.generation())
+    };
     let app = Rc::clone(app);
     glib::spawn_future_local(async move {
         let id = record.id.clone();
@@ -223,20 +229,30 @@ pub fn record_dictation(app: &Rc<App>, dictated: Dictated) {
             // The text counts more than its recording.
             Err(error) => eprintln!("typewhisper: saving a recording for History: {error}"),
         }
-        add(&app, record);
+        // History may have been deleted while the recording was written.
+        let added = app.usage.history.borrow_mut().add_begun(record, generation);
+        added_to_history(&app, added);
     });
 }
 
 fn add(app: &Rc<App>, record: Record) {
-    let added = app.usage.history.borrow_mut().add(record);
-    if let Err(error) = added {
-        eprintln!("typewhisper: saving History: {error}");
-        app.toast(&tr_with(
-            "The transcription could not be saved to History: {error}",
-            &[("error", &error.to_string())],
-        ));
+    let added = app.usage.history.borrow_mut().add(record).map(|()| true);
+    added_to_history(app, added);
+}
+
+fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) {
+    match added {
+        Ok(true) => refresh_history(app),
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("typewhisper: saving History: {error}");
+            app.toast(&tr_with(
+                "The transcription could not be saved to History: {error}",
+                &[("error", &error.to_string())],
+            ));
+            refresh_history(app);
+        }
     }
-    refresh_history(app);
 }
 
 /// Wires up History & Sync, Statistics, Home's activity and recent
@@ -251,6 +267,17 @@ pub fn start(app: &Rc<App>) {
         purge(&app);
         glib::ControlFlow::Continue
     });
+    // Week, Month and the current streak end today.
+    refresh_at_midnight(app);
+    app.ui.window.window.connect_is_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |window| {
+            if window.is_active() {
+                refresh_on_new_day(&app);
+            }
+        }
+    ));
 
     let page = &app.ui.history;
     {
@@ -403,9 +430,7 @@ pub fn open_window(app: &Rc<App>, id: Option<&str>, token: Option<String>) {
             let window = HistoryWindow::new(&application);
             let weak = Rc::downgrade(app);
             window.connect_requests(move |request| {
-                if let Some(app) = weak.upgrade() {
-                    handle(&app, request);
-                }
+                weak.upgrade().is_some_and(|app| handle(&app, request))
             });
             window.update(entries(app));
             *app.usage.window.borrow_mut() = Some(Rc::clone(&window));
@@ -415,7 +440,8 @@ pub fn open_window(app: &Rc<App>, id: Option<&str>, token: Option<String>) {
     window.present(id, token);
 }
 
-fn handle(app: &Rc<App>, request: Request) {
+/// Saves an edit or deletion from the window. False when that failed.
+fn handle(app: &Rc<App>, request: Request) -> bool {
     let changed = match &request {
         Request::SaveText { id, text } => app
             .usage
@@ -429,15 +455,20 @@ fn handle(app: &Rc<App>, request: Request) {
             .borrow_mut()
             .delete(std::slice::from_ref(id)),
     };
-    if let Err(error) = changed {
-        eprintln!("typewhisper: saving History: {error}");
-        let text = tr_with(
-            "History could not be saved: {error}",
-            &[("error", &error.to_string())],
-        );
-        app.toast(&text);
-    }
+    let saved = match changed {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("typewhisper: saving History: {error}");
+            let text = tr_with(
+                "History could not be saved: {error}",
+                &[("error", &error.to_string())],
+            );
+            app.toast(&text);
+            false
+        }
+    };
     refresh_history(app);
+    saved
 }
 
 /// Asks, then deletes every entry, as "Delete History" does on macOS.
@@ -538,17 +569,40 @@ pub fn refresh_history(app: &Rc<App>) {
 
 /// Shows the statistics of the chosen period, on Statistics and Home.
 pub fn refresh_statistics(app: &Rc<App>) {
-    let report = report(app);
+    let (today, _) = statistics::local(Timestamp::now());
+    let report = report(app, today);
     app.ui.statistics.show(&report);
     app.ui
         .home
         .show_activity(report.has_any_data, &report.summary);
+    app.usage.shown_day.set(Some(today));
 }
 
-fn report(app: &App) -> Report {
+/// Shows the statistics anew once the date has changed since they were
+/// shown.
+fn refresh_on_new_day(app: &Rc<App>) {
+    let (today, _) = statistics::local(Timestamp::now());
+    if app.usage.shown_day.get() != Some(today) {
+        refresh_statistics(app);
+    }
+}
+
+/// Shows the statistics anew after each midnight while the app runs. The
+/// timer does not count the time the computer sleeps, so the window also
+/// checks the date when it is activated.
+fn refresh_at_midnight(app: &Rc<App>) {
+    let weak = Rc::downgrade(app);
+    glib::timeout_add_local_once(statistics::until_next_day(Timestamp::now()), move || {
+        if let Some(app) = weak.upgrade() {
+            refresh_on_new_day(&app);
+            refresh_at_midnight(&app);
+        }
+    });
+}
+
+fn report(app: &App, today: Day) -> Report {
     let plugins = app.state.borrow().plugins.clone();
     let period = app.ui.statistics.chosen_period();
-    let (today, _) = statistics::local(Timestamp::now());
     app.usage.statistics.borrow().report(
         period,
         today,
