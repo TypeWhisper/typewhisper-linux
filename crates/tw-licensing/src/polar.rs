@@ -75,7 +75,7 @@ impl Device {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Validation {
     /// `granted`; older API versions also answered `revoked` or `disabled`.
-    #[serde(default)]
+    /// An answer without it cannot be read, so it never counts as revoked.
     pub status: String,
     #[serde(default)]
     pub benefit_id: Option<String>,
@@ -422,6 +422,17 @@ mod tests {
         let revoked: Validation = serde_json::from_str(r#"{"status":"revoked"}"#).unwrap();
         assert!(!revoked.granted());
         assert_eq!(revoked.entitlement(), None);
+    }
+
+    #[test]
+    fn reads_no_status_as_no_answer() {
+        assert!(serde_json::from_str::<Validation>("{}").is_err());
+        assert!(
+            serde_json::from_str::<Validation>(
+                r#"{"benefit_id":"5138b20a-57ba-48aa-a664-2139cd6df0de"}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

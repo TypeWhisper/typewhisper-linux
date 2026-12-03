@@ -117,7 +117,8 @@ pub struct Entered {
     /// Polar no longer knows: the app forgets it.
     pub gone: Option<Kind>,
     /// Activations that a failed try could not give back, for the app to
-    /// keep in its list.
+    /// keep in its list. The flow asked Polar for them, so they are in
+    /// `asked`.
     pub left: Retirements,
     /// The pass over the activations that wait to be ended, when Polar
     /// refused the key; the list it was given has changed.
@@ -199,6 +200,8 @@ pub fn enter_key<T: Transport>(
         }
         pass = Some(freed);
     }
+    // Their rollback asked Polar once already.
+    asked.extend(left.activation_ids().map(str::to_owned));
     Entered {
         outcome: Outcome::Activated(result),
         gone,

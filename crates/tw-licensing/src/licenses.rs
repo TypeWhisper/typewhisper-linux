@@ -271,6 +271,23 @@ impl Licenses {
         *self.record_mut(kind) = Record::default();
     }
 
+    /// Expires the active key of `kind` once its offline allowance ran out,
+    /// as after a check without a usable answer, also one that could not read
+    /// the key from the keyring. The key and its tier stay, so it can still be
+    /// deactivated and the next answer makes it active again. True when it
+    /// lapsed now.
+    pub fn lapse(&mut self, kind: Kind, now: SystemTime) -> bool {
+        let record = self.record_mut(kind);
+        // Failed checks never move the check time, so the allowance counts
+        // from the last answer.
+        let lapsed = record.status == Status::Active
+            && !record.checked_within(interval(kind) + OFFLINE_ALLOWANCE, now);
+        if lapsed {
+            record.status = Status::Expired;
+        }
+        lapsed
+    }
+
     /// Applies the answer to a check of the stored key of `kind`.
     pub fn apply_check(
         &mut self,
@@ -285,14 +302,7 @@ impl Licenses {
                 return Checked::Forget;
             }
             Err(error) => {
-                let record = self.record_mut(kind);
-                // Network errors never move the check time, so the allowance
-                // counts from the last answer.
-                let lapsed = record.status == Status::Active
-                    && !record.checked_within(interval(kind) + OFFLINE_ALLOWANCE, now);
-                if lapsed {
-                    record.status = Status::Expired;
-                }
+                let lapsed = self.lapse(kind, now);
                 return Checked::Failed { error, lapsed };
             }
         };
@@ -549,6 +559,23 @@ mod tests {
         let checked = licenses.apply_check(Kind::Commercial, Ok(granted(TEAM, true)), later);
         assert_eq!(checked, Checked::Confirmed);
         assert_eq!(licenses.commercial.status, Status::Active);
+    }
+
+    #[test]
+    fn lapses_without_a_check_once_the_allowance_ran_out() {
+        // As when the keyring cannot be read, so that no check is made.
+        let mut licenses = active(now() - 36 * DAY);
+        assert!(!licenses.lapse(Kind::Commercial, now()));
+        assert_eq!(licenses.commercial.status, Status::Active);
+        assert!(licenses.lapse(Kind::Commercial, now() + 2 * DAY));
+        assert_eq!(licenses.commercial.status, Status::Expired);
+        assert_eq!(licenses.commercial.entitlement, Some(team(false)));
+        assert_eq!(licenses.commercial.last_checked, Some(now() - 36 * DAY));
+        assert!(licenses.activated(Kind::Commercial));
+        // Once expired, nothing lapses again; a key that is not there neither.
+        assert!(!licenses.lapse(Kind::Commercial, now() + 3 * DAY));
+        assert!(!licenses.lapse(Kind::Supporter, now() + 400 * DAY));
+        assert_eq!(licenses.supporter, Record::default());
     }
 
     #[test]

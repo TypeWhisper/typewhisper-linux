@@ -115,6 +115,28 @@ impl Retirements {
         }
     }
 
+    /// Adds the activations of `other` that the list does not hold yet, with
+    /// the refusals counted so far.
+    pub fn merge(&mut self, other: Retirements) {
+        for entry in other.entries {
+            if !self.contains(&entry.credential.activation_id) {
+                self.entries.push(entry);
+            }
+        }
+    }
+
+    /// Keeps only the activations for which `keep` is true.
+    pub fn retain(&mut self, mut keep: impl FnMut(&Credential) -> bool) {
+        self.entries.retain(|e| keep(&e.credential));
+    }
+
+    /// The IDs of the activations in the list.
+    pub fn activation_ids(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .map(|e| e.credential.activation_id.as_str())
+    }
+
     /// Whether the list holds this activation.
     pub fn contains(&self, activation_id: &str) -> bool {
         self.entries
@@ -458,6 +480,31 @@ mod tests {
         sent.lock().unwrap().clear();
         retirements.retire(&polar, &[], &mut Asked::new());
         assert_eq!(*sent.lock().unwrap(), ["limited", "malformed"]);
+    }
+
+    #[test]
+    fn merges_lists_with_their_refusals() {
+        let mut held = Retirements::default();
+        held.add(credential("malformed"));
+        held.add(credential("both"));
+        let polar = client(vec![("malformed", Ok(status(422, r#"{"detail":[]}"#)))]);
+        held.retire(&polar, &[], &mut Asked::new());
+        let mut list = Retirements::default();
+        list.add(credential("both"));
+        list.add(credential("listed"));
+        held.add(credential("both"));
+        list.merge(held);
+        let merged: Vec<_> = list
+            .entries
+            .iter()
+            .map(|e| (e.credential.activation_id.as_str(), e.rejected))
+            .collect();
+        assert_eq!(merged, [("both", 0), ("listed", 0), ("malformed", 1)]);
+        list.retain(|c| c.activation_id != "listed");
+        assert_eq!(
+            list.activation_ids().collect::<Vec<_>>(),
+            ["both", "malformed"]
+        );
     }
 
     #[test]

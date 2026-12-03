@@ -292,6 +292,20 @@ fn keeps_an_activation_it_could_not_give_back() {
     assert_eq!(left.into_credentials(), [credential()]);
 }
 
+#[test]
+fn counts_the_rollback_of_a_failed_try_as_asked() {
+    let server = Server::start(vec![
+        reply(200, "activate-individual.json"),
+        reply(500, "not-found.json"),
+        reply(503, "not-found.json"),
+    ]);
+    let entered = enter_key(&server.client(), KEY, &device(), &[], None);
+    assert!(matches!(entered.outcome, Outcome::Activated(Err(_))));
+    assert_eq!(entered.left.clone().into_credentials(), [credential()]);
+    // A later pass of the same flow does not ask Polar again right away.
+    assert!(entered.asked.contains(ACTIVATION));
+}
+
 /// A list of activations to end, each given as its key and ID.
 fn waiting(entries: &[(&str, &str)]) -> Retirements {
     let mut retirements = Retirements::default();
@@ -792,4 +806,28 @@ fn reports_an_answer_it_cannot_read() {
         server.client().validate(&credential()),
         Err(Error::BadAnswer(_))
     ));
+}
+
+#[test]
+fn keeps_the_license_when_an_answer_names_no_status() {
+    let server = Server::start(vec![Reply {
+        body: "{}".to_owned(),
+        ..reply(200, "not-found.json")
+    }]);
+    let result = server.client().validate(&credential());
+    assert!(matches!(result, Err(Error::BadAnswer(_))), "{result:?}");
+    // Within the offline allowance, the license stays as it was.
+    let checked_at = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    let mut licenses = Licenses::default();
+    licenses.activate(
+        Entitlement::Commercial {
+            tier: CommercialTier::Individual,
+            lifetime: false,
+        },
+        checked_at,
+    );
+    let checked = licenses.apply_check(Kind::Commercial, result, SystemTime::now());
+    assert!(matches!(checked, Checked::Failed { lapsed: false, .. }));
+    assert_eq!(licenses.commercial.status, Status::Active);
+    assert_eq!(licenses.commercial.last_checked, Some(checked_at));
 }
