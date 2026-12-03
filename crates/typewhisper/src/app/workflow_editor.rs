@@ -591,7 +591,7 @@ impl Editor {
             .child(&view)
             .build();
 
-        let apps = w.trigger.app_bundle_identifiers.clone();
+        let apps = initial_apps(&w.trigger);
         let excluded = w.trigger.excluded_app_bundle_identifiers.clone();
         let editor = Rc::new(Self {
             app: Rc::downgrade(app),
@@ -1018,24 +1018,7 @@ impl Editor {
                 trigger
             }
             MANUAL => Trigger::manual(),
-            _ => {
-                let mut trigger = original.clone();
-                trigger.app_bundle_identifiers = self.apps.borrow().clone();
-                trigger.excluded_app_bundle_identifiers.clear();
-                trigger.excluded_website_patterns.clear();
-                // As macOS picks the kind of an automatic trigger.
-                let kind = if !trigger.app_bundle_identifiers.is_empty() {
-                    TriggerKind::App
-                } else if !trigger.website_patterns.is_empty() {
-                    TriggerKind::Website
-                } else if !trigger.hotkeys.is_empty() {
-                    TriggerKind::Hotkey
-                } else {
-                    TriggerKind::App
-                };
-                trigger.kind = kind.raw().to_owned();
-                trigger
-            }
+            _ => automatic_trigger(original, self.apps.borrow().clone()),
         };
         trigger.extra = original.extra.clone();
         w.trigger = trigger;
@@ -1135,14 +1118,14 @@ impl Editor {
         let mode = self.trigger_mode();
         self.apps_group.set_visible(mode == AUTOMATIC);
         self.excluded_group.set_visible(mode == ALWAYS);
-        let original = &self.original.trigger;
+        let trigger = &draft.trigger;
         let note = match mode.as_str() {
             MANUAL => tr("It never runs automatically after dictation."),
             ALWAYS => tr("Runs when no workflow for the app in front matches."),
-            _ if !original.website_patterns.is_empty() => tr(
+            _ if !trigger.website_patterns.is_empty() => tr(
                 "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here.",
             ),
-            _ if !original.hotkeys.is_empty() => tr(
+            _ if !trigger.hotkeys.is_empty() => tr(
                 "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet.",
             ),
             _ => String::new(),
@@ -1319,6 +1302,46 @@ impl Editor {
     }
 }
 
+/// The apps the editor starts with for an Automatic trigger: those of the
+/// workflow's trigger, unless it is Manual. As macOS turns the parts of a
+/// Manual trigger off, a Dictation Only workflow that opens as Automatic
+/// runs in no app the user did not select, and saving it unchanged asks for
+/// one.
+fn initial_apps(trigger: &Trigger) -> Vec<String> {
+    if trigger.kind() == Some(TriggerKind::Manual) {
+        Vec::new()
+    } else {
+        trigger.app_bundle_identifiers.clone()
+    }
+}
+
+/// The trigger an Automatic choice saves with the selected `apps`, from the
+/// workflow's trigger, `original`. What the editor does not show, such as
+/// hotkeys from macOS, stays, except from a Manual trigger, which starts
+/// afresh as macOS writes it.
+fn automatic_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
+    let mut trigger = if original.kind() == Some(TriggerKind::Manual) {
+        Trigger::apps(Vec::new())
+    } else {
+        original.clone()
+    };
+    trigger.app_bundle_identifiers = apps;
+    trigger.excluded_app_bundle_identifiers.clear();
+    trigger.excluded_website_patterns.clear();
+    // As macOS picks the kind of an automatic trigger.
+    let kind = if !trigger.app_bundle_identifiers.is_empty() {
+        TriggerKind::App
+    } else if !trigger.website_patterns.is_empty() {
+        TriggerKind::Website
+    } else if !trigger.hotkeys.is_empty() {
+        TriggerKind::Hotkey
+    } else {
+        TriggerKind::App
+    };
+    trigger.kind = kind.raw().to_owned();
+    trigger
+}
+
 /// The translation processor a Translation workflow saves: its own, else
 /// `llmPrompt` for a new one, as Linux translates with the language model.
 /// One that has none keeps none, which macOS reads as `llmPrompt` too, so
@@ -1335,6 +1358,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_manual_trigger_brings_no_apps_into_automatic() {
+        // Imported: Dictation Only, Manual, with an app and a website.
+        let mut manual = Trigger::manual();
+        manual.app_bundle_identifiers = vec!["org.gnome.TextEditor".to_owned()];
+        manual.website_patterns = vec!["example.com".to_owned()];
+        let apps = initial_apps(&manual);
+        assert!(apps.is_empty());
+        // Opened as Automatic and saved unchanged: no app or website to run
+        // in, which the editor refuses until the user selects an app.
+        let saved = automatic_trigger(&manual, apps);
+        assert_eq!(saved.kind(), Some(TriggerKind::App));
+        assert!(saved.app_bundle_identifiers.is_empty() && saved.website_patterns.is_empty());
+        // The user selects an app.
+        let chosen = automatic_trigger(&manual, vec!["org.gnome.Ptyxis".to_owned()]);
+        assert_eq!(chosen.app_bundle_identifiers, ["org.gnome.Ptyxis"]);
+        // An App trigger keeps its apps and what the editor does not show.
+        let mut app = Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]);
+        app.website_patterns = vec!["example.com".to_owned()];
+        assert_eq!(initial_apps(&app), ["org.gnome.TextEditor"]);
+        let kept = automatic_trigger(&app, Vec::new());
+        assert_eq!(kept.kind(), Some(TriggerKind::Website));
+        assert_eq!(kept.website_patterns, ["example.com"]);
+    }
 
     #[test]
     fn a_translation_keeps_its_processor_or_its_lack_of_one() {
