@@ -43,10 +43,10 @@ const LIST_ATTEMPTS: usize = 3;
 /// showing this.
 const NOT_WANTED: &str = "The request is no longer wanted.";
 /// Why a run that waits for its plugin stops when the plugin's settings,
-/// profiles or keys changed meanwhile. Its request starts over with the
-/// settings of the moment, so no text goes out with superseded ones. Not
-/// shown.
-const CHANGED: &str = "The plugin's settings changed.";
+/// profiles or keys changed meanwhile, or the plugin was found again in
+/// another version. Its request starts over with the plugin and settings
+/// of the moment, so no text goes out with superseded ones. Not shown.
+const CHANGED: &str = "The plugin or its settings changed.";
 
 /// A provider with the plugin that offers it.
 #[derive(Clone, Debug)]
@@ -111,6 +111,8 @@ pub(super) type Wanted = Rc<dyn Fn() -> bool>;
 /// A run that waits for its plugin.
 struct Waiting {
     plugin_id: String,
+    /// The plugin as it was installed when the run was held.
+    installed: InstalledPlugin,
     /// What it runs for.
     purpose: Purpose,
     /// Where a change or a cancel says why it may not go on.
@@ -188,7 +190,7 @@ pub(super) fn changed(app: &Rc<App>) {
     // changed.
     let mut waiting = std::mem::take(&mut app.language_models.borrow_mut().waiting);
     refuse_waiting(&mut waiting, |run| {
-        eligible(app, &run.plugin_id, run.purpose).err()
+        after_change(&run.installed, eligible(app, &run.plugin_id, run.purpose))
     });
     app.language_models.borrow_mut().waiting = waiting;
     let ids: Vec<String> = plugins(app).into_iter().map(|p| p.manifest.id).collect();
@@ -205,6 +207,20 @@ pub(super) fn changed(app: &Rc<App>) {
     };
     stop(gone);
     super::workflows::providers_changed(app);
+}
+
+/// Why a run that waits for the plugin `held` may not go on after a change,
+/// given the plugin with its ID as it may run now, `current`. A plugin found
+/// again in another version or place makes the request start over with it.
+fn after_change(
+    held: &InstalledPlugin,
+    current: Result<InstalledPlugin, String>,
+) -> Option<String> {
+    match current {
+        Err(why) => Some(why),
+        Ok(current) if !super::same_plugin(held, &current) => Some(CHANGED.to_owned()),
+        Ok(_) => None,
+    }
 }
 
 /// A request may no longer be wanted, such as after a dictation was
@@ -623,6 +639,7 @@ fn hold(
         .retain(|waiting| waiting.run.strong_count() > 0);
     models.waiting.push(Waiting {
         plugin_id: id.to_owned(),
+        installed: plugin.clone(),
         purpose,
         run: Arc::downgrade(&refused),
         wanted,
@@ -1133,6 +1150,7 @@ mod tests {
     fn waiting(id: &str, purpose: Purpose, run: &Refused, wanted: Option<Wanted>) -> Waiting {
         Waiting {
             plugin_id: id.to_owned(),
+            installed: installed(id),
             purpose,
             run: Arc::downgrade(run),
             wanted,
@@ -1257,6 +1275,27 @@ mod tests {
         // Cancelled while it waits: the plugin gets neither settings nor
         // text.
         assert!(send_behind_a_slow_request(|current, _| current.set(false)).is_empty());
+    }
+
+    #[test]
+    fn a_waiting_run_starts_over_with_a_plugin_found_in_another_version() {
+        let held = installed("cloud");
+        // Found again as it was, such as after another plugin was
+        // installed: the run goes on.
+        assert_eq!(after_change(&held, Ok(installed("cloud"))), None);
+        // Updated meanwhile: the request starts over with the new version.
+        let mut updated = installed("cloud");
+        updated.manifest.version = "0.2.0".to_owned();
+        let why = after_change(&held, Ok(updated));
+        assert_eq!(gate_result(why), Err(Stop::StartOver));
+        let mut moved = installed("cloud");
+        moved.dir = "elsewhere".into();
+        assert_eq!(after_change(&held, Ok(moved)), Some(CHANGED.to_owned()));
+        // Turned off or refused: the reason why.
+        assert_eq!(
+            after_change(&held, Err("Turned off.".to_owned())),
+            Some("Turned off.".to_owned())
+        );
     }
 
     #[test]
