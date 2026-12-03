@@ -877,7 +877,9 @@ fn engine_refusal(app: &App) -> Option<Response> {
 
 /// Why the managed settings do not let audio go to the engine in use and its
 /// model, as File Transcription checks before a batch, or leave no engine
-/// to use.
+/// to use. A model that is not known yet is not refused here: the request
+/// waits for it or hears that it loads, and [`dictation_refusal`] checks it
+/// right before the audio is sent.
 fn policy_refusal(app: &App) -> Option<Response> {
     let setup = app.setup.borrow();
     let Some(engine) = setup.engine() else {
@@ -893,8 +895,16 @@ fn policy_refusal(app: &App) -> Option<Response> {
             _ => None,
         };
     };
+    let manifest = &engine.manifest;
     let model = setup.current_model().map(|m| m.id.as_str());
-    app.audio_refusal(engine, model).map(policy_error)
+    app.restrictions()
+        .audio_so_far(
+            &manifest.id,
+            &manifest.locality,
+            &manifest.categories,
+            model,
+        )
+        .map(policy_error)
 }
 
 /// A managed setting's refusal, with 403 as on Windows.

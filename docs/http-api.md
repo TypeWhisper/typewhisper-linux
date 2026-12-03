@@ -104,8 +104,12 @@ goes to the engine, as for a dictation. So does any transcription while they
 refuse every installed engine. A request that names a refused engine
 or model gets 403 as well, and `await_download` does not download a model
 under `AllowModelDownloads: false`. `/v1/dictation/start` gets 403 before the
-recording starts, as on Windows; the dictation checks again before its audio
-goes to the engine, as one of the hotkeys does.
+recording starts, as on Windows (macOS answers 409); the dictation checks
+again before its audio goes to the engine, as one of the hotkeys does. While
+the engine starts, and after it restarts, it has no model yet. The checks
+before the audio is read then leave the model out, so a transcription waits
+for the enforced model with `await_download` or gets 503 while it loads, and
+a dictation start gets 409.
 
 ## Diagnostics
 
