@@ -198,9 +198,11 @@ pub struct Source<'a> {
     /// The plugin ID of the engine, such as `com.typewhisper.parakeet`.
     pub engine_id: Option<&'a str>,
     pub model_id: Option<&'a str>,
-    /// The language the dictation asked for; `None` lets the engine detect it.
+    /// The one language of the text: the one the dictation asked for, or the
+    /// one selected for an engine that takes none. `None` when the engine
+    /// detects it.
     pub language: Option<&'a str>,
-    /// The languages the engine detects among.
+    /// The languages the text may be in, in the user's order.
     pub language_hints: &'a [String],
     /// The language the engine reports.
     pub detected_language: Option<&'a str>,

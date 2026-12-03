@@ -49,7 +49,7 @@ use crate::hotkeys::{
 };
 use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
-use crate::languages::{self, LanguageSelection, Task};
+use crate::languages::{self, LanguageSelection, Task, TextLanguages};
 use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
@@ -285,7 +285,7 @@ struct Recording {
     /// Who transcribes it, for the texts that explain a failure.
     source: Source,
     /// The language and task as they were when it began.
-    options: TranscriptionOptions,
+    asked: Asked,
     /// Its dictation's number.
     run: u64,
     /// The output settings as they were when it began.
@@ -298,6 +298,13 @@ struct Recording {
     microphone: Option<String>,
     /// When it began, which is when an unloaded model began to load again.
     began: Instant,
+}
+
+/// What a dictation asks of the engine, and the languages of the text it
+/// gives, for the steps after the engine.
+struct Asked {
+    options: TranscriptionOptions,
+    text_languages: TextLanguages,
 }
 
 /// What a dictation's recording gave.
@@ -1280,11 +1287,15 @@ impl App {
     }
 
     /// What the next dictation asks of the engine: the spoken language and the
-    /// task, as far as the model in use takes them.
-    fn transcription_options(&self) -> TranscriptionOptions {
-        match self.spoken_languages() {
-            Some(support) => languages::options(&self.language_selection(), self.task(), &support),
-            None => TranscriptionOptions::default(),
+    /// task, as far as the model in use takes them. The text keeps the
+    /// selected languages also where the engine takes none.
+    fn transcription_options(&self) -> Asked {
+        let support = self.spoken_languages().unwrap_or_default();
+        let selection = self.language_selection();
+        let options = languages::options(&selection, self.task(), &support);
+        Asked {
+            text_languages: languages::text_languages(&selection, &support, &options),
+            options,
         }
     }
 
@@ -3552,7 +3563,7 @@ fn start_recording(app: &Rc<App>) {
             state.recorder = Some(Recording {
                 recorder,
                 source: app.source(),
-                options: app.transcription_options(),
+                asked: app.transcription_options(),
                 run,
                 output,
                 target,
@@ -3697,7 +3708,7 @@ fn stop_recording(app: Rc<App>) {
     let Recording {
         recorder,
         source,
-        options,
+        asked,
         run,
         output,
         target,
@@ -3732,7 +3743,7 @@ fn stop_recording(app: Rc<App>) {
         let (transcribed, plugin_id) = match heard {
             Ok(Ok(samples)) => {
                 let shown = Some((run, began));
-                transcribe_dictation(&app, samples, source, options, shown, loading).await
+                transcribe_dictation(&app, samples, source, asked, shown, loading).await
             }
             Ok(Err(heard)) => (Ok(heard), None),
             Err(error) => (Err(error), None),
@@ -3868,7 +3879,7 @@ async fn transcribe_dictation(
     app: &Rc<App>,
     samples: Vec<f32>,
     source: Source,
-    options: TranscriptionOptions,
+    asked: Asked,
     shown_for: Option<(u64, Instant)>,
     shown: bool,
 ) -> (Result<Heard, CallError>, Option<u64>) {
@@ -3881,6 +3892,10 @@ async fn transcribe_dictation(
     let processing = text_processing::options(app);
     let engine_id = app.engine().map(|e| e.manifest.id);
     let model_id = app.current_model().map(|m| m.id);
+    let Asked {
+        options,
+        text_languages,
+    } = asked;
     let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
         let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
         let result = process
@@ -3890,8 +3905,8 @@ async fn transcribe_dictation(
         let origin = postprocessing::Source {
             engine_id: engine_id.as_deref(),
             model_id: model_id.as_deref(),
-            language: options.language.as_deref(),
-            language_hints: &options.language_hints,
+            language: text_languages.language.as_deref(),
+            language_hints: &text_languages.candidates,
             detected_language: result["language"].as_str(),
             translate: options.translate,
         };
@@ -4122,7 +4137,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         return;
     };
     let source = app.source();
-    let options = app.transcription_options();
+    let Asked {
+        options,
+        text_languages,
+    } = app.transcription_options();
     let effects = app.setup.borrow_mut().begin_dictation();
     {
         let mut state = app.state.borrow_mut();
@@ -4151,8 +4169,8 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             // As on macOS, numbers, dates and times as in every
             // transcription; the other steps are for dictations.
             let origin = postprocessing::Source {
-                language: options.language.as_deref(),
-                language_hints: &options.language_hints,
+                language: text_languages.language.as_deref(),
+                language_hints: &text_languages.candidates,
                 detected_language: result["language"].as_str(),
                 translate: options.translate,
                 ..postprocessing::Source::default()
