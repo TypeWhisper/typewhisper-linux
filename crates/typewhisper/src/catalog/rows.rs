@@ -475,7 +475,7 @@ mod tests {
         };
         assert_eq!(
             shown(&cloud_llm, "en"),
-            ["Claude", "Gemini", "OpenAI", "OpenAI Compatible"]
+            ["Claude", "Gemini", "OpenAI Compatible"]
         );
         let search = |query: &str| Filter {
             query: query.into(),
@@ -519,7 +519,7 @@ mod tests {
         );
         assert_eq!(
             function_options(&rows, Hosting::Cloud),
-            ["transcription", "llm", "tts", "action"]
+            ["transcription", "llm", "action"]
         );
         let mut filter = Filter {
             functions: BTreeSet::from(["memory".to_owned(), "llm".to_owned()]),

@@ -25,8 +25,8 @@ impl JobControl {
         let button = gtk::Button::builder()
             .label(label)
             .valign(gtk::Align::Center)
-            .css_classes(["suggested-action"])
             .build();
+        button.add_css_class("suggested-action");
         button.update_property(&[gtk::accessible::Property::Description(about)]);
         let progress = gtk::ProgressBar::builder()
             .show_text(true)
@@ -40,8 +40,8 @@ impl JobControl {
         let cancel = gtk::Button::builder()
             .label(tr("Cancel"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        cancel.add_css_class("flat");
         cancel.update_property(&[gtk::accessible::Property::Description(about)]);
         let downloading = gtk::Box::builder()
             .spacing(6)

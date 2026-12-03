@@ -21,7 +21,7 @@ on:
         description: The app, or a plugin by its folder under plugins/
         required: true
         type: choice
-        options: [app, groq, openai-compatible, parakeet, whisper-cpp]
+        options: [app, groq, openai, openai-compatible, parakeet, whisper-cpp]
       dry_run:
         description: Build and test everything, but publish nothing
         required: true

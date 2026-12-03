@@ -1,0 +1,911 @@
+//! The process side of TypeWhisper's cloud transcription plugins.
+//!
+//! A cloud plugin names its service's models and languages and turns one
+//! recording into text, in an [`Engine`]. This crate does the rest, as the
+//! Groq plugin does by hand: the protocol loop, the API key and the model from
+//! the host's `settings.update`, the recording between `transcription.begin`
+//! and `transcription.end`, the time limit and the reply. [`chunks`] splits
+//! long recordings for services with an upload limit.
+//!
+//! The plugin keeps nothing on disk. The host gives it the key, the chosen
+//! model and its other settings after `initialize` and whenever they change.
+
+pub mod chunks;
+
+use std::io::{self, Write};
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+pub use tw_openai_transcription::{Error, ErrorKind, SAMPLE_RATE, Segment, Transcript};
+use tw_plugin_protocol::{
+    CAPABILITY_SETTINGS, ErrorData, Frame, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE,
+    TranscriptionOptions, error_kind, read_frame, write_frame,
+};
+
+/// The secret that holds the API key, as the macOS plugins name it.
+pub const API_KEY: &str = "api-key";
+/// The setting with the chosen model, as in the macOS and Windows plugins.
+pub const SELECTED_MODEL: &str = "selectedModel";
+/// JSON-RPC error code of a failed transcription; `data.kind` says why.
+pub const TRANSCRIPTION_FAILED: i64 = -32020;
+/// Time for the requests besides the length of the audio, so that the plugin
+/// gives up before the host's watchdog does: the host allows 30 seconds plus
+/// the length of the audio.
+pub const REQUEST_TIME: Duration = Duration::from_secs(25);
+/// How much longer than the plugin the host waits, so that the plugin's own
+/// timeout reaches the user, not the host's.
+const HOST_MARGIN: Duration = Duration::from_secs(5);
+
+/// A model of the service.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Model {
+    /// The service's name for it, as the requests send it.
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Translates into English.
+    pub translates: bool,
+    /// Takes several languages and detects the spoken one among them.
+    pub language_hints: bool,
+    /// The spoken languages of this model, when they differ from the
+    /// plugin's [`Engine::languages`].
+    pub languages: Option<&'static [&'static str]>,
+}
+
+impl Model {
+    /// A model that transcribes one language at a time and does not translate.
+    pub const fn new(id: &'static str, name: &'static str) -> Self {
+        Self {
+            id,
+            name,
+            translates: false,
+            language_hints: false,
+            languages: None,
+        }
+    }
+
+    pub const fn translating(self) -> Self {
+        Self {
+            translates: true,
+            ..self
+        }
+    }
+
+    pub const fn with_language_hints(self) -> Self {
+        Self {
+            language_hints: true,
+            ..self
+        }
+    }
+
+    pub const fn with_languages(self, languages: &'static [&'static str]) -> Self {
+        Self {
+            languages: Some(languages),
+            ..self
+        }
+    }
+}
+
+/// One cloud service.
+pub trait Engine {
+    /// The plugin's ID, the same as on macOS and Windows, such as
+    /// `com.typewhisper.openai`.
+    fn plugin_id(&self) -> &'static str;
+
+    /// The service's name, for the log.
+    fn name(&self) -> &'static str;
+
+    /// The models on offer now, in the order of the macOS and Windows
+    /// plugins. The first is their default. Never empty.
+    fn models(&self) -> Vec<&'static Model>;
+
+    /// The model to use for a saved or requested ID, or `None` for an ID the
+    /// plugin does not know. A plugin maps a retired model to its successor
+    /// here.
+    fn model(&self, id: &str) -> Option<&'static Model> {
+        self.models().into_iter().find(|m| m.id == id)
+    }
+
+    /// The codes of the spoken languages it transcribes, as Whisper writes
+    /// them, such as `de` or `yue`, or with a region, such as `en-GB`. A model
+    /// can name its own, see [`Model::languages`].
+    fn languages(&self) -> &'static [&'static str];
+
+    /// The time a recording's requests may take besides the length of its
+    /// audio. A plugin that needs more than [`REQUEST_TIME`], such as one that
+    /// tries a second API after the first fails, asks the host for the longer
+    /// time in `initialize`.
+    fn request_time(&self) -> Duration {
+        REQUEST_TIME
+    }
+
+    /// Turns one recording into text, each request within [`Job::time_left`].
+    fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error>;
+}
+
+/// One recording to transcribe.
+pub struct Job<'a> {
+    pub api_key: &'a str,
+    pub model: &'static Model,
+    /// 16 kHz mono samples, never empty.
+    pub samples: &'a [f32],
+    pub options: &'a TranscriptionOptions,
+    /// The plugin's other settings, by name.
+    pub settings: &'a Map<String, Value>,
+    /// When the answer has to be there.
+    pub deadline: Instant,
+}
+
+impl Job<'_> {
+    /// The time left for the next request, or a timeout once the recording's
+    /// time is up, so that a part after the last one gets no time of its own.
+    pub fn time_left(&self) -> Result<Duration, Error> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error::new(
+                ErrorKind::Timeout,
+                "The transcription took too long.",
+            ));
+        }
+        Ok(left)
+    }
+
+    /// The spoken language, or `None` to let the service detect it.
+    pub fn language(&self) -> Option<&str> {
+        spoken(self.options.language.as_deref())
+    }
+
+    /// The spoken language and the language hints, in the user's order and
+    /// each once, as the macOS plugins send them to services that take
+    /// several.
+    pub fn languages(&self) -> Vec<&str> {
+        let mut languages: Vec<&str> = Vec::new();
+        let candidates = std::iter::once(self.options.language.as_deref())
+            .chain(self.options.language_hints.iter().map(|l| Some(l.as_str())));
+        for language in candidates.filter_map(spoken) {
+            if !languages.iter().any(|l| l.eq_ignore_ascii_case(language)) {
+                languages.push(language);
+            }
+        }
+        languages
+    }
+
+    /// The dictionary terms in the host's prompt, see [`dictionary_terms`].
+    pub fn terms(&self) -> Vec<&str> {
+        dictionary_terms(self.options.prompt.as_deref())
+    }
+
+    /// A text setting or the value of a choice, trimmed, or `None` when it
+    /// is missing or blank.
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        self.settings
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// A switch, or `default` while the user has not flipped it.
+    pub fn switch(&self, name: &str, default: bool) -> bool {
+        self.settings
+            .get(name)
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
+    }
+}
+
+/// A language code without blanks and the `auto` sentinel.
+fn spoken(language: Option<&str>) -> Option<&str> {
+    language
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("auto"))
+}
+
+/// The terms of the host's prompt: the words of the user's dictionary that
+/// help the service spell names, joined by commas. Each term comes once, the
+/// first spelling wins, as the Windows app reads the prompt.
+pub fn dictionary_terms(prompt: Option<&str>) -> Vec<&str> {
+    let mut terms: Vec<&str> = Vec::new();
+    for term in prompt.unwrap_or_default().split(',').map(str::trim) {
+        if !term.is_empty()
+            && !terms
+                .iter()
+                .any(|t| t.to_lowercase() == term.to_lowercase())
+        {
+            terms.push(term);
+        }
+    }
+    terms
+}
+
+/// The length of `samples` samples of the protocol's audio.
+pub fn audio_length(samples: usize) -> Duration {
+    Duration::from_millis(samples as u64 * 1000 / u64::from(SAMPLE_RATE))
+}
+
+type RpcError = (i64, String, Option<&'static str>, Option<String>);
+type RpcResult = Result<Value, RpcError>;
+
+/// The plugin process: the engine and what the host told it.
+pub struct Plugin<E> {
+    engine: E,
+    api_key: Option<String>,
+    model: &'static Model,
+    settings: Map<String, Value>,
+    /// The request ID, language and prompt of the open request, and its audio.
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    request_id: Value,
+    options: TranscriptionOptions,
+    samples: Vec<f32>,
+}
+
+impl<E: Engine> Plugin<E> {
+    pub fn new(engine: E) -> Self {
+        let model = engine.models()[0];
+        Self {
+            engine,
+            api_key: None,
+            model,
+            settings: Map::new(),
+            pending: None,
+        }
+    }
+
+    pub fn engine(&self) -> &E {
+        &self.engine
+    }
+
+    /// The model the next transcription uses.
+    pub fn model(&self) -> &'static Model {
+        self.model
+    }
+
+    pub fn api_key(&self) -> Option<&str> {
+        self.api_key.as_deref()
+    }
+
+    fn handle(&mut self, method: &str, params: &Value) -> RpcResult {
+        match method {
+            "initialize" => {
+                if params["protocolVersion"].as_u64() != Some(u64::from(PROTOCOL_VERSION)) {
+                    return Err(rpc_error(-32000, "unsupported protocol version"));
+                }
+                Ok(self.info())
+            }
+            SETTINGS_UPDATE => {
+                let settings: PluginSettings = serde_json::from_value(params.clone())
+                    .map_err(|e| rpc_error(-32602, &format!("invalid settings: {e}")))?;
+                self.api_key = settings.secret(API_KEY).map(str::to_owned);
+                let selected = settings.values.get(SELECTED_MODEL).and_then(Value::as_str);
+                if let Some(model) = selected.and_then(|id| self.engine.model(id)) {
+                    self.model = model;
+                }
+                self.settings = settings.values;
+                Ok(json!({"configured": self.api_key.is_some()}))
+            }
+            // Cloud models are always there.
+            "models.download" => Ok(json!({"installed": true})),
+            "transcription.loadModel" => {
+                if let Some(id) = params["modelId"].as_str() {
+                    self.model = self
+                        .engine
+                        .model(id)
+                        .ok_or_else(|| rpc_error(-32001, &format!("unknown model {id}")))?;
+                }
+                if self.api_key.is_none() {
+                    return Err(not_configured());
+                }
+                Ok(json!({"loadMs": 0}))
+            }
+            "transcription.begin" => {
+                let options = serde_json::from_value(params.clone())
+                    .map_err(|e| rpc_error(-32602, &format!("invalid request: {e}")))?;
+                self.pending = Some(Pending {
+                    request_id: params["requestId"].clone(),
+                    options,
+                    samples: Vec::new(),
+                });
+                Ok(json!({}))
+            }
+            "transcription.end" => {
+                let pending = self
+                    .pending
+                    .take()
+                    .ok_or_else(|| rpc_error(-32003, "no open request"))?;
+                self.transcribe(pending)
+            }
+            "shutdown" => Ok(json!({})),
+            other => Err(rpc_error(-32601, &format!("unknown method {other}"))),
+        }
+    }
+
+    /// The answer to `initialize`: the models, and what each does with the
+    /// spoken languages.
+    fn info(&self) -> Value {
+        let models = self.engine.models();
+        let listed: Vec<Value> = models
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut model = json!({
+                    "id": m.id, "name": m.name, "recommended": i == 0,
+                    "supportsTranslation": m.translates,
+                    // A cloud model needs no download.
+                    "sizeBytes": 0, "installed": true
+                });
+                if m.language_hints {
+                    model["acceptsLanguageHints"] = json!(true);
+                }
+                if let Some(languages) = m.languages {
+                    model["supportedLanguages"] = json!(languages);
+                }
+                model
+            })
+            .collect();
+        let mut info = json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "pluginId": self.engine.plugin_id(),
+            "capabilities": ["transcription", CAPABILITY_SETTINGS],
+            "supportedLanguages": self.engine.languages(),
+            "supportsTranslation": models.iter().any(|m| m.translates),
+            "models": listed
+        });
+        let request_time = self.engine.request_time();
+        if request_time > REQUEST_TIME {
+            let host = (request_time + HOST_MARGIN).as_secs_f64().ceil() as u64;
+            info["transcriptionTimeout"] = json!({"baseSeconds": host});
+        }
+        info
+    }
+
+    fn transcribe(&self, pending: Pending) -> RpcResult {
+        let started = Instant::now();
+        let api_key = self.api_key.as_deref().ok_or_else(not_configured)?;
+        let audio = audio_length(pending.samples.len());
+        let options = &pending.options;
+        if pending.samples.is_empty() {
+            return Err(self.failure(Error::new(ErrorKind::InvalidRequest, "No audio captured.")));
+        }
+        // Asked again, so that a model the service has retired since it was
+        // chosen gives way to its successor.
+        let model = self.engine.model(self.model.id).unwrap_or(self.model);
+        if options.translate && !model.translates {
+            let message = format!("{} does not translate.", model.name);
+            return Err(self.failure(Error::new(ErrorKind::InvalidRequest, message)));
+        }
+        let job = Job {
+            api_key,
+            model,
+            samples: &pending.samples,
+            options,
+            settings: &self.settings,
+            deadline: started + self.engine.request_time() + audio,
+        };
+        let transcript = self.engine.transcribe(&job).map_err(|e| self.failure(e))?;
+        Ok(json!({
+            "requestId": pending.request_id,
+            "text": transcript.text,
+            "language": transcript.language,
+            "noSpeechProbability": transcript.no_speech_probability(),
+            "audioMs": audio.as_millis() as u64,
+            "decodeMs": started.elapsed().as_millis() as u64
+        }))
+    }
+
+    /// The service's error as a JSON-RPC error. The details go to the log;
+    /// they never hold the key.
+    fn failure(&self, error: Error) -> RpcError {
+        eprintln!("{}: {error}", self.engine.name());
+        let detail = service_detail(&error);
+        (
+            TRANSCRIPTION_FAILED,
+            error.message,
+            Some(error.kind.name()),
+            detail,
+        )
+    }
+
+    /// Takes the audio of the open request.
+    fn audio(&mut self, samples: Vec<f32>) {
+        if let Some(pending) = self.pending.as_mut() {
+            pending.samples.extend(samples);
+        }
+    }
+}
+
+/// The service's own words in an answer with an error status, which the
+/// host shows after its explanation: the message of "API error 400: …".
+fn service_detail(error: &Error) -> Option<String> {
+    let status = error.status?;
+    if !matches!(error.kind, ErrorKind::InvalidRequest | ErrorKind::Server) {
+        return None;
+    }
+    error
+        .message
+        .strip_prefix(&format!("API error {status}: "))
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_owned)
+}
+
+fn rpc_error(code: i64, message: &str) -> RpcError {
+    (code, message.to_owned(), None, None)
+}
+
+fn not_configured() -> RpcError {
+    (
+        TRANSCRIPTION_FAILED,
+        "An API key is required for transcription.".into(),
+        Some(error_kind::NOT_CONFIGURED),
+        None,
+    )
+}
+
+fn reply(id: Value, result: RpcResult) -> Value {
+    match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message, kind, detail)) => {
+            let mut error = json!({"code": code, "message": message});
+            if let Some(kind) = kind {
+                error["data"] = json!(ErrorData {
+                    kind: kind.into(),
+                    detail,
+                });
+            }
+            json!({"jsonrpc": "2.0", "id": id, "error": error})
+        }
+    }
+}
+
+/// Answers the host's requests until it closes the stream or asks for
+/// `shutdown`.
+pub fn serve<E: Engine>(
+    input: &mut impl io::Read,
+    output: &mut impl Write,
+    plugin: &mut Plugin<E>,
+) -> io::Result<()> {
+    while let Some(frame) = read_frame(input)? {
+        let message = match frame {
+            Frame::Pcm(samples) => {
+                plugin.audio(samples);
+                continue;
+            }
+            Frame::Json(message) => message,
+        };
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let method = message["method"].as_str().unwrap_or_default().to_owned();
+        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+        let result = plugin.handle(&method, &params);
+        write_frame(output, &Frame::Json(reply(id, result)))?;
+        if method == "shutdown" {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The plugin's `main`: serves the host over stdin and stdout.
+pub fn run(engine: impl Engine) -> io::Result<()> {
+    serve(
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+        &mut Plugin::new(engine),
+    )
+}
+
+/// Helpers for the plugins' tests: a local stand-in for the service and a
+/// dictation through the plugin's own loop.
+pub mod testing {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    use serde_json::{Value, json};
+    use tw_plugin_protocol::{Frame, PROTOCOL_VERSION, SETTINGS_UPDATE, read_frame, write_frame};
+
+    use super::{Engine, Plugin, serve};
+
+    /// What the stand-in received: the request line and headers, and the body.
+    pub struct Received {
+        pub head: String,
+        pub body: Vec<u8>,
+    }
+
+    impl Received {
+        /// A header's value; names compare without case.
+        pub fn header(&self, name: &str) -> Option<&str> {
+            self.head.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case(name).then(|| value.trim())
+            })
+        }
+
+        pub fn text(&self) -> String {
+            String::from_utf8_lossy(&self.body).into_owned()
+        }
+    }
+
+    /// A local server that answers each request with the next of `answers`
+    /// (status line and JSON body) and reports what it got. Returns its
+    /// address, such as `http://127.0.0.1:4711`.
+    pub fn fake_service(
+        answers: Vec<(&'static str, String)>,
+    ) -> (String, mpsc::Receiver<Received>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (sent, received) = mpsc::channel();
+        std::thread::spawn(move || {
+            for (status, body) in answers {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut head = String::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    head.push_str(&line);
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                }
+                let length: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                let mut content = vec![0; length];
+                reader.read_exact(&mut content).unwrap();
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                reader.get_mut().write_all(answer.as_bytes()).unwrap();
+                let _ = sent.send(Received {
+                    head,
+                    body: content,
+                });
+            }
+        });
+        (url, received)
+    }
+
+    pub fn initialize<E: Engine>(plugin: &mut Plugin<E>) -> Value {
+        plugin
+            .handle("initialize", &json!({"protocolVersion": PROTOCOL_VERSION}))
+            .unwrap()
+    }
+
+    pub fn configure<E: Engine>(plugin: &mut Plugin<E>, settings: Value) -> Value {
+        plugin.handle(SETTINGS_UPDATE, &settings).unwrap()
+    }
+
+    /// Runs one dictation of `samples` with the params of
+    /// `transcription.begin` through the plugin's own loop, as the host
+    /// would, and returns the reply to `transcription.end`.
+    pub fn dictate<E: Engine>(plugin: &mut Plugin<E>, begin: Value, samples: &[f32]) -> Value {
+        let mut input = Vec::new();
+        let request = |id: u64, method: &str, params: Value| {
+            Frame::Json(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+        };
+        write_frame(&mut input, &request(1, "transcription.begin", begin)).unwrap();
+        for chunk in samples.chunks(1600) {
+            write_frame(&mut input, &Frame::Pcm(chunk.to_vec())).unwrap();
+        }
+        let end = request(2, "transcription.end", json!({"requestId": "dictation"}));
+        write_frame(&mut input, &end).unwrap();
+        let mut output = Vec::new();
+        serve(&mut input.as_slice(), &mut output, plugin).unwrap();
+        let mut reader = output.as_slice();
+        read_frame(&mut reader).unwrap();
+        match read_frame(&mut reader).unwrap() {
+            Some(Frame::Json(reply)) => reply,
+            other => panic!("no reply: {other:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{configure, dictate, initialize};
+    use super::*;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static FAST: Model = Model::new("fast", "Fast");
+    static WIDE: Model = Model::new("wide", "Wide")
+        .translating()
+        .with_language_hints()
+        .with_languages(&["de", "de-CH", "en"]);
+
+    /// What the engine got for one job.
+    struct Seen {
+        key: String,
+        model: &'static str,
+        samples: usize,
+        languages: Vec<String>,
+        terms: Vec<String>,
+        context: Option<String>,
+        clean: bool,
+        time_left: Duration,
+    }
+
+    /// An engine that answers from a list and remembers each job.
+    #[derive(Default)]
+    struct Fake {
+        answers: Mutex<Vec<Result<Transcript, Error>>>,
+        jobs: Mutex<Vec<Seen>>,
+        /// The service has retired Fast for Wide.
+        fast_retired: AtomicBool,
+        /// Needs more time than the host gives a plugin by default.
+        slow: bool,
+    }
+
+    impl Engine for Fake {
+        fn plugin_id(&self) -> &'static str {
+            "com.typewhisper.fake"
+        }
+        fn name(&self) -> &'static str {
+            "Fake"
+        }
+        fn models(&self) -> Vec<&'static Model> {
+            vec![&FAST, &WIDE]
+        }
+        fn model(&self, id: &str) -> Option<&'static Model> {
+            // A retired model stands for its successor.
+            match id {
+                "old" => Some(&WIDE),
+                "fast" if self.fast_retired.load(Ordering::Relaxed) => Some(&WIDE),
+                _ => self.models().into_iter().find(|m| m.id == id),
+            }
+        }
+        fn languages(&self) -> &'static [&'static str] {
+            &["de", "en"]
+        }
+        fn request_time(&self) -> Duration {
+            if self.slow {
+                Duration::from_secs(75)
+            } else {
+                REQUEST_TIME
+            }
+        }
+        fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error> {
+            self.jobs.lock().unwrap().push(Seen {
+                key: job.api_key.to_owned(),
+                model: job.model.id,
+                samples: job.samples.len(),
+                languages: job.languages().iter().map(|l| l.to_string()).collect(),
+                terms: job.terms().iter().map(|t| t.to_string()).collect(),
+                context: job.setting("context").map(str::to_owned),
+                clean: job.switch("clean", true),
+                time_left: job.time_left().unwrap(),
+            });
+            assert!(job.time_left().unwrap() > Duration::from_secs(20));
+            self.answers.lock().unwrap().remove(0)
+        }
+    }
+
+    fn said(text: &str) -> Result<Transcript, Error> {
+        Ok(Transcript {
+            text: text.into(),
+            language: Some("de".into()),
+            segments: vec![Segment {
+                no_speech_probability: Some(0.2),
+                ..Segment::default()
+            }],
+            ..Transcript::default()
+        })
+    }
+
+    #[test]
+    fn lists_the_models_and_what_they_do_with_languages() {
+        let mut plugin = Plugin::new(Fake::default());
+        let info = initialize(&mut plugin);
+        assert_eq!(info["pluginId"], "com.typewhisper.fake");
+        assert_eq!(info["capabilities"], json!(["transcription", "settings"]));
+        assert_eq!(info["supportedLanguages"], json!(["de", "en"]));
+        assert_eq!(info["supportsTranslation"], true);
+        assert_eq!(info["models"][0]["id"], "fast");
+        assert_eq!(info["models"][0]["recommended"], true);
+        assert_eq!(info["models"][0]["supportsTranslation"], false);
+        assert!(info["models"][0].get("acceptsLanguageHints").is_none());
+        assert!(info["models"][0].get("supportedLanguages").is_none());
+        assert_eq!(info["models"][1]["recommended"], false);
+        assert_eq!(info["models"][1]["acceptsLanguageHints"], true);
+        assert_eq!(info["models"][1]["installed"], true);
+        let languages = tw_plugin_protocol::SpokenLanguages::from_json(&info);
+        let wide = languages.for_model(&info["models"][1]);
+        assert!(wide.accepts_language_hints && wide.supports_translation);
+        let codes = ["de", "de-CH", "en"].map(String::from).to_vec();
+        assert_eq!(wide.supported_languages, Some(codes));
+
+        let error = plugin
+            .handle("initialize", &json!({"protocolVersion": 99}))
+            .unwrap_err();
+        assert_eq!(error.0, -32000);
+    }
+
+    #[test]
+    fn takes_the_key_the_model_and_other_settings() {
+        let mut plugin = Plugin::new(Fake::default());
+        assert_eq!(plugin.model().id, "fast");
+        let answer = configure(
+            &mut plugin,
+            json!({"values": {"selectedModel": "wide", "context": " Notes "}, "secrets": {"api-key": " sk_x "}}),
+        );
+        assert_eq!(answer, json!({"configured": true}));
+        assert_eq!(plugin.api_key(), Some("sk_x"));
+        assert_eq!(plugin.model().id, "wide");
+        // An unknown model keeps the current one; a retired one maps to its
+        // successor; an update without a key removes it.
+        configure(&mut plugin, json!({"values": {"selectedModel": "nope"}}));
+        assert_eq!(plugin.model().id, "wide");
+        configure(&mut plugin, json!({"values": {"selectedModel": "fast"}}));
+        let answer = configure(&mut plugin, json!({"values": {"selectedModel": "old"}}));
+        assert_eq!(answer, json!({"configured": false}));
+        assert_eq!(plugin.model().id, "wide");
+        assert_eq!(plugin.api_key(), None);
+    }
+
+    #[test]
+    fn needs_a_key_and_a_known_model_before_it_loads() {
+        let mut plugin = Plugin::new(Fake::default());
+        let load = |plugin: &mut Plugin<Fake>, id: &str| {
+            plugin.handle("transcription.loadModel", &json!({"modelId": id}))
+        };
+        assert_eq!(
+            load(&mut plugin, "fast").unwrap_err().2,
+            Some(error_kind::NOT_CONFIGURED)
+        );
+        assert_eq!(load(&mut plugin, "slow").unwrap_err().0, -32001);
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        load(&mut plugin, "wide").unwrap();
+        assert_eq!(plugin.model().id, "wide");
+    }
+
+    #[test]
+    fn hands_the_recording_and_the_options_to_the_engine() {
+        let fake = Fake::default();
+        fake.answers.lock().unwrap().push(said("Hallo Welt."));
+        let mut plugin = Plugin::new(fake);
+        configure(
+            &mut plugin,
+            json!({"values": {"selectedModel": "wide", "context": " Notes ", "clean": false},
+                   "secrets": {"api-key": "k"}}),
+        );
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation", "language": "de", "languageHints": ["de", "EN", "auto"],
+                   "prompt": "TypeWhisper, Groq, typewhisper,  "}),
+            &[0.1; 4000],
+        );
+        let result = &reply["result"];
+        assert_eq!(result["requestId"], "dictation");
+        assert_eq!(result["text"], "Hallo Welt.");
+        assert_eq!(result["language"], "de");
+        assert_eq!(result["noSpeechProbability"], 0.2);
+        assert_eq!(result["audioMs"], 250);
+        let jobs = plugin.engine().jobs.lock().unwrap();
+        let seen = &jobs[0];
+        assert_eq!(
+            (seen.key.as_str(), seen.model, seen.samples),
+            ("k", "wide", 4000)
+        );
+        assert_eq!(seen.languages, ["de", "EN"]);
+        assert_eq!(seen.terms, ["TypeWhisper", "Groq"]);
+        assert_eq!(seen.context.as_deref(), Some("Notes"));
+        assert!(!seen.clean);
+    }
+
+    #[test]
+    fn reports_failures_by_their_kind_with_the_service_words() {
+        let fake = Fake::default();
+        let refused = tw_openai_transcription::status_error(
+            400,
+            r#"{"error":{"message":"Audio file is too short."}}"#,
+        );
+        fake.answers.lock().unwrap().push(Err(refused));
+        let mut plugin = Plugin::new(fake);
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.0; 10]);
+        let error = &reply["error"];
+        assert_eq!(error["code"], TRANSCRIPTION_FAILED);
+        assert_eq!(error["message"], "API error 400: Audio file is too short.");
+        assert_eq!(error["data"]["kind"], "invalidRequest");
+        assert_eq!(error["data"]["detail"], "Audio file is too short.");
+
+        // A refused key has no detail; the host explains it.
+        let unauthorized = tw_openai_transcription::status_error(401, "{}");
+        assert_eq!(service_detail(&unauthorized), None);
+    }
+
+    #[test]
+    fn refuses_what_the_model_cannot_do_before_sending() {
+        let mut plugin = Plugin::new(Fake::default());
+        let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.0; 10]);
+        assert_eq!(reply["error"]["data"]["kind"], error_kind::NOT_CONFIGURED);
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[]);
+        assert_eq!(reply["error"]["message"], "No audio captured.");
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "a", "translate": true}),
+            &[0.0; 10],
+        );
+        assert_eq!(reply["error"]["message"], "Fast does not translate.");
+        assert_eq!(reply["error"]["data"]["kind"], "invalidRequest");
+        assert!(plugin.engine().jobs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn asks_for_the_model_again_before_each_transcription() {
+        let fake = Fake::default();
+        fake.answers.lock().unwrap().push(said("Hello."));
+        let mut plugin = Plugin::new(fake);
+        configure(
+            &mut plugin,
+            json!({"values": {"selectedModel": "fast"}, "secrets": {"api-key": "k"}}),
+        );
+        // The service retires Fast while the plugin runs, and Wide translates.
+        plugin.engine().fast_retired.store(true, Ordering::Relaxed);
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "a", "translate": true}),
+            &[0.0; 10],
+        );
+        assert_eq!(reply["result"]["text"], "Hello.");
+        assert_eq!(plugin.engine().jobs.lock().unwrap()[0].model, "wide");
+    }
+
+    #[test]
+    fn asks_the_host_for_the_time_a_slow_service_needs() {
+        let mut plugin = Plugin::new(Fake::default());
+        let info = initialize(&mut plugin);
+        assert!(info.get("transcriptionTimeout").is_none());
+
+        let slow = Fake {
+            slow: true,
+            ..Fake::default()
+        };
+        slow.answers.lock().unwrap().push(said("Hallo."));
+        let mut plugin = Plugin::new(slow);
+        let info = initialize(&mut plugin);
+        assert_eq!(info["transcriptionTimeout"], json!({"baseSeconds": 80}));
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        dictate(&mut plugin, json!({"requestId": "a"}), &[0.0; 16000]);
+        // 75 seconds plus the second of audio.
+        let left = plugin.engine().jobs.lock().unwrap()[0].time_left;
+        assert!(left > Duration::from_secs(70) && left <= Duration::from_secs(76));
+    }
+
+    #[test]
+    fn gives_no_request_time_after_the_deadline() {
+        let options = TranscriptionOptions::default();
+        let settings = Map::new();
+        let job = |deadline| Job {
+            api_key: "k",
+            model: &FAST,
+            samples: &[0.0],
+            options: &options,
+            settings: &settings,
+            deadline,
+        };
+        let soon = job(Instant::now() + Duration::from_secs(60));
+        assert!(soon.time_left().unwrap() > Duration::from_secs(59));
+        let over = job(Instant::now()).time_left().unwrap_err();
+        assert_eq!(over.kind, ErrorKind::Timeout);
+    }
+
+    #[test]
+    fn reads_dictionary_terms_once_each() {
+        assert!(dictionary_terms(None).is_empty());
+        assert!(dictionary_terms(Some(" , ,")).is_empty());
+        assert_eq!(
+            dictionary_terms(Some("Ärger, ärger, Groq ,ÄRGER,Llama 4")),
+            ["Ärger", "Groq", "Llama 4"]
+        );
+    }
+}

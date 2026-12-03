@@ -20,3 +20,5 @@ wl-clipboard-rs = "0.9.5"
 oo7 = { version = "0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 # The C library's gettext; glibc has it built in.
 gettext-rs = { version = "0.9", features = ["gettext-system"] }
+# Reads the audio of the files on File Transcription.
+gstreamer = "0.25"

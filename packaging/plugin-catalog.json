@@ -9,6 +9,11 @@
       "formats": ["deb", "rpm"]
     }
   },
+  "openai": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.OpenAI",
+    "detailsURL": "https://www.typewhisper.com/addons/openai/",
+    "packageName": "typewhisper-plugin-openai"
+  },
   "openai-compatible": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.OpenAICompatible",
     "detailsURL": "https://www.typewhisper.com/addons/openai-compatible/",

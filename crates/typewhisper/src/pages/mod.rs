@@ -5,7 +5,9 @@ pub mod advanced;
 pub mod dictation;
 pub mod dictionary;
 pub mod discover;
+pub mod file_transcription;
 pub mod general;
+pub mod history;
 pub mod home;
 pub mod hotkeys;
 pub mod job;
@@ -15,6 +17,7 @@ pub mod recovery;
 pub mod snippets;
 pub mod sound;
 pub mod spoken_language;
+pub mod statistics;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -54,8 +57,8 @@ pub fn icon_button(icon: &str, tooltip: &str, label: &str) -> gtk::Button {
         .icon_name(icon)
         .tooltip_text(tooltip)
         .valign(gtk::Align::Center)
-        .css_classes(["flat"])
         .build();
+    button.add_css_class("flat");
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
 }
@@ -239,9 +242,9 @@ pub fn granted(text: &str) -> gtk::Box {
     let pill = gtk::Box::builder()
         .spacing(6)
         .valign(gtk::Align::Center)
-        .css_classes(["success"])
         .visible(false)
         .build();
+    pill.add_css_class("success");
     pill.append(&gtk::Image::from_icon_name("object-select-symbolic"));
     pill.append(&gtk::Label::new(Some(text)));
     pill
