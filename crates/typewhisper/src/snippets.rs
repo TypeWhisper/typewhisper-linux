@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-use crate::dictionary::{IMPORT_MAX_BYTES, LoadError, TEXT_MAX_BYTES, new_id, now, read_json};
+use crate::dictionary::{
+    IMPORT_MAX_BYTES, Limited, LoadError, TEXT_MAX_BYTES, new_id, now, read_json,
+};
 
 pub const FILE: &str = "snippets.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -586,7 +588,10 @@ pub fn expand(replacement: &str, now: &glib::DateTime, clipboard: &str) -> Strin
 }
 
 /// [`expand`], or `None` when the result would be longer than `limit`
-/// bytes. The clipboard goes in last, after its copies are counted.
+/// bytes. Each step stops as soon as its text would be longer than that,
+/// and than the text it started from, so that a large date pattern takes
+/// no more memory either. The clipboard goes in last, after its copies
+/// are counted.
 fn expand_within(
     replacement: &str,
     now: &glib::DateTime,
@@ -595,18 +600,16 @@ fn expand_within(
 ) -> Option<String> {
     let mut result = replacement.to_owned();
     for (name, regex) in DOUBLE.iter() {
-        result = regex
-            .replace_all(&result, |captures: &regex::Captures| {
-                match captures.get(1) {
-                    Some(format) => format_date(now, format.as_str()),
-                    None => match *name {
-                        "DATE" => locale_date(now),
-                        "TIME" => locale_time(now),
-                        _ => format!("{} {}", locale_date(now), locale_time(now)),
-                    },
-                }
-            })
-            .into_owned();
+        result = replace_within(&result, regex, limit, |captures, room| {
+            match captures.get(1) {
+                Some(format) => format_date_within(now, format.as_str(), room),
+                None => Some(match *name {
+                    "DATE" => locale_date(now),
+                    "TIME" => locale_time(now),
+                    _ => format!("{} {}", locale_date(now), locale_time(now)),
+                }),
+            }
+        })?;
     }
     for (name, regex) in SINGLE.iter() {
         let default = match *name {
@@ -614,18 +617,23 @@ fn expand_within(
             "time" => "HH:mm",
             _ => "yyyy-MM-dd HH:mm",
         };
-        result = regex
-            .replace_all(&result, |captures: &regex::Captures| {
-                format_date(now, captures.get(1).map_or(default, |f| f.as_str()))
-            })
-            .into_owned();
+        result = replace_within(&result, regex, limit, |captures, room| {
+            format_date_within(now, captures.get(1).map_or(default, |f| f.as_str()), room)
+        })?;
     }
-    result = result.replace("{day}", &format_date(now, "EEEE"));
-    result = result.replace("{year}", &now.year().to_string());
-    let copies = CLIPBOARD_PLACEHOLDER.find_iter(&result).count();
+    let day = format_date(now, "EEEE");
+    result = replace_within(&result, &DAY, limit, |_, _| Some(day.clone()))?;
+    let year = now.year().to_string();
+    result = replace_within(&result, &YEAR, limit, |_, _| Some(year.clone()))?;
+    // The placeholders' own bytes make way for the clipboard's.
+    let (copies, placeholders) = CLIPBOARD_PLACEHOLDER
+        .find_iter(&result)
+        .fold((0usize, 0usize), |(copies, bytes), found| {
+            (copies + 1, bytes + found.len())
+        });
     copies
         .checked_mul(clipboard.len())
-        .and_then(|added| result.len().checked_add(added))
+        .and_then(|added| (result.len() - placeholders).checked_add(added))
         .filter(|size| *size <= limit)?;
     // One pass, so placeholders in the clipboard text stay as they are.
     Some(
@@ -635,8 +643,32 @@ fn expand_within(
     )
 }
 
+/// `regex.replace_all` with what `with` gives for each match, or `None` as
+/// soon as the text would grow past `limit` bytes. `with` gets the room
+/// that is left and may give up too.
+fn replace_within(
+    text: &str,
+    regex: &Regex,
+    limit: usize,
+    mut with: impl FnMut(&regex::Captures, usize) -> Option<String>,
+) -> Option<String> {
+    let mut result = Limited::new(text.len(), limit.max(text.len()));
+    let mut start = 0;
+    for captures in regex.captures_iter(text) {
+        let found = captures.get(0)?;
+        result.push(&text[start..found.start()])?;
+        let piece = with(&captures, result.room())?;
+        result.push(&piece)?;
+        start = found.end();
+    }
+    result.push(&text[start..])?;
+    Some(result.text)
+}
+
 static CLIPBOARD_PLACEHOLDER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{CLIPBOARD\}\}|\{clipboard\}").expect("a valid pattern"));
+static DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{day\}").expect("a valid pattern"));
+static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{year\}").expect("a valid pattern"));
 
 fn glib_format(now: &glib::DateTime, format: &str) -> String {
     now.format(format)
@@ -662,14 +694,21 @@ fn locale_time(now: &glib::DateTime) -> String {
 /// macOS app's `DateFormatter.dateFormat` does. Text in single quotes is
 /// literal; `''` is a quote.
 pub fn format_date(now: &glib::DateTime, pattern: &str) -> String {
+    format_date_within(now, pattern, usize::MAX).unwrap_or_default()
+}
+
+/// [`format_date`], or `None` as soon as the text would be longer than
+/// `limit` bytes.
+fn format_date_within(now: &glib::DateTime, pattern: &str, limit: usize) -> Option<String> {
     let chars: Vec<char> = pattern.chars().collect();
-    let mut out = String::new();
+    let mut out = Limited::new(pattern.len(), limit);
+    let push = |out: &mut Limited, c: char| out.push(c.encode_utf8(&mut [0; 4]));
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         if c == '\'' {
             if chars.get(i + 1) == Some(&'\'') {
-                out.push('\'');
+                push(&mut out, '\'')?;
                 i += 2;
                 continue;
             }
@@ -677,20 +716,20 @@ pub fn format_date(now: &glib::DateTime, pattern: &str) -> String {
             while i < chars.len() {
                 if chars[i] == '\'' {
                     if chars.get(i + 1) == Some(&'\'') {
-                        out.push('\'');
+                        push(&mut out, '\'')?;
                         i += 2;
                         continue;
                     }
                     break;
                 }
-                out.push(chars[i]);
+                push(&mut out, chars[i])?;
                 i += 1;
             }
             i += 1;
             continue;
         }
         if !c.is_ascii_alphabetic() {
-            out.push(c);
+            push(&mut out, c)?;
             i += 1;
             continue;
         }
@@ -698,10 +737,10 @@ pub fn format_date(now: &glib::DateTime, pattern: &str) -> String {
         while chars.get(i + count) == Some(&c) {
             count += 1;
         }
-        out.push_str(&field(now, c, count));
+        out.push(&field(now, c, count))?;
         i += count;
     }
-    out
+    Some(out.text)
 }
 
 fn padded(value: i32, width: usize) -> String {
@@ -1062,6 +1101,50 @@ mod tests {
         let (text, counted) = snippets.apply("paste", &time(), &clipboard);
         assert_eq!(text, "paste");
         assert!(!counted);
+    }
+
+    #[test]
+    fn a_clipboard_that_fills_the_limit_exactly_goes_in() {
+        // The placeholders, of both spellings, make way for the clipboard.
+        let replacement = "{{CLIPBOARD}}{clipboard}".repeat(4);
+        let mut snippets = Snippets::with(vec![snippet("paste", &replacement)]);
+        let clipboard = "c".repeat(TEXT_MAX_BYTES / 8);
+        let (text, counted) = snippets.apply("paste", &time(), &clipboard);
+        assert_eq!(text.len(), TEXT_MAX_BYTES);
+        assert!(counted);
+        let clipboard = "c".repeat(TEXT_MAX_BYTES / 8 + 1);
+        let (text, counted) = snippets.apply("paste", &time(), &clipboard);
+        assert_eq!(text, "paste");
+        assert!(!counted);
+    }
+
+    #[test]
+    fn a_date_pattern_stops_once_it_would_be_too_long() {
+        let now = time();
+        assert_eq!(
+            format_date_within(&now, "yyyy-MM-dd", 10).as_deref(),
+            Some("2026-03-04")
+        );
+        assert_eq!(format_date_within(&now, "yyyy-MM-dd", 9), None);
+        assert_eq!(format_date_within(&now, "'yyyy-MM-dd'", 9), None);
+        // Each `ZO` gives `+0000GMT+0`, five times its length.
+        let pattern = |repeat| format!("{{date:{}}}", "ZO".repeat(repeat));
+        let fits = TEXT_MAX_BYTES / 10;
+        let expanded = expand_within(&pattern(fits), &now, "", TEXT_MAX_BYTES);
+        assert_eq!(expanded.map(|text| text.len()), Some(fits * 10));
+        assert_eq!(
+            expand_within(&pattern(fits + 1), &now, "", TEXT_MAX_BYTES),
+            None
+        );
+        let mut snippets = Snippets::with(vec![snippet("today", &pattern(fits + 1))]);
+        assert_eq!(snippets.apply("today", &now, "").0, "today");
+        // A step that makes the text shorter is no problem.
+        let long = "{year}".repeat(TEXT_MAX_BYTES / 4);
+        let expanded = expand_within(&long, &now, "", TEXT_MAX_BYTES);
+        assert_eq!(
+            expanded.map(|text| text.len()),
+            Some(TEXT_MAX_BYTES / 4 * 4)
+        );
     }
 
     #[test]

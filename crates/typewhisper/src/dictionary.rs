@@ -822,21 +822,26 @@ fn same_letter(a: char, b: char) -> bool {
 }
 
 /// A text being built that gives up past `limit` bytes.
-struct Limited {
-    text: String,
+pub(crate) struct Limited {
+    pub(crate) text: String,
     limit: usize,
 }
 
 impl Limited {
-    fn new(capacity: usize, limit: usize) -> Self {
+    pub(crate) fn new(capacity: usize, limit: usize) -> Self {
         Self {
             text: String::with_capacity(capacity.min(limit)),
             limit,
         }
     }
 
-    fn push(&mut self, piece: &str) -> Option<()> {
-        if piece.len() > self.limit - self.text.len() {
+    /// The bytes that may still be added.
+    pub(crate) fn room(&self) -> usize {
+        self.limit - self.text.len()
+    }
+
+    pub(crate) fn push(&mut self, piece: &str) -> Option<()> {
+        if piece.len() > self.room() {
             return None;
         }
         self.text.push_str(piece);
