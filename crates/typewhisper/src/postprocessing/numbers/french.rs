@@ -1,6 +1,6 @@
 //! `FrenchNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, fold_latin};
+use super::{Kind, ParsedWords, Scales, fold_latin};
 
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
@@ -57,7 +57,8 @@ pub(super) fn parse(words: &[String]) -> Option<ParsedWords> {
         }
     }
 
-    let (value, next) = parse_integer(words, index, negative)?;
+    let allow_leading_article_one = negative || starts_with_one_decimal(index, words);
+    let (value, next) = parse_integer(words, index, allow_leading_article_one)?;
     index = next;
     let mut replacement = value.to_string();
     let mut kind = Kind::Number;
@@ -83,7 +84,7 @@ fn parse_integer(
     if start >= words.len() {
         return None;
     }
-    let mut total: i64 = 0;
+    let mut scales = Scales::default();
     let mut current: i64 = 0;
     let mut index = start;
     let mut consumed = false;
@@ -98,16 +99,10 @@ fn parse_integer(
         if matches!(word, "millions" | "cents") && !consumed {
             break;
         }
-        if matches!(word, "million" | "millions") {
-            total = total.saturating_add(current.max(1).saturating_mul(1_000_000));
-            current = 0;
-            index += 1;
-            consumed = true;
-            last_was_plain_small_number = false;
-            continue;
-        }
-        if word == "mille" {
-            total = total.saturating_add(current.max(1).saturating_mul(1_000));
+        if let Some(scale) = scale_value(word) {
+            if !scales.push(current, scale, true) {
+                break;
+            }
             current = 0;
             index += 1;
             consumed = true;
@@ -128,7 +123,7 @@ fn parse_integer(
             start,
             allow_leading_article_one,
             current,
-            total,
+            scales.total(),
         );
         let Some((value, next)) = parse_under_hundred(words, index, allow_article_one) else {
             break;
@@ -142,7 +137,15 @@ fn parse_integer(
         last_was_plain_small_number = value < 10 && !allow_article_one;
     }
 
-    consumed.then_some((total.saturating_add(current), index))
+    consumed.then_some((scales.value(current), index))
+}
+
+fn scale_value(word: &str) -> Option<i64> {
+    match word {
+        "mille" => Some(1_000),
+        "million" | "millions" => Some(1_000_000),
+        _ => None,
+    }
 }
 
 fn parse_under_hundred(
@@ -267,6 +270,17 @@ fn allows_article_one(
             "cent" | "cents" | "mille" | "million" | "millions"
         )
     })
+}
+
+/// "un virgule cinq": a leading one with a decimal part is a number. Only
+/// with "virgule", which is feminine, so "un virgule" is no article and
+/// noun; "un point" is "a point".
+fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
+    words.get(index).is_some_and(|word| word == "un")
+        && words.get(index + 1).is_some_and(|word| word == "virgule")
+        && words
+            .get(index + 2)
+            .is_some_and(|word| unit_value(word, true).is_some())
 }
 
 pub(super) fn normalize_word(word: &str) -> String {

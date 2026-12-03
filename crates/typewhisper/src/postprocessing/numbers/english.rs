@@ -1,6 +1,6 @@
 //! `EnglishNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, fold_latin};
+use super::{Kind, ParsedWords, Scales, fold_latin};
 
 fn unit_value(word: &str) -> Option<i64> {
     Some(match word {
@@ -223,13 +223,15 @@ fn ordinal_suffix(value: i64) -> &'static str {
 
 fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let (mut current, mut index) = parse_group(words, start)?;
-    let mut total: i64 = 0;
+    let mut scales = Scales::default();
     let mut consumed_scale = false;
     while index < words.len() {
         let Some(scale) = scale_value(&words[index]) else {
             break;
         };
-        total = total.saturating_add(current.saturating_mul(scale));
+        if !scales.push(current, scale, false) {
+            break;
+        }
         current = 0;
         consumed_scale = true;
         index += 1;
@@ -242,7 +244,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         }
     }
     let value = if consumed_scale {
-        total.saturating_add(current)
+        scales.value(current)
     } else {
         current
     };

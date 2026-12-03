@@ -504,6 +504,51 @@ fn is_word_connector(text: &str) -> bool {
             .all(|c| c.is_whitespace() || c == '-' || c == '\u{2011}')
 }
 
+/// The scale words of one spoken number, such as "dos mil millones". A scale
+/// larger than every one before it multiplies all that was said so far, so
+/// "mil millones" is 10^9; a smaller one adds its count. The macOS app adds
+/// both and reads "mil millones" as 1001000.
+#[derive(Default)]
+struct Scales {
+    total: i64,
+    last: i64,
+    largest: i64,
+}
+
+impl Scales {
+    /// Applies `scale` to `current`, the group said before it. A scale word
+    /// without a group counts once where `bare_counts_one`. Returns `false`
+    /// and changes nothing for a scale that cannot follow the ones before, as
+    /// the second "mil" in "mil doscientos mil": the number ends there.
+    fn push(&mut self, current: i64, scale: i64, bare_counts_one: bool) -> bool {
+        if self.last == 0 || scale < self.last {
+            let count = match current {
+                0 if bare_counts_one => 1,
+                0 => return false,
+                count => count,
+            };
+            self.total = self.total.saturating_add(count.saturating_mul(scale));
+        } else if scale > self.largest {
+            self.total = self.total.saturating_add(current).saturating_mul(scale);
+        } else {
+            return false;
+        }
+        self.last = scale;
+        self.largest = self.largest.max(scale);
+        true
+    }
+
+    /// The sum of the scaled groups so far.
+    fn total(&self) -> i64 {
+        self.total
+    }
+
+    /// The whole number, with `current` as its last group.
+    fn value(&self, current: i64) -> i64 {
+        self.total.saturating_add(current)
+    }
+}
+
 /// Lower case without accents, as Foundation's case- and
 /// diacritic-insensitive folding: `Fünf` becomes `funf`.
 fn fold_latin(word: &str) -> String {

@@ -639,3 +639,81 @@ fn a_long_transcript_without_punctuation_stays_fast() {
     assert_eq!(normalized.matches("for 20 minutes").count(), 5_000);
     assert!(elapsed.as_secs() < 5, "{elapsed:?}");
 }
+
+// Linux addition: the macOS app adds an ascending scale, so "mil millones"
+// becomes 1001000 there.
+#[test]
+fn ascending_scales_multiply_what_was_said_before() {
+    for (spoken, language, expected) in [
+        ("mil millones de euros", "es", "1000000000 de euros"),
+        ("dos mil millones", "es", "2000000000"),
+        ("dos mil trescientos millones", "es", "2300000000"),
+        ("doscientos mil millones", "es", "200000000000"),
+        ("mil millones doscientos mil", "es", "1000200000"),
+        ("un millón doscientos mil", "es", "1200000"),
+        ("mille millions", "fr", "1000000000"),
+        ("deux mille millions d'euros", "fr", "2000000000 d'euros"),
+        ("duizend miljoen", "nl", "1000000000"),
+        ("twee duizend miljoen", "nl", "2000000000"),
+        ("tausend Millionen", "de", "1000000000"),
+        ("zwei tausend Millionen", "de", "2000000000"),
+        ("one thousand million", "en", "1000000000"),
+        ("two thousand three hundred million", "en", "2300000000"),
+        // Scales without a parser keep their words and the count its value.
+        ("mille milliards", "fr", "1000 milliards"),
+        ("tausend Milliarden", "de", "1000 Milliarden"),
+        ("tysiąc milionów", "pl", "1000 milionów"),
+        ("dwa tysiące miliardów", "pl", "2000 miliardów"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: a scale that cannot follow the ones before ends the
+// number instead of adding to it.
+#[test]
+fn repeated_scales_end_the_number() {
+    for (spoken, language, expected) in [
+        ("mil doscientos mil", "es", "1200 1000"),
+        ("mille deux cents mille", "fr", "1200 1000"),
+        ("tausend zweihundert tausend", "de", "1200 1000"),
+        ("one million thousand", "en", "1000000 thousand"),
+        ("zero thousand", "en", "0 thousand"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+#[test]
+fn leading_one_with_a_decimal_part_is_a_number() {
+    for (spoken, language, expected) in [
+        ("un virgule cinq", "fr", "1,5"),
+        (
+            "il reste un virgule cinq litres",
+            "fr",
+            "il reste 1,5 litres",
+        ),
+        ("uno coma cinco", "es", "1,5"),
+        ("quedan uno coma cinco litros", "es", "quedan 1,5 litros"),
+        ("een komma vijf", "nl", "1,5"),
+        // Without a digit after the separator, or where it is an article
+        // and a noun, the one stays a word.
+        ("un virgule", "fr", "un virgule"),
+        ("mets une virgule ici", "fr", "mets une virgule ici"),
+        (
+            "on a marqué un point deux fois",
+            "fr",
+            "on a marqué un point 2 fois",
+        ),
+        ("uno coma", "es", "uno coma"),
+        ("pon una coma aquí", "es", "pon una coma aquí"),
+        (
+            "estuvo en un coma cinco semanas",
+            "es",
+            "estuvo en un coma 5 semanas",
+        ),
+        ("zet hier een komma", "nl", "zet hier een komma"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}

@@ -1,6 +1,6 @@
 //! `GermanNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, fold_latin};
+use super::{Kind, ParsedWords, Scales, fold_latin};
 
 fn unit_value(word: &str) -> Option<i64> {
     Some(match word {
@@ -86,7 +86,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     if start >= words.len() {
         return None;
     }
-    let mut total: i64 = 0;
+    let mut scales = Scales::default();
     let mut current: i64 = 0;
     let mut index = start;
     let mut consumed = false;
@@ -124,7 +124,9 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
                 break;
             }
             let scale = if word == "tausend" { 1_000 } else { 1_000_000 };
-            total = total.saturating_add(current.max(1).saturating_mul(scale));
+            if !scales.push(current, scale, true) {
+                break;
+            }
             current = 0;
             index += 1;
             consumed = true;
@@ -145,7 +147,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         last_was_plain_small_number = value < 10 && !allows_article_one;
     }
 
-    consumed.then_some((total.saturating_add(current), index))
+    consumed.then_some((scales.value(current), index))
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {

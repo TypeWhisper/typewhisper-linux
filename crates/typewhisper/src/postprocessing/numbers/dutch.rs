@@ -1,6 +1,6 @@
 //! `DutchNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, fold_latin};
+use super::{Kind, ParsedWords, Scales, fold_latin};
 
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
@@ -90,7 +90,7 @@ fn parse_integer(
     if start >= words.len() {
         return None;
     }
-    let mut total: i64 = 0;
+    let mut scales = Scales::default();
     let mut current: i64 = 0;
     let mut index = start;
     let mut consumed = false;
@@ -100,7 +100,8 @@ fn parse_integer(
         let word = words[index].as_str();
 
         if word == "en"
-            && let Some((value, next)) = parse_optional_and_remainder(words, index, current, total)
+            && let Some((value, next)) =
+                parse_optional_and_remainder(words, index, current, scales.total())
         {
             current = current.saturating_add(value);
             index = next;
@@ -114,16 +115,10 @@ fn parse_integer(
         if word == "miljoenen" && !consumed {
             break;
         }
-        if matches!(word, "miljoen" | "miljoenen") {
-            total = total.saturating_add(current.max(1).saturating_mul(1_000_000));
-            current = 0;
-            index += 1;
-            consumed = true;
-            last_was_plain_small_number = false;
-            continue;
-        }
-        if word == "duizend" {
-            total = total.saturating_add(current.max(1).saturating_mul(1_000));
+        if let Some(scale) = scale_value(word) {
+            if !scales.push(current, scale, true) {
+                break;
+            }
             current = 0;
             index += 1;
             consumed = true;
@@ -144,7 +139,7 @@ fn parse_integer(
             start,
             allow_leading_article_one,
             current,
-            total,
+            scales.total(),
         );
         let Some((value, next)) = parse_segment(words, index, allow_article_one) else {
             break;
@@ -158,7 +153,15 @@ fn parse_integer(
         last_was_plain_small_number = value < 10 && !allow_article_one;
     }
 
-    consumed.then_some((total.saturating_add(current), index))
+    consumed.then_some((scales.value(current), index))
+}
+
+fn scale_value(word: &str) -> Option<i64> {
+    match word {
+        "duizend" => Some(1_000),
+        "miljoen" | "miljoenen" => Some(1_000_000),
+        _ => None,
+    }
 }
 
 fn parse_segment(words: &[String], start: usize, allow_article_one: bool) -> Option<(i64, usize)> {
@@ -288,13 +291,21 @@ fn allows_article_one(
     words.get(index + 1).is_some_and(|next| {
         matches!(
             next.as_str(),
-            "honderd" | "duizend" | "miljoen" | "miljoenen" | "komma"
+            "honderd" | "duizend" | "miljoen" | "miljoenen"
         )
-    })
+    }) || is_decimal_part(index + 1, words)
 }
 
 fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
-    index + 1 < words.len() && words[index] == "een" && words[index + 1] == "komma"
+    words.get(index).is_some_and(|word| word == "een") && is_decimal_part(index + 1, words)
+}
+
+/// "komma" and a digit. Without the digit, "een komma" is "a comma".
+fn is_decimal_part(index: usize, words: &[String]) -> bool {
+    words.get(index).is_some_and(|word| word == "komma")
+        && words
+            .get(index + 1)
+            .is_some_and(|word| unit_value(word, true).is_some())
 }
 
 pub(super) fn normalize_word(word: &str) -> String {
