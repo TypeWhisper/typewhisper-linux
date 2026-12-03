@@ -2,7 +2,7 @@
 //! page and the page it selects. A page without content yet says that it comes
 //! later; once a page module exists, its page takes the placeholder's place.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -146,6 +146,27 @@ pub enum Mark {
 
 type Shown = Box<dyn Fn(&str)>;
 
+/// Tells the pages the user picks in the sidebar from those the app opens.
+#[derive(Default)]
+struct Picking {
+    /// How many selections of the app run.
+    opening: Cell<u32>,
+}
+
+impl Picking {
+    /// Runs `select` as the app's selection.
+    fn by_app(&self, select: impl FnOnce()) {
+        self.opening.set(self.opening.get() + 1);
+        select();
+        self.opening.set(self.opening.get() - 1);
+    }
+
+    /// Whether a page selected now is the user's choice.
+    fn by_user(&self) -> bool {
+        self.opening.get() == 0
+    }
+}
+
 pub struct SettingsWindow {
     pub window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
@@ -157,6 +178,9 @@ pub struct SettingsWindow {
     entries: Rc<RefCell<Vec<Entry>>>,
     /// Called with the name of each page the sidebar selects.
     shown: RefCell<Vec<Shown>>,
+    /// Called with the name of each page the user picks in the sidebar.
+    picked: RefCell<Vec<Shown>>,
+    picking: Picking,
 }
 
 impl SettingsWindow {
@@ -244,6 +268,8 @@ impl SettingsWindow {
             sidebar,
             entries: Rc::default(),
             shown: RefCell::default(),
+            picked: RefCell::default(),
+            picking: Picking::default(),
         });
         let entries = Rc::clone(&this.entries);
         this.sidebar.set_header_func(move |row, before| {
@@ -288,6 +314,9 @@ impl SettingsWindow {
                 for shown in this.shown.borrow().iter() {
                     shown(&name);
                 }
+                if this.picking.by_user() {
+                    this.notify_picked(&name);
+                }
             }
         ));
         // A list box moves the focus from row to row with Tab, and each row
@@ -314,15 +343,27 @@ impl SettingsWindow {
         ));
         this.sidebar.add_controller(keys);
         // In a narrow window, choosing a page opens it; arrow keys only move
-        // the selection.
+        // the selection. A click on the page that is open picks it again.
         this.sidebar.connect_row_activated(glib::clone!(
             #[weak]
             this,
-            move |_, _| this.split.set_show_content(true)
+            move |_, row| {
+                this.split.set_show_content(true);
+                let name = this
+                    .entries
+                    .borrow()
+                    .iter()
+                    .find(|e| &e.row == row)
+                    .map(|e| e.name.clone());
+                if let Some(name) = name {
+                    this.notify_picked(&name);
+                }
+            }
         ));
         let first = this.entries.borrow().first().map(|e| e.row.clone());
         if let Some(first) = first {
-            this.sidebar.select_row(Some(&first));
+            this.picking
+                .by_app(|| this.sidebar.select_row(Some(&first)));
             gtk::prelude::GtkWindowExt::set_focus(&this.window, Some(&first));
         }
         this
@@ -371,7 +412,7 @@ impl SettingsWindow {
             // The focus would otherwise move on to the next row and open it.
             gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
         }
-        self.sidebar.remove(&entry.row);
+        self.picking.by_app(|| self.sidebar.remove(&entry.row));
         if let Some(page) = self.stack.child_by_name(&name) {
             self.stack.remove(&page);
         }
@@ -484,7 +525,8 @@ impl SettingsWindow {
             entries.insert(position, entry);
             position
         };
-        self.sidebar.insert(&row, position as i32);
+        self.picking
+            .by_app(|| self.sidebar.insert(&row, position as i32));
         self.sidebar.invalidate_headers();
     }
 
@@ -502,7 +544,7 @@ impl SettingsWindow {
         // A focused control on the page that closes would make GTK move the
         // focus on by one once the new page shows.
         gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
-        self.sidebar.select_row(Some(&row));
+        self.picking.by_app(|| self.sidebar.select_row(Some(&row)));
         self.split.set_show_content(true);
         self.focus_page();
     }
@@ -527,6 +569,21 @@ impl SettingsWindow {
     /// Calls `shown` with the name of each page the sidebar selects.
     pub fn connect_shown(&self, shown: impl Fn(&str) + 'static) {
         self.shown.borrow_mut().push(Box::new(shown));
+    }
+
+    /// Calls `picked` with the name of each page the user picks in the
+    /// sidebar, by a click or the keyboard; not for a page that [`show`]
+    /// opens.
+    ///
+    /// [`show`]: Self::show
+    pub fn connect_picked(&self, picked: impl Fn(&str) + 'static) {
+        self.picked.borrow_mut().push(Box::new(picked));
+    }
+
+    fn notify_picked(&self, name: &str) {
+        for picked in self.picked.borrow().iter() {
+            picked(name);
+        }
     }
 
     pub fn toast(&self, text: &str) {
@@ -650,6 +707,19 @@ fn show_about(window: &adw::ApplicationWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_the_users_pages_from_those_the_app_opens() {
+        let picking = Picking::default();
+        assert!(picking.by_user());
+        picking.by_app(|| {
+            assert!(!picking.by_user());
+            // Nested, as when a page that opens adds a plugin's page.
+            picking.by_app(|| assert!(!picking.by_user()));
+            assert!(!picking.by_user());
+        });
+        assert!(picking.by_user());
+    }
 
     #[test]
     fn names_plugin_pages_by_id() {

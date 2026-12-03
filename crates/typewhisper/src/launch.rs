@@ -1,12 +1,13 @@
 //! The options that open a page, as on Windows: `--page <name>`,
 //! `--history`, `--setup` and `--files`. A start while the app runs opens
-//! the page in the app that runs. A word without dashes stays free for
-//! commands.
+//! the page in the app that runs. The other arguments, and all after `--`,
+//! are files to open on File Transcription. A page or files come before
+//! `--background`: such a start opens the window.
 
 use std::ffi::OsString;
 
-use gtk::glib;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 
 use crate::window;
@@ -37,7 +38,7 @@ const ALIASES: [(&str, &str); 4] = [
 /// Adds the options to `--help`. `--files` comes with File Transcription.
 /// The files to open are an option as well, so that a start can see them
 /// next to a page.
-pub fn add_options(application: &adw::Application) {
+pub fn add_options(application: &impl IsA<gio::Application>) {
     application.add_main_option(
         glib::OPTION_REMAINING.as_str(),
         glib::Char::from(0),
@@ -81,13 +82,13 @@ pub enum Destination {
     Page(String),
 }
 
-/// The files given on the command line, as GLib would open them.
-pub fn files(options: &glib::VariantDict) -> Vec<OsString> {
+/// The files given on the command line, as GLib would open them. An error
+/// says that they did not come as [`add_options`] asks for them.
+pub fn files(options: &glib::VariantDict) -> Result<Vec<OsString>, String> {
     options
         .lookup::<Vec<OsString>>(glib::OPTION_REMAINING.as_str())
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+        .map(Option::unwrap_or_default)
+        .map_err(|error| error.to_string())
 }
 
 /// What `options` ask to open, or why they cannot. The messages are for the
@@ -189,10 +190,74 @@ fn unknown(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Mutex;
+
     use super::*;
 
     fn page(name: &str) -> Option<Destination> {
         Some(Destination::Page(name.to_owned()))
+    }
+
+    /// What a start asks for.
+    #[derive(Debug)]
+    struct Started {
+        files: Result<Vec<OsString>, String>,
+        destination: Result<Option<Destination>, String>,
+        background: bool,
+    }
+
+    /// What a start with `args` asks for. The options are those of the app;
+    /// GLib reads them as at a start.
+    fn started(args: &[&str]) -> Started {
+        // A start takes the default main context, which one test at a time
+        // can have.
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _turn = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let application = gio::Application::new(None, gio::ApplicationFlags::NON_UNIQUE);
+        let background = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
+        for option in [background, crate::app::FILES_OPTION] {
+            application.add_main_option(
+                option,
+                glib::Char::from(0),
+                glib::OptionFlags::NONE,
+                glib::OptionArg::None,
+                "",
+                None,
+            );
+        }
+        add_options(&application);
+        let seen = Rc::new(RefCell::new(None));
+        application.connect_handle_local_options(glib::clone!(
+            #[strong]
+            seen,
+            move |_, options| {
+                let files = files(options);
+                let has_files = files.as_ref().is_ok_and(|files| !files.is_empty());
+                let destination = destination(options, crate::app::FILES_OPTION, has_files);
+                *seen.borrow_mut() = Some(Started {
+                    files,
+                    destination,
+                    background: options.contains(background),
+                });
+                std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS)
+            }
+        ));
+        assert_eq!(application.run_with_args(args), glib::ExitCode::SUCCESS);
+        seen.take().expect("GLib read the options")
+    }
+
+    #[test]
+    fn reads_the_files_also_after_a_double_dash() {
+        let start = started(&["tw", "a.wav", "--", "-b.wav"]);
+        assert_eq!(start.files, Ok(vec!["a.wav".into(), "-b.wav".into()]));
+        assert_eq!(start.destination, Ok(Some(Destination::Files)));
+        let start = started(&["tw", "--history"]);
+        assert_eq!(start.files, Ok(Vec::new()));
+        assert_eq!(start.destination, Ok(page("history")));
     }
 
     #[test]
@@ -287,5 +352,11 @@ mod tests {
             with_files(page("plugin:com.typewhisper.groq"), true),
             refused
         );
+        // Files come before a start in the background: the window opens on
+        // File Transcription.
+        let start = started(&["tw", "--background", "a.wav"]);
+        assert!(start.background);
+        assert_eq!(start.files, Ok(vec!["a.wav".into()]));
+        assert_eq!(start.destination, Ok(Some(Destination::Files)));
     }
 }

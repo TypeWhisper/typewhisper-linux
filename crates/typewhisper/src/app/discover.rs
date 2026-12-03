@@ -202,10 +202,16 @@ pub(super) fn start(app: &Rc<App>, restart_page: Option<&str>) {
     ));
     // The plugins' pages need to know how a package is removed.
     check_package_kit(app);
-    // A plugin's page is there once the plugins are found.
+    // A plugin's page is there once the plugins are found, unless the user
+    // picks another page meanwhile.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_some()) {
         show_plugin_page(app, page);
     }
+    app.ui.window.connect_picked(glib::clone!(
+        #[weak]
+        app,
+        move |_| forget_pending_page(&app)
+    ));
     // The copy is enough for the sidebar's updates; the server is asked
     // when the page opens.
     let (url, cache) = {

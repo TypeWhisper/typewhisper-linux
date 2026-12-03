@@ -322,12 +322,19 @@ enum Delivered {
 /// without opening its window. When it runs already, that start leaves it as
 /// it is; any other start opens its window, on the page that `--page`,
 /// `--history`, `--setup` or `--files` asks for, or on File Transcription
-/// with the files given.
+/// with the files given. A page or files come first, so that a start with
+/// `--background` and files opens the window as well.
 pub fn handle_local_options(
     application: &adw::Application,
     options: &glib::VariantDict,
 ) -> std::ops::ControlFlow<glib::ExitCode> {
-    let paths = launch::files(options);
+    let paths = match launch::files(options) {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("typewhisper: the files given could not be read: {error}");
+            return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+        }
+    };
     match launch::destination(options, FILES_OPTION, !paths.is_empty()) {
         Err(message) => {
             eprintln!("typewhisper: {message}");
