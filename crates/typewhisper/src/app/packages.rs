@@ -86,7 +86,7 @@ pub(super) fn uninstall(app: &Rc<App>, plugin: &InstalledPlugin, package: &str, 
     // before anything is gone.
     let models = if data {
         let Some(folder) = installer::data_folder(id) else {
-            app.toast(&tr_with(
+            app.notice(&tr_with(
                 "{plugin} could not be uninstalled.",
                 &[("plugin", name)],
             ));
@@ -115,7 +115,7 @@ pub(super) fn uninstall(app: &Rc<App>, plugin: &InstalledPlugin, package: &str, 
                     eprintln!("typewhisper: removing {package}: {failure}");
                     installer::package_removal_failed(&app, &id);
                     if let Some(text) = removal_failure(&failure, &name) {
-                        app.toast_long(&text);
+                        app.notice_long(&text);
                     }
                 }
             }

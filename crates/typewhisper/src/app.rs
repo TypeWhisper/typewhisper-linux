@@ -896,20 +896,17 @@ impl App {
     }
 
     /// A toast in the window, for news of work the app does on its own, such
-    /// as installing a plugin or recovering a recording. It waits in the
-    /// window until the user looks.
+    /// as a search for plugins or a microphone that comes or goes. It waits
+    /// in the window until the user looks.
     fn toast(&self, text: &str) {
         self.ui.window.toast(text);
     }
 
-    fn toast_long(&self, text: &str) {
-        self.ui.window.toast_long(text);
-    }
-
     /// A toast in the window, and the notice card while the window is not
-    /// in front: for what the user just did, such as a dictation, a copy or
-    /// a file transcription, and for what failed of it. The user may be
-    /// elsewhere then, as with a hotkey or the status menu.
+    /// in front: for what the user did, such as a dictation, a copy, a file
+    /// transcription or the installation of a plugin, and for what failed of
+    /// it. The user may be elsewhere then, as with a hotkey or the status
+    /// menu, or while a download runs.
     fn notice(&self, text: &str) {
         self.ui.window.toast(text);
         appearance::notice(self, text, false);
@@ -917,6 +914,13 @@ impl App {
 
     fn notice_long(&self, text: &str) {
         self.ui.window.toast_long(text);
+        appearance::notice(self, text, true);
+    }
+
+    /// A notice whose toast has a button that runs `pressed`. The card has
+    /// no buttons, as it takes no clicks; it stays as long as the toast.
+    fn notice_with_button(&self, text: &str, button: &str, pressed: impl Fn() + 'static) {
+        self.ui.window.toast_with_button(text, button, pressed);
         appearance::notice(self, text, true);
     }
 
@@ -3158,6 +3162,11 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
             Effect::Pickers => pickers = true,
             Effect::EngineStarting(engine) => app.expect_api_key(&engine),
             Effect::SaveEngine(id) => save_choice(app, settings::SELECTED_ENGINE, &id),
+            Effect::ReplaceEngine(id) => {
+                if let Err(text) = save_string(app, settings::SELECTED_ENGINE, &id) {
+                    app.toast(&text);
+                }
+            }
             Effect::SaveModel {
                 model,
                 plugin_engine,
@@ -3169,7 +3178,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
             }
             Effect::KeySaved { engine, key } => {
                 app.show_api_key(&engine, key.as_deref());
-                app.toast(&if key.is_some() {
+                app.notice(&if key.is_some() {
                     tr("API key saved.")
                 } else {
                     tr("API key removed.")
@@ -3299,15 +3308,22 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
     })
 }
 
-/// Saves a setting the user chose; a failure shows as a toast.
+/// Saves a setting the user chose; a failure is a notice.
 fn save_choice(app: &App, key: &str, value: &str) {
+    if let Err(text) = save_string(app, key, value) {
+        app.notice(&text);
+    }
+}
+
+/// Saves a setting, or says why it could not be saved.
+fn save_string(app: &App, key: &str, value: &str) -> Result<(), String> {
     let saved = app.settings.borrow_mut().set_string(key, value);
-    if let Err(error) = saved {
-        app.notice(&tr_with(
+    saved.map_err(|error| {
+        tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
-        ));
-    }
+        )
+    })
 }
 
 /// Asks for the engine at `index` of the picker. The setup stops the running
@@ -4149,7 +4165,7 @@ async fn discard_all_recoveries(app: Rc<App>) {
 fn discard_recoveries(app: &App, paths: &[PathBuf]) {
     let removed = app.recovery.borrow().discard(paths);
     if let Err(error) = removed {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "A recording could not be deleted: {error}",
             &[("error", &error.to_string())],
         ));
@@ -4235,7 +4251,7 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             Err(CallError::Lost) => Some(tr("The speech model stopped unexpectedly.")),
         };
         if let Some(error) = error {
-            app.toast(&error);
+            app.notice(&error);
             app.state.borrow_mut().recovery_errors.insert(path, error);
         }
         app.refresh_recovery();

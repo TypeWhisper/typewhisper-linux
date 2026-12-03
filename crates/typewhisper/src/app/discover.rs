@@ -937,12 +937,11 @@ fn open_addon(
             #[weak]
             app,
             move |opened| match opened {
-                Ok(()) if discover && purpose == Purpose::Install =>
-                    app.ui.window.toast_long(&tr_with(
-                        "In Discover, open Add-ons and install {plugin}.",
-                        &[("plugin", &name)],
-                    )),
-                Ok(()) if discover => app.ui.window.toast_long(&tr_with(
+                Ok(()) if discover && purpose == Purpose::Install => app.notice_long(&tr_with(
+                    "In Discover, open Add-ons and install {plugin}.",
+                    &[("plugin", &name)],
+                )),
+                Ok(()) if discover => app.notice_long(&tr_with(
                     "In Discover, open Add-ons to find {plugin}.",
                     &[("plugin", &name)],
                 )),
@@ -1007,7 +1006,7 @@ fn show_command(app: &Rc<App>, heading: &str, command: &str, body: &str) {
             app,
             move |_, _| {
                 app.ui.window.window.clipboard().set_text(&command);
-                app.toast(&tr("Command copied."));
+                app.notice(&tr("Command copied."));
             }
         ),
     );
@@ -1088,7 +1087,7 @@ fn restart_with_addon(app: &Rc<App>, row: &Row) {
         may_restart(state.phase, state.busy, state.recovering.is_some())
     };
     if !idle {
-        app.toast(&tr("Restart TypeWhisper once the dictation is done."));
+        app.notice(&tr("Restart TypeWhisper once the dictation is done."));
         return;
     }
     let Some(application) = app.ui.window.window.application() else {
@@ -1124,7 +1123,7 @@ fn restart_with_addon(app: &Rc<App>, row: &Row) {
                 Ok(()) => application.quit(),
                 Err(error) => {
                     app.discover.borrow_mut().restarting = false;
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "TypeWhisper could not restart: {error}",
                         &[("error", &error)],
                     ));
