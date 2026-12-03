@@ -356,7 +356,8 @@ pub(super) fn default_model(app: &App) -> Option<ModelChoice> {
 fn listed_providers(app: &App) -> Vec<(String, String)> {
     let known = language_model::known_providers(app).unwrap_or_default();
     let default = default_model(app);
-    language_model::choices(&known, default.as_ref().map(|d| d.provider_id.as_str()))
+    let saved: Vec<&str> = default.iter().map(|d| d.provider_id.as_str()).collect();
+    language_model::choices(&known, &saved)
 }
 
 fn provider(app: &App, id: &str) -> Option<Provider> {

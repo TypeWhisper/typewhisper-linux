@@ -212,27 +212,36 @@ pub(super) fn find<'a>(providers: &'a [Provider], id: &str) -> Option<&'a Provid
         .or_else(|| providers.iter().find(|p| p.plugin_id == id))
 }
 
+/// Whether two saved choices name the same provider, which macOS saves by
+/// the provider's ID and Windows by the plugin's.
+pub(super) fn same(providers: &[Provider], a: &str, b: &str) -> bool {
+    a == b
+        || matches!(
+            (find(providers, a), find(providers, b)),
+            (Some(a), Some(b)) if std::ptr::eq(a, b)
+        )
+}
+
 /// The providers as a picker lists them, each with the ID to save and its
-/// name. The one that `chosen` names by its plugin's ID keeps that ID, so an
-/// unchanged choice is saved as it was; a `chosen` that names none comes
-/// last, as not available.
-pub(super) fn choices(providers: &[Provider], chosen: Option<&str>) -> Vec<(String, String)> {
-    let named = chosen.and_then(|id| find(providers, id));
+/// name. One that a `saved` ID names by its plugin's ID keeps that ID, the
+/// first that does, so an unchanged choice is saved as it was; a saved ID
+/// that names none comes last, as not available.
+pub(super) fn choices(providers: &[Provider], saved: &[&str]) -> Vec<(String, String)> {
     let mut listed: Vec<(String, String)> = providers
         .iter()
         .map(|p| {
-            let id = match (chosen, named) {
-                (Some(chosen), Some(named)) if std::ptr::eq(p, named) => chosen.to_owned(),
-                _ => p.info.id.clone(),
-            };
+            let id = saved
+                .iter()
+                .find(|id| find(providers, id).is_some_and(|named| std::ptr::eq(named, p)))
+                .map_or_else(|| p.info.id.clone(), |id| (*id).to_owned());
             (id, p.info.name.clone())
         })
         .collect();
-    if let Some(chosen) = chosen
-        && named.is_none()
-    {
-        let name = tr_with("{provider} (not available)", &[("provider", chosen)]);
-        listed.push((chosen.to_owned(), name));
+    for id in saved {
+        if find(providers, id).is_none() && !listed.iter().any(|(listed, _)| listed == id) {
+            let name = tr_with("{provider} (not available)", &[("provider", id)]);
+            listed.push(((*id).to_owned(), name));
+        }
     }
     listed
 }
@@ -571,7 +580,7 @@ fn explain(error: &PluginError, provider: &str, plugin: &Manifest) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tw_platform::secrets::SecretStore;
 
@@ -625,7 +634,7 @@ mod tests {
         }
     }
 
-    fn of_plugin(id: &str, plugin_id: &str) -> Provider {
+    pub(in crate::app) fn of_plugin(id: &str, plugin_id: &str) -> Provider {
         Provider {
             plugin_id: plugin_id.to_owned(),
             ..provider(id, true)
@@ -679,24 +688,33 @@ mod tests {
             Some("Claude".into())
         );
         assert_eq!(id(find(&providers, "Gone")), None);
+        assert!(same(&providers, "Claude", "com.typewhisper.claude"));
+        assert!(same(&providers, "Gone", "Gone"));
+        assert!(!same(&providers, "Claude", "Groq"));
+        assert!(!same(&providers, "Gone", "Claude"));
         let pair = |id: &str, name: &str| (id.to_owned(), name.to_owned());
         assert_eq!(
-            choices(&providers, None),
+            choices(&providers, &[]),
             [pair("Claude", "Claude"), pair("Groq", "Groq")]
         );
         // The pickers show the provider under the saved ID, so a workflow
-        // saved again unchanged keeps it.
+        // saved again unchanged keeps it, also while another one is chosen.
+        let windows = [
+            pair("com.typewhisper.claude", "Claude"),
+            pair("Groq", "Groq"),
+        ];
+        assert_eq!(choices(&providers, &["com.typewhisper.claude"]), windows);
         assert_eq!(
-            choices(&providers, Some("com.typewhisper.claude")),
-            [
-                pair("com.typewhisper.claude", "Claude"),
-                pair("Groq", "Groq")
-            ]
+            choices(&providers, &["com.typewhisper.claude", "Groq"]),
+            windows
         );
-        let gone = choices(&providers, Some("Gone"));
+        let gone = choices(&providers, &["Gone"]);
         assert_eq!(gone.len(), 3);
         assert_eq!(gone[2].0, "Gone");
         assert_eq!(gone[2].1, "Gone (not available)");
+        // A workflow's provider that is gone stays listed while it chooses
+        // another one, once.
+        assert_eq!(choices(&providers, &["Gone", "Groq", "Gone"]).len(), 3);
     }
 
     #[test]

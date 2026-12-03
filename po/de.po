@@ -420,6 +420,10 @@ msgstr "Beim Deinstallieren von {plugin} würde auch {packages} entfernt. Entfer
 msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
 msgstr "ähm also ich denke wir sollten das Meeting auf Donnerstag um drei verschieben, nee warte, um vier, und kannst du Anna bitten die Folien mitzubringen. danke"
 
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
+msgid "Default Language Model"
+msgstr "Standard-Sprachmodell"
+
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/microphone.rs
 msgid "Off"
 msgstr "Aus"
@@ -651,10 +655,6 @@ msgstr "Sichern"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs
 msgid "Copied to clipboard"
 msgstr "In Zwischenablage kopiert"
-
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
-msgid "Default Language Model"
-msgstr "Standard-Sprachmodell"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "The default language model on Workflows."

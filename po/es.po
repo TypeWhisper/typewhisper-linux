@@ -420,6 +420,10 @@ msgstr "Desinstalar {plugin} también eliminaría {packages}. Elimínalo con tu 
 msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
 msgstr "eh bueno creo que deberíamos mover la reunión al jueves a las tres, no espera, a las cuatro, y puedes pedirle a ana que traiga las diapositivas. gracias"
 
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
+msgid "Default Language Model"
+msgstr "Modelo de lenguaje predeterminado"
+
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/microphone.rs
 msgid "Off"
 msgstr "Desactivado"
@@ -651,10 +655,6 @@ msgstr "Guardar"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs
 msgid "Copied to clipboard"
 msgstr "Copiado en el portapapeles"
-
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
-msgid "Default Language Model"
-msgstr "Modelo de lenguaje predeterminado"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "The default language model on Workflows."

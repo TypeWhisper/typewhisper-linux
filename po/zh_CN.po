@@ -420,6 +420,10 @@ msgstr "卸载 {plugin} 也会移除 {packages}。请使用软件包管理器将
 msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
 msgstr "嗯我觉得我们应该把会议改到周四三点，不对等一下，四点，还有你能让安娜把幻灯片带来吗。谢谢"
 
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
+msgid "Default Language Model"
+msgstr "默认语言模型"
+
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/microphone.rs
 msgid "Off"
 msgstr "关闭"
@@ -651,10 +655,6 @@ msgstr "保存"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs
 msgid "Copied to clipboard"
 msgstr "已复制到剪贴板"
-
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
-msgid "Default Language Model"
-msgstr "默认语言模型"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "The default language model on Workflows."
