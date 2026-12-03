@@ -723,7 +723,11 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     spoken_language.connect_task(glib::clone!(
         #[weak]
         app,
-        move |task| save_choice(&app, settings::SELECTED_TASK, task.stored())
+        move |task| {
+            save_choice(&app, settings::SELECTED_TASK, task.stored());
+            // A translation takes the English punctuation rules.
+            text_processing::refresh(&app);
+        }
     ));
     let saved = app.settings.borrow().strings(settings::TERMINAL_APPS);
     let terminal_apps = TerminalApps::new(
@@ -1573,6 +1577,15 @@ impl App {
     /// What the model in use does with spoken languages, once it is known.
     fn spoken_languages(&self) -> Option<SpokenLanguages> {
         self.current_model().map(|model| model.languages)
+    }
+
+    /// Whether the next dictation is translated into English: the task asks
+    /// for it and the model in use can, as `languages::options` decides.
+    fn translates(&self) -> bool {
+        self.task() == Task::Translate
+            && self
+                .spoken_languages()
+                .is_some_and(|support| support.supports_translation)
     }
 
     /// What the next dictation asks of the engine: the spoken language and the

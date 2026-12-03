@@ -106,13 +106,9 @@ pub(super) fn refresh(app: &App) {
     }
 }
 
-/// The engine, model and language in use, as the macOS settings take them:
-/// only a single spoken language has a strategy to choose.
+/// The engine, model and language in use, as the macOS settings take them.
 fn selection(app: &App) -> Result<Selection, PunctuationMissing> {
-    let LanguageSelection::Exact(code) = app.language_selection() else {
-        return Err(PunctuationMissing::Language);
-    };
-    let language = language_code(&code).ok_or(PunctuationMissing::Language)?;
+    let language = language(&app.language_selection(), app.translates())?;
     let engine = app.engine().ok_or(PunctuationMissing::Engine)?;
     // Until the engine runs, its model is not known.
     let model = app.current_model().ok_or(PunctuationMissing::Profile)?;
@@ -128,6 +124,20 @@ fn selection(app: &App) -> Result<Selection, PunctuationMissing> {
         language,
         summary: parts.join(" • "),
     })
+}
+
+/// The language whose strategy the dictation's text follows: only a single
+/// spoken language has one to choose. A translation is in English whatever
+/// was spoken, so English counts then, as in `postprocessing`. The macOS app
+/// shows the spoken language and also uses its rules for a translation.
+fn language(selection: &LanguageSelection, translates: bool) -> Result<String, PunctuationMissing> {
+    if translates {
+        return Ok("en".to_owned());
+    }
+    let LanguageSelection::Exact(code) = selection else {
+        return Err(PunctuationMissing::Language);
+    };
+    language_code(code).ok_or(PunctuationMissing::Language)
 }
 
 fn profiles(app: &App) -> Profiles {
@@ -228,5 +238,27 @@ fn show_save_error(app: &App, saved: std::io::Result<()>) {
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_translation_takes_the_english_strategy() {
+        let german = LanguageSelection::Exact("de-DE".to_owned());
+        assert_eq!(language(&german, false), Ok("de".to_owned()));
+        assert_eq!(language(&german, true), Ok("en".to_owned()));
+        // A translation is in English also where the spoken language is
+        // detected or one of several.
+        let hints = LanguageSelection::Hints(vec!["de".to_owned(), "fr".to_owned()]);
+        for selection in [LanguageSelection::Auto, hints] {
+            assert_eq!(
+                language(&selection, false),
+                Err(PunctuationMissing::Language)
+            );
+            assert_eq!(language(&selection, true), Ok("en".to_owned()));
+        }
     }
 }
