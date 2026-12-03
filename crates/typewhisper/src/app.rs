@@ -3145,7 +3145,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
             Effect::KeySaved { engine, key } => {
                 app.show_api_key(&engine, key.as_deref());
                 // A plugin's language models are ready only with its key.
-                language_model::changed(app);
+                language_model::keys_changed(app, &engine);
                 app.toast(&if key.is_some() {
                     tr("API key saved.")
                 } else {

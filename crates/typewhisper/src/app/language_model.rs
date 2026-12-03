@@ -5,7 +5,8 @@
 //! transcription. It gets its settings and keys before every request, so a
 //! changed server profile counts at once, and answers with its providers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Display;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -43,6 +44,8 @@ pub(super) struct Provider {
 }
 
 type Slot = Arc<Mutex<Option<PluginProcess>>>;
+/// A plugin's secrets, by entry name.
+type Keys = BTreeMap<String, String>;
 
 #[derive(Default)]
 pub(super) struct LanguageModels {
@@ -54,6 +57,9 @@ pub(super) struct LanguageModels {
     /// Counts the changes, so that an answer to an older list does not
     /// overwrite a newer one.
     generation: u64,
+    /// The keys each plugin got last, by plugin ID, which a list gives it
+    /// again while the keyring is locked.
+    keys: HashMap<String, Keys>,
 }
 
 /// A workflow's request.
@@ -89,6 +95,7 @@ pub(super) fn changed(app: &Rc<App>) {
         let mut models = app.language_models.borrow_mut();
         models.providers = None;
         models.generation += 1;
+        models.keys.retain(|id, _| ids.contains(id));
         let (keep, gone) = std::mem::take(&mut models.processes)
             .into_iter()
             .partition(|(id, _)| ids.contains(id));
@@ -97,6 +104,13 @@ pub(super) fn changed(app: &Rc<App>) {
     };
     stop(gone);
     super::workflows::providers_changed(app);
+}
+
+/// A plugin's API key was saved or removed: the keys it got last no longer
+/// count.
+pub(super) fn keys_changed(app: &Rc<App>, plugin_id: &str) {
+    app.language_models.borrow_mut().keys.remove(plugin_id);
+    changed(app);
 }
 
 /// Ends plugin processes off the main thread, which waits for a request
@@ -123,9 +137,9 @@ pub(super) fn known_providers(app: &App) -> Option<Vec<Provider>> {
     app.language_models.borrow().providers.clone()
 }
 
-/// Asks the plugins for their providers again, without the keyring, as a
-/// page that shows them opens: a plugin may have fetched its models since it
-/// last answered. Tells the pages when they changed.
+/// Asks the plugins for their providers again, without unlocking the
+/// keyring, as a page that shows them opens: a plugin may have fetched its
+/// models since it last answered. Tells the pages when they changed.
 pub(super) fn refresh(app: &Rc<App>) {
     let app = Rc::clone(app);
     glib::spawn_future_local(async move {
@@ -145,18 +159,27 @@ pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
     if let Some(providers) = known_providers(app) {
         return providers;
     }
-    list(app, false).await
+    list(app, false).await.0
 }
 
 /// Asks every plugin for its providers; with `keys`, after reading their keys
 /// from the keyring, so that providers that need a key know whether they
-/// have one.
-async fn list(app: &Rc<App>, keys: bool) -> Vec<Provider> {
+/// have one. Also returns why the keyring could not be read for a cloud
+/// service, which may be why none is ready.
+async fn list(app: &Rc<App>, keys: bool) -> (Vec<Provider>, Option<String>) {
     let generation = app.language_models.borrow().generation;
     let mut providers = Vec::new();
+    let mut keyring = None;
     for plugin in plugins(app) {
-        match configure(app, &plugin, keys).await {
-            Ok(answer) => providers.extend(listed(&plugin, &answer)),
+        let settings = match plugin_settings(app, &plugin, keys).await {
+            Ok(settings) => settings,
+            Err(error) => {
+                keyring = keyring.or_else(|| keyring_failure(&plugin.manifest, &error));
+                without_keys(app, &plugin, &error)
+            }
+        };
+        match run(app, &plugin, settings, None).await {
+            Ok((answer, _)) => providers.extend(listed(&plugin, &answer)),
             Err(error) => eprintln!(
                 "typewhisper: {} lists no language models: {error}",
                 plugin.manifest.name
@@ -167,7 +190,7 @@ async fn list(app: &Rc<App>, keys: bool) -> Vec<Provider> {
     if models.generation == generation {
         models.providers = Some(providers.clone());
     }
-    providers
+    (providers, keyring)
 }
 
 fn listed(plugin: &InstalledPlugin, answer: &Value) -> Vec<Provider> {
@@ -250,9 +273,9 @@ fn effort_for(
 /// The settings and keys the plugin gets before each request: those of the
 /// server profiles for OpenAI Compatible, else its saved settings and the
 /// keys in the keyring. Without `keys`, as for listing the providers, the
-/// keyring is not opened, so showing a page never asks to unlock it; keys
-/// read before still count. Fails only with `keys`, when the keyring stays
-/// locked or cannot be read.
+/// keyring is neither opened nor unlocked, so showing a page never asks for
+/// its password; the keys the plugin got last count while it is locked.
+/// Fails only with `keys`, when the keyring stays locked or cannot be read.
 async fn plugin_settings(
     app: &App,
     plugin: &InstalledPlugin,
@@ -266,22 +289,52 @@ async fn plugin_settings(
         }
         return Ok(profiles.plugin_settings());
     }
-    let store = if keys {
-        Some(secret_store(app).await?)
+    let read = if keys {
+        Some(secret_store(app).await?.load_all(id).await?)
     } else {
-        app.state.borrow().secrets.clone()
+        let store = app.state.borrow().secrets.clone();
+        match store {
+            Some(store) => store
+                .load_all_if_unlocked(id)
+                .await
+                .unwrap_or_else(|error| {
+                    eprintln!("typewhisper: the keys of {id} could not be read: {error}");
+                    None
+                }),
+            None => None,
+        }
     };
-    let secrets = match store {
-        Some(store) if keys => store.load_all(id).await?,
-        Some(store) => store.load_all(id).await.unwrap_or_else(|error| {
-            eprintln!("typewhisper: the keys of {id} could not be read: {error}");
-            Default::default()
-        }),
-        None => Default::default(),
-    };
+    let secrets = keys_to_give(&mut app.language_models.borrow_mut().keys, id, read);
     Ok(PluginSettings {
         values: app.settings.borrow().plugin_values(id),
-        secrets,
+        secrets: secrets.unwrap_or_default(),
+    })
+}
+
+/// The keys a plugin gets: those just `read` from the keyring, which are
+/// kept, else those it got last. `None` when there are neither, as the
+/// keyring was never read while open and unlocked.
+fn keys_to_give(last: &mut HashMap<String, Keys>, id: &str, read: Option<Keys>) -> Option<Keys> {
+    match read {
+        Some(keys) => {
+            last.insert(id.to_owned(), keys.clone());
+            Some(keys)
+        }
+        None => last.get(id).cloned(),
+    }
+}
+
+/// Whether a plugin's keys were never read, as the keyring was not open or
+/// stayed locked whenever the providers were listed: a provider that needs a
+/// key may have one without knowing it.
+fn keys_unread(app: &App) -> bool {
+    if app.state.borrow().secrets.is_none() {
+        return true;
+    }
+    let models = app.language_models.borrow();
+    plugins(app).iter().any(|p| {
+        p.manifest.id != tw_openai_compatible::PLUGIN_ID
+            && !models.keys.contains_key(&p.manifest.id)
     })
 }
 
@@ -351,17 +404,6 @@ async fn run(
     .unwrap_or_else(|_| Err(PluginError::Protocol("the plugin host crashed".into())))
 }
 
-/// Gives the plugin its settings; with `keys`, after reading its keys from
-/// the keyring.
-async fn configure(app: &App, plugin: &InstalledPlugin, keys: bool) -> Result<Value, PluginError> {
-    let settings = plugin_settings(app, plugin, keys)
-        .await
-        .unwrap_or_else(|error| without_keys(app, plugin, &error));
-    run(app, plugin, settings, None)
-        .await
-        .map(|(configured, _)| configured)
-}
-
 /// Sends a workflow's request to its provider. Returns the model's text, or
 /// why there is none, in the app's language.
 pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, String> {
@@ -371,16 +413,9 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
     let default_id = default.as_ref().map(|d| d.provider_id.as_str());
     // Listed without the keyring, a provider that needs a key does not know
     // it has one; the first that is ready may be one of them.
-    if resolve(&providers, chosen, default_id).is_none()
-        && chosen.is_none()
-        && app.state.borrow().secrets.is_none()
-    {
-        if let Err(error) = secret_store(app).await
-            && plugins(app).iter().any(is_cloud)
-        {
-            return Err(keyring_failed(&error));
-        }
-        providers = list(app, true).await;
+    let mut keyring = None;
+    if resolve(&providers, chosen, default_id).is_none() && chosen.is_none() && keys_unread(app) {
+        (providers, keyring) = list(app, true).await;
     }
     let Some(provider) = resolve(&providers, chosen, default_id) else {
         return Err(match chosen {
@@ -388,7 +423,7 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
                 "The language model “{provider}” is not available. Choose another one for the workflow.",
                 &[("provider", id)],
             ),
-            None => tr(NO_PROVIDER),
+            None => keyring.unwrap_or_else(|| tr(NO_PROVIDER)),
         });
     };
     // The default language model's own model and effort count only for it.
@@ -429,8 +464,10 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
     let name = provider.info.name.clone();
     let settings = match plugin_settings(app, &plugin, true).await {
         Ok(settings) => settings,
-        Err(error) if is_cloud(&plugin) => return Err(keyring_failed(&error)),
-        Err(error) => without_keys(app, &plugin, &error),
+        Err(error) => match keyring_failure(&plugin.manifest, &error) {
+            Some(reason) => return Err(reason),
+            None => without_keys(app, &plugin, &error),
+        },
     };
     match run(
         app,
@@ -460,17 +497,16 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
     }
 }
 
-fn is_cloud(plugin: &InstalledPlugin) -> bool {
-    plugin.manifest.locality == "cloud"
-}
-
-/// A cloud service's key is in the keyring, so a keyring that stays locked
-/// or fails is the reason a request has none.
-fn keyring_failed(error: &SecretError) -> String {
-    tr_with(
-        "The keyring could not be read: {error}",
-        &[("error", &error.to_string())],
-    )
+/// Why a request stops when the keyring failed for `plugin`: a cloud
+/// service's key is in the keyring, so a keyring that stays locked or fails
+/// is the reason it has none. Other plugins go on without keys.
+fn keyring_failure(plugin: &Manifest, error: &dyn Display) -> Option<String> {
+    (plugin.locality == "cloud").then(|| {
+        tr_with(
+            "The keyring could not be read: {error}",
+            &[("error", &error.to_string())],
+        )
+    })
 }
 
 /// Keeps the providers a plugin listed with its settings, which may have
@@ -537,6 +573,7 @@ fn explain(error: &PluginError, provider: &str, plugin: &Manifest) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tw_platform::secrets::SecretStore;
 
     fn provider(id: &str, ready: bool) -> Provider {
         Provider {
@@ -660,6 +697,55 @@ mod tests {
         assert_eq!(gone.len(), 3);
         assert_eq!(gone[2].0, "Gone");
         assert_eq!(gone[2].1, "Gone (not available)");
+    }
+
+    #[test]
+    fn lists_with_the_keys_got_last_while_the_keyring_is_locked() {
+        const GROQ: &str = "com.typewhisper.groq";
+        fn block_on<F: std::future::Future>(future: F) -> F::Output {
+            glib::MainContext::new().block_on(future)
+        }
+        let mut last = HashMap::new();
+        // Locked before its keys were ever read: the list gives none and
+        // leaves the keyring locked, and a request reads them.
+        let store = SecretStore::in_memory_locked();
+        let read = block_on(store.load_all_if_unlocked(GROQ)).unwrap();
+        assert_eq!(keys_to_give(&mut last, GROQ, read), None);
+        assert!(block_on(store.is_locked()).unwrap());
+        // Unlocked, as when the key was saved.
+        block_on(store.store(GROQ, "api-key", "gsk_one")).unwrap();
+        let read = block_on(store.load_all_if_unlocked(GROQ)).unwrap();
+        let keys = keys_to_give(&mut last, GROQ, read).unwrap();
+        assert_eq!(keys["api-key"], "gsk_one");
+        // Locked again: the plugin keeps the keys it got last.
+        let locked = SecretStore::in_memory_locked();
+        let read = block_on(locked.load_all_if_unlocked(GROQ)).unwrap();
+        assert_eq!(keys_to_give(&mut last, GROQ, read), Some(keys));
+        assert!(block_on(locked.is_locked()).unwrap());
+        // A key removed is gone from the next keys read.
+        assert_eq!(
+            keys_to_give(&mut last, GROQ, Some(Keys::new())),
+            Some(Keys::new())
+        );
+        assert_eq!(keys_to_give(&mut last, GROQ, None), Some(Keys::new()));
+    }
+
+    #[test]
+    fn stops_a_cloud_service_request_when_the_keyring_fails() {
+        let manifest = |json: &str| serde_json::from_str::<Manifest>(json).unwrap();
+        let claude = manifest(include_str!("../../../../plugins/claude/manifest.json"));
+        let compatible = manifest(include_str!(
+            "../../../../plugins/openai-compatible/manifest.json"
+        ));
+        assert_eq!(
+            keyring_failure(&claude, &"The prompt was dismissed").as_deref(),
+            Some("The keyring could not be read: The prompt was dismissed")
+        );
+        // A server without a key may still answer.
+        assert_eq!(
+            keyring_failure(&compatible, &"The prompt was dismissed"),
+            None
+        );
     }
 
     #[test]
