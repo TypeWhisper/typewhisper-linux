@@ -60,6 +60,41 @@ pub(super) struct LanguageModels {
     /// The keys each plugin got last, by plugin ID, which a list gives it
     /// again while the keyring is locked.
     keys: HashMap<String, Keys>,
+    refreshes: Refreshes,
+}
+
+/// Whether a refresh runs, and whether another was asked for meanwhile, so
+/// that pages opened together ask the plugins once, and once more after a
+/// change during the list.
+#[derive(Default)]
+struct Refreshes {
+    running: bool,
+    again: bool,
+}
+
+impl Refreshes {
+    /// A refresh is asked for. True when it starts; while one runs, that one
+    /// lists once more when it is done.
+    fn start(&mut self) -> bool {
+        if self.running {
+            self.again = true;
+            false
+        } else {
+            self.running = true;
+            true
+        }
+    }
+
+    /// The running refresh listed the providers. True when it lists once
+    /// more, as another was asked for meanwhile.
+    fn next(&mut self) -> bool {
+        if std::mem::take(&mut self.again) {
+            true
+        } else {
+            self.running = false;
+            false
+        }
+    }
 }
 
 /// A workflow's request.
@@ -139,17 +174,26 @@ pub(super) fn known_providers(app: &App) -> Option<Vec<Provider>> {
 
 /// Asks the plugins for their providers again, without unlocking the
 /// keyring, as a page that shows them opens: a plugin may have fetched its
-/// models since it last answered. Tells the pages when they changed.
+/// models since it last answered. Tells the pages when they changed. While
+/// a refresh runs, another only makes it list once more.
 pub(super) fn refresh(app: &Rc<App>) {
+    if !app.language_models.borrow_mut().refreshes.start() {
+        return;
+    }
     let app = Rc::clone(app);
     glib::spawn_future_local(async move {
-        let before = known_providers(&app);
-        list(&app, false).await;
-        let after = known_providers(&app);
-        // A list that a change made out of date is not kept, and the change
-        // has told the pages.
-        if after.is_some() && after != before {
-            super::workflows::providers_changed(&app);
+        loop {
+            let before = known_providers(&app);
+            list(&app, false).await;
+            let after = known_providers(&app);
+            // A list that a change made out of date is not kept, and the
+            // change has told the pages.
+            if after.is_some() && after != before {
+                super::workflows::providers_changed(&app);
+            }
+            if !app.language_models.borrow_mut().refreshes.next() {
+                break;
+            }
         }
     });
 }
@@ -715,6 +759,20 @@ pub(super) mod tests {
         // A workflow's provider that is gone stays listed while it chooses
         // another one, once.
         assert_eq!(choices(&providers, &["Gone", "Groq", "Gone"]).len(), 3);
+    }
+
+    #[test]
+    fn runs_one_refresh_at_a_time_and_lists_once_more_when_asked_meanwhile() {
+        let mut refreshes = Refreshes::default();
+        assert!(refreshes.start());
+        // Workflows and the editor open while the plugins are asked.
+        assert!(!refreshes.start());
+        assert!(!refreshes.start());
+        assert!(refreshes.next());
+        assert!(!refreshes.next());
+        // Done: the next one starts.
+        assert!(refreshes.start());
+        assert!(!refreshes.next());
     }
 
     #[test]
