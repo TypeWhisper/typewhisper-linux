@@ -211,6 +211,10 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Grüezi.");
         assert_eq!(reply["result"]["language"], "de");
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Grüezi.", "start": 0.0, "end": 0.8}])
+        );
         let request = received.recv().unwrap();
         assert!(request.head.starts_with("POST /v1/audio/transcriptions "));
         assert_eq!(request.header("Authorization"), Some("Bearer mi-test"));

@@ -220,6 +220,11 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hallo TypeWhisper.");
         assert_eq!(reply["result"]["language"], "de");
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hallo", "start": 0.2, "end": 0.5},
+                   {"text": "TypeWhisper.", "start": 0.5, "end": 1.1}])
+        );
         let request = received.recv().unwrap();
         assert!(request.head.starts_with("POST /v1/stt "));
         assert_eq!(request.header("Authorization"), Some("Bearer xai-test"));
@@ -263,8 +268,9 @@ mod tests {
     fn leaves_out_format_without_a_language_and_long_terms() {
         let mut prompt = vec!["x".repeat(51)];
         prompt.extend((0..120).map(|i| format!("Term{i}")));
-        let (url, received) =
-            fake_service(vec![answer(json!({"text": "Hello.", "language": "en"}))]);
+        // A language name, should xAI send one, reaches the host as its code.
+        let named = answer(json!({"text": "Hello.", "language": "English"}));
+        let (url, received) = fake_service(vec![named]);
         let mut plugin = configured(&url);
         let reply = dictate(
             &mut plugin,

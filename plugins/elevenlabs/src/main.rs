@@ -548,7 +548,11 @@ mod tests {
 
     #[test]
     fn sends_the_defaults_of_the_macos_and_windows_plugins() {
-        let body = json!({"language_code": "deu", "text": " Hallo TypeWhisper. "});
+        let word = |text: &str, start: f64, end: f64| json!({"text": text, "type": "word", "start": start, "end": end});
+        let words = json!([word("Hallo", 0.1, 0.4),
+                           {"text": " ", "type": "spacing", "start": 0.4, "end": 0.5},
+                           word("TypeWhisper.", 0.5, 1.2)]);
+        let body = json!({"language_code": "deu", "text": " Hallo TypeWhisper. ", "words": words});
         let (url, received) = fake_service(vec![answer(body)]);
         let mut plugin = configured(&url, json!({"selectedModel": "scribe_v3"}));
         let reply = dictate(
@@ -559,6 +563,10 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hallo TypeWhisper.");
         assert_eq!(reply["result"]["language"], "de");
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hallo TypeWhisper.", "start": 0.1, "end": 1.2}])
+        );
         let request = received.recv().unwrap();
         assert_eq!(request.header("xi-api-key"), Some("xi-test"));
         assert!(request.head.starts_with("POST /v1/speech-to-text "));
