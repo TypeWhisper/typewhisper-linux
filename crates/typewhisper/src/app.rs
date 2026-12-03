@@ -255,6 +255,8 @@ struct App {
     hotkeys: RefCell<Hotkeys>,
     /// "Change…" waits for the desktop's settings to open.
     configuring: Cell<bool>,
+    /// The punctuation test on Advanced is open.
+    testing_punctuation: Cell<bool>,
     /// What the user does with the tray icon, for `handle_tray`.
     tray_events: async_channel::Sender<tray::Event>,
     /// The recovery recordings, and the file of the recording that runs.
@@ -407,6 +409,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         status_menu: RefCell::default(),
         hotkeys: RefCell::new(hotkeys),
         configuring: Cell::new(false),
+        testing_punctuation: Cell::new(false),
         tray_events,
         recovery: RefCell::new(Store::new(recovery)),
         microphone: RefCell::default(),

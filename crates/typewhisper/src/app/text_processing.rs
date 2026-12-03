@@ -82,7 +82,10 @@ pub(super) fn start(app: &Rc<App>) {
 
 /// The settings of the steps, as they are now.
 pub(super) fn options(app: &App) -> Options {
-    Options::load(&app.settings.borrow())
+    Options {
+        native_punctuation: app.testing_punctuation.get(),
+        ..Options::load(&app.settings.borrow())
+    }
 }
 
 /// Shows the strategy for the engine, model and language in use.
@@ -179,7 +182,9 @@ fn choose_strategy(app: &App, strategy: Strategy, tested: Option<Verification>) 
 }
 
 /// The phrases to test the engine with. Native Works and Use Fallback save
-/// the strategy; Keep Automatic changes nothing, as on macOS.
+/// the strategy; Keep Automatic changes nothing, as on macOS. While the
+/// dialog is open, dictations keep the engine's punctuation, so that the
+/// fallback of Automatic cannot pass the test for the engine.
 fn test_punctuation(app: &Rc<App>) {
     let Ok(selection) = selection(app) else {
         return;
@@ -208,6 +213,12 @@ fn test_punctuation(app: &Rc<App>) {
             }
         ),
     );
+    dialog.connect_closed(glib::clone!(
+        #[weak]
+        app,
+        move |_| app.testing_punctuation.set(false)
+    ));
+    app.testing_punctuation.set(true);
     dialog.present(Some(&app.ui.window.window));
 }
 

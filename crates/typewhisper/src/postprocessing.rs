@@ -163,6 +163,10 @@ pub struct Options {
     /// Windows setting.
     pub keep_short_phrase_punctuation: bool,
     pub punctuation: Profiles,
+    /// While the punctuation test is open, the engine's punctuation stays as
+    /// it is, as with Native only, so that the test shows what the engine
+    /// writes. The macOS app keeps its strategy then.
+    pub native_punctuation: bool,
 }
 
 impl Options {
@@ -174,6 +178,7 @@ impl Options {
             numbers,
             keep_short_phrase_punctuation: settings.bool(settings::SHORT_PHRASE_PUNCTUATION, true),
             punctuation: Profiles::from_value(settings.value(settings::PUNCTUATION_PROFILES)),
+            native_punctuation: false,
         }
     }
 }
@@ -229,7 +234,7 @@ pub fn process(text: &str, source: &Source, options: &Options) -> String {
     // 100: numbers, English dates and German times.
     let text = normalization::normalize_text(&text, &languages, options.numbers);
     // 200
-    let text = spoken_punctuation(&text, source, &options.punctuation);
+    let text = spoken_punctuation(&text, source, options);
     // The dictionary before the language model (250), the language model
     // (300), plugins, snippets (500) and dictionary corrections (600) come
     // here once the app has them.
@@ -237,9 +242,12 @@ pub fn process(text: &str, source: &Source, options: &Options) -> String {
     normalization::normalize_time_notation(&text, &languages)
 }
 
-fn spoken_punctuation(text: &str, source: &Source, profiles: &Profiles) -> String {
+fn spoken_punctuation(text: &str, source: &Source, options: &Options) -> String {
     let text = punctuation::remove_spaces_before_full_width_punctuation(text);
-    let Some(resolved) = profiles.resolve(
+    if options.native_punctuation {
+        return text;
+    }
+    let Some(resolved) = options.punctuation.resolve(
         source.engine_id,
         source.model_id,
         source.language,
@@ -267,6 +275,7 @@ mod tests {
             numbers: Some(DEFAULT_MINIMUM_NUMBER),
             keep_short_phrase_punctuation: true,
             punctuation: Profiles::default(),
+            native_punctuation: false,
         }
     }
 
@@ -340,6 +349,32 @@ mod tests {
             );
             assert_eq!(process(text, &source(Some("de")), &options), expected);
         }
+    }
+
+    #[test]
+    fn the_punctuation_test_keeps_the_engines_punctuation() {
+        let mut options = Options {
+            native_punctuation: true,
+            ..options()
+        };
+        let text = "hello comma world";
+        assert_eq!(process(text, &source(Some("en")), &options), text);
+        options.punctuation.save_user_override(
+            "com.typewhisper.whisper-cpp",
+            Some("base"),
+            "en",
+            Strategy::Automatic,
+            Strategy::FallbackOnly,
+            None,
+            false,
+            0.0,
+        );
+        assert_eq!(process(text, &source(Some("en")), &options), text);
+        // As with Native only, the spaces before full-width punctuation go.
+        assert_eq!(
+            process("明日は晴れますか ？", &source(Some("ja")), &options),
+            "明日は晴れますか？"
+        );
     }
 
     #[test]
