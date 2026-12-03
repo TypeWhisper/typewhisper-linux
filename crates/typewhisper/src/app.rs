@@ -6,6 +6,7 @@ mod feedback;
 mod general;
 mod installer;
 mod microphone;
+mod packages;
 mod preroll;
 
 use std::cell::{Cell, RefCell};
@@ -2398,6 +2399,9 @@ fn add_plugin_pages(app: &Rc<App>) {
             plugin,
             move || match plugin.origin {
                 tw_plugin_host::Origin::Catalog => confirm_uninstall(&app, &plugin),
+                tw_plugin_host::Origin::Package if discover::removes_packages(&app) => {
+                    confirm_uninstall(&app, &plugin)
+                }
                 _ => discover::show_remove_command(&app, &plugin),
             }
         ));
@@ -2474,9 +2478,9 @@ fn confirm_disable(app: &Rc<App>, id: &str) {
     dialog.present(Some(&app.ui.window.window));
 }
 
-/// Asks before uninstalling a plugin from the catalog, as on macOS, and
-/// whether its data goes too; by default it stays. Uninstalling the engine
-/// in use goes on with another engine, as switching it off does.
+/// Asks before uninstalling a plugin from the catalog or its package, as on
+/// macOS, and whether its data goes too; by default it stays. Uninstalling
+/// the engine in use goes on with another engine, as switching it off does.
 fn confirm_uninstall(app: &Rc<App>, plugin: &InstalledPlugin) {
     let name = plugin.manifest.name.clone();
     let mut body = tr("Removes the plugin from this computer.");
@@ -2520,7 +2524,7 @@ fn confirm_uninstall(app: &Rc<App>, plugin: &InstalledPlugin) {
         .build();
     dialog.add_responses(&[("cancel", &tr("Cancel")), ("uninstall", &tr("Uninstall"))]);
     dialog.set_response_appearance("uninstall", adw::ResponseAppearance::Destructive);
-    let id = plugin.manifest.id.clone();
+    let plugin = plugin.clone();
     dialog.connect_response(
         Some("uninstall"),
         glib::clone!(
@@ -2528,7 +2532,12 @@ fn confirm_uninstall(app: &Rc<App>, plugin: &InstalledPlugin) {
             app,
             #[weak]
             data,
-            move |_, _| installer::uninstall(&app, &id, data.is_active())
+            move |_, _| match plugin.origin {
+                tw_plugin_host::Origin::Package => {
+                    discover::uninstall_package(&app, &plugin, data.is_active())
+                }
+                _ => installer::uninstall(&app, &plugin.manifest.id, data.is_active()),
+            }
         ),
     );
     dialog.present(Some(&app.ui.window.window));

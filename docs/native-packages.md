@@ -152,7 +152,8 @@ sudo zypper install typewhisper
 ```
 
 The plugins are `typewhisper-plugin-parakeet`, `-whisper`, `-groq` and
-`-openai-compatible`; install them the same way. The key's fingerprint
+`-openai-compatible`. "Discover Plugins" installs them through PackageKit
+once the repository is set up; without PackageKit, install them the same way. The key's fingerprint
 belongs on the website next to the commands, so that users can compare it
 with what dnf and zypper show:
 

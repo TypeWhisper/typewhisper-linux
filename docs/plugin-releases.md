@@ -74,7 +74,7 @@ release, publishes the feed when it runs again.
 | `packageName` | The name of the plugin's `.deb` and `.rpm` package, `typewhisper-plugin-<name>`; see [native-packages.md](native-packages.md). Required. |
 | `detailsURL`, `iconURL` | Optional `https://` addresses for the feed. |
 | `addonPublished` | `true` once users can install the add-on from Flathub or another remote; then Flatpak builds without downloads offer it. Default `false`. |
-| `package` | The feed's `package` object, such as `{"name": "typewhisper-plugin-groq", "formats": ["deb", "rpm"]}`, once TypeWhisper's package repositories carry the plugin. |
+| `package` | The feed's `package` object, such as `{"name": "typewhisper-plugin-groq", "formats": ["deb", "rpm"]}`, once TypeWhisper's package repositories carry the plugin. Its `name` must be `packageName`. |
 
 A new plugin needs its folder under `plugins/`, its add-on manifest and
 AppStream template in `packaging/flatpak/`, an entry in

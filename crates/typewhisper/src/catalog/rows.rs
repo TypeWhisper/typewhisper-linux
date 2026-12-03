@@ -12,6 +12,8 @@ pub enum Offer {
     /// The Flatpak add-on, through GNOME Software or Discover, or the
     /// command that installs it.
     AddOn { extension: String, command: String },
+    /// The system package, which PackageKit installs.
+    Package { name: String },
     /// The command for the package manager or the AUR helper.
     Command(String),
     /// A download into the plugin folder, which a later version brings.
@@ -45,6 +47,8 @@ pub struct Context<'a> {
     /// The app is a Flatpak of the user's own installation, so its add-ons
     /// belong there too.
     pub user_installation: bool,
+    /// PackageKit installs packages here, so a package needs no terminal.
+    pub package_kit: bool,
 }
 
 /// The rows for the plugins that are not installed, by name.
@@ -74,6 +78,7 @@ fn offer(entry: &Entry, context: &Context<'_>) -> Offer {
         Ok(Route::Download(download)) => Offer::Download {
             size: download.size,
         },
+        Ok(Route::Package { name, .. }) if context.package_kit => Offer::Package { name },
         Ok(route) => Offer::Command(route.command().unwrap_or_default()),
         Err(reason) => Offer::Unavailable(reason),
     }
@@ -272,6 +277,7 @@ mod tests {
             .map(|row| {
                 let offer = match &row.offer {
                     Offer::AddOn { command, .. } => format!("add-on: {command}"),
+                    Offer::Package { name } => format!("package: {name}"),
                     Offer::Command(command) => command.clone(),
                     Offer::Download { size } => format!("download {size}"),
                     Offer::Restart => "restart".into(),
@@ -293,6 +299,7 @@ mod tests {
             installed: &installed,
             new_addons: &new_addons,
             user_installation: true,
+            package_kit: false,
         };
         let rows = rows(&catalog, &context);
         assert_eq!(
@@ -331,6 +338,7 @@ mod tests {
             installed: &installed,
             new_addons: &none,
             user_installation: false,
+            package_kit: false,
         };
         let rows = rows(&catalog, &context);
         let offers: Vec<_> = rows.iter().map(|r| r.offer.clone()).collect();
@@ -350,6 +358,39 @@ mod tests {
         };
         let webhook = rows_named(&catalog, &context, "Webhook");
         assert_eq!(webhook.offer, Offer::Unavailable(Unavailable::PackageForm));
+        let gemini = rows_named(&catalog, &context, "Gemini");
+        assert_eq!(
+            gemini.offer,
+            Offer::Command("paru -S typewhisper-plugin-gemini".into())
+        );
+    }
+
+    #[test]
+    fn with_packagekit_packages_install_from_the_row() {
+        let catalog = fixture();
+        let installed = installed();
+        let none = BTreeSet::new();
+        let apt = host(Installation::Native(PackageManager::Apt));
+        let context = Context {
+            host: &apt,
+            installed: &installed,
+            new_addons: &none,
+            user_installation: false,
+            package_kit: true,
+        };
+        let claude = rows_named(&catalog, &context, "Claude");
+        assert_eq!(
+            claude.offer,
+            Offer::Package {
+                name: "typewhisper-plugin-claude".into()
+            }
+        );
+        // The AUR has no PackageKit way.
+        let arch = host(Installation::ArchLinux);
+        let context = Context {
+            host: &arch,
+            ..context
+        };
         let gemini = rows_named(&catalog, &context, "Gemini");
         assert_eq!(
             gemini.offer,
@@ -395,6 +436,7 @@ mod tests {
             installed: &empty,
             new_addons: &none,
             user_installation: false,
+            package_kit: false,
         };
         let rows = rows(&catalog, &context);
         let title = |category: &str| match category {
@@ -461,6 +503,7 @@ mod tests {
             installed: &empty,
             new_addons: &none,
             user_installation: false,
+            package_kit: false,
         };
         let rows = rows(&catalog, &context);
         assert_eq!(
@@ -498,6 +541,7 @@ mod tests {
             installed: &empty,
             new_addons: &none,
             user_installation: false,
+            package_kit: false,
         };
         let names: Vec<String> = rows(&catalog, &context)
             .into_iter()

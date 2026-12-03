@@ -101,6 +101,10 @@ msgid "Showing the plugin list from {date}. TypeWhisper could not reach the cata
 msgstr "Se muestra la lista de plugins del {date}. TypeWhisper no pudo acceder al catálogo."
 
 #: crates/typewhisper/src/app/discover.rs
+msgid "Plugins come from TypeWhisper's package repository, which is not set up on this computer."
+msgstr "Los plugins vienen del repositorio de paquetes de TypeWhisper, que no está configurado en este equipo."
+
+#: crates/typewhisper/src/app/discover.rs
 msgid "Plugins install through GNOME Software and update with TypeWhisper."
 msgstr "Los plugins se instalan con GNOME Software y se actualizan con TypeWhisper."
 
@@ -148,6 +152,14 @@ msgstr "Instalar {plugin}"
 #: crates/typewhisper/src/app/discover.rs
 msgid "Run this in a terminal, then restart TypeWhisper."
 msgstr "Ejecuta esto en una terminal y luego reinicia TypeWhisper."
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Set Up TypeWhisper's Repository"
+msgstr "Configurar el repositorio de TypeWhisper"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Run these commands in a terminal. Plugins then install from here and update with your system."
+msgstr "Ejecuta estos comandos en una terminal. Después, los plugins se instalan desde aquí y se actualizan con tu sistema."
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
@@ -283,7 +295,7 @@ msgid "{plugin} could not be uninstalled."
 msgstr "No se pudo desinstalar {plugin}."
 
 #. Leave {error} and {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/app/packages.rs
 msgid "{plugin} could not be uninstalled: {error}"
 msgstr "No se pudo desinstalar {plugin}: {error}"
 
@@ -346,6 +358,11 @@ msgstr "Predeterminado del sistema ({microphone})"
 #: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
 msgid "System Default"
 msgstr "Predeterminado del sistema"
+
+#. Leave {packages} and {plugin} as it is.
+#: crates/typewhisper/src/app/packages.rs
+msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
+msgstr "Desinstalar {plugin} también eliminaría {packages}. Elimínalo con tu gestor de paquetes."
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -661,6 +678,26 @@ msgstr "El paquete del plugin está dañado."
 #: crates/typewhisper/src/catalog/job.rs
 msgid "The plugin could not be saved."
 msgstr "No se pudo guardar el plugin."
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "Authentication was cancelled."
+msgstr "Se canceló la autenticación."
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package manager is busy. Try again in a moment."
+msgstr "El gestor de paquetes está ocupado. Inténtalo de nuevo en un momento."
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package could not be found. Refresh your package lists and try again."
+msgstr "No se encontró el paquete. Actualiza tus listas de paquetes e inténtalo de nuevo."
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package repository could not be reached."
+msgstr "No se pudo acceder al repositorio de paquetes."
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package manager could not install the plugin."
+msgstr "El gestor de paquetes no pudo instalar el plugin."
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -1670,6 +1707,10 @@ msgid "Could not load plugins."
 msgstr "No se pudieron cargar los plugins."
 
 #: crates/typewhisper/src/pages/discover.rs
+msgid "Set Up…"
+msgstr "Configurar…"
+
+#: crates/typewhisper/src/pages/discover.rs
 msgid "Every plugin of the catalog is installed."
 msgstr "Todos los plugins del catálogo están instalados."
 
@@ -1746,6 +1787,10 @@ msgstr "Descargando {plugin}"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Installing…"
 msgstr "Instalando…"
+
+#: crates/typewhisper/src/pages/job.rs
+msgid "Waiting for authentication…"
+msgstr "Esperando la autenticación…"
 
 #. Leave {percent} as it is.
 #: crates/typewhisper/src/pages/job.rs

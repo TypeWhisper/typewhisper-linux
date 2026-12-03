@@ -16,6 +16,18 @@ use super::{button, granted, row};
 use crate::catalog::job::JobState;
 use crate::sandbox::{self, SoftwareCenter};
 
+/// How the page removes a plugin's system package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageRemoval {
+    /// The catalog does not name the plugin's package, or this system has
+    /// no command for it.
+    Unknown,
+    /// PackageKit removes it.
+    PackageKit,
+    /// The package manager's command removes it.
+    Command,
+}
+
 /// How the catalog's newer version reaches the plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateOffer {
@@ -385,8 +397,8 @@ impl PluginPage {
         }
     }
 
-    /// `uninstall` runs for "Uninstall…" of a plugin from the catalog, and
-    /// for "Copy Command" of a package.
+    /// `uninstall` runs for "Uninstall…" of a plugin from the catalog or of
+    /// a package, and for "Copy Command" of a package.
     pub fn connect_uninstall(&self, uninstall: impl Fn() + 'static) {
         if let Some(row) = &self.uninstall
             && matches!(self.plugin.origin, Origin::Catalog | Origin::Package)
@@ -442,13 +454,39 @@ impl PluginPage {
         self.update_row.set_visible(true);
     }
 
-    /// Shows "Copy Command" for a package once the catalog names it.
-    pub fn show_remove_command(&self, known: bool) {
-        if let Some(uninstall) = &self.uninstall
-            && self.plugin.origin == Origin::Package
-        {
-            uninstall.button.set_visible(known);
+    /// Shows how a package is removed, once the catalog names it:
+    /// "Uninstall…" through PackageKit, or "Copy Command".
+    pub fn show_package_removal(&self, removal: PackageRemoval) {
+        let Some(uninstall) = &self.uninstall else {
+            return;
+        };
+        if self.plugin.origin != Origin::Package {
+            return;
         }
+        let (subtitle, label, destructive) = match removal {
+            PackageRemoval::Unknown => {
+                uninstall.button.set_visible(false);
+                return;
+            }
+            PackageRemoval::PackageKit => (
+                tr("Removes the plugin from this computer."),
+                tr("Uninstall…"),
+                true,
+            ),
+            PackageRemoval::Command => (
+                tr("Remove it with your package manager."),
+                tr("Copy Command"),
+                false,
+            ),
+        };
+        uninstall.row.set_subtitle(&subtitle);
+        uninstall.button.set_label(&label);
+        if destructive {
+            uninstall.button.add_css_class("destructive-action");
+        } else {
+            uninstall.button.remove_css_class("destructive-action");
+        }
+        uninstall.button.set_visible(true);
     }
 
     /// An operation runs for the plugin, such as its update or removal, so

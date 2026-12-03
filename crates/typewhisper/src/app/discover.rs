@@ -8,8 +8,9 @@
 //! Discover on the add-on, "Copy Command" gives the `flatpak` command.
 //! Flatpak mounts add-ons when a sandbox starts, so the page asks a new
 //! sandbox which add-ons it would have whenever the window comes back, and
-//! offers to restart in one. Native installs show the package manager's
-//! command until the app installs packages itself.
+//! offers to restart in one. Native installs get the plugins' packages
+//! through PackageKit from TypeWhisper's repository, see `packages`; without
+//! PackageKit, or on Arch Linux, the rows show the package manager's command.
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -18,12 +19,14 @@ use std::time::{Duration, Instant, SystemTime};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use tw_platform::i18n::{self, n_, tr, tr_with};
+use tw_platform::packagekit::{Failure, PackageKit, has_typewhisper_repository};
 use tw_plugin_catalog::{Catalog, Host, Installation, Route, SystemFacts, Version};
 use tw_plugin_host::Origin;
 
-use super::{App, Phase, installer};
+use super::{App, Phase, installer, packages};
 use crate::catalog::{self, Cache, LoadError, Loaded, Offer, Row};
-use crate::pages::discover::{Action, Banner};
+use crate::pages::discover::{Action, Banner, BannerButton};
+use crate::pages::plugin::PackageRemoval;
 use crate::pages::plugin::{Update, UpdateOffer};
 use crate::restart;
 use crate::sandbox::{self, SoftwareCenter, software_center};
@@ -60,6 +63,27 @@ pub(super) struct Discover {
     restarting: bool,
     /// The catalog's newer versions of installed plugins, for their pages.
     updates: HashMap<String, Update>,
+    /// Whether PackageKit installs packages here, for a native install.
+    package_kit: PackageKitState,
+    checking_package_kit: bool,
+    package_kit_checked_at: Option<Instant>,
+    /// The next check reads the package lists again if TypeWhisper's
+    /// repository is missing: once after the app starts and after the setup
+    /// commands were shown.
+    reread_repositories: bool,
+}
+
+/// What a native install knows about PackageKit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PackageKitState {
+    /// Not asked yet, or not a native install.
+    #[default]
+    Unknown,
+    /// Not on this system: the rows show the commands.
+    Missing,
+    /// PackageKit installs packages; `repository` tells whether TypeWhisper's
+    /// repository is set up and on.
+    Ready { repository: bool },
 }
 
 impl Discover {
@@ -92,6 +116,10 @@ impl Discover {
             icons: Icons::default(),
             restarting: false,
             updates: HashMap::new(),
+            package_kit: PackageKitState::Unknown,
+            checking_package_kit: false,
+            package_kit_checked_at: None,
+            reread_repositories: true,
         }
     }
 }
@@ -149,10 +177,13 @@ pub(super) fn start(app: &Rc<App>, restart_page: Option<&str>) {
         app,
         move |action| act(&app, action)
     ));
-    page.connect_banner_retry(glib::clone!(
+    page.connect_banner_button(glib::clone!(
         #[weak]
         app,
-        move || load(&app)
+        move |button| match button {
+            BannerButton::Retry => load(&app),
+            BannerButton::SetUp => show_setup(&app),
+        }
     ));
     page.retry.connect_clicked(glib::clone!(
         #[weak]
@@ -165,9 +196,12 @@ pub(super) fn start(app: &Rc<App>, restart_page: Option<&str>) {
         move |window| {
             if window.is_active() && app.ui.window.showing(window::DISCOVER_PLUGINS) {
                 probe(&app);
+                check_package_kit(&app);
             }
         }
     ));
+    // The plugins' pages need to know how a package is removed.
+    check_package_kit(app);
     // A plugin's page is there once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_some()) {
         app.discover.borrow_mut().pending_page = Some(page.to_owned());
@@ -219,6 +253,77 @@ pub(super) fn shown(app: &Rc<App>) {
         refresh(app);
     }
     probe(app);
+    check_package_kit(app);
+}
+
+/// Asks PackageKit whether it is there and whether TypeWhisper's repository
+/// is set up, for a native install. The answer can change while the app
+/// runs, as when the user sets up the repository in a terminal, so the page
+/// asks again when it opens or the window comes back, after a pause.
+fn check_package_kit(app: &Rc<App>) {
+    let reread = {
+        let mut discover = app.discover.borrow_mut();
+        let native = matches!(discover.host.installation, Installation::Native(_));
+        let rested = discover
+            .package_kit_checked_at
+            .is_none_or(|at| at.elapsed() > PROBE_PAUSE);
+        if !native || discover.checking_package_kit || !rested {
+            return;
+        }
+        discover.checking_package_kit = true;
+        discover.reread_repositories
+    };
+    glib::spawn_future_local(glib::clone!(
+        #[weak]
+        app,
+        async move {
+            let (state, error) = match PackageKit::connect().await {
+                Ok(kit) => match typewhisper_repository(&kit, reread).await {
+                    Ok((repository, reread)) => {
+                        if reread {
+                            app.discover.borrow_mut().reread_repositories = false;
+                        }
+                        (PackageKitState::Ready { repository }, None)
+                    }
+                    Err(error) => (
+                        PackageKitState::Ready { repository: true },
+                        Some(format!("reading the package repositories: {error}")),
+                    ),
+                },
+                Err(error) => (PackageKitState::Missing, Some(error.to_string())),
+            };
+            let changed = {
+                let mut discover = app.discover.borrow_mut();
+                discover.checking_package_kit = false;
+                discover.package_kit_checked_at = Some(Instant::now());
+                std::mem::replace(&mut discover.package_kit, state) != state
+            };
+            // Each check asks again; the log has the error once.
+            if changed {
+                if let Some(error) = error {
+                    eprintln!("typewhisper: {error}");
+                }
+                refresh(&app);
+            }
+        }
+    ));
+}
+
+/// Whether TypeWhisper's repository is set up and on, and whether the
+/// package lists were read again for it. PackageKit may still know only the
+/// repositories from when it started, so with `reread` a missing repository
+/// makes it read them again, without asking for a password.
+async fn typewhisper_repository(kit: &PackageKit, reread: bool) -> Result<(bool, bool), Failure> {
+    if has_typewhisper_repository(&kit.repositories().await?) {
+        return Ok((true, false));
+    }
+    if !reread {
+        return Ok((false, false));
+    }
+    if let Err(error) = kit.refresh(false, |_| {}).await {
+        eprintln!("typewhisper: reading the package lists: {error}");
+    }
+    Ok((has_typewhisper_repository(&kit.repositories().await?), true))
 }
 
 /// The plugins are found and have their pages.
@@ -358,6 +463,7 @@ pub(super) fn refresh(app: &Rc<App>) {
         installed: &installed,
         new_addons: &discover.new_addons,
         user_installation: sandbox::user_installation(),
+        package_kit: matches!(discover.package_kit, PackageKitState::Ready { .. }),
     };
     let rows = catalog::rows(catalog, &context);
     // A plugin of a development folder is the developer's to update.
@@ -445,15 +551,32 @@ pub(super) fn show_jobs(app: &App) {
     for page in app.plugin_pages.borrow().iter() {
         page.show_update(discover.updates.get(&page.id), jobs.get(&page.id).copied());
         page.show_busy(installer::busy(app, &page.id));
-        let package = discover
-            .catalog
-            .as_ref()
-            .and_then(|catalog| catalog.get(&page.id))
-            .and_then(|entry| entry.package.as_ref())
-            .map(|package| package.name.clone());
-        page.show_remove_command(
-            package.is_some_and(|name| discover.host.installation.remove_command(&name).is_some()),
-        );
+        page.show_package_removal(package_removal(&discover, &page.id));
+    }
+}
+
+/// How the page of the plugin `id` removes its package, once the catalog
+/// names the package: through PackageKit, or with a command.
+fn package_removal(discover: &Discover, id: &str) -> PackageRemoval {
+    let package = discover
+        .catalog
+        .as_ref()
+        .and_then(|catalog| catalog.get(id))
+        .and_then(|entry| entry.package.as_ref());
+    let Some(package) = package else {
+        return PackageRemoval::Unknown;
+    };
+    match discover.package_kit {
+        PackageKitState::Ready { .. } => PackageRemoval::PackageKit,
+        _ if discover
+            .host
+            .installation
+            .remove_command(&package.name)
+            .is_some() =>
+        {
+            PackageRemoval::Command
+        }
+        _ => PackageRemoval::Unknown,
     }
 }
 
@@ -494,7 +617,17 @@ fn banner(discover: &Discover) -> Option<Banner> {
                 "Showing the plugin list from {date}. TypeWhisper could not reach the catalog.",
                 &[("date", &date(fetched))],
             ),
-            retry: true,
+            button: Some(BannerButton::Retry),
+        });
+    }
+    if let (Installation::Native(_), PackageKitState::Ready { repository: false }) =
+        (&discover.host.installation, discover.package_kit)
+    {
+        return Some(Banner {
+            text: tr(
+                "Plugins come from TypeWhisper's package repository, which is not set up on this computer.",
+            ),
+            button: Some(BannerButton::SetUp),
         });
     }
     let text = match discover.host.installation {
@@ -509,16 +642,18 @@ fn banner(discover: &Discover) -> Option<Banner> {
                 "Plugins install through GNOME Software or Discover and update with TypeWhisper.",
             ),
         }),
-        // Until TypeWhisper's package repositories exist, nothing installs
-        // packages from the app.
-        Installation::Native(_) => Some(tr("Install plugins with your package manager.")),
+        // PackageKit installs them from the rows, once it answered.
+        Installation::Native(_) => match discover.package_kit {
+            PackageKitState::Missing => Some(tr("Install plugins with your package manager.")),
+            PackageKitState::Unknown | PackageKitState::Ready { .. } => None,
+        },
         Installation::ArchLinux => Some(tr("On Arch Linux, plugins come from the AUR.")),
         Installation::Unsupported => {
             Some(tr("TypeWhisper has no plugin packages for this system."))
         }
         Installation::FlatpakDownloads { .. } => None,
     };
-    text.map(|text| Banner { text, retry: false })
+    text.map(|text| Banner { text, button: None })
 }
 
 /// What a row without a build for this installation says.
@@ -551,6 +686,7 @@ fn act(app: &Rc<App>, action: Action) {
     match action {
         Action::Install(row) => open_in_software(app, &row),
         Action::Download(row) => download(app, &row.entry),
+        Action::InstallPackage(row) => install_package(app, &row),
         Action::Cancel(row) => installer::cancel(app, &row.entry.id),
         Action::CopyCommand(row) => {
             if let Some(command) = command(&row) {
@@ -565,6 +701,76 @@ fn act(app: &Rc<App>, action: Action) {
         Action::Restart(row) => restart_with_addon(app, &row),
         Action::Details(url) => open_uri(app, &url, |_| {}),
     }
+}
+
+/// Installs a plugin's package from its row, or, without TypeWhisper's
+/// repository, tells how to set it up first.
+fn install_package(app: &Rc<App>, row: &Row) {
+    let Offer::Package { name } = &row.offer else {
+        return;
+    };
+    let repository = !matches!(
+        app.discover.borrow().package_kit,
+        PackageKitState::Ready { repository: false }
+    );
+    if repository {
+        packages::install(app, &row.entry.id, &row.entry.name, name);
+    } else {
+        show_setup(app);
+    }
+}
+
+/// Shows the commands that set up TypeWhisper's package repository.
+fn show_setup(app: &Rc<App>) {
+    let Installation::Native(manager) = app.discover.borrow().host.installation else {
+        return;
+    };
+    // Once the commands ran, the window comes back and the next check
+    // finds the repository.
+    app.discover.borrow_mut().reread_repositories = true;
+    show_command(
+        app,
+        &tr("Set Up TypeWhisper's Repository"),
+        &manager.setup_commands().join("\n"),
+        &tr(
+            "Run these commands in a terminal. Plugins then install from here and update with your system.",
+        ),
+    );
+}
+
+/// Uninstalls a plugin's package from its page, through PackageKit, with
+/// `data` also its models, settings and API key.
+pub(super) fn uninstall_package(
+    app: &Rc<App>,
+    plugin: &tw_plugin_host::InstalledPlugin,
+    data: bool,
+) {
+    let package = {
+        let discover = app.discover.borrow();
+        discover
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.get(&plugin.manifest.id))
+            .and_then(|entry| entry.package.as_ref())
+            .map(|package| package.name.clone())
+    };
+    if let Some(package) = package {
+        packages::uninstall(
+            app,
+            &plugin.manifest.id,
+            &plugin.manifest.name,
+            &package,
+            data,
+        );
+    }
+}
+
+/// Whether PackageKit removes a plugin's package from its page.
+pub(super) fn removes_packages(app: &App) -> bool {
+    matches!(
+        app.discover.borrow().package_kit,
+        PackageKitState::Ready { .. }
+    )
 }
 
 fn command(row: &Row) -> Option<String> {

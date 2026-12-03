@@ -14,6 +14,7 @@ pub mod i18n;
 pub mod insert;
 pub mod media;
 pub mod microphones;
+pub mod packagekit;
 pub mod portal;
 pub mod secrets;
 pub mod settings;

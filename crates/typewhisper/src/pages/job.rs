@@ -1,6 +1,8 @@
 //! The control at the end of a row that downloads a plugin: a button, then
 //! the progress with Cancel, then a spinner while the plugin is put in
-//! place. After a failure the button says Retry; the row says why.
+//! place. A package shows a spinner while the desktop asks for the password,
+//! then one while PackageKit installs it. After a failure the button says
+//! Retry; the row says why.
 
 use adw::prelude::*;
 use tw_platform::i18n::{tr, tr_with};
@@ -58,6 +60,19 @@ impl JobControl {
                 .css_classes(["dim-label"])
                 .build(),
         );
+        let authorizing = gtk::Box::builder()
+            .spacing(8)
+            .valign(gtk::Align::Center)
+            .build();
+        authorizing.append(&adw::Spinner::new());
+        authorizing.append(
+            &gtk::Label::builder()
+                .label(tr("Waiting for authentication…"))
+                .css_classes(["dim-label"])
+                .wrap(true)
+                .max_width_chars(18)
+                .build(),
+        );
         let widget = gtk::Stack::builder()
             .valign(gtk::Align::Center)
             .hhomogeneous(false)
@@ -66,6 +81,7 @@ impl JobControl {
         widget.add_named(&button, Some("button"));
         widget.add_named(&downloading, Some("downloading"));
         widget.add_named(&installing, Some("installing"));
+        widget.add_named(&authorizing, Some("authorizing"));
         Self {
             widget,
             button,
@@ -98,6 +114,7 @@ impl JobControl {
                 )));
                 "downloading"
             }
+            Some(JobState::Authorizing) => "authorizing",
             Some(JobState::Installing) => "installing",
         };
         if self.widget.visible_child_name().as_deref() != Some(page) {

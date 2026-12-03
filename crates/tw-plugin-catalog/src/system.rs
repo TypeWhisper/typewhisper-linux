@@ -164,6 +164,28 @@ impl PackageManager {
         format!("sudo {} remove {package}", self.tool())
     }
 
+    /// What sets up TypeWhisper's package repository and its key in a
+    /// terminal, the setup guide's commands in `docs/native-packages.md`
+    /// without the app's own install.
+    pub fn setup_commands(self) -> &'static [&'static str] {
+        match self {
+            PackageManager::Apt => &[
+                "curl -fsSLO https://packages.typewhisper.com/typewhisper-archive-keyring.deb",
+                "sudo apt install ./typewhisper-archive-keyring.deb",
+                "sudo apt update",
+            ],
+            PackageManager::Dnf => &[
+                "sudo rpm --import https://packages.typewhisper.com/typewhisper.asc",
+                "sudo dnf install https://packages.typewhisper.com/typewhisper-repo.rpm",
+            ],
+            PackageManager::Zypper => &[
+                "sudo rpm --import https://packages.typewhisper.com/typewhisper.asc",
+                "sudo zypper install https://packages.typewhisper.com/typewhisper-repo.rpm",
+                "sudo zypper refresh",
+            ],
+        }
+    }
+
     fn tool(self) -> &'static str {
         match self {
             PackageManager::Apt => "apt",
@@ -481,5 +503,19 @@ mod tests {
         let nightly = Runtime::parse("org.gnome.Platform//master").unwrap();
         assert!(nightly.runs(&nightly));
         assert!(!nightly.runs(&app));
+    }
+
+    #[test]
+    fn sets_up_the_repository_as_the_guide_does() {
+        let guide = include_str!("../../../docs/native-packages.md");
+        for manager in [
+            PackageManager::Apt,
+            PackageManager::Dnf,
+            PackageManager::Zypper,
+        ] {
+            for command in manager.setup_commands() {
+                assert!(guide.contains(command), "{command} is not in the guide");
+            }
+        }
     }
 }

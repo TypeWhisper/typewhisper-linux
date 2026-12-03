@@ -23,6 +23,8 @@ pub enum Action {
     Install(Row),
     /// Download the plugin into the plugin folder.
     Download(Row),
+    /// Install the plugin's system package through PackageKit.
+    InstallPackage(Row),
     /// Stop the download.
     Cancel(Row),
     CopyCommand(Row),
@@ -34,8 +36,16 @@ pub enum Action {
 /// What the app tells about the installation, above the list.
 pub struct Banner {
     pub text: String,
-    /// With a Retry button.
-    pub retry: bool,
+    pub button: Option<BannerButton>,
+}
+
+/// The banner's button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerButton {
+    /// Load the catalog again.
+    Retry,
+    /// Tell how to set up TypeWhisper's package repository.
+    SetUp,
 }
 
 /// The name of a function, as on the macOS app's badges.
@@ -140,7 +150,7 @@ struct Shown {
     /// The description in the app's language.
     description: String,
     icon: gtk::Image,
-    /// For a download: its button, progress and Cancel.
+    /// For a download or a package: its button and progress.
     job: Option<JobControl>,
     /// Why the last download failed.
     error: gtk::Label,
@@ -162,6 +172,8 @@ struct State {
 pub struct DiscoverPage {
     pub page: adw::ToolbarView,
     banner: adw::Banner,
+    /// What the banner's button does now.
+    banner_button: Rc<Cell<Option<BannerButton>>>,
     stack: gtk::Stack,
     error: adw::StatusPage,
     pub retry: gtk::Button,
@@ -303,6 +315,7 @@ impl DiscoverPage {
         let this = Rc::new(Self {
             page,
             banner,
+            banner_button: Rc::default(),
             stack,
             error,
             retry,
@@ -374,8 +387,14 @@ impl DiscoverPage {
         self.state.borrow_mut().act = Some(Rc::new(act));
     }
 
-    pub fn connect_banner_retry(&self, retry: impl Fn() + 'static) {
-        self.banner.connect_button_clicked(move |_| retry());
+    /// `pressed` runs for the banner's button, with what it does.
+    pub fn connect_banner_button(&self, pressed: impl Fn(BannerButton) + 'static) {
+        let button = Rc::clone(&self.banner_button);
+        self.banner.connect_button_clicked(move |_| {
+            if let Some(button) = button.get() {
+                pressed(button);
+            }
+        });
     }
 
     fn act(&self, action: Action) {
@@ -402,8 +421,12 @@ impl DiscoverPage {
         match banner {
             Some(banner) => {
                 self.banner.set_title(&banner.text);
-                self.banner
-                    .set_button_label(banner.retry.then(|| tr("Retry")).as_deref());
+                let label = banner.button.map(|button| match button {
+                    BannerButton::Retry => tr("Retry"),
+                    BannerButton::SetUp => tr("Set Up…"),
+                });
+                self.banner.set_button_label(label.as_deref());
+                self.banner_button.set(banner.button);
                 self.banner.set_revealed(true);
             }
             None => self.banner.set_revealed(false),
@@ -576,7 +599,11 @@ impl DiscoverPage {
 
         let (end, job) = match &row.offer {
             Offer::Download { .. } => {
-                let job = self.job_control(&row);
+                let job = self.job_control(&row, Action::Download);
+                (job.widget.clone().upcast(), Some(job))
+            }
+            Offer::Package { .. } => {
+                let job = self.job_control(&row, Action::InstallPackage);
                 (job.widget.clone().upcast(), Some(job))
             }
             _ => (self.offer_widget(&row, package_form), None),
@@ -620,12 +647,13 @@ impl DiscoverPage {
     }
 
     /// Install, then the download's progress with Cancel, for a plugin the
-    /// app downloads.
-    fn job_control(&self, row: &Row) -> JobControl {
+    /// app downloads; Install, then the password and a spinner, for a
+    /// package. `install` is what Install asks for.
+    fn job_control(&self, row: &Row, install: fn(Row) -> Action) -> JobControl {
         let job = JobControl::new(&tr("Install"), &row.entry.name);
         for (button, action) in [
-            (&job.button, Action::Download as fn(Row) -> Action),
-            (&job.cancel, Action::Cancel),
+            (&job.button, install),
+            (&job.cancel, Action::Cancel as fn(Row) -> Action),
         ] {
             let state = Rc::downgrade(&self.state);
             let row = row.clone();
@@ -682,7 +710,9 @@ impl DiscoverPage {
             Offer::Command(_) => button(&tr("Copy Command"), false, Action::CopyCommand).upcast(),
             Offer::Restart => button(&tr("Restart"), true, Action::Restart).upcast(),
             // See `job_control`.
-            Offer::Download { .. } => gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast(),
+            Offer::Download { .. } | Offer::Package { .. } => {
+                gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast()
+            }
             Offer::Unavailable(reason) => gtk::Label::builder()
                 .label(unavailable_text(reason, package_form))
                 .css_classes(["dim-label"])
@@ -794,7 +824,8 @@ impl DiscoverPage {
     }
 }
 
-/// Shows a download's state in its row: the control, and why it failed.
+/// Shows a download's or a package's state in its row: the control, and why
+/// it failed.
 fn show_job(shown: &Shown, state: Option<JobState>) {
     let Some(job) = &shown.job else {
         return;

@@ -44,6 +44,14 @@ pub const RELEASE_DOWNLOAD_PREFIX: &str =
 /// user to an unrelated Flatpak.
 pub const ADDON_PREFIX: &str = "com.typewhisper.TypeWhisper.Plugin.";
 
+/// The OpenPGP key that signs TypeWhisper's package repositories: the
+/// primary key, then its signing subkey. A package manager that asks to
+/// trust a repository key gets a yes only for these.
+pub const REPOSITORY_KEYS: [&str; 2] = [
+    "0C5CDC55B4549053CDF952442BBD56B19A31ED05",
+    "9C82972F21B6E2ACE6D53A3DB2FC73865BAEE879",
+];
+
 /// Every plugin package carries this prefix. A feed cannot make the app
 /// install an unrelated system package.
 pub const PACKAGE_PREFIX: &str = "typewhisper-plugin-";

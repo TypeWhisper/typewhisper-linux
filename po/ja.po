@@ -101,6 +101,10 @@ msgid "Showing the plugin list from {date}. TypeWhisper could not reach the cata
 msgstr "{date} 時点のプラグイン一覧を表示しています。TypeWhisper はカタログに接続できませんでした。"
 
 #: crates/typewhisper/src/app/discover.rs
+msgid "Plugins come from TypeWhisper's package repository, which is not set up on this computer."
+msgstr "プラグインは TypeWhisper のパッケージリポジトリから入手しますが、このコンピューターには設定されていません。"
+
+#: crates/typewhisper/src/app/discover.rs
 msgid "Plugins install through GNOME Software and update with TypeWhisper."
 msgstr "プラグインは GNOME Software でインストールし、TypeWhisper と一緒に更新されます。"
 
@@ -148,6 +152,14 @@ msgstr "{plugin} をインストール"
 #: crates/typewhisper/src/app/discover.rs
 msgid "Run this in a terminal, then restart TypeWhisper."
 msgstr "ターミナルでこれを実行してから、TypeWhisper を再起動してください。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Set Up TypeWhisper's Repository"
+msgstr "TypeWhisper のリポジトリを設定"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Run these commands in a terminal. Plugins then install from here and update with your system."
+msgstr "ターミナルでこれらのコマンドを実行してください。その後、プラグインはここからインストールでき、システムと一緒に更新されます。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
@@ -283,7 +295,7 @@ msgid "{plugin} could not be uninstalled."
 msgstr "{plugin} をアンインストールできませんでした。"
 
 #. Leave {error} and {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/app/packages.rs
 msgid "{plugin} could not be uninstalled: {error}"
 msgstr "{plugin} をアンインストールできませんでした: {error}"
 
@@ -346,6 +358,11 @@ msgstr "システム標準（{microphone}）"
 #: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
 msgid "System Default"
 msgstr "システム標準"
+
+#. Leave {packages} and {plugin} as it is.
+#: crates/typewhisper/src/app/packages.rs
+msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
+msgstr "{plugin} をアンインストールすると {packages} も削除されます。パッケージマネージャーで削除してください。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -661,6 +678,26 @@ msgstr "プラグインのパッケージが壊れています。"
 #: crates/typewhisper/src/catalog/job.rs
 msgid "The plugin could not be saved."
 msgstr "プラグインを保存できませんでした。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "Authentication was cancelled."
+msgstr "認証がキャンセルされました。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package manager is busy. Try again in a moment."
+msgstr "パッケージマネージャーが使用中です。しばらくしてからもう一度お試しください。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package could not be found. Refresh your package lists and try again."
+msgstr "パッケージが見つかりませんでした。パッケージリストを更新してから、もう一度お試しください。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package repository could not be reached."
+msgstr "パッケージリポジトリに接続できませんでした。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package manager could not install the plugin."
+msgstr "パッケージマネージャーでプラグインをインストールできませんでした。"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -1670,6 +1707,10 @@ msgid "Could not load plugins."
 msgstr "プラグインを読み込めませんでした。"
 
 #: crates/typewhisper/src/pages/discover.rs
+msgid "Set Up…"
+msgstr "設定…"
+
+#: crates/typewhisper/src/pages/discover.rs
 msgid "Every plugin of the catalog is installed."
 msgstr "カタログのプラグインはすべてインストール済みです。"
 
@@ -1746,6 +1787,10 @@ msgstr "{plugin} をダウンロード中"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Installing…"
 msgstr "インストール中…"
+
+#: crates/typewhisper/src/pages/job.rs
+msgid "Waiting for authentication…"
+msgstr "認証を待っています…"
 
 #. Leave {percent} as it is.
 #: crates/typewhisper/src/pages/job.rs

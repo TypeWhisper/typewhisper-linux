@@ -1,5 +1,6 @@
 //! Installs, updates and removes the plugins in the user's plugin folder,
-//! the ones from the catalog.
+//! the ones from the catalog, and keeps track of the system packages that
+//! PackageKit installs and removes for a native install, see `packages`.
 //!
 //! A download runs on a worker thread while its row shows the progress and
 //! Cancel. It checks size and SHA-256 and unpacks the plugin into the
@@ -61,10 +62,27 @@ enum Operation {
     },
     /// The unpacked plugin waits for the next search to be put in place.
     Install { generation: u64 },
+    /// PackageKit installs the plugin's package, then the plugin waits for
+    /// the next search to find it.
+    Package {
+        generation: u64,
+        phase: PackagePhase,
+    },
     /// A removal, until the plugin's secrets are gone too.
     Remove,
     /// A retry of what a removal left, until the secrets are gone too.
     Cleanup,
+}
+
+/// Where the installation of a package is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PackagePhase {
+    /// The desktop asks for the password.
+    Authorizing,
+    /// PackageKit works, or waits for the package manager.
+    Working,
+    /// The package is installed; the next search finds the plugin.
+    Found,
 }
 
 /// What runs, as [`admit`] judges it.
@@ -80,7 +98,8 @@ impl Operation {
     fn running(&self) -> Running {
         match self {
             Operation::Download { .. } => Running::Download,
-            Operation::Install { .. } => Running::Install,
+            // To the user, a package installs like a download.
+            Operation::Install { .. } | Operation::Package { .. } => Running::Install,
             Operation::Remove => Running::Remove,
             Operation::Cleanup => Running::Cleanup,
         }
@@ -230,6 +249,15 @@ pub(super) enum Change {
         dir: PathBuf,
         data: Option<PathBuf>,
     },
+    /// A plugin whose package PackageKit installed, for the search to find.
+    Adopt { id: String, name: String },
+    /// A plugin whose package PackageKit removed. With `data`, its folder in
+    /// `plugin-data` goes too, and so do its settings and its secrets.
+    Forget {
+        id: String,
+        name: String,
+        data: Option<PathBuf>,
+    },
     /// What a removal could not remove, to try again.
     Cleanup {
         id: String,
@@ -301,6 +329,11 @@ pub(super) fn jobs(app: &App) -> HashMap<String, JobState> {
         let state = match operation {
             Operation::Download { fraction, .. } => JobState::Downloading(*fraction),
             Operation::Install { .. } => JobState::Installing,
+            Operation::Package {
+                phase: PackagePhase::Authorizing,
+                ..
+            } => JobState::Authorizing,
+            Operation::Package { .. } => JobState::Installing,
             Operation::Remove | Operation::Cleanup => continue,
         };
         jobs.insert(id.clone(), state);
@@ -594,6 +627,12 @@ pub(super) fn apply(store: Option<&Store>, changes: Vec<Change>) -> Vec<Done> {
         .map(|change| {
             let result = match (&change, store) {
                 (Change::Cleanup { left, .. }, _) => Ok(remove_models(left.clone())),
+                // PackageKit put the plugin in place, or removed it.
+                (Change::Adopt { .. }, _) => Ok(Leftovers::default()),
+                (Change::Forget { data, .. }, _) => Ok(remove_models(Leftovers {
+                    models: data.clone(),
+                    ..Leftovers::default()
+                })),
                 (_, None) => Err("the plugin folder cannot be found".to_owned()),
                 (
                     Change::Put {
@@ -624,8 +663,10 @@ pub(super) fn apply(store: Option<&Store>, changes: Vec<Change>) -> Vec<Done> {
             };
             if let Err(error) = &result {
                 let (verb, id) = match &change {
-                    Change::Put { id, .. } => ("installing", id),
-                    Change::Remove { id, .. } | Change::Cleanup { id, .. } => ("removing", id),
+                    Change::Put { id, .. } | Change::Adopt { id, .. } => ("installing", id),
+                    Change::Remove { id, .. }
+                    | Change::Forget { id, .. }
+                    | Change::Cleanup { id, .. } => ("removing", id),
                 };
                 eprintln!("typewhisper: {verb} the plugin {id}: {error}");
             }
@@ -665,7 +706,8 @@ fn record(settings: &mut Settings, installer: &mut Installer, done: Vec<Done>) {
             (
                 Change::Put {
                     id, update: false, ..
-                },
+                }
+                | Change::Adopt { id, .. },
                 Ok(_),
             ) => {
                 let on = settings.set_plugin_value(
@@ -677,7 +719,7 @@ fn record(settings: &mut Settings, installer: &mut Installer, done: Vec<Done>) {
                     eprintln!("typewhisper: plugin settings: {error}");
                 }
             }
-            (Change::Remove { id, data, .. }, Ok(left)) => {
+            (Change::Remove { id, data, .. } | Change::Forget { id, data, .. }, Ok(left)) => {
                 let all = data.is_some();
                 if let Err(error) = settings.remove_plugin_values(id, all) {
                     eprintln!("typewhisper: plugin settings: {error}");
@@ -705,13 +747,20 @@ fn record(settings: &mut Settings, installer: &mut Installer, done: Vec<Done>) {
 /// it shows as failed, so it can be tried again.
 pub(super) fn lost(app: &App) {
     let mut installer = app.installer.borrow_mut();
+    // A download and a package that PackageKit still installs are not
+    // waiting for the search.
     let lost: Vec<String> = installer
         .running
         .iter()
-        .filter(|(_, operation)| !matches!(operation, Operation::Download { .. }))
+        .filter(|(_, operation)| match operation {
+            Operation::Download { .. } => false,
+            Operation::Package { phase, .. } => *phase == PackagePhase::Found,
+            _ => true,
+        })
         .map(|(id, _)| id.clone())
         .collect();
     for id in lost {
+        // An installed package is found by the next search that works.
         if let Some(Operation::Install { .. }) = installer.end(&id) {
             installer.failed.insert(id, Problem::Disk);
         }
@@ -763,9 +812,158 @@ pub(super) fn after_search(app: &Rc<App>) {
                 let left = result.unwrap_or_default();
                 finish_removal(app, id, name, left, true);
             }
+            Change::Adopt { id, name } => {
+                let found = is_installed(app, &id);
+                {
+                    let mut installer = app.installer.borrow_mut();
+                    let ours = matches!(
+                        installer.running.get(&id),
+                        Some(Operation::Package {
+                            phase: PackagePhase::Found,
+                            ..
+                        })
+                    );
+                    if ours {
+                        installer.end(&id);
+                        if !found {
+                            installer.failed.insert(id.clone(), Problem::Damaged);
+                        }
+                    }
+                }
+                if found {
+                    installed(app, &id, &name, false);
+                } else {
+                    eprintln!("typewhisper: the package of {id} holds no plugin the app finds");
+                }
+            }
+            Change::Forget { id, name, .. } => {
+                let left = result.unwrap_or_default();
+                finish_removal(app, id, name, left, false);
+            }
         }
     }
     show(app);
+}
+
+/// Starts the installation of a plugin's package, unless another operation
+/// runs for the plugin. Returns the generation that tells this one apart.
+pub(super) fn begin_package(app: &App, id: &str, name: &str) -> Option<u64> {
+    let installed = is_installed(app, id);
+    let mut installer = app.installer.borrow_mut();
+    installer.generation += 1;
+    let generation = installer.generation;
+    let operation = Operation::Package {
+        generation,
+        phase: PackagePhase::Working,
+    };
+    if let Err(refusal) = installer.begin(id, Ask::Download, installed, operation) {
+        drop(installer);
+        if let Some(text) = refusal.text(name) {
+            app.toast(&text);
+        }
+        return None;
+    }
+    drop(installer);
+    show(app);
+    Some(generation)
+}
+
+/// The installation of the package with this generation moved on.
+pub(super) fn package_phase(app: &App, id: &str, generation: u64, phase: PackagePhase) {
+    {
+        let mut installer = app.installer.borrow_mut();
+        match installer.running.get_mut(id) {
+            Some(Operation::Package {
+                generation: g,
+                phase: current,
+            }) if *g == generation && *current != phase => *current = phase,
+            _ => return,
+        }
+    }
+    show(app);
+}
+
+/// PackageKit installed the package: the next search finds the plugin.
+pub(super) fn package_installed(app: &Rc<App>, id: &str, name: &str, generation: u64) {
+    {
+        let mut installer = app.installer.borrow_mut();
+        match installer.running.get_mut(id) {
+            Some(Operation::Package {
+                generation: g,
+                phase,
+            }) if *g == generation => *phase = PackagePhase::Found,
+            _ => return,
+        }
+        installer.pending.push(Change::Adopt {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+    app.request(Request::FindEngines);
+    show(app);
+}
+
+/// The installation of the package failed; its row says why.
+pub(super) fn package_failed(app: &App, id: &str, generation: u64, problem: Problem) {
+    {
+        let mut installer = app.installer.borrow_mut();
+        let ours = matches!(
+            installer.running.get(id),
+            Some(Operation::Package { generation: g, .. }) if *g == generation
+        );
+        if !ours {
+            return;
+        }
+        installer.end(id);
+        if problem != Problem::Cancelled {
+            installer.failed.insert(id.to_owned(), problem);
+        }
+    }
+    show(app);
+}
+
+/// Starts the removal of a plugin's package, unless another operation runs
+/// for the plugin.
+pub(super) fn begin_package_removal(app: &App, id: &str, name: &str) -> bool {
+    let mut installer = app.installer.borrow_mut();
+    if let Err(refusal) = installer.begin(id, Ask::Remove, true, Operation::Remove) {
+        drop(installer);
+        if let Some(text) = refusal.text(name) {
+            app.toast(&text);
+        }
+        return false;
+    }
+    drop(installer);
+    show(app);
+    true
+}
+
+/// PackageKit removed the package: the next search forgets the plugin, and
+/// with `data` removes its models, settings and secrets.
+pub(super) fn package_removed(app: &Rc<App>, id: &str, name: &str, data: bool) {
+    // The ID names its folder in plugin-data, so it must not lead elsewhere.
+    let models = if data && store::is_folder_name(id) {
+        tw_platform::plugin_data_path(id).ok()
+    } else {
+        None
+    };
+    if data && models.is_none() {
+        eprintln!("typewhisper: the data of {id} has no folder to remove");
+    }
+    app.installer.borrow_mut().pending.push(Change::Forget {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        data: models,
+    });
+    app.request(Request::FindEngines);
+}
+
+/// The removal of the package did not happen.
+pub(super) fn package_removal_failed(app: &App, id: &str) {
+    let ended = matches!(app.installer.borrow_mut().end(id), Some(Operation::Remove));
+    if ended {
+        show(app);
+    }
 }
 
 /// Ends a removal: the secrets go if they are to, and only then does the

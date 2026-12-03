@@ -101,6 +101,10 @@ msgid "Showing the plugin list from {date}. TypeWhisper could not reach the cata
 msgstr "正在显示 {date} 的插件列表。TypeWhisper 无法连接到目录。"
 
 #: crates/typewhisper/src/app/discover.rs
+msgid "Plugins come from TypeWhisper's package repository, which is not set up on this computer."
+msgstr "插件来自 TypeWhisper 的软件包仓库，但此电脑尚未设置该仓库。"
+
+#: crates/typewhisper/src/app/discover.rs
 msgid "Plugins install through GNOME Software and update with TypeWhisper."
 msgstr "插件通过 GNOME Software 安装，并随 TypeWhisper 一起更新。"
 
@@ -148,6 +152,14 @@ msgstr "安装 {plugin}"
 #: crates/typewhisper/src/app/discover.rs
 msgid "Run this in a terminal, then restart TypeWhisper."
 msgstr "请在终端中运行以下命令，然后重启 TypeWhisper。"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Set Up TypeWhisper's Repository"
+msgstr "设置 TypeWhisper 的软件仓库"
+
+#: crates/typewhisper/src/app/discover.rs
+msgid "Run these commands in a terminal. Plugins then install from here and update with your system."
+msgstr "请在终端中运行以下命令。之后即可在此安装插件，并随系统一起更新。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/discover.rs
@@ -283,7 +295,7 @@ msgid "{plugin} could not be uninstalled."
 msgstr "无法卸载 {plugin}。"
 
 #. Leave {error} and {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/app/packages.rs
 msgid "{plugin} could not be uninstalled: {error}"
 msgstr "无法卸载 {plugin}：{error}"
 
@@ -346,6 +358,11 @@ msgstr "系统默认（{microphone}）"
 #: crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
 msgid "System Default"
 msgstr "系统默认"
+
+#. Leave {packages} and {plugin} as it is.
+#: crates/typewhisper/src/app/packages.rs
+msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
+msgstr "卸载 {plugin} 也会移除 {packages}。请使用软件包管理器将其移除。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -661,6 +678,26 @@ msgstr "插件包已损坏。"
 #: crates/typewhisper/src/catalog/job.rs
 msgid "The plugin could not be saved."
 msgstr "无法保存该插件。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "Authentication was cancelled."
+msgstr "身份验证已取消。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package manager is busy. Try again in a moment."
+msgstr "软件包管理器正忙。请稍后再试。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package could not be found. Refresh your package lists and try again."
+msgstr "找不到该软件包。请刷新软件包列表后重试。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package repository could not be reached."
+msgstr "无法连接到软件包仓库。"
+
+#: crates/typewhisper/src/catalog/job.rs
+msgid "The package manager could not install the plugin."
+msgstr "软件包管理器无法安装该插件。"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
@@ -1670,6 +1707,10 @@ msgid "Could not load plugins."
 msgstr "无法加载插件。"
 
 #: crates/typewhisper/src/pages/discover.rs
+msgid "Set Up…"
+msgstr "设置…"
+
+#: crates/typewhisper/src/pages/discover.rs
 msgid "Every plugin of the catalog is installed."
 msgstr "目录中的插件已全部安装。"
 
@@ -1746,6 +1787,10 @@ msgstr "正在下载 {plugin}"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Installing…"
 msgstr "正在安装…"
+
+#: crates/typewhisper/src/pages/job.rs
+msgid "Waiting for authentication…"
+msgstr "正在等待身份验证…"
 
 #. Leave {percent} as it is.
 #: crates/typewhisper/src/pages/job.rs

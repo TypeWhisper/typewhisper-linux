@@ -70,6 +70,9 @@ class Plugin:
             raise ReleaseError(f"{self.addon_manifest} is missing")
         if not re.fullmatch(VERSION, self.version):
             raise ReleaseError(f"{slug}: version {self.version!r} is not like 1.2.0")
+        package = self.meta.get("package")
+        if package is not None and package.get("name") != self.meta.get("packageName"):
+            raise ReleaseError(f"{slug}: package.name must be the packageName {self.meta.get('packageName')!r}")
 
     @property
     def id(self):

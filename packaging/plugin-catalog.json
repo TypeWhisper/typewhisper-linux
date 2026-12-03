@@ -3,21 +3,37 @@
     "addon": "com.typewhisper.TypeWhisper.Plugin.Groq",
     "detailsURL": "https://www.typewhisper.com/addons/groq/",
     "iconURL": "https://www.typewhisper.com/brand-logos/groq/logo.svg",
-    "packageName": "typewhisper-plugin-groq"
+    "packageName": "typewhisper-plugin-groq",
+    "package": {
+      "name": "typewhisper-plugin-groq",
+      "formats": ["deb", "rpm"]
+    }
   },
   "openai-compatible": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.OpenAICompatible",
     "detailsURL": "https://www.typewhisper.com/addons/openai-compatible/",
-    "packageName": "typewhisper-plugin-openai-compatible"
+    "packageName": "typewhisper-plugin-openai-compatible",
+    "package": {
+      "name": "typewhisper-plugin-openai-compatible",
+      "formats": ["deb", "rpm"]
+    }
   },
   "parakeet": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Parakeet",
     "detailsURL": "https://www.typewhisper.com/addons/parakeet/",
-    "packageName": "typewhisper-plugin-parakeet"
+    "packageName": "typewhisper-plugin-parakeet",
+    "package": {
+      "name": "typewhisper-plugin-parakeet",
+      "formats": ["deb", "rpm"]
+    }
   },
   "whisper-cpp": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Whisper",
     "detailsURL": "https://www.typewhisper.com/addons/whisper-cpp/",
-    "packageName": "typewhisper-plugin-whisper"
+    "packageName": "typewhisper-plugin-whisper",
+    "package": {
+      "name": "typewhisper-plugin-whisper",
+      "formats": ["deb", "rpm"]
+    }
   }
 }

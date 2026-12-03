@@ -227,7 +227,7 @@ class Feed(unittest.TestCase):
         self.assertEqual(groq["descriptions"]["de"], "Cloud-Spracherkennung mit Whisper auf Groq")
         self.assertEqual(groq["flatpak"]["runtime"], "org.gnome.Platform//51")
         self.assertNotIn("extension", groq["flatpak"])
-        self.assertNotIn("package", groq)
+        self.assertEqual(groq["package"], {"name": "typewhisper-plugin-groq", "formats": ["deb", "rpm"]})
         zip_path = self.zips / plugin_release.Plugin("groq").asset("x64")
         download = groq["flatpak"]["downloads"]["x64"]
         self.assertEqual(download["size"], zip_path.stat().st_size)

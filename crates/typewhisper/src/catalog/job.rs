@@ -1,5 +1,6 @@
 //! What a row of Discover Plugins or a plugin's page shows while the app
-//! downloads and installs a plugin, and why that failed.
+//! downloads and installs a plugin, or PackageKit installs its package, and
+//! why that failed.
 
 use tw_platform::i18n::tr;
 
@@ -20,6 +21,16 @@ pub enum Problem {
     Damaged,
     /// The file system refused, as when the disk is full.
     Disk,
+    /// The password dialog was dismissed, or the system refused.
+    NotAuthorized,
+    /// Another program holds the package manager.
+    Busy,
+    /// No repository has the plugin's package.
+    NotFound,
+    /// The package repository could not be reached.
+    Unreachable,
+    /// The package manager failed otherwise.
+    PackageManager,
 }
 
 impl Problem {
@@ -31,18 +42,27 @@ impl Problem {
             Problem::Mismatch => tr("The download did not match the catalog."),
             Problem::Damaged => tr("The plugin package is damaged."),
             Problem::Disk => tr("The plugin could not be saved."),
+            Problem::NotAuthorized => tr("Authentication was cancelled."),
+            Problem::Busy => tr("The package manager is busy. Try again in a moment."),
+            Problem::NotFound => {
+                tr("The package could not be found. Refresh your package lists and try again.")
+            }
+            Problem::Unreachable => tr("The package repository could not be reached."),
+            Problem::PackageManager => tr("The package manager could not install the plugin."),
         }
     }
 }
 
-/// Where a download is.
+/// Where a download or a package installation is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(feature = "plugin-downloads"), allow(dead_code))]
 pub enum JobState {
     /// The fraction received, from 0 to 1.
     Downloading(f64),
+    /// The desktop asks for the password to install the package.
+    Authorizing,
     /// Downloaded and checked; the plugin is unpacked and waits to be put in
-    /// place once no dictation runs.
+    /// place once no dictation runs. Or PackageKit installs its package.
     Installing,
     Failed(Problem),
 }
