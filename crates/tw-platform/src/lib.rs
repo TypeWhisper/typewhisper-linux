@@ -7,6 +7,7 @@ pub mod accessibility;
 pub mod audio;
 pub mod autostart;
 pub mod data_control;
+pub mod decode;
 pub mod ducking;
 pub mod files;
 pub mod gain;

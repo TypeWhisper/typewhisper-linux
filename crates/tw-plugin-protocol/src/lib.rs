@@ -43,6 +43,21 @@
 //! translates. A plugin without these members gets `"language": null` and
 //! nothing else, as before they existed.
 //!
+//! # Segments
+//!
+//! The answer to `transcription.end` carries the `text`, and may carry its
+//! `segments`, each a [`Segment`] with its time in the audio:
+//!
+//! ```json
+//! "text": "Hello there. How are you?",
+//! "segments": [{"text": "Hello there.", "start": 0.0, "end": 1.4},
+//!              {"text": "How are you?", "start": 1.9, "end": 3.1}]
+//! ```
+//!
+//! The host builds subtitles from them, as for a file transcription. A
+//! plugin whose engine gives no times leaves them out; the host then has
+//! only the text.
+//!
 //! # Errors
 //!
 //! A plugin may put [`ErrorData`] in the `data` member of a JSON-RPC error, so
@@ -199,6 +214,45 @@ pub struct TranscriptionOptions {
     /// Words that help the model spell names and terms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+}
+
+/// A stretch of a transcript with its time in the audio, in the `segments`
+/// of the answer to `transcription.end`. The segments follow the order of
+/// the text, as the macOS plugins' `TranscriptionSegment`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    pub text: String,
+    /// Seconds from the start of the audio.
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Segment {
+    /// The segments of a `transcription.end` answer. Those with blank text
+    /// or times that are not numbers, or that end before they start, are
+    /// left out, so one mistake does not cost the others.
+    pub fn list_from(answer: &Value) -> Vec<Segment> {
+        answer["segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|segment| {
+                let text = segment["text"].as_str()?.trim();
+                let start = segment["start"].as_f64()?;
+                let end = segment["end"].as_f64()?;
+                let valid = !text.is_empty()
+                    && start.is_finite()
+                    && end.is_finite()
+                    && start >= 0.0
+                    && end >= start;
+                valid.then(|| Segment {
+                    text: text.to_owned(),
+                    start,
+                    end,
+                })
+            })
+            .collect()
+    }
 }
 
 /// The `data` member of a JSON-RPC error from a plugin.
@@ -453,6 +507,34 @@ mod tests {
             serde_json::from_value(json!({"requestId": "dictation", "language": "de"})).unwrap();
         assert_eq!(old.language.as_deref(), Some("de"));
         assert!(old.language_hints.is_empty() && !old.translate);
+    }
+
+    #[test]
+    fn reads_the_segments_and_leaves_out_broken_ones() {
+        let answer = json!({"text": "Hi. Bye.", "segments": [
+            {"text": " Hi. ", "start": 0.0, "end": 0.8},
+            {"text": "   ", "start": 0.8, "end": 1.0},
+            {"text": "late", "start": 2.0, "end": 1.0},
+            {"text": "odd", "start": "1.0", "end": 2.0},
+            {"text": "Bye.", "start": 1.2, "end": 2.0}
+        ]});
+        assert_eq!(
+            Segment::list_from(&answer),
+            vec![
+                Segment {
+                    text: "Hi.".into(),
+                    start: 0.0,
+                    end: 0.8
+                },
+                Segment {
+                    text: "Bye.".into(),
+                    start: 1.2,
+                    end: 2.0
+                },
+            ]
+        );
+        assert!(Segment::list_from(&json!({"text": "Hi."})).is_empty());
+        assert!(Segment::list_from(&json!({"segments": "none"})).is_empty());
     }
 
     #[test]
