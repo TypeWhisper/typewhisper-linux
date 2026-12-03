@@ -1090,10 +1090,12 @@ impl Ledger for Rc<App> {
 /// `next` sets. An error when the keyring does not hold `after`.
 ///
 /// A list in the keyring that the settings do not know of would wait until
-/// the user acts, so the time goes first while the list still holds
-/// activations, and the list stays as it was if the time could not be
-/// saved. An emptied list goes first, so that its time is not dropped too
-/// early.
+/// the user acts, so when the list gains activations, the time goes first.
+/// If the time could not be saved, the new ones stay out of the keyring, but
+/// those that left the list leave it all the same, so that the next pass
+/// goes on with the rest. A list that only loses activations goes first:
+/// the time saved for it before covers what is left, and an emptied list
+/// does not drop its time too early.
 async fn settle(
     ledger: &impl Ledger,
     before: &Retirements,
@@ -1101,9 +1103,16 @@ async fn settle(
     next: impl Fn(&mut Licenses, SystemTime),
 ) -> Result<(), String> {
     let changed = after != before;
-    let first = changed && !after.is_empty();
+    let first = after.activation_ids().any(|id| !before.contains(id));
     if first && let Err(error) = ledger.schedule(&next) {
         eprintln!("typewhisper: license: the activations to end were not saved: {error}");
+        let mut kept = after.clone();
+        kept.retain(|c| before.contains(&c.activation_id));
+        if kept != *before
+            && let Err(error) = ledger.store(&kept).await
+        {
+            eprintln!("typewhisper: license: the activations to end could not be saved: {error}");
+        }
         return Err(error);
     }
     if changed && let Err(error) = ledger.store(after).await {
@@ -1824,7 +1833,20 @@ mod tests {
         let saved = Saved::default();
         assert!(settled(&saved, &list(&[]), &list(&["a1"]), Left::Untried));
         assert_eq!(steps(&saved), ["schedule due", "store 1"]);
-        // A list that keeps activations too.
+        // Also one that loses others at the same time.
+        let saved = Saved::default();
+        assert!(settled(
+            &saved,
+            &list(&["a1", "a2"]),
+            &list(&["a2", "a3"]),
+            Left::Failed
+        ));
+        assert_eq!(steps(&saved), ["schedule due", "store 2"]);
+    }
+
+    #[test]
+    fn saves_a_list_that_only_shrinks_before_its_time() {
+        // The time saved for the list before covers what is left.
         let saved = Saved::default();
         assert!(settled(
             &saved,
@@ -1832,7 +1854,40 @@ mod tests {
             &list(&["a2"]),
             Left::Failed
         ));
-        assert_eq!(steps(&saved), ["schedule due", "store 1"]);
+        assert_eq!(steps(&saved), ["store 1", "schedule due"]);
+    }
+
+    #[test]
+    fn goes_on_with_the_rest_of_the_list_when_the_settings_cannot_be_saved() {
+        // A pass ends three of five; the list keeps the two it had no room
+        // for, and the next pass ends those.
+        let saved = Saved {
+            deadline_fails: true,
+            list: RefCell::new(list(&["a", "b", "c", "d", "e"])),
+            ..Saved::default()
+        };
+        let pass = ready(retire(&saved, None, &mut Asked::new()));
+        assert_eq!(pass.left, Left::Untried);
+        assert_eq!(saved.listed(), ["d", "e"]);
+        ready(retire(&saved, None, &mut Asked::new()));
+        assert_eq!(saved.sent(), ["a", "b", "c", "d", "e"]);
+        assert!(saved.listed().is_empty());
+
+        // One held in memory does not go into the keyring without its time,
+        // but those Polar ended leave the list all the same.
+        let saved = Saved {
+            deadline_fails: true,
+            list: RefCell::new(list(&["a", "b", "c", "d", "e"])),
+            held: RefCell::new(list(&["f"])),
+            ..Saved::default()
+        };
+        ready(retire(&saved, None, &mut Asked::new()));
+        assert_eq!(saved.listed(), ["d", "e"]);
+        assert_eq!(saved.held(), ["f"]);
+        ready(retire(&saved, None, &mut Asked::new()));
+        assert_eq!(saved.sent(), ["a", "b", "c", "d", "e", "f"]);
+        assert!(saved.listed().is_empty());
+        assert!(saved.held().is_empty());
     }
 
     #[test]
