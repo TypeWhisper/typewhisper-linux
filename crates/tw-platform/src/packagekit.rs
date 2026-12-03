@@ -459,7 +459,9 @@ impl PackageKit {
     /// Removes the packages, and nothing else. A plugin package has no
     /// dependents, but dnf removes the dependencies that only it needed,
     /// which can be the app. A simulation tells first, and then nothing is
-    /// removed.
+    /// removed. The check covers changes made by this process only: a
+    /// package manager run elsewhere between the simulation and the removal
+    /// can still make the removal take more.
     pub async fn remove(
         &self,
         packages: &[PackageId],

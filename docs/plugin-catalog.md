@@ -334,7 +334,11 @@ dnf5 starts its percentage again for every step.
 same way, with the same switch for models, settings and API key. PackageKit
 first simulates the removal. If it would take other packages along, such as
 the app when dnf installed it only for the plugin, nothing is removed and the
-toast says to use the package manager.
+toast says to use the package manager. The app runs one package change at a
+time, so its own changes cannot get between the simulation and the removal.
+A package manager run in a terminal can, for example by removing another
+plugin while the app waits for authentication, and PackageKit has no way to
+hold a removal to what its simulation reported.
 
 The page asks PackageKit for its repositories when it opens or the window
 comes back. Without an enabled repository whose ID or description contains
