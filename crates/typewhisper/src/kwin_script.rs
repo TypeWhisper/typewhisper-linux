@@ -94,7 +94,10 @@ pub async fn load(connection: &gio::DBusConnection) -> Result<(), glib::Error> {
 /// the object path of the new script can still belong to another one. That
 /// happens when a run that ended without quitting left its scripts behind.
 /// `start` runs every loaded script that is not running yet, so the path is
-/// not needed.
+/// not needed. The scripts' objects do not name their plugin, so there is no
+/// other way to find the new one. `start` also loads and unloads the scripts
+/// the user switched on or off in KWin's settings, as applying those
+/// settings does. KWin reads and runs the new script after it has answered.
 pub(crate) async fn start(
     connection: &gio::DBusConnection,
     path: &Path,

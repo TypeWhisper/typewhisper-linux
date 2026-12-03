@@ -40,8 +40,40 @@ pub(super) struct Appearance {
     preview: Option<glib::SourceId>,
     /// The wait before the preview stops, see [`refresh_preview`].
     stopping: Option<glib::SourceId>,
-    /// KWin runs the script that leaves the indicator out of captures.
-    capture_script: bool,
+    /// The changes of the switch for screen captures, one at a time.
+    capture: CaptureQueue,
+    /// KWin has the script that shows or hides the indicator in captures.
+    capture_loaded: bool,
+}
+
+/// The changes of the switch for screen captures. They share KWin's script
+/// and its file, so a change waits until the one before has ended, and only
+/// the last one the user made counts.
+#[derive(Debug, Default)]
+struct CaptureQueue {
+    /// Whether the switch asks to hide the indicator in captures.
+    hidden: bool,
+    /// A change runs.
+    running: bool,
+}
+
+impl CaptureQueue {
+    /// Takes the switch's new state; true when a run has to start for it.
+    fn request(&mut self, hidden: bool) -> bool {
+        self.hidden = hidden;
+        !std::mem::replace(&mut self.running, true)
+    }
+
+    /// A run has applied `hidden`. Returns what to apply next when the
+    /// switch changed meanwhile, or ends the run.
+    fn applied(&mut self, hidden: bool) -> Option<bool> {
+        if self.hidden == hidden {
+            self.running = false;
+            None
+        } else {
+            Some(self.hidden)
+        }
+    }
 }
 
 impl Appearance {
@@ -55,7 +87,8 @@ impl Appearance {
             target: None,
             preview: None,
             stopping: None,
-            capture_script: false,
+            capture: CaptureQueue::default(),
+            capture_loaded: false,
         }
     }
 }
@@ -265,6 +298,8 @@ async fn start_capture(app: Rc<App>, connection: gio::DBusConnection) {
     if !layer_shell || !kwin_capture::supported(&connection).await {
         return;
     }
+    // A script that an earlier run left behind goes before the switch shows.
+    kwin_capture::clear(&connection).await;
     let visible = app
         .settings
         .borrow()
@@ -290,11 +325,7 @@ async fn start_capture(app: Rc<App>, connection: gio::DBusConnection) {
                         visible.into(),
                     )],
                 );
-                glib::spawn_future_local(apply_capture(
-                    Rc::clone(&app),
-                    connection.clone(),
-                    !visible,
-                ));
+                request_capture(&app, &connection, !visible);
             }
         ));
     if let Some(application) = app.ui.window.window.application() {
@@ -304,24 +335,37 @@ async fn start_capture(app: Rc<App>, connection: gio::DBusConnection) {
             #[strong]
             connection,
             move |_| {
-                if app.appearance.borrow().capture_script {
+                if app.appearance.borrow().capture_loaded {
                     kwin_capture::unload(&connection);
                 }
             }
         ));
     }
-    if visible {
-        kwin_capture::clear(&connection).await;
-    } else {
-        apply_capture(app, connection, true).await;
+    if !visible {
+        request_capture(&app, &connection, true);
     }
 }
 
-async fn apply_capture(app: Rc<App>, connection: gio::DBusConnection, hidden: bool) {
-    let applied = kwin_capture::apply(&connection, hidden).await;
-    app.appearance.borrow_mut().capture_script = hidden && applied.is_ok();
-    if let Err(error) = applied {
-        eprintln!("typewhisper: KWin does not hide the indicator in captures: {error}");
+/// Hides the indicator in captures, or shows it again, after a change that
+/// still runs, see [`CaptureQueue`].
+fn request_capture(app: &Rc<App>, connection: &gio::DBusConnection, hidden: bool) {
+    if app.appearance.borrow_mut().capture.request(hidden) {
+        glib::spawn_future_local(run_capture(Rc::clone(app), connection.clone(), hidden));
+    }
+}
+
+async fn run_capture(app: Rc<App>, connection: gio::DBusConnection, mut hidden: bool) {
+    loop {
+        let applied = kwin_capture::apply(&connection, hidden).await;
+        if let Err(error) = &applied {
+            eprintln!("typewhisper: KWin does not hide the indicator in captures: {error}");
+        }
+        let mut appearance = app.appearance.borrow_mut();
+        appearance.capture_loaded = applied.is_ok();
+        match appearance.capture.applied(hidden) {
+            Some(next) => hidden = next,
+            None => return,
+        }
     }
 }
 
@@ -605,6 +649,25 @@ pub(super) fn notice(app: &App, text: &str, long: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_change_of_the_capture_switch_wins() {
+        let mut queue = CaptureQueue::default();
+        // Off, on and off again while the first change runs: one run, which
+        // applies the last state after the first.
+        assert!(queue.request(true));
+        assert!(!queue.request(false));
+        assert!(!queue.request(true));
+        assert!(!queue.request(false));
+        assert_eq!(queue.applied(true), Some(false));
+        assert_eq!(queue.applied(false), None);
+        // Back to the state the run applies: nothing more to do.
+        assert!(queue.request(true));
+        assert!(!queue.request(false));
+        assert!(!queue.request(true));
+        assert_eq!(queue.applied(true), None);
+        assert!(queue.request(false));
+    }
 
     #[test]
     fn the_preview_level_pauses_between_phrases() {

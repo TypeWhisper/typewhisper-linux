@@ -79,9 +79,12 @@ pub async fn supported(connection: &gio::DBusConnection) -> bool {
         .is_some_and(|version| version >= FIRST_VERSION)
 }
 
-/// Hides the indicator in captures, or shows it again. Hidden, the script
-/// stays to mark the windows that map later; shown, it resets the windows
-/// once and goes.
+/// Hides the indicator in captures, or shows it again, with a script that
+/// replaces the one before and marks the windows that map later too. It
+/// stays loaded either way: KWin reads its file and runs it only after
+/// `start` has answered, so unloading the script that shows the windows
+/// again, or removing its file, could come first and leave them hidden. The
+/// next change, [`clear`] or [`unload`] removes it.
 pub async fn apply(connection: &gio::DBusConnection, hidden: bool) -> Result<(), glib::Error> {
     let path = script_path();
     let written = path
@@ -96,7 +99,7 @@ pub async fn apply(connection: &gio::DBusConnection, hidden: bool) -> Result<(),
     }
     let _ = kwin_script::scripting(connection, "unloadScript", (PLUGIN,).to_variant()).await;
     let started = kwin_script::start(connection, &path, PLUGIN).await;
-    if started.is_err() || !hidden {
+    if started.is_err() {
         let _ = kwin_script::scripting(connection, "unloadScript", (PLUGIN,).to_variant()).await;
         let _ = std::fs::remove_file(&path);
     }
@@ -104,7 +107,8 @@ pub async fn apply(connection: &gio::DBusConnection, hidden: bool) -> Result<(),
 }
 
 /// Unloads a script that an earlier run left behind, which ended without
-/// quitting, so it could not unload it itself.
+/// quitting, so it could not unload it itself. The windows it marked were
+/// that run's.
 pub async fn clear(connection: &gio::DBusConnection) {
     let _ = kwin_script::scripting(connection, "unloadScript", (PLUGIN,).to_variant()).await;
     let _ = std::fs::remove_file(script_path());
