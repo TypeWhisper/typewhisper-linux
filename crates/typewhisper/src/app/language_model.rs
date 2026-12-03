@@ -58,9 +58,24 @@ struct Started {
 
 type Slot = Arc<Mutex<Option<Started>>>;
 
-/// Why a request's text may no longer go out, once a change refused its
-/// plugin while the request waited for it. `None` while the text may go.
+/// Why a run may no longer touch its plugin, once a change turned the
+/// plugin off or refused it while the run waited for it. `None` while it
+/// may.
 type Refused = Arc<Mutex<Option<String>>>;
+
+/// What a plugin runs for, which decides whether it still may.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// Listing its providers: the plugin is enabled, runs here and the
+    /// managed settings do not refuse it.
+    List,
+    /// A workflow's text: the managed settings also let text go to it.
+    Text,
+}
+
+/// A run that waits for its plugin: the plugin's ID, what it runs for, and
+/// where a change says why it may not go on.
+type Waiting = (String, Purpose, Weak<Mutex<Option<String>>>);
 
 #[derive(Default)]
 pub(super) struct LanguageModels {
@@ -75,8 +90,8 @@ pub(super) struct LanguageModels {
     /// Counts the changes, so that an answer to an older list does not
     /// overwrite a newer one.
     generation: u64,
-    /// The text requests that wait for their plugin, by plugin ID.
-    sending: Vec<(String, Weak<Mutex<Option<String>>>)>,
+    /// The runs that wait for their plugin, by plugin ID.
+    waiting: Vec<Waiting>,
 }
 
 /// A workflow's request.
@@ -121,6 +136,13 @@ fn plugins(app: &App) -> Vec<InstalledPlugin> {
 /// The plugins, their settings or their profiles changed: the providers are
 /// asked for again when next needed, and plugins that went are stopped.
 pub(super) fn changed(app: &Rc<App>) {
+    // First, so that a run that waits for its plugin and gets it once a
+    // process below stops does not start it again or give it settings, keys
+    // or text when it may no longer, such as after the managed settings
+    // changed.
+    let mut waiting = std::mem::take(&mut app.language_models.borrow_mut().waiting);
+    refuse_waiting(&mut waiting, |id, purpose| eligible(app, id, purpose).err());
+    app.language_models.borrow_mut().waiting = waiting;
     let ids: Vec<String> = plugins(app).into_iter().map(|p| p.manifest.id).collect();
     let gone: Vec<Slot> = {
         let mut models = app.language_models.borrow_mut();
@@ -134,34 +156,26 @@ pub(super) fn changed(app: &Rc<App>) {
         gone.into_values().collect()
     };
     stop(gone);
-    // Text that waits for its plugin does not go out once the plugin may no
-    // longer get it, such as after the managed settings changed.
-    let mut sending = std::mem::take(&mut app.language_models.borrow_mut().sending);
-    refuse_waiting(&mut sending, |id| plugin_for_text(app, id).err());
-    app.language_models.borrow_mut().sending = sending;
     super::workflows::providers_changed(app);
 }
 
-/// Says in each waiting request whose plugin `refusal` names a reason for
-/// why its text may not go out, and forgets the requests that are done.
-fn refuse_waiting(
-    sending: &mut Vec<(String, Weak<Mutex<Option<String>>>)>,
-    refusal: impl Fn(&str) -> Option<String>,
-) {
-    sending.retain(|(id, request)| {
-        let Some(request) = request.upgrade() else {
+/// Says in each waiting run whose plugin `refusal` names a reason, for its
+/// purpose, why it may not go on, and forgets the runs that are done.
+fn refuse_waiting(waiting: &mut Vec<Waiting>, refusal: impl Fn(&str, Purpose) -> Option<String>) {
+    waiting.retain(|(id, purpose, run)| {
+        let Some(run) = run.upgrade() else {
             return false;
         };
-        if let Some(why) = refusal(id) {
-            *request.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
+        if let Some(why) = refusal(id, *purpose) {
+            *run.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
         }
         true
     });
 }
 
-/// Whether a request's text may still go out: no change refused it.
-fn may_send(refused: Option<&Refused>) -> bool {
-    refused.is_none_or(|refused| refused.lock().is_ok_and(|why| why.is_none()))
+/// Whether a run may still touch its plugin: no change refused it.
+fn still_allowed(refused: &Refused) -> bool {
+    refused.lock().is_ok_and(|why| why.is_none())
 }
 
 /// Counts the changes to the plugins, their settings and the managed
@@ -183,10 +197,12 @@ fn stop(slots: Vec<Slot>) {
 }
 
 /// The plugins were found again, maybe in new versions: each starts anew.
+/// The runs that wait for a plugin that went learn it before its process
+/// stops.
 pub(super) fn plugins_found(app: &Rc<App>) {
     let all = std::mem::take(&mut app.language_models.borrow_mut().processes);
-    stop(all.into_values().collect());
     changed(app);
+    stop(all.into_values().collect());
 }
 
 /// The providers as last listed, also those the managed settings refuse.
@@ -247,7 +263,7 @@ pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
     let mut providers = Vec::new();
     for _ in 0..LIST_ATTEMPTS {
         let generation = app.language_models.borrow().generation;
-        let (listed, failed) = list(app, generation).await;
+        let (listed, failed) = list(app.as_ref(), generation).await;
         providers = listed;
         let mut models = app.language_models.borrow_mut();
         if models.generation == generation {
@@ -259,17 +275,80 @@ pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
     providers
 }
 
+/// What listing the providers needs of the app, so that a test can stand
+/// in for it.
+trait Listing {
+    /// Counts the changes, as [`generation`].
+    fn generation(&self) -> u64;
+    /// The plugins to ask, as [`plugins`].
+    fn plugins(&self) -> Vec<InstalledPlugin>;
+    /// The plugin with the ID `id` as it is now, held for listing, as
+    /// [`hold`].
+    fn hold(&self, id: &str) -> Result<(InstalledPlugin, Refused), String>;
+    /// The plugin's settings, with keys only from a keyring opened before.
+    /// Reading them may wait.
+    async fn settings(&self, plugin: &InstalledPlugin) -> PluginSettings;
+    /// Gives the plugin its settings unless `refused` stops it first, and
+    /// returns the answer that lists its providers.
+    async fn configure(
+        &self,
+        plugin: &InstalledPlugin,
+        settings: PluginSettings,
+        refused: Refused,
+    ) -> Result<Value, PluginError>;
+}
+
+impl Listing for App {
+    fn generation(&self) -> u64 {
+        generation(self)
+    }
+
+    fn plugins(&self) -> Vec<InstalledPlugin> {
+        plugins(self)
+    }
+
+    fn hold(&self, id: &str) -> Result<(InstalledPlugin, Refused), String> {
+        hold(self, id, Purpose::List)
+    }
+
+    async fn settings(&self, plugin: &InstalledPlugin) -> PluginSettings {
+        plugin_settings(self, plugin, false).await
+    }
+
+    async fn configure(
+        &self,
+        plugin: &InstalledPlugin,
+        settings: PluginSettings,
+        refused: Refused,
+    ) -> Result<Value, PluginError> {
+        run(self, plugin, settings, None, refused)
+            .await
+            .map(|(configured, _)| configured)
+    }
+}
+
 /// Asks each plugin for its providers. Also returns whether one did not
 /// answer. Stops early once a change makes the list out of date, so that a
 /// plugin turned off meanwhile is not started.
-async fn list(app: &Rc<App>, generation: u64) -> (Vec<Provider>, bool) {
+async fn list(app: &impl Listing, generation: u64) -> (Vec<Provider>, bool) {
     let mut providers = Vec::new();
     let mut failed = false;
-    for plugin in plugins(app) {
-        if app.language_models.borrow().generation != generation {
+    for plugin in app.plugins() {
+        if app.generation() != generation {
             break;
         }
-        match configure(app, &plugin).await {
+        let settings = app.settings(&plugin).await;
+        // Right before the plugin is started or gets its settings and keys:
+        // while they were read, the plugin may have been turned off, removed
+        // or updated, and the managed settings may have changed. Then the
+        // list is out of date and made again.
+        if app.generation() != generation {
+            break;
+        }
+        let Ok((plugin, refused)) = app.hold(&plugin.manifest.id) else {
+            continue;
+        };
+        match app.configure(&plugin, settings, refused).await {
             Ok(answer) => providers.extend(listed(&plugin, &answer)),
             Err(error) => {
                 failed = true;
@@ -383,9 +462,9 @@ fn listing(takes_settings: bool, configured: Value, initialized: &Value) -> Valu
 }
 
 /// The plugin with the ID `id` among the enabled plugins that run here, when
-/// it may get a workflow's text: the managed settings refuse neither the
-/// plugin nor its text. Why not, in the app's language.
-fn may_get_text(
+/// `refused` names no reason of the managed settings against it, such as
+/// for the plugin or its text. Why not, in the app's language.
+fn may_use(
     enabled: Vec<InstalledPlugin>,
     id: &str,
     refused: impl Fn(&InstalledPlugin) -> Option<Refusal>,
@@ -401,9 +480,30 @@ fn may_get_text(
     }
 }
 
-/// [`may_get_text`] for the app's plugins and managed settings of the moment.
-fn plugin_for_text(app: &App, id: &str) -> Result<InstalledPlugin, String> {
-    may_get_text(llm_plugins(app), id, |plugin| app.text_refusal(plugin))
+/// The plugin with the ID `id` as it is now, when it may run for `purpose`:
+/// [`may_use`] for the app's plugins and managed settings of the moment.
+fn eligible(app: &App, id: &str, purpose: Purpose) -> Result<InstalledPlugin, String> {
+    may_use(llm_plugins(app), id, |plugin| match purpose {
+        Purpose::List => app.plugin_refusal(&plugin.manifest.id),
+        Purpose::Text => app.text_refusal(plugin),
+    })
+}
+
+/// The plugin with the ID `id` as it is now, held for a run for `purpose`
+/// when it is [`eligible`]. Checked after the last wait before the run, so
+/// that a plugin turned off or refused meanwhile is not used. A change
+/// that refuses the plugin while the run still waits for it stops the run
+/// before it touches the plugin.
+fn hold(app: &App, id: &str, purpose: Purpose) -> Result<(InstalledPlugin, Refused), String> {
+    let plugin = eligible(app, id, purpose)?;
+    let refused = Refused::default();
+    let mut models = app.language_models.borrow_mut();
+    // Runs that are done are forgotten.
+    models.waiting.retain(|(_, _, run)| run.strong_count() > 0);
+    models
+        .waiting
+        .push((id.to_owned(), purpose, Arc::downgrade(&refused)));
+    Ok((plugin, refused))
 }
 
 fn slot(app: &App, plugin_id: &str) -> Slot {
@@ -418,14 +518,16 @@ fn slot(app: &App, plugin_id: &str) -> Slot {
 
 /// Gives the plugin its `settings` and, with `call`, sends it a request off
 /// the main thread. Returns the answer to the settings and to the request.
-/// A request that `refused` stops by the time the plugin is free is not
-/// sent, and its answer is `null`.
+/// A run that `refused` stops by the time the plugin is free does not
+/// start the plugin or give it anything, and both answers are `null`. A
+/// request it stops while the plugin gets its settings is not sent, and
+/// its answer is `null`.
 async fn run(
     app: &App,
     plugin: &InstalledPlugin,
     settings: PluginSettings,
     call: Option<(&'static str, Value, Duration)>,
-    refused: Option<Refused>,
+    refused: Refused,
 ) -> Result<(Value, Value), PluginError> {
     let slot = slot(app, &plugin.manifest.id);
     let installed = plugin.clone();
@@ -434,6 +536,11 @@ async fn run(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = (|| -> Result<(Value, Value), PluginError> {
+            // While this waited for the plugin, such as for a request that
+            // ran, a change may have turned it off or refused it.
+            if !still_allowed(&refused) {
+                return Ok((Value::Null, Value::Null));
+            }
             if slot.is_none() {
                 let data = tw_platform::plugin_data_dir(&installed.manifest.id)?;
                 let (process, initialized) =
@@ -451,9 +558,9 @@ async fn run(
                 &started.initialized,
             );
             let answer = match call {
-                // Right before the text goes out: while this waited for the
-                // plugin, a change may have refused it.
-                Some((method, params, limit)) if may_send(refused.as_ref()) => {
+                // Right before the text goes out: while the plugin got its
+                // settings, a change may have refused it.
+                Some((method, params, limit)) if still_allowed(&refused) => {
                     process.call_with_limit(method, params, limit, &mut |_, _| {})?
                 }
                 _ => Value::Null,
@@ -471,15 +578,6 @@ async fn run(
     })
     .await
     .unwrap_or_else(|_| Err(PluginError::Protocol("the plugin host crashed".into())))
-}
-
-/// Gives the plugin its settings without the keys it has not been given
-/// before, so that listing the providers never asks to unlock the keyring.
-async fn configure(app: &App, plugin: &InstalledPlugin) -> Result<Value, PluginError> {
-    let settings = plugin_settings(app, plugin, false).await;
-    run(app, plugin, settings, None, None)
-        .await
-        .map(|(configured, _)| configured)
 }
 
 /// Sends a workflow's request to its provider. Returns the model's text, or
@@ -526,7 +624,7 @@ pub(super) async fn process(
         ),
         _ => (request.model, request.effort),
     };
-    let plugin = plugin_for_text(app, &provider.plugin_id)?;
+    let plugin = eligible(app, &provider.plugin_id, Purpose::Text)?;
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
         model,
@@ -542,31 +640,20 @@ pub(super) async fn process(
         .map_or(DEFAULT_TIMEOUT, |s| Duration::from_secs(u64::from(s)));
     let name = provider.info.name.clone();
     let settings = plugin_settings(app, &plugin, true).await;
-    // Right before the text is sent, as for audio: while the keyring opened,
-    // the dictation may have been cancelled, the plugin may have been turned
-    // off, removed or updated, and the managed settings may have changed.
+    // Right before the plugin gets its settings, keys and text, as for
+    // audio: while the keyring opened, the dictation may have been
+    // cancelled, the plugin may have been turned off, removed or updated,
+    // and the managed settings may have changed.
     if !wanted() {
         return Err(NOT_WANTED.to_owned());
     }
-    let plugin = plugin_for_text(app, &plugin.manifest.id)?;
-    let generation = app.language_models.borrow().generation;
     // `run` may still wait for the plugin, such as while it lists its
-    // providers. A change meanwhile that refuses the plugin keeps the text
-    // here.
-    let refused = Refused::default();
-    app.language_models
-        .borrow_mut()
-        .sending
-        .push((plugin.manifest.id.clone(), Arc::downgrade(&refused)));
+    // providers. A change meanwhile that refuses the plugin keeps the
+    // settings, keys and text here.
+    let (plugin, refused) = hold(app, &plugin.manifest.id, Purpose::Text)?;
+    let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
-    let result = run(
-        app,
-        &plugin,
-        settings,
-        Some(call),
-        Some(Arc::clone(&refused)),
-    )
-    .await;
+    let result = run(app, &plugin, settings, Some(call), Arc::clone(&refused)).await;
     if let Some(why) = refused
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -660,6 +747,10 @@ fn explain(error: &PluginError, provider: &str, plugin: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use gtk::glib;
+
     use super::*;
 
     fn provider(id: &str, ready: bool) -> Provider {
@@ -762,44 +853,172 @@ mod tests {
             (plugin.manifest.id == "refused").then_some(Refusal::CloudText)
         };
         assert_eq!(
-            may_get_text(enabled(), "on", refused).map(|p| p.manifest.id),
+            may_use(enabled(), "on", refused).map(|p| p.manifest.id),
             Ok("on".to_owned())
         );
         // Turned off or removed while the keyring opened: it is not in the
         // list of enabled plugins any more.
         assert_eq!(
-            may_get_text(enabled(), "off", refused).map(|p| p.manifest.id),
+            may_use(enabled(), "off", refused).map(|p| p.manifest.id),
             Err(
                 "The plugin of the language model is turned off or no longer installed.".to_owned()
             )
         );
         assert_eq!(
-            may_get_text(enabled(), "refused", refused).map(|p| p.manifest.id),
+            may_use(enabled(), "refused", refused).map(|p| p.manifest.id),
             Err(Refusal::CloudText.text())
         );
     }
 
     #[test]
-    fn waiting_text_stays_here_once_its_plugin_is_refused() {
+    fn a_waiting_run_stops_once_its_plugin_is_refused() {
         let allowed = Refused::default();
         let refused = Refused::default();
+        let listing = Refused::default();
         let done = Refused::default();
-        let mut sending = vec![
-            ("on".to_owned(), Arc::downgrade(&allowed)),
-            ("off".to_owned(), Arc::downgrade(&refused)),
-            ("on".to_owned(), Arc::downgrade(&done)),
+        let mut waiting = vec![
+            ("on".to_owned(), Purpose::Text, Arc::downgrade(&allowed)),
+            ("cloud".to_owned(), Purpose::Text, Arc::downgrade(&refused)),
+            ("cloud".to_owned(), Purpose::List, Arc::downgrade(&listing)),
+            ("on".to_owned(), Purpose::Text, Arc::downgrade(&done)),
         ];
         drop(done);
-        refuse_waiting(&mut sending, |id| {
-            (id == "off").then(|| "Refused.".to_owned())
+        // The managed settings refuse the cloud plugin's text, but it may
+        // still list its providers.
+        refuse_waiting(&mut waiting, |id, purpose| {
+            (id == "cloud" && purpose == Purpose::Text).then(|| "Refused.".to_owned())
         });
-        assert!(may_send(Some(&allowed)));
-        assert!(!may_send(Some(&refused)));
+        assert!(still_allowed(&allowed));
+        assert!(!still_allowed(&refused));
+        assert!(still_allowed(&listing));
         assert_eq!(refused.lock().unwrap().as_deref(), Some("Refused."));
-        // Requests that are done are forgotten.
-        assert_eq!(sending.len(), 2);
-        // Listing the providers sends no text.
-        assert!(may_send(None));
+        // Runs that are done are forgotten.
+        assert_eq!(waiting.len(), 3);
+    }
+
+    /// Plugins whose settings wait for the keyring until it is unlocked.
+    struct LockedKeyring {
+        generation: Cell<u64>,
+        enabled: RefCell<Vec<InstalledPlugin>>,
+        refused: RefCell<Vec<String>>,
+        unlocked: async_channel::Receiver<()>,
+        /// The plugins whose settings are read.
+        reading: RefCell<Vec<String>>,
+        /// The plugins started or given their settings, with their keys.
+        configured: RefCell<Vec<(String, PluginSettings)>>,
+    }
+
+    impl Listing for LockedKeyring {
+        fn generation(&self) -> u64 {
+            self.generation.get()
+        }
+
+        fn plugins(&self) -> Vec<InstalledPlugin> {
+            self.enabled.borrow().clone()
+        }
+
+        fn hold(&self, id: &str) -> Result<(InstalledPlugin, Refused), String> {
+            let refused = self.refused.borrow();
+            let plugin = may_use(self.plugins(), id, |plugin| {
+                refused
+                    .contains(&plugin.manifest.id)
+                    .then_some(Refusal::Plugin)
+            })?;
+            Ok((plugin, Refused::default()))
+        }
+
+        async fn settings(&self, plugin: &InstalledPlugin) -> PluginSettings {
+            self.reading.borrow_mut().push(plugin.manifest.id.clone());
+            let _ = self.unlocked.recv().await;
+            PluginSettings {
+                secrets: [("api-key".to_owned(), "secret".to_owned())].into(),
+                ..PluginSettings::default()
+            }
+        }
+
+        async fn configure(
+            &self,
+            plugin: &InstalledPlugin,
+            settings: PluginSettings,
+            _refused: Refused,
+        ) -> Result<Value, PluginError> {
+            let id = plugin.manifest.id.clone();
+            let answer = json!({"llmProviders": [{"id": format!("{id}-model"), "ready": true}]});
+            self.configured.borrow_mut().push((id, settings));
+            Ok(answer)
+        }
+    }
+
+    /// Lists the providers of the plugins `ids` while the keyring waits to
+    /// be unlocked for the first one; `meanwhile` changes the plugins before
+    /// it is. Returns the providers and the plugins that were configured.
+    fn list_while_the_keyring_waits(
+        ids: &[&str],
+        meanwhile: impl FnOnce(&LockedKeyring),
+    ) -> (Vec<String>, Vec<String>) {
+        let (unlock, unlocked) = async_channel::unbounded();
+        let app = LockedKeyring {
+            generation: Cell::new(1),
+            enabled: RefCell::new(ids.iter().copied().map(installed).collect()),
+            refused: RefCell::default(),
+            unlocked,
+            reading: RefCell::default(),
+            configured: RefCell::default(),
+        };
+        let unlock_later = async {
+            assert_eq!(*app.reading.borrow(), [ids[0]]);
+            meanwhile(&app);
+            // Unlocked for this read and any after it.
+            drop(unlock);
+        };
+        let ((providers, failed), ()) = glib::MainContext::new()
+            .block_on(async { futures_util::join!(list(&app, 1), unlock_later) });
+        assert!(!failed);
+        let configured = app.configured.take();
+        for (_, settings) in &configured {
+            assert_eq!(settings.secret("api-key"), Some("secret"));
+        }
+        (
+            providers.into_iter().map(|p| p.info.id).collect(),
+            configured.into_iter().map(|(id, _)| id).collect(),
+        )
+    }
+
+    #[test]
+    fn a_plugin_turned_off_or_refused_while_its_keys_are_read_is_not_started() {
+        // Unchanged, each plugin gets its settings and keys and lists its
+        // providers.
+        assert_eq!(
+            list_while_the_keyring_waits(&["first", "second"], |_| {}),
+            (
+                vec!["first-model".to_owned(), "second-model".to_owned()],
+                vec!["first".to_owned(), "second".to_owned()]
+            )
+        );
+        // Turned off while its keys are read: no plugin is started or gets
+        // its keys, and the list, out of date, is made again.
+        let turned_off = list_while_the_keyring_waits(&["first", "second"], |app| {
+            app.enabled
+                .borrow_mut()
+                .retain(|p| p.manifest.id != "first");
+            app.generation.set(2);
+        });
+        assert_eq!(turned_off, (Vec::new(), Vec::new()));
+        // Refused by the managed settings meanwhile.
+        let refused = list_while_the_keyring_waits(&["first"], |app| {
+            app.refused.borrow_mut().push("first".to_owned());
+            app.generation.set(2);
+        });
+        assert_eq!(refused, (Vec::new(), Vec::new()));
+        // Also without a change counted, a plugin that may no longer be
+        // used is left out.
+        let uncounted = list_while_the_keyring_waits(&["first", "second"], |app| {
+            app.refused.borrow_mut().push("first".to_owned());
+        });
+        assert_eq!(
+            uncounted,
+            (vec!["second-model".to_owned()], vec!["second".to_owned()])
+        );
     }
 
     #[test]
