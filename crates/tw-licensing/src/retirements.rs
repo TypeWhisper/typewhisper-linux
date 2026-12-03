@@ -4,6 +4,8 @@
 //! not end in the keyring and tries again later, as the macOS app does for a
 //! managed key that changes.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Client, Credential, Error, Transport};
@@ -19,6 +21,12 @@ pub const PER_PASS: usize = 3;
 /// the macOS app's Keychain account for them.
 pub const ENTRY: &str = "polar-license-retirements";
 
+/// The activations that one flow, such as entering a key, asked Polar to
+/// end. No later pass of the same flow asks again for them, as the macOS app
+/// keeps its `attempted` set: a refusal counts once, and Polar is not asked
+/// again seconds after it answered 429.
+pub type Asked = HashSet<String>;
+
 /// The activations to end, in the shape of the macOS app's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retirements {
@@ -31,6 +39,9 @@ pub struct Retirements {
 pub struct Pass {
     /// Activations that Polar ended or no longer knows.
     pub ended: usize,
+    /// Activations of the key a pass frees that Polar ended just now. One it
+    /// no longer knew held none of the key's devices.
+    pub freed: usize,
     /// The errors of those Polar did not end, kept or given up.
     pub errors: Vec<Error>,
     /// What the list holds now.
@@ -104,27 +115,87 @@ impl Retirements {
         }
     }
 
-    /// Asks Polar to end up to [`PER_PASS`] activations, except `current`,
-    /// the one in use, which only leaves the list. Keeps those Polar did not
-    /// end for the next pass, after those it had no room for, and gives one
-    /// up after [`MAX_REJECTIONS`] refusals that a retry does not change.
-    /// Blocks until Polar answered.
-    pub fn retire<T: Transport>(&mut self, client: &Client<T>, current: Option<&str>) -> Pass {
+    /// Whether the list holds this activation.
+    pub fn contains(&self, activation_id: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.credential.activation_id == activation_id)
+    }
+
+    /// Takes an activation out of the list, as when its key stays in use.
+    pub fn remove(&mut self, activation_id: &str) {
+        self.entries
+            .retain(|e| e.credential.activation_id != activation_id);
+    }
+
+    /// Asks Polar to end up to [`PER_PASS`] activations. Those `in_use`, the
+    /// keys this device holds, only leave the list; those in `asked` stay
+    /// for the next pass without a request, and the others asked now join
+    /// `asked`. Keeps those Polar did not end for the next pass, after those
+    /// it had no room for, and gives one up after [`MAX_REJECTIONS`] refusals
+    /// that a retry does not change. Blocks until Polar answered.
+    pub fn retire<T: Transport>(
+        &mut self,
+        client: &Client<T>,
+        in_use: &[&str],
+        asked: &mut Asked,
+    ) -> Pass {
+        self.pass(client, None, in_use, asked)
+    }
+
+    /// A pass as [`Retirements::retire`] makes it, for a `key` that Polar
+    /// would not activate: the activations of `key` come first, and
+    /// [`Pass::freed`] counts those Polar ended, after which `key` may
+    /// activate. Blocks until Polar answered.
+    pub fn free<T: Transport>(
+        &mut self,
+        client: &Client<T>,
+        key: &str,
+        in_use: &[&str],
+        asked: &mut Asked,
+    ) -> Pass {
+        self.pass(client, Some(key.trim()), in_use, asked)
+    }
+
+    fn pass<T: Transport>(
+        &mut self,
+        client: &Client<T>,
+        key: Option<&str>,
+        in_use: &[&str],
+        asked: &mut Asked,
+    ) -> Pass {
+        let of_key = |entry: &Retirement| key.is_some_and(|key| entry.credential.key.trim() == key);
         let mut pass = Pass::default();
-        let mut asked = 0;
+        let mut sent = 0;
         let mut untried = Vec::new();
         let mut kept = Vec::new();
-        for mut entry in std::mem::take(&mut self.entries) {
-            if Some(entry.credential.activation_id.as_str()) == current {
+        let (mut order, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(of_key);
+        order.extend(others);
+        for mut entry in order {
+            let id = entry.credential.activation_id.as_str();
+            if in_use.contains(&id) {
                 continue;
             }
-            if asked == PER_PASS {
+            if asked.contains(id) {
+                kept.push(entry);
+                continue;
+            }
+            if sent == PER_PASS {
                 untried.push(entry);
                 continue;
             }
-            asked += 1;
+            sent += 1;
+            asked.insert(id.to_owned());
             match client.deactivate(&entry.credential) {
-                Ok(()) | Err(Error::NotFound) => pass.ended += 1,
+                Ok(()) => {
+                    pass.ended += 1;
+                    if of_key(&entry) {
+                        pass.freed += 1;
+                    }
+                }
+                Err(Error::NotFound) => pass.ended += 1,
                 Err(error) => {
                     if final_refusal(&error) {
                         entry.rejected += 1;
@@ -245,7 +316,7 @@ mod tests {
                 )),
             ),
         ]);
-        let pass = retirements.retire(&polar, None);
+        let pass = retirements.retire(&polar, &[], &mut Asked::new());
         assert_eq!(
             pass.errors,
             [Error::Network("connection refused".to_owned())]
@@ -258,7 +329,7 @@ mod tests {
 
         // Polar answers again.
         let mut retirements = kept;
-        let pass = retirements.retire(&client(Vec::new()), None);
+        let pass = retirements.retire(&client(Vec::new()), &[], &mut Asked::new());
         assert_eq!((pass.ended, pass.left), (1, Left::Nothing));
         assert!(pass.errors.is_empty());
         assert!(retirements.is_empty());
@@ -274,7 +345,7 @@ mod tests {
             "a",
             Err(Error::Network("connection refused".to_owned())),
         )]);
-        let pass = retirements.retire(&polar, None);
+        let pass = retirements.retire(&polar, &[], &mut Asked::new());
         assert_eq!(*asked.lock().unwrap(), ["a", "b", "c"]);
         assert_eq!((pass.ended, pass.left), (2, Left::Untried));
         // Those the pass had no room for come first next time.
@@ -286,22 +357,118 @@ mod tests {
         assert_eq!(ids, ["d", "e", "a"]);
 
         asked.lock().unwrap().clear();
-        let pass = retirements.retire(&polar, None);
+        let pass = retirements.retire(&polar, &[], &mut Asked::new());
         assert_eq!(*asked.lock().unwrap(), ["d", "e", "a"]);
         assert_eq!((pass.ended, pass.left), (2, Left::Failed));
         assert_eq!(retirements.into_credentials(), [credential("a")]);
     }
 
     #[test]
-    fn never_ends_the_activation_in_use() {
+    fn never_ends_the_activations_in_use() {
         let mut retirements = Retirements::default();
         retirements.add(credential("current"));
         retirements.add(credential("old"));
+        retirements.add(credential("supporter"));
         let (polar, asked) = polar(Vec::new());
-        let pass = retirements.retire(&polar, Some("current"));
+        let pass = retirements.retire(&polar, &["current", "supporter"], &mut Asked::new());
         assert!(retirements.is_empty());
         assert_eq!(*asked.lock().unwrap(), ["old"]);
         assert_eq!((pass.ended, pass.left), (1, Left::Nothing));
+    }
+
+    /// An activation of `key`.
+    fn of(key: &str, id: &str) -> Credential {
+        Credential {
+            key: key.to_owned(),
+            activation_id: id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn frees_a_key_with_its_own_activations_first() {
+        let mut retirements = Retirements::default();
+        for id in ["other1", "other2", "other3"] {
+            retirements.add(credential(id));
+        }
+        retirements.add(of("TYPEWHISPER-MINE", "mine"));
+        let (polar, sent) = polar(Vec::new());
+        let mut asked = Asked::new();
+        let pass = retirements.free(&polar, " TYPEWHISPER-MINE\n", &[], &mut asked);
+        assert_eq!(*sent.lock().unwrap(), ["mine", "other1", "other2"]);
+        assert_eq!((pass.ended, pass.freed), (3, 1));
+        assert_eq!(pass.left, Left::Untried);
+        assert_eq!(retirements.into_credentials(), [credential("other3")]);
+        let mut ids: Vec<_> = asked.into_iter().collect();
+        ids.sort();
+        assert_eq!(ids, ["mine", "other1", "other2"]);
+    }
+
+    #[test]
+    fn frees_nothing_with_another_key_or_an_activation_polar_no_longer_knew() {
+        let mut retirements = Retirements::default();
+        retirements.add(of("TYPEWHISPER-MINE", "gone"));
+        retirements.add(credential("other"));
+        let polar = client(vec![(
+            "gone",
+            Ok(status(
+                404,
+                r#"{"error":"ResourceNotFound","detail":"Not found"}"#,
+            )),
+        )]);
+        let pass = retirements.free(&polar, "TYPEWHISPER-MINE", &[], &mut Asked::new());
+        assert_eq!((pass.ended, pass.freed), (2, 0));
+        assert!(retirements.is_empty());
+        // A pass for no key frees none.
+        retirements.add(of("TYPEWHISPER-MINE", "mine"));
+        let pass = retirements.retire(&polar, &[], &mut Asked::new());
+        assert_eq!((pass.ended, pass.freed), (1, 0));
+    }
+
+    #[test]
+    fn asks_once_for_each_activation_in_a_flow() {
+        let mut retirements = Retirements::default();
+        retirements.add(credential("limited"));
+        retirements.add(credential("malformed"));
+        retirements.add(credential("later"));
+        let (polar, sent) = polar(vec![
+            ("limited", Ok(status(429, ""))),
+            ("malformed", Ok(status(422, r#"{"detail":[]}"#))),
+        ]);
+        let mut asked = Asked::new();
+        let pass = retirements.free(&polar, "TYPEWHISPER-OTHER", &[], &mut asked);
+        assert_eq!(pass.errors, [Error::Status(429), Error::Rejected]);
+        assert_eq!(retirements.len(), 2);
+
+        // The same flow's next pass sends neither again, so the 422 counts
+        // once and Polar gets no second request right after its 429.
+        retirements.add(credential("replaced"));
+        sent.lock().unwrap().clear();
+        let pass = retirements.retire(&polar, &[], &mut asked);
+        assert_eq!(*sent.lock().unwrap(), ["replaced"]);
+        assert!(pass.errors.is_empty());
+        assert_eq!((pass.ended, pass.left), (1, Left::Failed));
+        let rejected: Vec<_> = retirements
+            .entries
+            .iter()
+            .map(|e| (e.credential.activation_id.as_str(), e.rejected))
+            .collect();
+        assert_eq!(rejected, [("limited", 0), ("malformed", 1)]);
+
+        // A later flow asks again.
+        sent.lock().unwrap().clear();
+        retirements.retire(&polar, &[], &mut Asked::new());
+        assert_eq!(*sent.lock().unwrap(), ["limited", "malformed"]);
+    }
+
+    #[test]
+    fn takes_an_activation_out_of_the_list() {
+        let mut retirements = Retirements::default();
+        retirements.add(credential("a"));
+        retirements.add(credential("b"));
+        assert!(retirements.contains("a"));
+        retirements.remove("a");
+        assert!(!retirements.contains("a"));
+        assert_eq!(retirements.into_credentials(), [credential("b")]);
     }
 
     #[test]
@@ -314,10 +481,10 @@ mod tests {
             ("limited", Ok(status(429, ""))),
         ]);
         for _ in 1..MAX_REJECTIONS {
-            retirements.retire(&polar, None);
+            retirements.retire(&polar, &[], &mut Asked::new());
             assert_eq!(retirements.len(), 2);
         }
-        retirements.retire(&polar, None);
+        retirements.retire(&polar, &[], &mut Asked::new());
         assert_eq!(retirements.len(), 1);
         assert_eq!(retirements.entries[0].credential, credential("limited"));
     }

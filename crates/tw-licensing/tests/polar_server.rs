@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime};
 use serde_json::Value;
 use tw_licensing::polar::{API_VERSION, Http, ORGANIZATION_ID};
 use tw_licensing::{
-    ActivationError, Checked, Client, CommercialTier, Credential, Device, Entitlement, Error, Kind,
-    Left, Licenses, Retirements, Status, SupporterTier, activate,
+    ActivationError, Asked, Checked, Client, CommercialTier, Credential, Device, Entitlement,
+    Error, Kind, Left, Licenses, Outcome, Retirements, Status, SupporterTier, activate, enter_key,
 };
 
 const KEY: &str = "TYPEWHISPER-TEST-0000-1A2B";
@@ -42,6 +42,14 @@ struct Reply {
     version: Option<&'static str>,
     extra: Option<(&'static str, &'static str)>,
     body: String,
+}
+
+/// Polar's 204 to a deactivation.
+fn no_content() -> Reply {
+    Reply {
+        body: String::new(),
+        ..reply(204, "not-found.json")
+    }
 }
 
 fn reply(status: u16, fixture: &str) -> Reply {
@@ -284,42 +292,308 @@ fn keeps_an_activation_it_could_not_give_back() {
     assert_eq!(left.into_credentials(), [credential()]);
 }
 
+/// A list of activations to end, each given as its key and ID.
+fn waiting(entries: &[(&str, &str)]) -> Retirements {
+    let mut retirements = Retirements::default();
+    for (key, id) in entries {
+        retirements.add(Credential {
+            key: (*key).to_owned(),
+            activation_id: (*id).to_owned(),
+        });
+    }
+    retirements
+}
+
+fn activated(entered: &tw_licensing::Entered) -> &tw_licensing::Activated {
+    match &entered.outcome {
+        Outcome::Activated(Ok(activated)) => activated,
+        outcome => panic!("not activated: {outcome:?}"),
+    }
+}
+
+fn refused(entered: &tw_licensing::Entered) -> bool {
+    matches!(
+        entered.outcome,
+        Outcome::Activated(Err(ActivationError::Polar(Error::NotPermitted)))
+    )
+}
+
+/// The activation IDs of the deactivations, in order.
+fn deactivated(server: &Server) -> Vec<String> {
+    server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.path.ends_with("/deactivate"))
+        .map(|r| {
+            r.body["activation_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn asks_once_for_a_full_key_when_no_activation_waits() {
+    let server = Server::start(vec![reply(403, "not-permitted.json")]);
+    let mut list = Retirements::default();
+    let entered = enter_key(&server.client(), KEY, &device(), &[], Some(&mut list));
+    assert!(refused(&entered));
+    assert_eq!(server.paths(), ["activate"]);
+    assert_eq!(entered.pass.map(|p| p.freed), Some(0));
+
+    // Nor without a list, as when it could not be read.
+    let server = Server::start(vec![reply(403, "not-permitted.json")]);
+    let entered = enter_key(&server.client(), KEY, &device(), &[], None);
+    assert!(refused(&entered));
+    assert_eq!(server.paths(), ["activate"]);
+    assert!(entered.pass.is_none());
+}
+
 #[test]
 fn frees_a_key_held_by_an_activation_this_device_left() {
     // A first try's activation, whose validation and rollback both failed,
     // holds the key's last device.
-    let mut waiting = Retirements::default();
-    waiting.add(Credential {
-        key: KEY.to_owned(),
-        activation_id: "left-behind".to_owned(),
-    });
+    let mut list = waiting(&[(KEY, "left-behind")]);
     let server = Server::start(vec![
         reply(403, "not-permitted.json"),
-        Reply {
-            body: String::new(),
-            ..reply(204, "not-found.json")
-        },
+        no_content(),
         reply(200, "activate-individual.json"),
         reply(200, "validate-individual.json"),
     ]);
-    let client = server.client();
-    let mut left = Retirements::default();
-    let error = activate(&client, KEY, &device(), &mut left).unwrap_err();
-    assert!(error.retry_after_retiring());
-    let pass = waiting.retire(&client, None);
-    assert_eq!((pass.ended, pass.left), (1, Left::Nothing));
-    let activated = activate(&client, KEY, &device(), &mut left).unwrap();
-    assert_eq!(activated.credential, credential());
+    let entered = enter_key(&server.client(), KEY, &device(), &[], Some(&mut list));
+    assert_eq!(activated(&entered).credential, credential());
     assert_eq!(
         server.paths(),
         ["activate", "deactivate", "activate", "validate"]
     );
-    assert_eq!(
-        server.requests.lock().unwrap()[1].body["activation_id"],
-        "left-behind"
+    assert_eq!(deactivated(&server), ["left-behind"]);
+    let pass = entered.pass.as_ref().unwrap();
+    assert_eq!((pass.freed, pass.left), (1, Left::Nothing));
+    assert!(entered.left.is_empty());
+    assert!(entered.asked.contains("left-behind"));
+    assert!(list.is_empty());
+}
+
+#[test]
+fn tries_a_freed_key_only_once_more() {
+    let mut list = waiting(&[(KEY, "left-behind")]);
+    let server = Server::start(vec![
+        reply(403, "not-permitted.json"),
+        no_content(),
+        reply(403, "not-permitted.json"),
+        // Never asked for.
+        reply(200, "activate-individual.json"),
+    ]);
+    let entered = enter_key(&server.client(), KEY, &device(), &[], Some(&mut list));
+    assert!(refused(&entered));
+    assert_eq!(server.paths(), ["activate", "deactivate", "activate"]);
+}
+
+#[test]
+fn asks_for_the_entered_key_s_own_activations_first() {
+    // Three activations of other keys come first in the list; the pass has
+    // room for three requests.
+    let mut list = waiting(&[
+        ("TYPEWHISPER-OTHER-1", "other1"),
+        ("TYPEWHISPER-OTHER-2", "other2"),
+        ("TYPEWHISPER-OTHER-3", "other3"),
+        (KEY, "left-behind"),
+    ]);
+    let server = Server::start(vec![
+        reply(403, "not-permitted.json"),
+        no_content(),
+        no_content(),
+        no_content(),
+        reply(200, "activate-individual.json"),
+        reply(200, "validate-individual.json"),
+    ]);
+    let entered = enter_key(&server.client(), KEY, &device(), &[], Some(&mut list));
+    assert_eq!(activated(&entered).credential, credential());
+    assert_eq!(deactivated(&server), ["left-behind", "other1", "other2"]);
+    let pass = entered.pass.as_ref().unwrap();
+    assert_eq!((pass.ended, pass.freed, pass.left), (3, 1, Left::Untried));
+    let left: Vec<_> = list
+        .into_credentials()
+        .into_iter()
+        .map(|c| c.activation_id)
+        .collect();
+    assert_eq!(left, ["other3"]);
+}
+
+#[test]
+fn tries_again_only_after_one_of_the_key_s_own_activations_ended() {
+    // Ending another key's activation frees none of this key's devices, and
+    // one that Polar no longer knew held none either.
+    let mut list = waiting(&[("TYPEWHISPER-OTHER", "other"), (KEY, "gone")]);
+    let server = Server::start(vec![
+        reply(403, "not-permitted.json"),
+        reply(404, "not-found.json"),
+        no_content(),
+        // Never asked for.
+        reply(200, "activate-individual.json"),
+    ]);
+    let entered = enter_key(&server.client(), KEY, &device(), &[], Some(&mut list));
+    assert!(refused(&entered));
+    assert_eq!(server.paths(), ["activate", "deactivate", "deactivate"]);
+    assert_eq!(deactivated(&server), ["gone", "other"]);
+    let pass = entered.pass.as_ref().unwrap();
+    assert_eq!((pass.ended, pass.freed), (2, 0));
+    assert!(list.is_empty());
+}
+
+#[test]
+fn never_asks_twice_for_an_activation_in_one_flow() {
+    let mut list = waiting(&[
+        (KEY, "left-behind"),
+        ("TYPEWHISPER-OTHER-1", "limited"),
+        ("TYPEWHISPER-OTHER-2", "malformed"),
+    ]);
+    let server = Server::start(vec![
+        reply(403, "not-permitted.json"),
+        no_content(),
+        reply(429, "not-found.json"),
+        reply(422, "not-found.json"),
+        reply(200, "activate-individual.json"),
+        reply(200, "validate-individual.json"),
+    ]);
+    let client = server.client();
+    let mut entered = enter_key(&client, KEY, &device(), &[], Some(&mut list));
+    let current = activated(&entered).credential.activation_id.clone();
+    assert_eq!(server.paths().len(), 6);
+
+    // The pass after the key was saved, as the app makes it: neither the
+    // 429 nor the 422 is asked again, so the 422 counts once.
+    let pass = list.retire(&client, &[current.as_str()], &mut entered.asked);
+    assert_eq!(server.paths().len(), 6);
+    assert!(pass.errors.is_empty());
+    assert_eq!(pass.left, Left::Failed);
+    let json = list.to_json();
+    assert!(
+        json.contains(r#""activationId":"limited","rejectedAttempts":0"#),
+        "{json}"
     );
-    assert!(left.is_empty());
-    assert!(waiting.is_empty());
+    assert!(
+        json.contains(r#""activationId":"malformed","rejectedAttempts":1"#),
+        "{json}"
+    );
+}
+
+#[test]
+fn checks_a_key_this_device_holds_instead_of_activating_it_again() {
+    // Entering the active key again on a full key must not read as a key
+    // that is active elsewhere.
+    let server = Server::start(vec![reply(200, "validate-individual.json")]);
+    let stored = [
+        (
+            Kind::Supporter,
+            Credential {
+                key: "TYPEWHISPER-SUPPORTER".to_owned(),
+                activation_id: "supporter".to_owned(),
+            },
+        ),
+        (Kind::Commercial, credential()),
+    ];
+    let mut list = Retirements::default();
+    let entered = enter_key(
+        &server.client(),
+        &format!(" {KEY}\n"),
+        &device(),
+        &stored,
+        Some(&mut list),
+    );
+    assert_eq!(server.paths(), ["validate"]);
+    assert_eq!(
+        server.requests.lock().unwrap()[0].body["activation_id"],
+        ACTIVATION
+    );
+    let Outcome::Checked {
+        kind,
+        credential: checked,
+        result,
+    } = entered.outcome
+    else {
+        panic!("activated again");
+    };
+    assert_eq!((kind, checked), (Kind::Commercial, credential()));
+    assert_eq!(entered.gone, None);
+    let mut licenses = Licenses::default();
+    assert_eq!(
+        licenses.apply_check(kind, result, SystemTime::now()),
+        Checked::Confirmed
+    );
+    assert!(licenses.has_commercial());
+}
+
+#[test]
+fn takes_no_other_device_for_a_held_key_when_polar_fails() {
+    let server = Server::start(vec![
+        reply(503, "not-found.json"),
+        // Never asked for.
+        reply(200, "activate-individual.json"),
+    ]);
+    let entered = enter_key(
+        &server.client(),
+        KEY,
+        &device(),
+        &[(Kind::Commercial, credential())],
+        None,
+    );
+    assert_eq!(server.paths(), ["validate"]);
+    assert!(matches!(
+        entered.outcome,
+        Outcome::Checked {
+            result: Err(Error::Status(503)),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn activates_a_held_key_anew_once_polar_no_longer_knows_its_activation() {
+    let server = Server::start(vec![
+        reply(404, "not-found.json"),
+        reply(200, "activate-individual.json"),
+        reply(200, "validate-individual.json"),
+    ]);
+    let stale = Credential {
+        key: KEY.to_owned(),
+        activation_id: "deleted-in-polar".to_owned(),
+    };
+    let entered = enter_key(
+        &server.client(),
+        KEY,
+        &device(),
+        &[(Kind::Commercial, stale)],
+        None,
+    );
+    assert_eq!(server.paths(), ["validate", "activate", "validate"]);
+    assert_eq!(entered.gone, Some(Kind::Commercial));
+    assert_eq!(activated(&entered).credential, credential());
+}
+
+#[test]
+fn activates_a_key_this_device_does_not_hold() {
+    let server = Server::start(vec![
+        reply(200, "activate-individual.json"),
+        reply(200, "validate-individual.json"),
+    ]);
+    let other = Credential {
+        key: "TYPEWHISPER-OTHER".to_owned(),
+        activation_id: "other".to_owned(),
+    };
+    let entered = enter_key(
+        &server.client(),
+        KEY,
+        &device(),
+        &[(Kind::Commercial, other)],
+        None,
+    );
+    assert_eq!(server.paths(), ["activate", "validate"]);
+    assert_eq!(activated(&entered).credential, credential());
+    assert_eq!(entered.gone, None);
 }
 
 #[test]
@@ -356,7 +630,7 @@ fn counts_only_a_confirmed_404_as_an_ended_activation() {
             activation_id: id.to_owned(),
         });
     }
-    let pass = retirements.retire(&server.client(), None);
+    let pass = retirements.retire(&server.client(), &[], &mut Asked::new());
     assert_eq!(server.paths(), ["deactivate", "deactivate", "deactivate"]);
     assert_eq!(pass.ended, 1);
     assert_eq!(pass.errors, [Error::Unsupported, Error::Unsupported]);
