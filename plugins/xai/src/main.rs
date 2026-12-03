@@ -22,12 +22,18 @@ const MAXIMUM_TERM_CHARACTERS: usize = 50;
 static GROK_2: Model = Model::new("grok-voice-transcribe-2.0", "Grok Voice Transcribe 2.0");
 
 /// The languages xAI lists for its speech to text, as the macOS plugin has
-/// them. <https://docs.x.ai/developers/model-capabilities/audio/speech-to-text>
+/// them, under the app's codes: Norwegian is `no` and Tagalog `tl` here, so
+/// that a language chosen for another engine stays chosen.
+/// <https://docs.x.ai/developers/model-capabilities/audio/speech-to-text>
 const LANGUAGES: &[&str] = &[
-    "ar", "bg", "bs", "ca", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fil", "fr", "hi",
-    "hr", "hu", "id", "it", "ja", "ko", "mk", "ms", "nb", "nl", "pl", "pt", "ro", "ru", "sk", "sv",
-    "th", "tr", "uk", "ur", "vi", "yue", "zh",
+    "ar", "bg", "bs", "ca", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi", "hr", "hu",
+    "id", "it", "ja", "ko", "mk", "ms", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sv", "th", "tl",
+    "tr", "uk", "ur", "vi", "yue", "zh",
 ];
+
+/// The app's code and xAI's for the languages whose codes differ: xAI knows
+/// Norwegian Bokmål as `nb` and Filipino as `fil`.
+const XAI_CODES: [(&str, &str); 2] = [("no", "nb"), ("tl", "fil")];
 
 struct Xai {
     base_url: String,
@@ -71,7 +77,7 @@ impl Engine for Xai {
         fields.extend(terms(job).into_iter().map(|term| ("keyterm", term)));
         if let Some(language) = language {
             fields.push(("format", "true"));
-            fields.push(("language", language));
+            fields.push(("language", xai_code(language)));
         }
         let body = openai::form_file_last(&fields, &wav);
         let url = format!("{}/v1/stt", self.base_url);
@@ -86,6 +92,22 @@ impl Engine for Xai {
         )?;
         parse_answer(&answer, language)
     }
+}
+
+/// xAI's code for one of the app's languages.
+fn xai_code(language: &str) -> &str {
+    XAI_CODES
+        .iter()
+        .find(|(app, _)| app.eq_ignore_ascii_case(language))
+        .map_or(language, |&(_, xai)| xai)
+}
+
+/// The app's code for a language xAI reports.
+fn app_code(language: &str) -> &str {
+    XAI_CODES
+        .iter()
+        .find(|(_, xai)| xai.eq_ignore_ascii_case(language))
+        .map_or(language, |&(app, _)| app)
 }
 
 /// The dictionary terms that xAI takes, in their order.
@@ -123,6 +145,7 @@ fn parse_answer(body: &str, requested: Option<&str>) -> Result<Transcript, Error
     let language = json["language"]
         .as_str()
         .filter(|l| !l.trim().is_empty())
+        .map(app_code)
         .or(requested);
     let last_word = segments.iter().map(|s| s.end).reduce(f64::max);
     Ok(Transcript {
@@ -207,6 +230,33 @@ mod tests {
         let text = request.text();
         assert!(text.contains("name=\"model\"\r\n\r\ngrok-voice-transcribe-2.0\r\n"));
         assert!(text.contains("name=\"language\"\r\n\r\nde\r\n"));
+    }
+
+    #[test]
+    fn sends_norwegian_and_tagalog_under_xais_codes() {
+        assert!(LANGUAGES.contains(&"no") && LANGUAGES.contains(&"tl"));
+        assert!(!LANGUAGES.contains(&"nb") && !LANGUAGES.contains(&"fil"));
+        let answers = vec![
+            answer(json!({"text": "Hei.", "language": "nb"})),
+            answer(json!({"text": "Kumusta.", "language": "fil"})),
+        ];
+        let (url, received) = fake_service(answers);
+        let mut plugin = configured(&url);
+        for (app, xai) in [("no", "nb"), ("tl", "fil")] {
+            let reply = dictate(
+                &mut plugin,
+                json!({"requestId": "dictation", "language": app}),
+                &[0.1; 1600],
+            );
+            assert_eq!(reply["result"]["language"], app);
+            let request = received.recv().unwrap();
+            assert!(names(&request).contains(&"format".to_owned()));
+            assert!(
+                request
+                    .text()
+                    .contains(&format!("name=\"language\"\r\n\r\n{xai}\r\n"))
+            );
+        }
     }
 
     #[test]
