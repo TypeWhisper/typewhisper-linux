@@ -466,12 +466,12 @@ struct Stored {
     extra: Map<String, Value>,
 }
 
-/// The workflows in the order the user gave them.
 /// Why a workflow cannot be added: an entry this version cannot read has
 /// the highest sort order there is, so no workflow can come after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SortOrderFull;
 
+/// The workflows in the order the user gave them.
 #[derive(Clone, Debug, Default)]
 pub struct Workflows {
     workflows: Vec<Workflow>,
