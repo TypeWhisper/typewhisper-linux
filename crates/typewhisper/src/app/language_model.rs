@@ -38,6 +38,9 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// How often the providers are listed again when a change makes the list
 /// out of date while it is made.
 const LIST_ATTEMPTS: usize = 3;
+/// Why a request that is no longer wanted stops. Its caller drops it without
+/// showing this.
+const NOT_WANTED: &str = "The request is no longer wanted.";
 
 /// A provider with the plugin that offers it.
 #[derive(Clone, Debug)]
@@ -436,9 +439,19 @@ async fn configure(app: &App, plugin: &InstalledPlugin) -> Result<Value, PluginE
 }
 
 /// Sends a workflow's request to its provider. Returns the model's text, or
-/// why there is none, in the app's language.
-pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, String> {
+/// why there is none, in the app's language. `wanted` says whether the
+/// request is still wanted, such as a dictation that was not cancelled. It
+/// is asked after each wait, and once it says no, no text goes out.
+pub(super) async fn process(
+    app: &Rc<App>,
+    request: Request,
+    wanted: impl Fn() -> bool,
+) -> Result<String, String> {
     let providers = providers(app).await;
+    // Before the keyring may ask to be unlocked.
+    if !wanted() {
+        return Err(NOT_WANTED.to_owned());
+    }
     let default = super::workflows::default_model(app);
     let chosen = request.provider_id.as_deref();
     let provider = match choose(
@@ -486,9 +499,13 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
     let name = provider.info.name.clone();
     let settings = plugin_settings(app, &plugin, true).await;
     // Right before the text is sent, as for audio: while the keyring opened,
-    // the plugin may have been turned off, removed or updated, and the
-    // managed settings may have changed. Nothing runs between this check and
-    // the start of `run`, which takes the plugin's process.
+    // the dictation may have been cancelled, the plugin may have been turned
+    // off, removed or updated, and the managed settings may have changed.
+    // Nothing runs between these checks and the start of `run`, which takes
+    // the plugin's process.
+    if !wanted() {
+        return Err(NOT_WANTED.to_owned());
+    }
     let plugin = plugin_for_text(app, &plugin.manifest.id)?;
     let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);

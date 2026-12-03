@@ -1214,8 +1214,8 @@ impl Editor {
         self.running.set_visible(true);
         self.result.set_visible(false);
         self.refresh();
-        let answer =
-            language_model::process(&app, workflows::request(&draft, prompt, sample.trim())).await;
+        let request = workflows::request(&draft, prompt, sample.trim());
+        let answer = language_model::process(&app, request, || true).await;
         self.testing.set(false);
         self.running.set_visible(false);
         // The sample or the settings may have changed meanwhile: then the

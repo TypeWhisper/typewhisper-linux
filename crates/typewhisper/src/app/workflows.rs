@@ -650,16 +650,19 @@ pub(super) async fn process(
             previewed,
         };
     }
-    if !app.state.borrow().runs.is_current(run) {
+    let wanted = || app.state.borrow().runs.is_current(run);
+    if !wanted() {
         return unchanged(text);
     }
     app.show_step(&tr("Processing…"));
-    match language_model::process(app, request(&workflow, prompt, &corrected)).await {
+    match language_model::process(app, request(&workflow, prompt, &corrected), wanted).await {
         Ok(result) => Processed {
             text: workflow.finished_result(&result),
             failed: false,
             previewed,
         },
+        // Cancelled meanwhile: the dictation goes nowhere.
+        Err(_) if !wanted() => unchanged(text),
         Err(error) => {
             eprintln!(
                 "typewhisper: the workflow “{}” failed: {error}",
