@@ -164,6 +164,12 @@ fn may_send(refused: Option<&Refused>) -> bool {
     refused.is_none_or(|refused| refused.lock().is_ok_and(|why| why.is_none()))
 }
 
+/// Counts the changes to the plugins, their settings and the managed
+/// settings, so that a result can tell it is from before one.
+pub(super) fn generation(app: &App) -> u64 {
+    app.language_models.borrow().generation
+}
+
 /// Ends plugin processes off the main thread, which waits for a request
 /// that runs and gives each a moment to quit.
 fn stop(slots: Vec<Slot>) {

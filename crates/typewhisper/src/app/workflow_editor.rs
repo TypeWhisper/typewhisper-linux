@@ -75,9 +75,9 @@ pub(super) struct Editor {
     /// count.
     filling: Cell<bool>,
     testing: Cell<bool>,
-    /// The sample and the workflow the result shown was made with; the
-    /// result goes once either changes.
-    tested: RefCell<Option<(String, Workflow)>>,
+    /// The sample, the workflow and the language models' generation the
+    /// result shown was made with; the result goes once one changes.
+    tested: RefCell<Option<(String, Workflow, u64)>>,
     _apps: RefCell<Option<(Rc<TerminalApps>, Rc<TerminalApps>)>>,
 }
 
@@ -1145,12 +1145,16 @@ impl Editor {
         self.review.set_label(&self.review_text(&draft));
 
         let sample = text_of(&self.sample);
-        // A result belongs to the sample and the settings it was made with.
+        // A result belongs to the sample and the settings it was made with,
+        // also those of the plugins and the managed settings.
+        let generation = language_model::generation(&app);
         let current = self
             .tested
             .borrow()
             .as_ref()
-            .is_some_and(|(tested, made_with)| *tested == sample && *made_with == draft);
+            .is_some_and(|(tested, made_with, at)| {
+                *tested == sample && *made_with == draft && *at == generation
+            });
         if !current {
             self.tested.take();
             self.result.set_visible(false);
@@ -1176,10 +1180,17 @@ impl Editor {
         }
     }
 
-    /// Shows the result of a test with `sample` and `draft`, until either
-    /// changes.
-    fn show_result(&self, success: bool, text: &str, sample: String, draft: Workflow) {
-        *self.tested.borrow_mut() = Some((sample, draft));
+    /// Shows the result of a test with `sample` and `draft` that began at
+    /// the language models' `generation`, until one of them changes.
+    fn show_result(
+        &self,
+        success: bool,
+        text: &str,
+        sample: String,
+        draft: Workflow,
+        generation: u64,
+    ) {
+        *self.tested.borrow_mut() = Some((sample, draft, generation));
         let (icon, tone) = if success {
             ("object-select-symbolic", "success")
         } else {
@@ -1202,11 +1213,12 @@ impl Editor {
         if self.testing.get() || sample.trim().is_empty() {
             return;
         }
+        let generation = language_model::generation(&app);
         let draft = self.draft();
         let prompt = match self.test_prompt(&app, &draft) {
             Ok(prompt) => prompt,
             Err(error) => {
-                self.show_result(false, &error, sample, draft);
+                self.show_result(false, &error, sample, draft, generation);
                 return;
             }
         };
@@ -1223,9 +1235,9 @@ impl Editor {
         match answer {
             Ok(text) => {
                 let result = draft.finished_result(&text);
-                self.show_result(true, &result, sample, draft);
+                self.show_result(true, &result, sample, draft, generation);
             }
-            Err(error) => self.show_result(false, &error, sample, draft),
+            Err(error) => self.show_result(false, &error, sample, draft, generation),
         }
         self.refresh();
     }
