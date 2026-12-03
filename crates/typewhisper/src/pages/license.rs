@@ -56,8 +56,8 @@ impl KeyGroup {
             .icon_name("view-refresh-symbolic")
             .tooltip_text(tr("Refresh Status"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        refresh.add_css_class("flat");
         refresh.update_property(&[gtk::accessible::Property::Label(&tr("Refresh Status"))]);
         let refreshing = adw::Spinner::builder()
             .valign(gtk::Align::Center)
@@ -198,9 +198,9 @@ impl LicensePage {
         let activate = gtk::Button::builder()
             .label(tr("Activate"))
             .valign(gtk::Align::Center)
-            .css_classes(["suggested-action"])
             .sensitive(false)
             .build();
+        activate.add_css_class("suggested-action");
         let activating = adw::Spinner::builder()
             .valign(gtk::Align::Center)
             .visible(false)

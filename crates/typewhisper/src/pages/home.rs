@@ -151,8 +151,8 @@ impl HomePage {
             .icon_name("window-close-symbolic")
             .tooltip_text(tr("Not Now"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        dismiss_license_hint.add_css_class("flat");
         dismiss_license_hint.update_property(&[gtk::accessible::Property::Label(&tr("Not Now"))]);
         let license_row = adw::ActionRow::builder()
             .use_markup(false)
