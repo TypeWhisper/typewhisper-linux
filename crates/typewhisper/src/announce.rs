@@ -16,9 +16,10 @@ use unicode_segmentation::UnicodeSegmentation;
 /// paths report the same failure twice in a row.
 const DUPLICATE_WINDOW: Duration = Duration::from_secs(1);
 
-/// How urgent an announcement is. Errors are said in full; anything else
-/// gives way to the next announcement, so that a newer state replaces an
-/// older one instead of queueing behind it.
+/// How urgent an announcement is, as on macOS: errors are urgent. GTK hands
+/// it on as AT-SPI's politeness, assertive or polite. Orca 51 does not use
+/// it: it says each announcement after what it is saying, so two in a row
+/// are both said, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Urgency {
     Normal,
@@ -73,14 +74,60 @@ pub fn recording_stopped(after_silence: bool) -> String {
 }
 
 pub fn transcription_complete(text: &str) -> String {
-    tr_with(
-        "Transcription complete, {count} words",
-        &[("count", &words(text).to_string())],
-    )
+    match words(text) {
+        1 => tr("Transcription complete, 1 word"),
+        count => tr_with(
+            "Transcription complete, {count} words",
+            &[("count", &count.to_string())],
+        ),
+    }
 }
 
 pub fn error(reason: &str) -> String {
     tr_with("Error: {reason}", &[("reason", &one_line(reason))])
+}
+
+/// What a screen reader hears for a result the indicator shows in `state`
+/// with `text`, as on macOS: an error as urgent, anything else as it is
+/// shown. `transcript` is the text a dictation delivered; its word count is
+/// said first, and in place of "Inserted", which it already tells.
+pub fn feedback(state: &str, text: &str, transcript: Option<&str>) -> Vec<(String, Urgency)> {
+    if state == "error" {
+        return vec![(error(text), Urgency::Error)];
+    }
+    let shown = (one_line(text), Urgency::Normal);
+    let Some(transcript) = transcript else {
+        return vec![shown];
+    };
+    let complete = (transcription_complete(transcript), Urgency::Normal);
+    if state == "inserting" {
+        vec![complete]
+    } else {
+        vec![complete, shown]
+    }
+}
+
+/// What a batch on File Transcription says when it went through every
+/// file, as on macOS: how many of the `total` files are `done`, and how
+/// many `failed`.
+pub fn batch_complete(done: usize, total: usize, failed: usize) -> String {
+    let done = done.to_string();
+    let complete = if total == 1 {
+        tr_with(
+            "Transcription complete: {done} of 1 file",
+            &[("done", &done)],
+        )
+    } else {
+        tr_with(
+            "Transcription complete: {done} of {total} files",
+            &[("done", &done), ("total", &total.to_string())],
+        )
+    };
+    if failed == 0 {
+        return complete;
+    }
+    let failed = tr_with("{failed} failed", &[("failed", &failed.to_string())]);
+    format!("{complete}, {failed}")
 }
 
 /// The indicator shows a second line below some errors, such as where the
@@ -141,6 +188,83 @@ mod tests {
         assert_eq!(words(""), 0);
         // Unicode counts each Han character as a word.
         assert_eq!(words("你好世界"), 4);
+    }
+
+    #[test]
+    fn says_one_word_in_the_singular() {
+        assert_eq!(
+            transcription_complete("Hello."),
+            "Transcription complete, 1 word"
+        );
+        assert_eq!(
+            transcription_complete("Hello world"),
+            "Transcription complete, 2 words"
+        );
+        assert_eq!(
+            transcription_complete(""),
+            "Transcription complete, 0 words"
+        );
+    }
+
+    #[test]
+    fn says_every_result_the_indicator_shows() {
+        let normal = |text: &str| (text.to_owned(), Urgency::Normal);
+        // Paste Last, which delivers no new dictation.
+        assert_eq!(
+            feedback("error", "No recent transcriptions", None),
+            [("Error: No recent transcriptions".to_owned(), Urgency::Error)]
+        );
+        assert_eq!(
+            feedback("inserting", "Inserted", None),
+            [normal("Inserted")]
+        );
+        assert_eq!(
+            feedback("cancelled", "Cancelled", None),
+            [normal("Cancelled")]
+        );
+        // A dictation says its words, and how they went out unless inserted.
+        assert_eq!(
+            feedback("inserting", "Inserted", Some("Hello world")),
+            [normal("Transcription complete, 2 words")]
+        );
+        assert_eq!(
+            feedback("copied", "Copied to clipboard", Some("Hello world")),
+            [
+                normal("Transcription complete, 2 words"),
+                normal("Copied to clipboard")
+            ]
+        );
+        assert_eq!(
+            feedback(
+                "error",
+                "No speech detected\nThe recording was saved.",
+                None
+            ),
+            [(
+                "Error: No speech detected. The recording was saved.".to_owned(),
+                Urgency::Error
+            )]
+        );
+    }
+
+    #[test]
+    fn says_how_a_batch_ended() {
+        assert_eq!(
+            batch_complete(3, 3, 0),
+            "Transcription complete: 3 of 3 files"
+        );
+        assert_eq!(
+            batch_complete(1, 3, 2),
+            "Transcription complete: 1 of 3 files, 2 failed"
+        );
+        assert_eq!(
+            batch_complete(1, 1, 0),
+            "Transcription complete: 1 of 1 file"
+        );
+        assert_eq!(
+            batch_complete(0, 1, 1),
+            "Transcription complete: 0 of 1 file, 1 failed"
+        );
     }
 
     #[test]

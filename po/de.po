@@ -79,6 +79,10 @@ msgstr "Aufnahme nach Stille beendet, wird transkribiert"
 msgid "Recording stopped, transcribing"
 msgstr "Aufnahme beendet, wird transkribiert"
 
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete, 1 word"
+msgstr "Transkription abgeschlossen, 1 Wort"
+
 #. Leave {count} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "Transcription complete, {count} words"
@@ -88,6 +92,21 @@ msgstr "Transkription abgeschlossen, {count} Wörter"
 #: crates/typewhisper/src/announce.rs
 msgid "Error: {reason}"
 msgstr "Fehler: {reason}"
+
+#. Leave {done} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of 1 file"
+msgstr "Transkription abgeschlossen: {done} von 1 Datei"
+
+#. Leave {done} and {total} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of {total} files"
+msgstr "Transkription abgeschlossen: {done} von {total} Dateien"
+
+#. Leave {failed} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "{failed} failed"
+msgstr "{failed} fehlgeschlagen"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."

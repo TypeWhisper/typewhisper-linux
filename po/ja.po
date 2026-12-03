@@ -79,6 +79,10 @@ msgstr "無音のため録音を停止しました。文字起こし中"
 msgid "Recording stopped, transcribing"
 msgstr "録音を停止しました。文字起こし中"
 
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete, 1 word"
+msgstr "文字起こし完了、1語"
+
 #. Leave {count} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "Transcription complete, {count} words"
@@ -88,6 +92,21 @@ msgstr "文字起こし完了、{count}語"
 #: crates/typewhisper/src/announce.rs
 msgid "Error: {reason}"
 msgstr "エラー: {reason}"
+
+#. Leave {done} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of 1 file"
+msgstr "文字起こし完了: 1件中{done}件のファイル"
+
+#. Leave {done} and {total} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of {total} files"
+msgstr "文字起こし完了: {total}件中{done}件のファイル"
+
+#. Leave {failed} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "{failed} failed"
+msgstr "{failed}件失敗"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."

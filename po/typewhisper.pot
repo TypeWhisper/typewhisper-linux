@@ -79,6 +79,10 @@ msgstr ""
 msgid "Recording stopped, transcribing"
 msgstr ""
 
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete, 1 word"
+msgstr ""
+
 #. Leave {count} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "Transcription complete, {count} words"
@@ -87,6 +91,21 @@ msgstr ""
 #. Leave {reason} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "Error: {reason}"
+msgstr ""
+
+#. Leave {done} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of 1 file"
+msgstr ""
+
+#. Leave {done} and {total} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of {total} files"
+msgstr ""
+
+#. Leave {failed} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "{failed} failed"
 msgstr ""
 
 #: crates/typewhisper/src/app/discover.rs

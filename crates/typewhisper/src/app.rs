@@ -936,9 +936,34 @@ impl App {
     }
 
     /// Shows a result in the indicator and hides it after `duration`, unless
-    /// another state has replaced it by then.
+    /// another state has replaced it by then. Screen readers hear it too.
     fn indicator_feedback(self: &Rc<Self>, state: &str, text: &str, duration: Duration) {
+        self.result_feedback(state, text, None, duration);
+    }
+
+    /// Shows a dictation's result, as [`Self::indicator_feedback`], and
+    /// says how many words of the `transcript` went out.
+    fn dictation_feedback(
+        self: &Rc<Self>,
+        state: &str,
+        text: &str,
+        transcript: &str,
+        duration: Duration,
+    ) {
+        self.result_feedback(state, text, Some(transcript), duration);
+    }
+
+    fn result_feedback(
+        self: &Rc<Self>,
+        state: &str,
+        text: &str,
+        transcript: Option<&str>,
+        duration: Duration,
+    ) {
         self.indicator(state, text);
+        for (message, urgency) in announce::feedback(state, text, transcript) {
+            self.announce(&message, urgency);
+        }
         let generation = self.state.borrow().indicator_generation;
         let app = Rc::clone(self);
         glib::timeout_add_local_once(duration, move || {
@@ -949,24 +974,27 @@ impl App {
     }
 
     /// Reports a failed dictation where the user is looking: in the indicator
-    /// and, for when the window is open, as a toast.
+    /// and to screen readers, and as a toast while the window shows.
     fn dictation_failed(self: &Rc<Self>, text: &str) {
-        self.toast(text);
+        if self.window_shows() {
+            self.toast(text);
+        }
         self.indicator_feedback("error", text, ERROR_FEEDBACK);
-        self.announce(&announce::error(text), Urgency::Error);
         feedback::play(self, SoundEvent::Error);
+    }
+
+    /// Whether the settings window shows, so that a dictation's error can go
+    /// there as a toast too. A toast in the hidden window would only be said
+    /// a second time by screen readers, which hear the error anyway.
+    fn window_shows(&self) -> bool {
+        self.ui.window.window.is_visible()
     }
 
     /// Says `message` to a screen reader, through the indicator while it
     /// shows, else through the settings window while that shows; see
     /// `crate::announce`.
     fn announce(&self, message: &str, urgency: Urgency) {
-        let admitted = self
-            .state
-            .borrow_mut()
-            .announcements
-            .admit(message, Instant::now());
-        let Some(message) = admitted else {
+        let Some(message) = self.admit_announcement(message) else {
             return;
         };
         let priority = urgency.priority();
@@ -982,6 +1010,25 @@ impl App {
                 .upcast_ref::<gtk::Widget>()
                 .announce(&message, priority);
         }
+    }
+
+    /// Says `message` through `window`, which stays on screen. Orca drops
+    /// what a window said once that window hides, as the indicator may
+    /// right after.
+    fn announce_in(&self, window: &impl IsA<gtk::Widget>, message: &str, urgency: Urgency) {
+        if let Some(message) = self.admit_announcement(message) {
+            window
+                .upcast_ref::<gtk::Widget>()
+                .announce(&message, urgency.priority());
+        }
+    }
+
+    /// The message to say, unless it was said within the last second.
+    fn admit_announcement(&self, message: &str) -> Option<String> {
+        self.state
+            .borrow_mut()
+            .announcements
+            .admit(message, Instant::now())
     }
 
     /// The window the desktop reports as focused, if it reports one.
@@ -2022,7 +2069,6 @@ fn cancel_dictation(app: &Rc<App>) {
     }
     if app.cancellation_behavior().shows_banner() {
         app.indicator_feedback("cancelled", &tr("Cancelled"), hotkeys::CANCELLED_FEEDBACK);
-        app.announce(&tr("Cancelled"), Urgency::Normal);
     } else {
         app.indicator("idle", "");
     }
@@ -3880,15 +3926,11 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         }
         match outcome {
             Ok((Delivered::Inserted, text)) => {
-                app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK);
-                app.announce(&announce::transcription_complete(&text), Urgency::Normal);
+                app.dictation_feedback("inserting", &tr("Inserted"), &text, INSERTED_FEEDBACK);
             }
             Ok((Delivered::Copied, text)) => {
                 let copied = tr("Copied to clipboard");
-                app.indicator_feedback("copied", &copied, COPIED_FEEDBACK);
-                // Polite announcements queue, so both are said.
-                app.announce(&announce::transcription_complete(&text), Urgency::Normal);
-                app.announce(&copied, Urgency::Normal);
+                app.dictation_feedback("copied", &copied, &text, COPIED_FEEDBACK);
             }
             Ok((Delivered::Review(reason), text)) => {
                 // The window may open behind the app in front, so the
@@ -3898,11 +3940,18 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                         "Not inserted. Copy the text from the review window.",
                     ));
                 } else {
-                    // Said while the indicator still shows.
-                    app.announce(&announce::transcription_complete(&text), Urgency::Normal);
                     app.indicator("idle", "");
                 }
-                review::show(app.ui.window.window.application().as_ref(), &text, reason);
+                let window =
+                    review::show(app.ui.window.window.application().as_ref(), &text, reason);
+                // The indicator hides at once, so the review window says it.
+                if reason != ReviewReason::PasteBlocked {
+                    app.announce_in(
+                        &window,
+                        &announce::transcription_complete(&text),
+                        Urgency::Normal,
+                    );
+                }
             }
             // As on macOS, the indicator says below the error where the
             // recording went, and stays longer; the window offers to open it.
@@ -3910,11 +3959,14 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 let saved = tr("The recording was saved to Dictation Recovery.");
                 let text = format!("{error}\n{saved}");
                 app.indicator_feedback("error", &text, RECOVERY_FEEDBACK);
-                app.announce(&announce::error(&text), Urgency::Error);
                 feedback::play(&app, SoundEvent::Error);
-                app.ui
-                    .window
-                    .toast_with_action(&saved, &tr("Open Recovery"), "app.open-recovery");
+                if app.window_shows() {
+                    app.ui.window.toast_with_action(
+                        &saved,
+                        &tr("Open Recovery"),
+                        "app.open-recovery",
+                    );
+                }
             }
             Err(error) => app.dictation_failed(&error),
         }

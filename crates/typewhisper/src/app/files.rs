@@ -80,6 +80,18 @@ impl Files {
         self.batch.as_mut().filter(|b| b.goes_on(generation))
     }
 
+    /// Ends the batch of `generation` unless a newer one replaced it, and
+    /// returns what screen readers hear, as on macOS: that it was stopped, or
+    /// how many files are done, as the user may work elsewhere meanwhile.
+    fn end(&mut self, generation: u64) -> Option<String> {
+        let batch = self.batch.take_if(|b| b.generation == generation)?;
+        if batch.cancelled.load(Ordering::SeqCst) {
+            return Some(tr("Cancelled"));
+        }
+        let (done, failed) = self.queue.outcome();
+        Some(announce::batch_complete(done, self.queue.total(), failed))
+    }
+
     /// Stop: the file that runs is cancelled, the others wait, as on macOS.
     /// A plugin process that still starts has no stopper yet; the batch
     /// refuses it when it is ready, see [`start_plugin`].
@@ -441,16 +453,11 @@ async fn run_batch(app: Rc<App>, run: Run) {
     if let Some(plugin) = plugin {
         drop(gio::spawn_blocking(move || drop(plugin)));
     }
-    let mut files = app.files.borrow_mut();
-    if files
-        .batch
-        .as_ref()
-        .is_some_and(|b| b.generation == run.generation)
-    {
-        files.batch = None;
-    }
-    drop(files);
+    let ended = app.files.borrow_mut().end(run.generation);
     refresh(&app);
+    if let Some(message) = ended {
+        app.announce(&message, Urgency::Normal);
+    }
 }
 
 fn set_current(app: &App, id: u64, state: State) {
@@ -836,5 +843,33 @@ mod tests {
         let newer = files.begin();
         assert!(files.running(newer).is_some());
         assert!(files.running(generation).is_none());
+    }
+
+    #[test]
+    fn a_batch_says_how_it_ended() {
+        let mut files = Files::default();
+        files
+            .queue
+            .add(["a.wav", "b.wav", "c.wav"].map(PathBuf::from));
+        let ids: Vec<u64> = files.queue.items().iter().map(|i| i.id).collect();
+        let generation = files.begin();
+        files.queue.set_state(ids[0], State::Done);
+        files.queue.set_state(ids[1], State::Done);
+        files
+            .queue
+            .set_state(ids[2], State::Failed("No speech".into()));
+        assert_eq!(
+            files.end(generation).as_deref(),
+            Some("Transcription complete: 2 of 3 files, 1 failed")
+        );
+        assert!(files.batch.is_none());
+
+        let stopped = files.begin();
+        files.stop();
+        let newer = files.begin();
+        // The stopped batch ends after a newer one began: it says nothing.
+        assert_eq!(files.end(stopped), None);
+        files.stop();
+        assert_eq!(files.end(newer).as_deref(), Some("Cancelled"));
     }
 }

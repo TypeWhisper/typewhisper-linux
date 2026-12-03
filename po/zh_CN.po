@@ -79,6 +79,10 @@ msgstr "检测到静音，录音已停止，正在转录"
 msgid "Recording stopped, transcribing"
 msgstr "录音已停止，正在转录"
 
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete, 1 word"
+msgstr "转录完成，共 1 字"
+
 #. Leave {count} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "Transcription complete, {count} words"
@@ -88,6 +92,21 @@ msgstr "转录完成，共 {count} 字"
 #: crates/typewhisper/src/announce.rs
 msgid "Error: {reason}"
 msgstr "错误: {reason}"
+
+#. Leave {done} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of 1 file"
+msgstr "转录完成：1 个文件中的 {done} 个"
+
+#. Leave {done} and {total} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of {total} files"
+msgstr "转录完成：{total} 个文件中的 {done} 个"
+
+#. Leave {failed} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "{failed} failed"
+msgstr "{failed} 个失败"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
