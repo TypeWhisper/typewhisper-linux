@@ -558,14 +558,18 @@ impl Workflows {
         self.workflows.iter().find(|w| w.id == id)
     }
 
-    /// Adds `workflow` after the others.
+    /// Adds `workflow` after the others. When the last one has the highest
+    /// sort order there is, they are numbered again first.
     pub fn add(&mut self, mut workflow: Workflow) {
-        workflow.sort_order = self
-            .workflows
-            .iter()
-            .map(|w| w.sort_order)
-            .max()
-            .map_or(0, |max| max + 1);
+        let last = self.workflows.iter().map(|w| w.sort_order).max();
+        workflow.sort_order = match last.map(|max| max.checked_add(1)) {
+            None => 0,
+            Some(Some(next)) => next,
+            Some(None) => {
+                self.renumber(&workflow.updated_at);
+                self.workflows.len() as i64
+            }
+        };
         self.workflows.push(workflow);
         self.sort();
     }
@@ -573,13 +577,36 @@ impl Workflows {
     /// Puts `workflow` in place of the one with its ID, keeping that one's
     /// place. False when there is none.
     pub fn replace(&mut self, mut workflow: Workflow) -> bool {
-        let Some(slot) = self.workflows.iter_mut().find(|w| w.id == workflow.id) else {
+        let Some(index) = self.workflows.iter().position(|w| w.id == workflow.id) else {
             return false;
         };
-        workflow.sort_order = slot.sort_order;
-        *slot = workflow;
-        self.sort();
+        workflow.sort_order = self.workflows[index].sort_order;
+        let tied = self
+            .workflows
+            .iter()
+            .enumerate()
+            .any(|(i, w)| i != index && w.sort_order == workflow.sort_order);
+        let now = workflow.updated_at.clone();
+        self.workflows[index] = workflow;
+        // Workflows with the same sort order are listed by name, so a new
+        // name could move this one past the others. Numbering them keeps
+        // the order, also once the file is read again.
+        if tied {
+            self.renumber(&now);
+        }
         true
+    }
+
+    /// Numbers the workflows from 0 in their order. Those whose number
+    /// changes are updated at `now`.
+    fn renumber(&mut self, now: &str) {
+        for (index, workflow) in self.workflows.iter_mut().enumerate() {
+            let order = index as i64;
+            if workflow.sort_order != order {
+                workflow.sort_order = order;
+                workflow.updated_at = now.to_owned();
+            }
+        }
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
@@ -623,13 +650,18 @@ impl Workflows {
     /// The workflow for a dictation into the app `app_id`, as macOS's
     /// `matchWorkflow` without websites: an enabled workflow for the app,
     /// else an enabled Always workflow that does not exclude it. Among
-    /// several, the first in the user's order wins.
+    /// several, the first in the user's order wins. An Always or Manual
+    /// workflow never runs for apps of its own, which macOS does not write
+    /// for them, so that one from elsewhere neither starts by itself nor
+    /// skips its exclusions.
     pub fn matching(&self, app_id: Option<&str>) -> Option<Match<'_>> {
         let app_id = app_id.map(normalized_app_id).unwrap_or_default();
         let enabled = || self.workflows.iter().filter(|w| w.is_enabled);
         let for_app = enabled().find(|w| {
             w.active_trigger().is_some_and(|t| {
-                t.website_patterns.is_empty() && contains_app(&t.app_bundle_identifiers, &app_id)
+                !matches!(t.kind(), Some(TriggerKind::Global | TriggerKind::Manual))
+                    && t.website_patterns.is_empty()
+                    && contains_app(&t.app_bundle_identifiers, &app_id)
             })
         });
         if let Some(workflow) = for_app {

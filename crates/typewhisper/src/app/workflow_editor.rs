@@ -982,7 +982,17 @@ impl Editor {
             .filter(|_| uses_model);
 
         let original = &self.original.trigger;
+        let kept = original.kind();
         let mut trigger = match self.trigger_mode().as_str() {
+            // The same kind as before: what the editor does not show, such
+            // as hotkeys from macOS, stays.
+            ALWAYS if kept == Some(TriggerKind::Global) => {
+                let mut trigger = original.clone();
+                trigger.excluded_app_bundle_identifiers = self.excluded.borrow().clone();
+                trigger
+            }
+            MANUAL if kept == Some(TriggerKind::Manual) => original.clone(),
+            // Another kind starts afresh, as macOS writes it.
             ALWAYS => {
                 let mut trigger = Trigger::always(self.excluded.borrow().clone());
                 trigger.excluded_website_patterns = original.excluded_website_patterns.clone();
@@ -1059,6 +1069,11 @@ impl Editor {
                     ("apps", &app_names(&trigger.excluded_app_bundle_identifiers)),
                 ],
             ),
+            // As on macOS, a workflow with websites runs only on them.
+            _ if !trigger.website_patterns.is_empty() => tr_with(
+                "{name} runs as {template} only on websites, which Linux does not support yet.",
+                &[("name", name), ("template", &template)],
+            ),
             _ if trigger.app_bundle_identifiers.is_empty() => tr_with(
                 "{name} runs as {template} once you select apps.",
                 &[("name", name), ("template", &template)],
@@ -1102,12 +1117,14 @@ impl Editor {
         self.apps_group.set_visible(mode == AUTOMATIC);
         self.excluded_group.set_visible(mode == ALWAYS);
         let original = &self.original.trigger;
-        let elsewhere = !original.website_patterns.is_empty() || !original.hotkeys.is_empty();
         let note = match mode.as_str() {
             MANUAL => tr("It never runs automatically after dictation."),
             ALWAYS => tr("Runs when no workflow for the app in front matches."),
-            _ if elsewhere => tr(
-                "The websites and hotkeys this workflow has from macOS are kept, but Linux does not use them yet.",
+            _ if !original.website_patterns.is_empty() => tr(
+                "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here.",
+            ),
+            _ if !original.hotkeys.is_empty() => tr(
+                "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet.",
             ),
             _ => String::new(),
         };

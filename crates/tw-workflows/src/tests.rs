@@ -159,6 +159,50 @@ fn lists_by_order_then_name_and_reorders_like_macos() {
 }
 
 #[test]
+fn a_new_name_keeps_the_place_among_equal_sort_orders() {
+    let tied = |id: &str, name: &str| Workflow {
+        sort_order: 0,
+        ..workflow(id, name, Template::Summary, Trigger::always(Vec::new()))
+    };
+    let mut workflows = Workflows::with(vec![tied("B", "Beta"), tied("A", "Alpha")]);
+    let ids = |w: &Workflows| w.all().iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&workflows), ["A", "B"]);
+    assert_eq!(workflows.matching(None).unwrap().workflow.id, "A");
+
+    let later = "2026-12-04T09:00:00.000Z";
+    let mut renamed = workflows.get("A").unwrap().clone();
+    renamed.name = "Zeta".to_owned();
+    renamed.updated_at = later.to_owned();
+    assert!(workflows.replace(renamed));
+    assert_eq!(ids(&workflows), ["A", "B"]);
+    assert_eq!(workflows.matching(None).unwrap().workflow.id, "A");
+    // The order is saved, so it is the same once the file is read again.
+    let read = Workflows::from_json(workflows.to_json().as_bytes()).unwrap();
+    assert_eq!(ids(&read), ["A", "B"]);
+    assert_eq!(read.get("B").unwrap().sort_order, 1);
+    assert_eq!(read.get("B").unwrap().updated_at, later);
+}
+
+#[test]
+fn adds_after_the_highest_sort_order_there_is() {
+    let mut workflows = Workflows::with(vec![
+        Workflow {
+            sort_order: i64::MAX,
+            ..workflow("A", "Last", Template::Summary, Trigger::manual())
+        },
+        Workflow {
+            sort_order: 4,
+            ..workflow("B", "First", Template::Summary, Trigger::manual())
+        },
+    ]);
+    workflows.add(workflow("C", "New", Template::Summary, Trigger::manual()));
+    let ids: Vec<&str> = workflows.all().iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["B", "A", "C"]);
+    let orders: Vec<i64> = workflows.all().iter().map(|w| w.sort_order).collect();
+    assert_eq!(orders, [0, 1, 2]);
+}
+
+#[test]
 fn keeps_a_change_only_when_it_is_saved() {
     let mut workflows = Workflows::default();
     workflows.add(workflow("A", "alpha", Template::Summary, Trigger::manual()));
@@ -244,6 +288,36 @@ fn matches_app_workflows_before_always_and_honours_exclusions() {
     assert_eq!(
         matched(&workflows, Some("org.gnome.TextEditor")),
         Some(("always".to_owned(), MatchKind::Always))
+    );
+}
+
+#[test]
+fn always_and_manual_workflows_never_run_for_apps_of_their_own() {
+    let editor = "org.gnome.TextEditor".to_owned();
+    let mut manual = Trigger::manual();
+    manual.app_bundle_identifiers = vec![editor.clone()];
+    let mut always = Trigger::always(vec![editor.clone()]);
+    always.app_bundle_identifiers = vec![editor.clone()];
+    let workflows = Workflows::with(vec![
+        Workflow {
+            sort_order: 0,
+            ..workflow("manual", "Manual", Template::Summary, manual)
+        },
+        Workflow {
+            sort_order: 1,
+            ..workflow("always", "Always", Template::Summary, always)
+        },
+    ]);
+    // The Manual workflow does not start, and the Always one keeps its
+    // exclusion.
+    assert!(workflows.matching(Some(&editor)).is_none());
+    assert_eq!(
+        workflows
+            .matching(Some("org.kde.kate"))
+            .unwrap()
+            .workflow
+            .id,
+        "always"
     );
 }
 

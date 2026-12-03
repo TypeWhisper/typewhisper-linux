@@ -68,7 +68,7 @@ from the status menu frees their keys until they are resumed.
 | `crates/typewhisper` | The GTK 4 and libadwaita app, the indicator overlay on KDE Plasma and other compositors with wlr-layer-shell, the tray icon, and the KWin script that reports the focused app |
 | `crates/tw-platform` | Desktop services: microphone capture, sounds, audio ducking and media pause, global shortcuts, pasting through the portals, plugin secrets in the desktop's keyring |
 | `crates/tw-formats` | Formats shared with the macOS, Windows and iOS apps, with conformance tests against fixtures written by the Mac app |
-| `crates/tw-workflows` | Workflows as the macOS app stores and matches them, and the prompts they send to a language model |
+| `crates/tw-workflows` | Workflows in the macOS app's format, also with the website and hotkey triggers that Linux keeps but does not use yet; matching by app and Always as on macOS; the prompts workflows send to a language model |
 | `crates/tw-plugin-protocol` | Wire protocol between the app and plugin processes |
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |
 | `crates/tw-plugin-catalog` | Reads and checks the plugin catalog and picks how this installation gets each plugin; the format is in [docs/plugin-catalog.md](docs/plugin-catalog.md) |
