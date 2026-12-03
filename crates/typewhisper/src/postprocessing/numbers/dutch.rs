@@ -224,17 +224,27 @@ fn parse_under_hundred_words(
     direct_value(word, allow_article_one).map(|direct| (direct, start + 1))
 }
 
+/// A number in one word, such as "tweeduizenddriehonderdvierentwintig". It
+/// has one "duizend" and one "honderd" at most, so "duizendduizend" is no
+/// number. The macOS app reads the rest after each scale as a number of its
+/// own, one call deeper each time, and a long enough word overflows the
+/// stack.
 fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
-    if let Some(direct) = direct_value(word, allow_article_one) {
-        return Some(direct);
-    }
     if let Some((prefix, suffix)) = word.split_once("duizend") {
         let prefix = if prefix.is_empty() {
             1
         } else {
-            parse_compound(prefix, true)?
+            parse_hundreds(prefix, true)?
         };
-        return Some(prefix * 1_000 + compound_suffix_value(suffix)?);
+        return Some(prefix * 1_000 + compound_suffix_value(suffix, parse_hundreds)?);
+    }
+    parse_hundreds(word, allow_article_one)
+}
+
+/// A number in one word without "duizend", such as "driehonderdvier".
+fn parse_hundreds(word: &str, allow_article_one: bool) -> Option<i64> {
+    if let Some(direct) = direct_value(word, allow_article_one) {
+        return Some(direct);
     }
     if let Some((prefix, suffix)) = word.split_once("honderd") {
         let prefix = if prefix.is_empty() {
@@ -242,7 +252,7 @@ fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
         } else {
             parse_under_hundred(prefix, true)?
         };
-        return Some(prefix * 100 + compound_suffix_value(suffix)?);
+        return Some(prefix * 100 + compound_suffix_value(suffix, parse_under_hundred)?);
     }
     parse_under_hundred(word, allow_article_one)
 }
@@ -259,16 +269,17 @@ fn parse_under_hundred(word: &str, allow_article_one: bool) -> Option<i64> {
     })
 }
 
-/// What follows "duizend" or "honderd" in one word; "en" there joins only
-/// the values up to twelve, as in "honderdeneen".
-fn compound_suffix_value(suffix: &str) -> Option<i64> {
+/// What follows "duizend" or "honderd" in one word, as `parse` reads the
+/// numbers below that scale; "en" there joins only the values up to twelve,
+/// as in "honderdeneen".
+fn compound_suffix_value(suffix: &str, parse: fn(&str, bool) -> Option<i64>) -> Option<i64> {
     if suffix.is_empty() {
         return Some(0);
     }
     if let Some(remainder) = suffix.strip_prefix("en") {
-        return parse_compound(remainder, true).filter(|value| *value <= 12);
+        return parse(remainder, true).filter(|value| *value <= 12);
     }
-    parse_compound(suffix, true)
+    parse(suffix, true)
 }
 
 /// "en" and a value up to twelve after "honderd" or a scale, as in "honderd

@@ -660,6 +660,42 @@ fn a_long_transcript_without_punctuation_stays_fast() {
     assert!(elapsed.as_secs() < 5, "{elapsed:?}");
 }
 
+// Linux addition: a word that repeats a scale is no number, however long it
+// is. The macOS app reads the part after each "tausend" as a number of its
+// own, one call deeper each time, so a long enough word overflows the stack.
+#[test]
+fn words_that_repeat_a_scale_stay_words_at_any_length() {
+    for (scale, language) in [
+        ("tausend", "de"),
+        ("zweitausenddrei", "de"),
+        ("hundert", "de"),
+        ("duizend", "nl"),
+        ("tweeduizenddrie", "nl"),
+        ("honderd", "nl"),
+    ] {
+        let word = scale.repeat(20_000);
+        assert_eq!(n(&word, language), word, "{language}: {scale}");
+        let words = [scale; 5_000].join(" ");
+        assert!(!n(&words, language).is_empty(), "{language}: {scale}");
+    }
+    assert_eq!(n("tausendtausend", "de"), "tausendtausend");
+    assert_eq!(n("zweitausenddreitausend", "de"), "zweitausenddreitausend");
+    assert_eq!(n("honderdtweehonderd", "nl"), "honderdtweehonderd");
+    assert_eq!(n("duizendtweeduizend", "nl"), "duizendtweeduizend");
+    // Words with one scale of each kind stay numbers.
+    for (spoken, language, expected) in [
+        ("zweitausenddreihundertvierundzwanzig", "de", "2324"),
+        ("dreihunderttausend", "de", "300000"),
+        ("tausendeins", "de", "1001"),
+        ("tweeduizenddriehonderdvierentwintig", "nl", "2324"),
+        ("driehonderdduizend", "nl", "300000"),
+        ("duizendeneen", "nl", "1001"),
+        ("honderdeneen", "nl", "101"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
 // Linux addition: the macOS app adds an ascending scale, so "mil millones"
 // becomes 1001000 there.
 #[test]

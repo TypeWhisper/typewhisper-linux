@@ -203,22 +203,31 @@ fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
     (digits, index)
 }
 
+/// A number in one word, such as "zweitausenddreihundertvierundzwanzig". It
+/// has one "tausend" at most, so "tausendtausend" is no number. The macOS
+/// app reads the rest after each "tausend" as a number of its own, one call
+/// deeper each time, and a long enough word overflows the stack.
 fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
-    if let Some(direct) = direct_value(word, allow_article_one) {
-        return Some(direct);
-    }
     if let Some((prefix, suffix)) = word.split_once("tausend") {
         let prefix = if prefix.is_empty() {
             1
         } else {
-            parse_compound(prefix, true)?
+            parse_hundreds(prefix, true)?
         };
         let suffix = if suffix.is_empty() {
             0
         } else {
-            parse_compound(suffix, true)?
+            parse_hundreds(suffix, true)?
         };
         return Some(prefix * 1_000 + suffix);
+    }
+    parse_hundreds(word, allow_article_one)
+}
+
+/// A number in one word without "tausend", such as "dreihundertvier".
+fn parse_hundreds(word: &str, allow_article_one: bool) -> Option<i64> {
+    if let Some(direct) = direct_value(word, allow_article_one) {
+        return Some(direct);
     }
     if let Some((prefix, suffix)) = word.split_once("hundert") {
         let prefix = if prefix.is_empty() {
