@@ -612,7 +612,7 @@ impl Editor {
             .build();
 
         let apps = initial_apps(&w.trigger);
-        let excluded = w.trigger.excluded_app_bundle_identifiers.clone();
+        let excluded = initial_excluded(&w.trigger);
         let editor = Rc::new(Self {
             app: Rc::downgrade(app),
             dialog: dialog.clone(),
@@ -1025,20 +1025,11 @@ impl Editor {
         let original = &self.original.trigger;
         let kept = original.kind();
         let mut trigger = match self.trigger_mode().as_str() {
+            ALWAYS => always_trigger(original, self.excluded.borrow().clone()),
             // The same kind as before: what the editor does not show, such
             // as hotkeys from macOS, stays.
-            ALWAYS if kept == Some(TriggerKind::Global) => {
-                let mut trigger = original.clone();
-                trigger.excluded_app_bundle_identifiers = self.excluded.borrow().clone();
-                trigger
-            }
             MANUAL if kept == Some(TriggerKind::Manual) => original.clone(),
             // Another kind starts afresh, as macOS writes it.
-            ALWAYS => {
-                let mut trigger = Trigger::always(self.excluded.borrow().clone());
-                trigger.excluded_website_patterns = original.excluded_website_patterns.clone();
-                trigger
-            }
             MANUAL => Trigger::manual(),
             _ => automatic_trigger(original, self.apps.borrow().clone()),
         };
@@ -1384,6 +1375,32 @@ fn initial_apps(trigger: &Trigger) -> Vec<String> {
     }
 }
 
+/// The apps the editor starts with as excluded from an Always trigger:
+/// those of the workflow's trigger when it is Always. Only Always uses
+/// exclusions, and as macOS opens other kinds with them off, what another
+/// kind kept of them does not carry into Always.
+fn initial_excluded(trigger: &Trigger) -> Vec<String> {
+    if trigger.kind() == Some(TriggerKind::Global) {
+        trigger.excluded_app_bundle_identifiers.clone()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The trigger an Always choice saves with the excluded `apps`, from the
+/// workflow's trigger, `original`. An Always trigger keeps what the editor
+/// does not show, such as hotkeys from macOS and excluded websites. Another
+/// kind starts afresh without exclusions, as macOS writes it.
+fn always_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
+    let mut trigger = if original.kind() == Some(TriggerKind::Global) {
+        original.clone()
+    } else {
+        Trigger::always(Vec::new())
+    };
+    trigger.excluded_app_bundle_identifiers = apps;
+    trigger
+}
+
 /// The trigger an Automatic choice saves with the selected `apps`, from the
 /// workflow's trigger, `original`. What the editor does not show, such as
 /// hotkeys from macOS, stays, except from a Manual trigger, which starts
@@ -1509,6 +1526,40 @@ mod tests {
         let kept = automatic_trigger(&app, Vec::new());
         assert_eq!(kept.kind(), Some(TriggerKind::Website));
         assert_eq!(kept.website_patterns, ["example.com"]);
+    }
+
+    #[test]
+    fn only_an_always_trigger_brings_its_exclusions_into_always() {
+        // An App trigger with exclusions left over, such as from a file
+        // edited by hand: they do not show up when the user picks Always,
+        // and saving does not keep them.
+        let mut app = Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]);
+        app.excluded_app_bundle_identifiers = vec!["org.gnome.Ptyxis".to_owned()];
+        app.excluded_website_patterns = vec!["example.com".to_owned()];
+        let excluded = initial_excluded(&app);
+        assert!(excluded.is_empty());
+        let always = always_trigger(&app, excluded);
+        assert_eq!(always.kind(), Some(TriggerKind::Global));
+        assert!(always.excluded_app_bundle_identifiers.is_empty());
+        assert!(always.excluded_website_patterns.is_empty());
+        assert!(always.app_bundle_identifiers.is_empty());
+        // Manual too.
+        let mut manual = Trigger::manual();
+        manual.excluded_app_bundle_identifiers = vec!["org.gnome.Ptyxis".to_owned()];
+        assert!(initial_excluded(&manual).is_empty());
+        // The user excludes an app after picking Always.
+        let chosen = always_trigger(&manual, vec!["org.gnome.Console".to_owned()]);
+        assert_eq!(
+            chosen.excluded_app_bundle_identifiers,
+            ["org.gnome.Console"]
+        );
+        // An Always trigger keeps its exclusions and the websites the
+        // editor does not show.
+        let mut global = Trigger::always(vec!["org.gnome.Ptyxis".to_owned()]);
+        global.excluded_website_patterns = vec!["example.com".to_owned()];
+        assert_eq!(initial_excluded(&global), ["org.gnome.Ptyxis"]);
+        let kept = always_trigger(&global, initial_excluded(&global));
+        assert_eq!(kept, global);
     }
 
     #[test]
