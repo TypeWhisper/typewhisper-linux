@@ -32,6 +32,9 @@ pub const TRANSCRIPTION_FAILED: i64 = -32020;
 /// gives up before the host's watchdog does: the host allows 30 seconds plus
 /// the length of the audio.
 pub const REQUEST_TIME: Duration = Duration::from_secs(25);
+/// How much longer than the plugin the host waits, so that the plugin's own
+/// timeout reaches the user, not the host's.
+const HOST_MARGIN: Duration = Duration::from_secs(5);
 
 /// A model of the service.
 #[derive(Debug, PartialEq, Eq)]
@@ -106,6 +109,14 @@ pub trait Engine {
     /// them, such as `de` or `yue`, or with a region, such as `en-GB`. A model
     /// can name its own, see [`Model::languages`].
     fn languages(&self) -> &'static [&'static str];
+
+    /// The time a recording's requests may take besides the length of its
+    /// audio. A plugin that needs more than [`REQUEST_TIME`], such as one that
+    /// tries a second API after the first fails, asks the host for the longer
+    /// time in `initialize`.
+    fn request_time(&self) -> Duration {
+        REQUEST_TIME
+    }
 
     /// Turns one recording into text, each request within [`Job::time_left`].
     fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error>;
@@ -333,14 +344,20 @@ impl<E: Engine> Plugin<E> {
                 model
             })
             .collect();
-        json!({
+        let mut info = json!({
             "protocolVersion": PROTOCOL_VERSION,
             "pluginId": self.engine.plugin_id(),
             "capabilities": ["transcription", CAPABILITY_SETTINGS],
             "supportedLanguages": self.engine.languages(),
             "supportsTranslation": models.iter().any(|m| m.translates),
             "models": listed
-        })
+        });
+        let request_time = self.engine.request_time();
+        if request_time > REQUEST_TIME {
+            let host = (request_time + HOST_MARGIN).as_secs_f64().ceil() as u64;
+            info["transcriptionTimeout"] = json!({"baseSeconds": host});
+        }
+        info
     }
 
     fn transcribe(&self, pending: Pending) -> RpcResult {
@@ -364,7 +381,7 @@ impl<E: Engine> Plugin<E> {
             samples: &pending.samples,
             options,
             settings: &self.settings,
-            deadline: started + REQUEST_TIME + audio,
+            deadline: started + self.engine.request_time() + audio,
         };
         let transcript = self.engine.transcribe(&job).map_err(|e| self.failure(e))?;
         Ok(json!({
@@ -613,6 +630,7 @@ mod tests {
         terms: Vec<String>,
         context: Option<String>,
         clean: bool,
+        time_left: Duration,
     }
 
     /// An engine that answers from a list and remembers each job.
@@ -622,6 +640,8 @@ mod tests {
         jobs: Mutex<Vec<Seen>>,
         /// The service has retired Fast for Wide.
         fast_retired: AtomicBool,
+        /// Needs more time than the host gives a plugin by default.
+        slow: bool,
     }
 
     impl Engine for Fake {
@@ -645,6 +665,13 @@ mod tests {
         fn languages(&self) -> &'static [&'static str] {
             &["de", "en"]
         }
+        fn request_time(&self) -> Duration {
+            if self.slow {
+                Duration::from_secs(75)
+            } else {
+                REQUEST_TIME
+            }
+        }
         fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error> {
             self.jobs.lock().unwrap().push(Seen {
                 key: job.api_key.to_owned(),
@@ -654,6 +681,7 @@ mod tests {
                 terms: job.terms().iter().map(|t| t.to_string()).collect(),
                 context: job.setting("context").map(str::to_owned),
                 clean: job.switch("clean", true),
+                time_left: job.time_left().unwrap(),
             });
             assert!(job.time_left().unwrap() > Duration::from_secs(20));
             self.answers.lock().unwrap().remove(0)
@@ -830,6 +858,27 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hello.");
         assert_eq!(plugin.engine().jobs.lock().unwrap()[0].model, "wide");
+    }
+
+    #[test]
+    fn asks_the_host_for_the_time_a_slow_service_needs() {
+        let mut plugin = Plugin::new(Fake::default());
+        let info = initialize(&mut plugin);
+        assert!(info.get("transcriptionTimeout").is_none());
+
+        let slow = Fake {
+            slow: true,
+            ..Fake::default()
+        };
+        slow.answers.lock().unwrap().push(said("Hallo."));
+        let mut plugin = Plugin::new(slow);
+        let info = initialize(&mut plugin);
+        assert_eq!(info["transcriptionTimeout"], json!({"baseSeconds": 80}));
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        dictate(&mut plugin, json!({"requestId": "a"}), &[0.0; 16000]);
+        // 75 seconds plus the second of audio.
+        let left = plugin.engine().jobs.lock().unwrap()[0].time_left;
+        assert!(left > Duration::from_secs(70) && left <= Duration::from_secs(76));
     }
 
     #[test]
