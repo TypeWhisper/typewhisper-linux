@@ -235,33 +235,32 @@ pub trait Vocabulary {
     fn corrections(&mut self, text: &str) -> String;
 }
 
-/// A dictation's text after the steps the Linux app has, in the order of the
-/// macOS pipeline.
-pub async fn process(
-    text: &str,
-    source: &Source<'_>,
-    options: &Options,
-    vocabulary: &mut impl Vocabulary,
-) -> String {
-    let languages = source.languages();
+/// The steps of a dictation's text before the snippets, in the order of
+/// the macOS pipeline. They need no main thread, so they run where the
+/// engine answers: a panic there loses the text, but the recording stays
+/// in the recovery. `apply_vocabulary` follows.
+pub fn apply_rules(text: &str, source: &Source, options: &Options) -> String {
     // 50: Windows only.
     let text = short_phrases::normalize(text, options.keep_short_phrase_punctuation);
     // 100: numbers, English dates and German times.
-    let text = normalization::normalize_text(&text, &languages, options.numbers);
+    let text = normalization::normalize_text(&text, &source.languages(), options.numbers);
     // 200
-    let text = spoken_punctuation(&text, source, options);
-    // The dictionary before the language model (250), the language model
-    // (300) and plugins come here once the app has them.
-    let text = apply_vocabulary(&text, vocabulary).await;
-    // 700: times that the steps above wrote.
-    normalization::normalize_time_notation(&text, &languages)
+    spoken_punctuation(&text, source, options)
 }
 
-/// The snippets (500) and then the dictionary corrections (600), as in
-/// `process`.
-pub async fn apply_vocabulary(text: &str, vocabulary: &mut impl Vocabulary) -> String {
+/// The snippets (500), the dictionary corrections (600) and then the times
+/// that they wrote (700), after `apply_rules` for a dictation and after
+/// `normalize_transcription` for a recovered recording. The dictionary
+/// before the language model (250), the language model (300) and plugins
+/// come before them once the app has them.
+pub async fn apply_vocabulary(
+    text: &str,
+    source: &Source<'_>,
+    vocabulary: &mut impl Vocabulary,
+) -> String {
     let text = vocabulary.snippets(text).await;
-    vocabulary.corrections(&text)
+    let text = vocabulary.corrections(&text);
+    normalization::normalize_time_notation(&text, &source.languages())
 }
 
 fn spoken_punctuation(text: &str, source: &Source, options: &Options) -> String {
@@ -314,6 +313,17 @@ mod tests {
         fn corrections(&mut self, text: &str) -> String {
             text.to_owned()
         }
+    }
+
+    /// A dictation's text after all steps, as the app runs them.
+    async fn process(
+        text: &str,
+        source: &Source<'_>,
+        options: &Options,
+        vocabulary: &mut impl Vocabulary,
+    ) -> String {
+        let text = apply_rules(text, source, options);
+        apply_vocabulary(&text, source, vocabulary).await
     }
 
     fn processed(text: &str, source: &Source, options: &Options) -> String {
@@ -526,58 +536,71 @@ mod tests {
         );
     }
 
+    /// The app's snippets and dictionary, and the steps as they ran.
+    struct Kept {
+        snippets: Snippets,
+        dictionary: Dictionary,
+        ran: Vec<&'static str>,
+    }
+
+    impl Kept {
+        /// Snippets and corrections, each as an original and what it becomes.
+        fn new(snippets: &[(&str, &str)], corrections: &[(&str, &str)]) -> Self {
+            let mut kept = Self {
+                snippets: Snippets::default(),
+                dictionary: Dictionary::default(),
+                ran: Vec::new(),
+            };
+            for (trigger, replacement) in snippets {
+                kept.snippets
+                    .add(&snippets::Draft {
+                        trigger: (*trigger).into(),
+                        replacement: (*replacement).into(),
+                        case_sensitive: false,
+                    })
+                    .unwrap();
+            }
+            for (original, replacement) in corrections {
+                kept.dictionary
+                    .add(
+                        Kind::Correction,
+                        &dictionary::Draft {
+                            original: (*original).into(),
+                            replacement: (*replacement).into(),
+                            ..dictionary::Draft::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            kept
+        }
+
+        /// A German dictation's text after all steps.
+        fn process(&mut self, text: &str) -> String {
+            glib::MainContext::new().block_on(process(text, &source(Some("de")), &options(), self))
+        }
+    }
+
+    impl Vocabulary for Kept {
+        async fn snippets(&mut self, text: &str) -> String {
+            self.ran.push("snippets");
+            let now = glib::DateTime::now_local().unwrap();
+            self.snippets.apply(text, &now, "").0
+        }
+
+        fn corrections(&mut self, text: &str) -> String {
+            self.ran.push("corrections");
+            self.dictionary.apply_corrections(text).0
+        }
+    }
+
     #[test]
     fn snippets_and_corrections_run_once_between_the_rules_and_the_times() {
-        /// The app's snippets and dictionary, and the steps as they ran.
-        struct Kept {
-            snippets: Snippets,
-            dictionary: Dictionary,
-            ran: Vec<&'static str>,
-        }
-
-        impl Vocabulary for Kept {
-            async fn snippets(&mut self, text: &str) -> String {
-                self.ran.push("snippets");
-                let now = glib::DateTime::now_local().unwrap();
-                self.snippets.apply(text, &now, "").0
-            }
-
-            fn corrections(&mut self, text: &str) -> String {
-                self.ran.push("corrections");
-                self.dictionary.apply_corrections(text).0
-            }
-        }
-
-        let mut kept = Kept {
-            snippets: Snippets::default(),
-            dictionary: Dictionary::default(),
-            ran: Vec::new(),
-        };
-        kept.snippets
-            .add(&snippets::Draft {
-                trigger: "Feierabend".into(),
-                replacement: "20.45 Uhr, Gruß Marko".into(),
-                case_sensitive: false,
-            })
-            .unwrap();
-        for (original, replacement) in [("23", "23 Euro"), ("Marko", "Marco")] {
-            kept.dictionary
-                .add(
-                    Kind::Correction,
-                    &dictionary::Draft {
-                        original: original.into(),
-                        replacement: replacement.into(),
-                        ..dictionary::Draft::default()
-                    },
-                )
-                .unwrap();
-        }
-        let text = glib::MainContext::new().block_on(process(
-            "das kostet dreiundzwanzig komma bis feierabend",
-            &source(Some("de")),
-            &options(),
-            &mut kept,
-        ));
+        let mut kept = Kept::new(
+            &[("Feierabend", "20.45 Uhr, Gruß Marko")],
+            &[("23", "23 Euro"), ("Marko", "Marco")],
+        );
+        let text = kept.process("das kostet dreiundzwanzig komma bis feierabend");
         // The correction finds the digits of the number step (100) and the
         // name the snippet (500) put in; the time the snippet wrote gets its
         // colon at the end (700). A second run would add "Euro" again.
@@ -585,6 +608,17 @@ mod tests {
         assert_eq!(kept.ran, ["snippets", "corrections"]);
         assert_eq!(kept.snippets.all()[0].usage_count, 1);
         assert!(kept.dictionary.entries().iter().all(|e| e.usage_count == 1));
+    }
+
+    #[test]
+    fn recovered_text_gets_the_times_that_snippets_write() {
+        // As for a recovered recording: the steps of every transcription,
+        // then the snippets, the corrections and the times.
+        let source = source(Some("de"));
+        let mut kept = Kept::new(&[("Feierabend", "20.45 Uhr")], &[]);
+        let text = normalize_transcription("bis feierabend", &source, &options());
+        let text = glib::MainContext::new().block_on(apply_vocabulary(&text, &source, &mut kept));
+        assert_eq!(text, "bis 20:45 Uhr");
     }
 
     #[test]

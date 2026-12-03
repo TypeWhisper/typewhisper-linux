@@ -4142,14 +4142,13 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
-        // The steps with the snippets and corrections first: a correction
-        // that removes every word leaves no speech, and the recording is
-        // kept as failed.
+        // The snippets and corrections first: a correction that removes
+        // every word leaves no speech, and the recording is kept as failed.
         let transcribed = match processing {
             Some(processing) => {
                 let app = &app;
                 processed(transcribed, |text, language| async move {
-                    processing.run(app, &text, language.as_deref()).await
+                    processing.vocabulary(app, &text, language.as_deref()).await
                 })
                 .await
             }
@@ -4258,7 +4257,8 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
 }
 
 /// A dictation's text after `process`, which gets the text and the language
-/// the engine reported. Text the engine left empty does not go through it.
+/// the engine reported. Text that the engine or the rules left empty does
+/// not go through it.
 async fn processed<F, Fut>(
     transcribed: Result<Heard, CallError>,
     process: F,
@@ -4321,9 +4321,10 @@ impl Heard {
     }
 }
 
-/// Transcribes a dictation's samples, once the plugin has its model; `shown_for`
-/// and `shown` are as for `plugin_for_dictation`. Also returns the ID of the
-/// plugin they went to, and the steps for the text once the model is ready.
+/// Transcribes a dictation's samples, once the plugin has its model, and
+/// applies the rules to the text; `shown_for` and `shown` are as for
+/// `plugin_for_dictation`. Also returns the ID of the plugin they went to,
+/// and the steps for the text once the model is ready.
 async fn transcribe_dictation(
     app: &Rc<App>,
     samples: Vec<f32>,
@@ -4349,19 +4350,41 @@ async fn transcribe_dictation(
         text_languages,
         translate: options.translate,
     };
-    let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
-        let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-        let result = process
-            .transcribe_with(&samples, &options)
-            .map_err(|e| CallError::from_plugin(e, &source))?;
-        Ok(Heard::Text(
-            result["text"].as_str().unwrap_or_default().to_owned(),
-            result["language"].as_str().map(str::to_owned),
-        ))
+    let transcribed = gio::spawn_blocking(move || {
+        let heard = heard_with_rules(&plugin, &samples, &options, &source, &processing);
+        (heard, processing)
     })
-    .await
-    .unwrap_or(Err(CallError::Lost));
-    (transcribed, Some(id), Some(processing))
+    .await;
+    match transcribed {
+        Ok((heard, processing)) => (heard, Some(id), Some(processing)),
+        Err(_) => (Err(CallError::Lost), Some(id), None),
+    }
+}
+
+/// What the engine made of a dictation's samples, with the rules applied
+/// to its text, off the main thread. The plugin is free again while the
+/// rules run, so a panic in them does not poison its lock.
+fn heard_with_rules(
+    plugin: &Plugin,
+    samples: &[f32],
+    options: &TranscriptionOptions,
+    source: &Source,
+    processing: &Processing,
+) -> Result<Heard, CallError> {
+    let result = plugin
+        .lock()
+        .map_err(|_| CallError::Lost)?
+        .transcribe_with(samples, options)
+        .map_err(|e| CallError::from_plugin(e, source))?;
+    let text = result["text"].as_str().unwrap_or_default();
+    let language = result["language"].as_str();
+    // Text the engine left empty gets no steps.
+    let text = if text.is_empty() {
+        String::new()
+    } else {
+        processing.rules(text, language)
+    };
+    Ok(Heard::Text(text, language.map(str::to_owned)))
 }
 
 /// What a dictation's text goes through after the engine, as it was when
@@ -4375,18 +4398,30 @@ struct Processing {
 }
 
 impl Processing {
-    /// The text after `postprocessing::process`, with the snippets and the
-    /// corrections; `detected` is the language the engine reported.
-    async fn run(&self, app: &Rc<App>, text: &str, detected: Option<&str>) -> String {
-        let source = postprocessing::Source {
+    /// Where the text comes from; `detected` is the language the engine
+    /// reported.
+    fn source<'a>(&'a self, detected: Option<&'a str>) -> postprocessing::Source<'a> {
+        postprocessing::Source {
             engine_id: self.engine_id.as_deref(),
             model_id: self.model_id.as_deref(),
             language: self.text_languages.language.as_deref(),
             language_hints: &self.text_languages.candidates,
             detected_language: detected,
             translate: self.translate,
-        };
-        postprocessing::process(text, &source, &self.options, &mut vocabulary::Steps(app)).await
+        }
+    }
+
+    /// The text after `postprocessing::apply_rules`, which runs where the
+    /// engine answers.
+    fn rules(&self, text: &str, detected: Option<&str>) -> String {
+        postprocessing::apply_rules(text, &self.source(detected), &self.options)
+    }
+
+    /// The text after `postprocessing::apply_vocabulary`, the snippets and
+    /// the corrections, which need the main thread.
+    async fn vocabulary(&self, app: &Rc<App>, text: &str, detected: Option<&str>) -> String {
+        let source = self.source(detected);
+        postprocessing::apply_vocabulary(text, &source, &mut vocabulary::Steps(app)).await
     }
 }
 
@@ -4623,7 +4658,9 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         let plugin = plugin_for_dictation(&app, None, false).await;
         let processing = text_processing::options(&app);
         let file = path.clone();
-        let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
+        let translate = options.translate;
+        let languages = text_languages.clone();
+        let transcribed = gio::spawn_blocking(move || -> Result<_, CallError> {
             let samples = recovery::read_samples(&file).map_err(|e| {
                 CallError::Failed(tr_with(
                     "The recording could not be read: {error}",
@@ -4631,36 +4668,43 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                 ))
             })?;
             let (plugin, _) = plugin?;
-            let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-            let result = process
+            let result = plugin
+                .lock()
+                .map_err(|_| CallError::Lost)?
                 .transcribe_with(&samples, &options)
                 .map_err(|e| CallError::from_plugin(e, &source))?;
             // As on macOS, numbers, dates and times as in every
             // transcription. Of the other steps for dictations, only the
-            // snippets and corrections follow.
+            // snippets and corrections follow, and the times they wrote.
+            let detected = result["language"].as_str();
             let origin = postprocessing::Source {
-                language: text_languages.language.as_deref(),
-                language_hints: &text_languages.candidates,
-                detected_language: result["language"].as_str(),
+                language: languages.language.as_deref(),
+                language_hints: &languages.candidates,
+                detected_language: detected,
                 translate: options.translate,
                 ..postprocessing::Source::default()
             };
             let text = result["text"].as_str().unwrap_or_default();
-            Ok(
-                postprocessing::normalize_transcription(text, &origin, &processing)
-                    .trim()
-                    .to_owned(),
-            )
+            let text = postprocessing::normalize_transcription(text, &origin, &processing);
+            Ok((text.trim().to_owned(), detected.map(str::to_owned)))
         })
         .await
         .unwrap_or(Err(CallError::Lost));
         // Snippets and corrections first: a correction that removes every
         // word leaves no speech, and the recording stays for another try.
         let transcribed = match transcribed {
-            Ok(text) if !text.is_empty() => {
-                Ok(postprocessing::apply_vocabulary(&text, &mut vocabulary::Steps(&app)).await)
+            Ok((text, detected)) if !text.is_empty() => {
+                let origin = postprocessing::Source {
+                    language: text_languages.language.as_deref(),
+                    language_hints: &text_languages.candidates,
+                    detected_language: detected.as_deref(),
+                    translate,
+                    ..postprocessing::Source::default()
+                };
+                let steps = &mut vocabulary::Steps(&app);
+                Ok(postprocessing::apply_vocabulary(&text, &origin, steps).await)
             }
-            other => other,
+            other => other.map(|(text, _)| text),
         };
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
