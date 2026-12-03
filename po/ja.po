@@ -1582,7 +1582,7 @@ msgstr "再起動"
 msgid "Try Again"
 msgstr "再試行"
 
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
 msgid "Transcription"
 msgstr "文字起こし"
 
@@ -2815,6 +2815,22 @@ msgstr "ソースコード"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "{license} でライセンスされています。TypeWhisper は sherpa-onnx による int8 の ONNX 変換版を使用します。"
 
+#: plugins/assemblyai/manifest.json
+msgid "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026."
+msgstr "Sync は停止した直後にテキストを返します。Dictation はさらにフィラーを取り除き、句読点と大文字・小文字を修正します。Async は最も安価ですが、数秒かかります。Universal-2、20 分を超える口述や辞書の用語が 100 個を超える口述、失敗したリクエストには Async を使います。2026 年 11 月時点の AssemblyAI の定価です。"
+
+#: plugins/assemblyai/manifest.json
+msgid "Sync ($0.30/h)"
+msgstr "Sync（$0.30/時間）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Dictation ($0.62/h)"
+msgstr "Dictation（$0.62/時間）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Async ($0.21/h)"
+msgstr "Async（$0.21/時間）"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "文字起こしコンテキスト"
@@ -2822,6 +2838,22 @@ msgstr "文字起こしコンテキスト"
 #: plugins/openai/manifest.json
 msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
 msgstr "GPT Transcribe 用：録音のトピック、状況、またはその他のコンテキスト。言語ヒントと辞書用語は自動的に追加されます。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Region"
+msgstr "リージョン"
+
+#: plugins/speechmatics/manifest.json
+msgid "Where Speechmatics processes your recordings."
+msgstr "Speechmatics が録音を処理する場所です。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Europe"
+msgstr "ヨーロッパ"
+
+#: plugins/speechmatics/manifest.json
+msgid "United States"
+msgstr "米国"
 
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
@@ -2851,6 +2883,14 @@ msgstr "ヨーロッパの 25 言語に対応したローカル音声認識"
 msgid "Local speech recognition for 99 languages"
 msgstr "99 言語に対応したローカル音声認識"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.AssemblyAI.metainfo.xml.in
+msgid "Cloud speech recognition with AssemblyAI"
+msgstr "AssemblyAI によるクラウド音声認識"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
+msgid "Cloud speech recognition with Gladia"
+msgstr "Gladia によるクラウド音声認識"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
 msgstr "Groq 上の Whisper によるクラウド音声認識"
@@ -2862,3 +2902,7 @@ msgstr "OpenAI によるクラウド音声認識"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "OpenAI互換サーバーによる音声認識と言語モデル"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
+msgid "Cloud speech recognition with Speechmatics"
+msgstr "Speechmatics によるクラウド音声認識"

@@ -1,4 +1,15 @@
 {
+  "assemblyai": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.AssemblyAI",
+    "detailsURL": "https://www.typewhisper.com/addons/assemblyai/",
+    "packageName": "typewhisper-plugin-assemblyai"
+  },
+  "gladia": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Gladia",
+    "detailsURL": "https://www.typewhisper.com/addons/gladia/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/gladia/logo.svg",
+    "packageName": "typewhisper-plugin-gladia"
+  },
   "groq": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Groq",
     "detailsURL": "https://www.typewhisper.com/addons/groq/",
@@ -31,6 +42,12 @@
       "name": "typewhisper-plugin-parakeet",
       "formats": ["deb", "rpm"]
     }
+  },
+  "speechmatics": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Speechmatics",
+    "detailsURL": "https://www.typewhisper.com/addons/speechmatics/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/speechmatics/logo.png",
+    "packageName": "typewhisper-plugin-speechmatics"
   },
   "whisper-cpp": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Whisper",

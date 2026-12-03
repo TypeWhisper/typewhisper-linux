@@ -1,0 +1,811 @@
+//! AssemblyAI's speech to text as a TypeWhisper plugin process.
+//!
+//! Every recording on Linux is a dictation. As the macOS and Windows plugins
+//! do without live text, the plugin sends it to AssemblyAI's Sync API, which
+//! answers in the same request, or with the Dictation mode to the Dictation
+//! API, which also cleans the text up. A recording these APIs do not take
+//! (Universal-2, over 20 minutes or with more than 100 dictionary terms), the
+//! Async mode and a failed Sync request go to the async API: the plugin
+//! uploads the file, starts a job and asks for it once a second.
+
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Segment, Transcript};
+use tw_openai_transcription::{self as openai, Method};
+
+const PLUGIN_ID: &str = "com.typewhisper.assemblyai";
+const BASE_URL: &str = "https://api.assemblyai.com";
+const SYNC_URL: &str = "https://sync.assemblyai.com/v1/transcribe";
+const DICTATION_URL: &str = "https://dictation.assemblyai.com/v1/transcribe";
+/// AssemblyAI's limit for an uploaded file, 2.2 GB.
+const MAXIMUM_UPLOAD_BYTES: usize = 2_200_000_000;
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// The setting with the API the recordings go to.
+const MODE: &str = "transcriptionMode";
+
+/// The Sync API's model, which also routes the retired universal-3-5-pro, and
+/// the limits of the Sync and Dictation APIs.
+const SYNC_MODEL: &str = "universal-3-6-pro";
+const SYNC_MAXIMUM_AUDIO: Duration = Duration::from_secs(20 * 60);
+const SYNC_MAXIMUM_BYTES: usize = 256 * 1024 * 1024;
+const SYNC_MAXIMUM_TERMS: usize = 100;
+const SYNC_MAXIMUM_TERM_CHARACTERS: usize = 8_000;
+
+static STT_37: Model = Model::new("assemblyai-stt-3-7", "AssemblyAI-STT-3.7");
+static UNIVERSAL_2: Model =
+    Model::new("universal-2", "Universal-2").with_languages(UNIVERSAL_2_LANGUAGES);
+
+/// The 32 languages of AssemblyAI-STT-3.7 and of the Sync and Dictation APIs,
+/// as the macOS and Windows plugins list them.
+const LANGUAGES: &[&str] = &[
+    "en", "es", "de", "fr", "it", "pt", "tr", "nl", "sv", "no", "da", "fi", "hi", "vi", "ar", "he",
+    "ja", "ur", "zh", "ko", "ca", "gl", "ru", "ro", "et", "fa", "yue", "af", "mr", "zu", "xh",
+    "nn",
+];
+
+const UNIVERSAL_2_LANGUAGES: &[&str] = &[
+    "bg", "ca", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hi", "hr", "hu", "id", "it",
+    "ja", "ko", "lt", "lv", "ms", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sq", "sr", "sv",
+    "th", "tr", "uk", "vi", "zh",
+];
+
+/// Where a dictation goes when it fits the Sync API's limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Endpoint {
+    /// The verbatim transcript.
+    Sync,
+    /// The same request, with the text cleaned up by an LLM: filler words
+    /// removed, punctuation and capitalization fixed.
+    Dictation,
+}
+
+impl Endpoint {
+    fn name(self) -> &'static str {
+        match self {
+            Endpoint::Sync => "Sync",
+            Endpoint::Dictation => "Dictation",
+        }
+    }
+
+    /// How long a request may take, the upload at 1 MB/s included, as on
+    /// Windows. The Sync server gives up after 30 s; AssemblyAI recommends 90 s
+    /// for the Dictation API, which also rewrites the text.
+    fn timeout(self, audio: Duration, bytes: usize) -> Duration {
+        let answer = match self {
+            Endpoint::Sync => Duration::from_secs(45),
+            Endpoint::Dictation => (Duration::from_secs(30) + audio).min(Duration::from_secs(90)),
+        };
+        answer + Duration::from_secs_f64(bytes as f64 / 1_000_000.0)
+    }
+}
+
+struct AssemblyAi {
+    base_url: String,
+    sync_url: String,
+    dictation_url: String,
+    poll_interval: Duration,
+}
+
+impl AssemblyAi {
+    fn new() -> Self {
+        Self {
+            base_url: BASE_URL.to_owned(),
+            sync_url: SYNC_URL.to_owned(),
+            dictation_url: DICTATION_URL.to_owned(),
+            poll_interval: POLL_INTERVAL,
+        }
+    }
+
+    /// The Sync or Dictation API's answer.
+    fn sync(
+        &self,
+        job: &Job<'_>,
+        endpoint: Endpoint,
+        language: Option<&str>,
+        terms: &[String],
+        wav: &[u8],
+    ) -> Result<Transcript, Error> {
+        let mut config = Map::new();
+        // Word timings cost up to 0.2 s, as on Windows. The Dictation API has
+        // none and rejects unknown fields.
+        if endpoint == Endpoint::Sync {
+            config.insert("timestamps".into(), json!(true));
+        }
+        if let Some(language) = language {
+            config.insert("language_codes".into(), json!([language]));
+        }
+        if !terms.is_empty() {
+            config.insert("keyterms_prompt".into(), json!(terms));
+        }
+        let config = Value::Object(config).to_string();
+        let body = openai::form_named("audio", &[("config", &config)], wav);
+        let mut headers = vec![("Authorization", job.api_key)];
+        let url = match endpoint {
+            Endpoint::Sync => {
+                headers.push(("X-AAI-Model", SYNC_MODEL));
+                &self.sync_url
+            }
+            Endpoint::Dictation => &self.dictation_url,
+        };
+        let audio = cloud::audio_length(job.samples.len());
+        let timeout = endpoint.timeout(audio, wav.len()).min(job.time_left()?);
+        let answer = openai::post(url, &headers, &body.content_type, &body.bytes, timeout)?;
+        parse_sync(&answer, endpoint, language, audio)
+    }
+
+    /// Uploads the file, starts a job and asks for it until it is done.
+    fn async_job(
+        &self,
+        job: &Job<'_>,
+        language: Option<&str>,
+        terms: &[String],
+        wav: &[u8],
+    ) -> Result<Transcript, Error> {
+        let headers = [("Authorization", job.api_key)];
+        let upload = format!("{}/v2/upload", self.base_url);
+        let uploaded = parse(&openai::post(
+            &upload,
+            &headers,
+            "application/octet-stream",
+            wav,
+            job.time_left()?,
+        )?)?;
+        let audio_url = required(&uploaded, "upload_url")?;
+        if !audio_url.starts_with("https://") {
+            return Err(invalid_response());
+        }
+        let body = submit_body(audio_url, job.model, language, terms).to_string();
+        let submit = format!("{}/v2/transcript", self.base_url);
+        let submitted = parse(&openai::post(
+            &submit,
+            &headers,
+            "application/json",
+            body.as_bytes(),
+            job.time_left()?,
+        )?)?;
+        let id = required(&submitted, "id")?;
+        if !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(invalid_response());
+        }
+        let poll = format!("{}/v2/transcript/{id}", self.base_url);
+        loop {
+            std::thread::sleep(self.poll_interval.min(job.time_left()?));
+            let answer = openai::request(Method::Get, &poll, &headers, None, job.time_left()?)?;
+            let state = parse(&answer.into_text()?)?;
+            match state["status"].as_str() {
+                Some("completed") => return parse_completed(&state, language),
+                Some("queued" | "processing") => continue,
+                Some("error") => {
+                    let reason = state["error"].as_str().unwrap_or("no reason given");
+                    return Err(Error::new(
+                        ErrorKind::InvalidRequest,
+                        format!("AssemblyAI could not transcribe the recording: {reason}"),
+                    ));
+                }
+                _ => return Err(invalid_response()),
+            }
+        }
+    }
+}
+
+impl Engine for AssemblyAi {
+    fn plugin_id(&self) -> &'static str {
+        PLUGIN_ID
+    }
+
+    fn name(&self) -> &'static str {
+        "AssemblyAI"
+    }
+
+    fn models(&self) -> Vec<&'static Model> {
+        vec![&STT_37, &UNIVERSAL_2]
+    }
+
+    /// Unknown models and the earlier defaults, which AssemblyAI retired on
+    /// November 17, 2026, give way to AssemblyAI-STT-3.7, as on macOS and
+    /// Windows.
+    fn model(&self, id: &str) -> Option<&'static Model> {
+        Some(if id == UNIVERSAL_2.id {
+            &UNIVERSAL_2
+        } else {
+            &STT_37
+        })
+    }
+
+    fn languages(&self) -> &'static [&'static str] {
+        LANGUAGES
+    }
+
+    fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error> {
+        let language = language(job)?;
+        let terms = terms(job);
+        let wav = openai::encode_wav(job.samples, MAXIMUM_UPLOAD_BYTES)?;
+        let audio = cloud::audio_length(job.samples.len());
+        if let Some(endpoint) = sync_endpoint(job, &terms, audio, wav.len()) {
+            match self.sync(job, endpoint, language, &terms, &wav) {
+                Ok(transcript) => return Ok(transcript),
+                // Another key would not help the async API either.
+                Err(error) if error.kind == ErrorKind::Authentication => return Err(error),
+                Err(error) => eprintln!(
+                    "AssemblyAI: the {} API failed ({error}); transcribing with the async API.",
+                    endpoint.name()
+                ),
+            }
+        }
+        self.async_job(job, language, &terms, &wav)
+    }
+}
+
+/// The spoken language as the model lists it, or an error for one it does
+/// not transcribe.
+fn language(job: &Job<'_>) -> Result<Option<&'static str>, Error> {
+    let Some(requested) = job.language() else {
+        return Ok(None);
+    };
+    let languages = job.model.languages.unwrap_or(LANGUAGES);
+    let requested = requested.to_ascii_lowercase();
+    let base = requested.split(['-', '_']).next().unwrap_or_default();
+    languages
+        .iter()
+        .find(|&&code| code == requested || code == base)
+        .map(|&code| Some(code))
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidRequest,
+                format!("{} does not support this language.", job.model.name),
+            )
+        })
+}
+
+/// The dictionary terms within the model's limits, as on Windows: up to 1000
+/// of at most six words for AssemblyAI-STT-3.7, up to 100 of at most 50
+/// characters for Universal-2. A term may also end at a semicolon or a line.
+fn terms(job: &Job<'_>) -> Vec<String> {
+    let universal_2 = job.model.id == UNIVERSAL_2.id;
+    let mut terms: Vec<String> = Vec::new();
+    let parts = job
+        .terms()
+        .into_iter()
+        .flat_map(|t| t.split([';', '\n', '\r']));
+    for term in parts.map(str::trim).filter(|t| !t.is_empty()) {
+        let fits = if universal_2 {
+            term.chars().count() <= 50
+        } else {
+            term.split_whitespace().count() <= 6
+        };
+        if fits
+            && !terms
+                .iter()
+                .any(|t| t.to_lowercase() == term.to_lowercase())
+        {
+            terms.push(term.to_owned());
+        }
+    }
+    terms.truncate(if universal_2 { 100 } else { 1_000 });
+    terms
+}
+
+/// The API for a dictation, or `None` when it goes to the async API: the
+/// Async mode, Universal-2, or audio or terms over the Sync API's limits.
+fn sync_endpoint(
+    job: &Job<'_>,
+    terms: &[String],
+    audio: Duration,
+    bytes: usize,
+) -> Option<Endpoint> {
+    let endpoint = match job.setting(MODE) {
+        Some("async") => return None,
+        Some("dictation") => Endpoint::Dictation,
+        _ => Endpoint::Sync,
+    };
+    let characters: usize = terms.iter().map(|t| t.chars().count()).sum();
+    let fits = job.model.id == STT_37.id
+        && audio <= SYNC_MAXIMUM_AUDIO
+        && bytes <= SYNC_MAXIMUM_BYTES
+        && terms.len() <= SYNC_MAXIMUM_TERMS
+        && characters <= SYNC_MAXIMUM_TERM_CHARACTERS;
+    fits.then_some(endpoint)
+}
+
+/// The job for the async API. AssemblyAI-STT-3.7 falls back to Universal-2 for
+/// a detected language it does not transcribe, and leaves out filler words and
+/// false starts, as the models before it did.
+fn submit_body(audio_url: &str, model: &Model, language: Option<&str>, terms: &[String]) -> Value {
+    let universal_2 = model.id == UNIVERSAL_2.id;
+    let speech_models: &[&str] = if universal_2 {
+        &[UNIVERSAL_2.id]
+    } else {
+        &[STT_37.id, UNIVERSAL_2.id]
+    };
+    let mut body = json!({
+        "audio_url": audio_url,
+        "speech_models": speech_models,
+        "disfluencies": false,
+    });
+    match language {
+        Some(language) => body["language_code"] = json!(language),
+        None => body["language_detection"] = json!(true),
+    }
+    if !terms.is_empty() {
+        if universal_2 {
+            body["word_boost"] = json!(terms);
+            body["boost_param"] = json!("high");
+        } else {
+            body["keyterms_prompt"] = json!(terms);
+        }
+    }
+    body
+}
+
+/// The text of a Sync or Dictation answer. The Dictation API returns the
+/// cleaned-up text in `llm_response`, or null when the rewrite failed, and
+/// then the verbatim transcript is still usable. Neither reports a language.
+fn parse_sync(
+    body: &str,
+    endpoint: Endpoint,
+    language: Option<&str>,
+    audio: Duration,
+) -> Result<Transcript, Error> {
+    let json = parse(body)?;
+    let text = text(&json)?;
+    let mut duration = json["audio_duration_ms"]
+        .as_f64()
+        .map_or(audio.as_secs_f64(), |ms| ms / 1000.0);
+    let (text, segments) = match endpoint {
+        Endpoint::Dictation => {
+            let cleaned = json["llm_response"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            if cleaned.is_none() {
+                let reason = json["llm_error"].as_str().unwrap_or("no rewrite");
+                eprintln!(
+                    "AssemblyAI: the Dictation API returned the text without cleanup ({reason})."
+                );
+            }
+            (cleaned.unwrap_or(text).to_owned(), Vec::new())
+        }
+        Endpoint::Sync => (text.to_owned(), sync_segments(&json)),
+    };
+    if let Some(end) = segments.iter().map(|s| s.end).reduce(f64::max) {
+        duration = duration.max(end);
+    }
+    Ok(Transcript {
+        text: text.trim().to_owned(),
+        language: language.map(str::to_owned),
+        duration: Some(duration),
+        segments,
+    })
+}
+
+/// A segment per word, as from the async API. The Sync API leaves out the
+/// times of words it cannot align; such a word joins the segment before it
+/// (or after it, at the start), so no text is lost.
+fn sync_segments(json: &Value) -> Vec<Segment> {
+    let mut segments: Vec<Segment> = Vec::new();
+    let mut leading: Vec<&str> = Vec::new();
+    for word in json["words"].as_array().into_iter().flatten() {
+        let Some(text) = word["text"]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        else {
+            continue;
+        };
+        let times = milliseconds(word, "start").zip(milliseconds(word, "end"));
+        match times {
+            Some((start, end))
+                if end >= start && segments.last().is_none_or(|last| start >= last.start) =>
+            {
+                leading.push(text);
+                segments.push(Segment {
+                    text: leading.join(" "),
+                    start,
+                    end,
+                    no_speech_probability: None,
+                });
+                leading.clear();
+            }
+            _ => match segments.last_mut() {
+                Some(last) => {
+                    last.text.push(' ');
+                    last.text.push_str(text);
+                }
+                None => leading.push(text),
+            },
+        }
+    }
+    segments
+}
+
+/// A finished job: the text, the detected language or else the requested
+/// one, and a segment per word.
+fn parse_completed(json: &Value, requested: Option<&str>) -> Result<Transcript, Error> {
+    let text = text(json)?;
+    let segments: Vec<Segment> = json["words"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|word| {
+            let text = word["text"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())?;
+            let (start, end) = milliseconds(word, "start").zip(milliseconds(word, "end"))?;
+            (end >= start).then(|| Segment {
+                text: text.to_owned(),
+                start,
+                end,
+                no_speech_probability: None,
+            })
+        })
+        .collect();
+    let last_word = segments.iter().map(|s| s.end).reduce(f64::max);
+    let duration = match (json["audio_duration"].as_f64(), last_word) {
+        (Some(audio), Some(last)) => Some(audio.max(last)),
+        (audio, last) => audio.or(last),
+    };
+    let language = json["language_code"]
+        .as_str()
+        .filter(|l| !l.trim().is_empty())
+        .or(requested);
+    Ok(Transcript {
+        text: text.trim().to_owned(),
+        language: language.map(str::to_owned),
+        duration,
+        segments,
+    })
+}
+
+/// The `text` of an answer; a silent recording legitimately has none.
+fn text(json: &Value) -> Result<&str, Error> {
+    match &json["text"] {
+        Value::String(text) => Ok(text),
+        Value::Null if json.get("text").is_some() => Ok(""),
+        _ => Err(invalid_response()),
+    }
+}
+
+/// A time in milliseconds as seconds, when it is a number of at least zero.
+fn milliseconds(word: &Value, name: &str) -> Option<f64> {
+    word[name]
+        .as_f64()
+        .filter(|ms| ms.is_finite() && *ms >= 0.0)
+        .map(|ms| ms / 1000.0)
+}
+
+fn parse(body: &str) -> Result<Value, Error> {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(invalid_response)
+}
+
+fn required<'a>(json: &'a Value, name: &str) -> Result<&'a str, Error> {
+    json[name]
+        .as_str()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(invalid_response)
+}
+
+fn invalid_response() -> Error {
+    Error::new(
+        ErrorKind::Server,
+        "AssemblyAI returned an invalid or incomplete response.",
+    )
+}
+
+fn main() -> std::io::Result<()> {
+    cloud::run(AssemblyAi::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloud::Plugin;
+    use cloud::testing::{Received, configure, dictate, fake_service, initialize};
+
+    /// A plugin whose three APIs are paths of the fake service.
+    fn at(url: &str) -> AssemblyAi {
+        AssemblyAi {
+            base_url: url.to_owned(),
+            sync_url: format!("{url}/sync"),
+            dictation_url: format!("{url}/dictation"),
+            poll_interval: Duration::from_millis(1),
+        }
+    }
+
+    fn configured(url: &str, values: Value) -> Plugin<AssemblyAi> {
+        let mut plugin = Plugin::new(at(url));
+        configure(
+            &mut plugin,
+            json!({"values": values, "secrets": {"api-key": "aai-test"}}),
+        );
+        plugin
+    }
+
+    fn ok(body: Value) -> (&'static str, String) {
+        ("200 OK", body.to_string())
+    }
+
+    /// The JSON of the form's `config` part.
+    fn config(request: &Received) -> Value {
+        let text = request.text();
+        let part = text.split("name=\"config\"\r\n\r\n").nth(1).unwrap();
+        serde_json::from_str(part.split("\r\n").next().unwrap()).unwrap()
+    }
+
+    fn json_body(request: &Received) -> Value {
+        serde_json::from_slice(&request.body).unwrap()
+    }
+
+    #[test]
+    fn offers_both_models_with_their_languages() {
+        let mut plugin = Plugin::new(AssemblyAi::new());
+        let info = initialize(&mut plugin);
+        let models = info["models"].as_array().unwrap();
+        assert_eq!(models[0]["id"], "assemblyai-stt-3-7");
+        assert_eq!(models[1]["id"], "universal-2");
+        assert_eq!(
+            models[1]["supportedLanguages"].as_array().unwrap().len(),
+            37
+        );
+        assert_eq!(info["supportedLanguages"].as_array().unwrap().len(), 32);
+        assert_eq!(info["supportsTranslation"], false);
+        let engine = AssemblyAi::new();
+        for retired in ["universal-3-5-pro", "universal-3-pro", "unknown"] {
+            assert_eq!(engine.model(retired), Some(&STT_37));
+        }
+    }
+
+    #[test]
+    fn sends_a_dictation_to_the_sync_api() {
+        let words = json!([{"text": "Hallo", "start": 120, "end": 480},
+                           {"text": "Welt.", "start": 520, "end": 900}]);
+        let body = json!({"text": " Hallo Welt. ", "audio_duration_ms": 1000, "words": words});
+        let (url, received) = fake_service(vec![ok(body)]);
+        let mut plugin = configured(&url, json!({}));
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation", "language": "de", "prompt": "TypeWhisper; Groq, Linux"}),
+            &[0.1; 1600],
+        );
+        assert_eq!(reply["result"]["text"], "Hallo Welt.");
+        assert_eq!(reply["result"]["language"], "de");
+        let request = received.recv().unwrap();
+        assert!(request.head.starts_with("POST /sync "));
+        assert_eq!(request.header("Authorization"), Some("aai-test"));
+        assert_eq!(request.header("X-AAI-Model"), Some("universal-3-6-pro"));
+        assert!(
+            request
+                .text()
+                .contains("name=\"audio\"; filename=\"audio.wav\"")
+        );
+        assert_eq!(
+            config(&request),
+            json!({"timestamps": true, "language_codes": ["de"],
+                   "keyterms_prompt": ["TypeWhisper", "Groq", "Linux"]})
+        );
+    }
+
+    #[test]
+    fn the_dictation_mode_takes_the_cleaned_up_text() {
+        let cleaned = json!({"text": "ähm also hallo", "llm_response": "Hallo."});
+        let failed = json!({"text": "ähm also hallo", "llm_response": null, "llm_error": "busy"});
+        let (url, received) = fake_service(vec![ok(cleaned), ok(failed)]);
+        let mut plugin = configured(&url, json!({"transcriptionMode": "dictation"}));
+        let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.1; 1600]);
+        assert_eq!(reply["result"]["text"], "Hallo.");
+        let request = received.recv().unwrap();
+        assert!(request.head.starts_with("POST /dictation "));
+        assert_eq!(request.header("X-AAI-Model"), None);
+        assert_eq!(config(&request), json!({}));
+        let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.1; 1600]);
+        assert_eq!(reply["result"]["text"], "ähm also hallo");
+    }
+
+    #[test]
+    fn the_async_mode_uploads_starts_a_job_and_asks_until_it_is_done() {
+        let words = json!([{"text": "Hello", "start": 0, "end": 400},
+                           {"text": "there.", "start": 450, "end": 800}]);
+        let (url, received) = fake_service(vec![
+            ok(json!({"upload_url": "https://cdn.assemblyai.com/upload/abc"})),
+            ok(json!({"id": "job-1", "status": "queued"})),
+            ok(json!({"id": "job-1", "status": "processing"})),
+            ok(
+                json!({"id": "job-1", "status": "completed", "text": "Hello there.",
+                      "language_code": "en", "audio_duration": 1, "words": words}),
+            ),
+        ]);
+        let mut plugin = configured(&url, json!({"transcriptionMode": "async"}));
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation", "prompt": "TypeWhisper"}),
+            &[0.1; 1600],
+        );
+        assert_eq!(reply["result"]["text"], "Hello there.");
+        assert_eq!(reply["result"]["language"], "en");
+        let upload = received.recv().unwrap();
+        assert!(upload.head.starts_with("POST /v2/upload "));
+        assert_eq!(
+            upload.header("Content-Type"),
+            Some("application/octet-stream")
+        );
+        assert!(upload.body.starts_with(b"RIFF"));
+        let submit = received.recv().unwrap();
+        assert!(submit.head.starts_with("POST /v2/transcript "));
+        assert_eq!(
+            json_body(&submit),
+            json!({"audio_url": "https://cdn.assemblyai.com/upload/abc",
+                   "speech_models": ["assemblyai-stt-3-7", "universal-2"],
+                   "disfluencies": false, "language_detection": true,
+                   "keyterms_prompt": ["TypeWhisper"]})
+        );
+        for _ in 0..2 {
+            let poll = received.recv().unwrap();
+            assert!(poll.head.starts_with("GET /v2/transcript/job-1 "));
+            assert_eq!(poll.header("Authorization"), Some("aai-test"));
+        }
+    }
+
+    #[test]
+    fn universal_2_goes_to_the_async_api_with_word_boost() {
+        let (url, received) = fake_service(vec![
+            ok(json!({"upload_url": "https://cdn.assemblyai.com/upload/abc"})),
+            ok(json!({"id": "job-2", "status": "queued"})),
+            ok(json!({"status": "completed", "text": "Dobrý den."})),
+        ]);
+        let mut plugin = configured(&url, json!({"selectedModel": "universal-2"}));
+        let long = "x".repeat(51);
+        let prompt = format!("TypeWhisper, {long}");
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation", "language": "cs", "prompt": prompt}),
+            &[0.1; 1600],
+        );
+        assert_eq!(reply["result"]["text"], "Dobrý den.");
+        assert_eq!(reply["result"]["language"], "cs");
+        received.recv().unwrap();
+        assert_eq!(
+            json_body(&received.recv().unwrap()),
+            json!({"audio_url": "https://cdn.assemblyai.com/upload/abc",
+                   "speech_models": ["universal-2"], "disfluencies": false,
+                   "language_code": "cs", "word_boost": ["TypeWhisper"],
+                   "boost_param": "high"})
+        );
+    }
+
+    #[test]
+    fn a_failed_sync_request_falls_back_to_the_async_api_but_a_wrong_key_does_not() {
+        let (url, received) = fake_service(vec![
+            (
+                "503 Service Unavailable",
+                json!({"error": "busy"}).to_string(),
+            ),
+            ok(json!({"upload_url": "https://cdn.assemblyai.com/upload/abc"})),
+            ok(json!({"id": "job-3", "status": "completed", "text": "Fine."})),
+            ok(json!({"id": "job-3", "status": "completed", "text": "Fine."})),
+            (
+                "401 Unauthorized",
+                json!({"error": "Invalid API key"}).to_string(),
+            ),
+        ]);
+        let mut plugin = configured(&url, json!({}));
+        let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.1; 1600]);
+        assert_eq!(reply["result"]["text"], "Fine.");
+        let paths: Vec<String> = (0..4)
+            .map(|_| {
+                received
+                    .recv()
+                    .unwrap()
+                    .head
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert!(paths[0].starts_with("POST /sync "));
+        assert!(paths[1].starts_with("POST /v2/upload "));
+        assert!(paths[3].starts_with("GET /v2/transcript/job-3 "));
+        let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.1; 1600]);
+        assert_eq!(reply["error"]["data"]["kind"], "authentication");
+    }
+
+    #[test]
+    fn too_many_terms_skip_the_sync_api() {
+        let prompt: Vec<String> = (0..101).map(|i| format!("Term{i}")).collect();
+        let (url, received) = fake_service(vec![
+            ok(json!({"upload_url": "https://cdn.assemblyai.com/upload/abc"})),
+            ok(json!({"id": "job-4", "status": "completed", "text": "Ok."})),
+            ok(json!({"id": "job-4", "status": "completed", "text": "Ok."})),
+        ]);
+        let mut plugin = configured(&url, json!({}));
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation", "prompt": prompt.join(", ")}),
+            &[0.1; 1600],
+        );
+        assert_eq!(reply["result"]["text"], "Ok.");
+        assert!(
+            received
+                .recv()
+                .unwrap()
+                .head
+                .starts_with("POST /v2/upload ")
+        );
+    }
+
+    #[test]
+    fn a_failed_job_is_an_invalid_request() {
+        let (url, _received) = fake_service(vec![
+            ok(json!({"upload_url": "https://cdn.assemblyai.com/upload/abc"})),
+            ok(json!({"id": "job-5", "status": "queued"})),
+            ok(json!({"id": "job-5", "status": "error", "error": "Audio too short"})),
+        ]);
+        let mut plugin = configured(&url, json!({"transcriptionMode": "async"}));
+        let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.1; 1600]);
+        assert_eq!(reply["error"]["data"]["kind"], "invalidRequest");
+    }
+
+    #[test]
+    fn refuses_a_language_the_model_does_not_transcribe() {
+        let (url, received) = fake_service(vec![]);
+        let mut plugin = configured(&url, json!({}));
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation", "language": "cs"}),
+            &[0.1; 1600],
+        );
+        assert_eq!(reply["error"]["data"]["kind"], "invalidRequest");
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn words_without_times_join_their_neighbours() {
+        let body = json!({"text": "so Hello big world", "words": [
+            {"text": "so"}, {"text": "Hello", "start": 100, "end": 300},
+            {"text": "big"}, {"text": "world", "start": 400, "end": 1200}]});
+        let transcript = parse_sync(
+            &body.to_string(),
+            Endpoint::Sync,
+            Some("en"),
+            Duration::ZERO,
+        )
+        .unwrap();
+        let texts: Vec<&str> = transcript
+            .segments
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(texts, ["so Hello big", "world"]);
+        assert_eq!(transcript.duration, Some(1.2));
+    }
+
+    #[test]
+    fn a_silent_recording_has_no_text() {
+        let body = json!({"status": "completed", "text": null, "audio_duration": 2});
+        let transcript = parse_completed(&body, None).unwrap();
+        assert_eq!(transcript.text, "");
+        assert_eq!(transcript.duration, Some(2.0));
+        assert!(parse_completed(&json!({"status": "completed"}), None).is_err());
+    }
+
+    #[test]
+    fn the_manifest_names_the_plugin() {
+        let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
+        assert_eq!(manifest["id"], PLUGIN_ID);
+        assert_eq!(manifest["executable"], "bin/tw-plugin-assemblyai");
+        let options: Vec<&str> = manifest["settings"][0]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(options, ["sync", "dictation", "async"]);
+    }
+}

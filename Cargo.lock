@@ -2568,11 +2568,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-plugin-assemblyai"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
 name = "tw-plugin-catalog"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "tw-plugin-gladia"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
 ]
 
 [[package]]
@@ -2633,6 +2651,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "tw-plugin-speechmatics"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
 ]
 
 [[package]]

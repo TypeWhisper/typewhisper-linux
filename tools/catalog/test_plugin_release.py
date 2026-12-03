@@ -214,14 +214,16 @@ class Feed(unittest.TestCase):
 
     def test_the_first_release_of_every_plugin_makes_a_valid_feed(self):
         published = None
-        for slug in ("groq", "openai", "openai-compatible", "parakeet", "whisper-cpp"):
+        for slug in ("groq", "assemblyai", "gladia", "openai", "openai-compatible", "parakeet", "speechmatics", "whisper-cpp"):
             self.zip_for(slug)
             result = self.feed(slug, published)
             self.assertEqual(result.returncode, 0, result.stderr)
             published = json.loads((self.tmp / "plugins-v1.json").read_text())
         self.assertEqual([entry["id"] for entry in published["plugins"]],
-                         ["com.typewhisper.groq", "com.typewhisper.openai", "com.typewhisper.openai-compatible",
-                          "com.typewhisper.parakeet", "com.typewhisper.whisper-cpp"])
+                         ["com.typewhisper.groq", "com.typewhisper.assemblyai", "com.typewhisper.gladia",
+                          "com.typewhisper.openai", "com.typewhisper.openai-compatible",
+                          "com.typewhisper.parakeet", "com.typewhisper.speechmatics",
+                          "com.typewhisper.whisper-cpp"])
         groq = published["plugins"][0]
         self.assertEqual(groq["description"], "Cloud speech recognition with Whisper on Groq")
         self.assertEqual(groq["descriptions"]["de"], "Cloud-Spracherkennung mit Whisper auf Groq")

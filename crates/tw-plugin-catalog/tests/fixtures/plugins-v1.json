@@ -225,6 +225,117 @@
       }
     },
     {
+      "id": "com.typewhisper.assemblyai",
+      "name": "AssemblyAI",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with AssemblyAI",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit AssemblyAI"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/assemblyai/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.AssemblyAI",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-assemblyai-v0.1.0/com.typewhisper.assemblyai-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "143a06d9084d5d3068478337d89dabd4680f7923934d6f288f39d2229a874a2f",
+            "size": 3410130
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-assemblyai-v0.1.0/com.typewhisper.assemblyai-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "1bbc046a0057d871d9302a235a6b9b2927a1f65fa1e25df762a87cdb216cc950",
+            "size": 3310130
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-assemblyai",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.gladia",
+      "name": "Gladia",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Gladia",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Gladia"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/gladia/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Gladia",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gladia-v0.1.0/com.typewhisper.gladia-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "c28ec686ef0f1ff4ab232dc510ffb384a7a8aa516a075672d6ca9463861c8db3",
+            "size": 3406078
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gladia-v0.1.0/com.typewhisper.gladia-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "cbc5bcce39dee1676b079e1123ef77789692d459dcb850b840162a1de3563ce2",
+            "size": 3306078
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-gladia",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.speechmatics",
+      "name": "Speechmatics",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Speechmatics",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Speechmatics"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/speechmatics/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Speechmatics",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-speechmatics-v0.1.0/com.typewhisper.speechmatics-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "a065776f40c16e5fd1946870ff311aaef91925bd50dced125c6129a6807accf4",
+            "size": 3412156
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-speechmatics-v0.1.0/com.typewhisper.speechmatics-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "4ac015f6c297caf40b9121353a3c5cd1e639fec373e7120e9a56dd0f75c025df",
+            "size": 3312156
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-speechmatics",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
       "id": "com.typewhisper.claude",
       "name": "Claude",
       "version": "0.1.0",
