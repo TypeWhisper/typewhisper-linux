@@ -9,12 +9,14 @@
 //! published plugin, lowers a plugin's version, or changes a published version
 //! in place: the app only offers a higher version as an update, and a release
 //! whose files change under the same version no longer matches the checksums
-//! that some users already downloaded against.
+//! that some users already downloaded against. Only the ways to install a
+//! published version may change, as its system package or Flathub add-on can
+//! come after the release.
 
 use std::collections::HashSet;
 use std::process::ExitCode;
 
-use tw_plugin_catalog::Catalog;
+use tw_plugin_catalog::{Catalog, Entry};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -87,7 +89,7 @@ fn compare(feed: &Catalog, published: &Catalog) -> Vec<String> {
                 "{} would go down from version {} to {}",
                 old.id, old.version, new.version
             ));
-        } else if new.version == old.version && new != old {
+        } else if new.version == old.version && files_and_needs(new) != files_and_needs(old) {
             problems.push(format!(
                 "{} {} is published with other contents; raise the version in its manifest.json",
                 old.id, old.version
@@ -95,6 +97,17 @@ fn compare(feed: &Catalog, published: &Catalog) -> Vec<String> {
         }
     }
     problems
+}
+
+/// The entry without its system package and Flathub add-on, which may
+/// follow a release.
+fn files_and_needs(entry: &Entry) -> Entry {
+    let mut entry = entry.clone();
+    entry.package = None;
+    if let Some(flatpak) = &mut entry.flatpak {
+        flatpak.extension = None;
+    }
+    entry
 }
 
 #[cfg(test)]
@@ -163,6 +176,18 @@ mod tests {
                 "com.typewhisper.groq 0.1.0 is published with other contents; raise the version in its manifest.json"
             ]
         );
+    }
+
+    #[test]
+    fn a_package_or_an_addon_may_follow_the_release() {
+        let mut later = entry("0.1.0", 10);
+        later["package"] = json!({"name": "typewhisper-plugin-groq", "formats": ["deb", "rpm"]});
+        later["flatpak"]["extension"] = json!("com.typewhisper.TypeWhisper.Plugin.Groq");
+        let published = catalog(vec![entry("0.1.0", 10)]);
+        assert!(compare(&catalog(vec![later.clone()]), &published).is_empty());
+        // The files still may not change.
+        later["flatpak"]["downloads"]["x64"]["size"] = json!(11);
+        assert_eq!(compare(&catalog(vec![later]), &published).len(), 1);
     }
 
     #[test]

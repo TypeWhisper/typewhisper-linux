@@ -49,7 +49,8 @@ The feed check is `cargo run -p tw-plugin-catalog --example check_feed -- <new> 
 It refuses the feed when the app would refuse it or drop any entry, when a
 published plugin is missing, when a version goes down, and when a published
 version changes in place. So a version can be released once; for new files,
-raise the version. A failed run publishes nothing, or, if it stopped after the
+raise the version. Only its `package` and Flathub add-on (`flatpak.extension`)
+may be added later, since they can come after the release. A failed run publishes nothing, or, if it stopped after the
 release, publishes the feed when it runs again.
 
 ## Where the entry comes from
