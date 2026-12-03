@@ -3768,37 +3768,32 @@ fn stop_recording(app: Rc<App>) {
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
+        // Snippets and corrections first: a correction that removes every
+        // word leaves no speech, and the recording is kept as failed.
+        let transcribed = with_vocabulary(transcribed, |text| {
+            let app = Rc::clone(&app);
+            async move { vocabulary::process(&app, &text).await }
+        })
+        .await;
         // The recording has ended, so its file is complete.
         let no_speech = tr("No speech detected");
         let lost = tr("The speech model stopped unexpectedly.");
         let needs_key = tr("An API key is required for transcription.");
-        let kept = app.finish_recovery(match &transcribed {
-            Ok(Heard::TooShort) => End::TooShort,
-            Ok(Heard::Silent) => End::Silent,
-            Ok(Heard::Text(text)) if text.is_empty() => End::Empty(&no_speech),
-            Ok(Heard::Text(_)) => End::Transcribed,
-            Err(CallError::Failed(error)) => End::Failed(error),
-            Err(CallError::NeedsKey) => End::Failed(&needs_key),
-            Err(CallError::Lost) => End::Failed(&lost),
-        });
+        let kept = app.finish_recovery(recording_end(&transcribed, &no_speech, &needs_key, &lost));
 
         // What the indicator ends on: how the text left, or `Err` with the
         // reason it did not.
         let outcome = match transcribed {
             Ok(Heard::TooShort | Heard::Silent) => Err(no_speech),
-            Ok(Heard::Text(text)) if text.is_empty() => Err(no_speech),
-            Ok(Heard::Text(text)) => match vocabulary::process(&app, &text).await {
-                // A correction that removes every word leaves nothing to insert.
-                text if text.trim().is_empty() => Err(no_speech),
-                text => {
-                    app.ui.home.show_last(&text);
-                    app.state.borrow_mut().last_transcription = Some(text.clone());
-                    app.refresh_status_menu();
-                    deliver(&app, &text, inserter, output, target)
-                        .await
-                        .map(|delivered| (delivered, text))
-                }
-            },
+            Ok(Heard::Text(text)) if text.trim().is_empty() => Err(no_speech),
+            Ok(Heard::Text(text)) => {
+                app.ui.home.show_last(&text);
+                app.state.borrow_mut().last_transcription = Some(text.clone());
+                app.refresh_status_menu();
+                deliver(&app, &text, inserter, output, target)
+                    .await
+                    .map(|delivered| (delivered, text))
+            }
             Err(CallError::Failed(error)) => Err(error),
             Err(CallError::NeedsKey) => Err(needs_key),
             // The setup starts a new process, which loads the model again.
@@ -3852,6 +3847,42 @@ fn stop_recording(app: Rc<App>) {
             Err(error) => app.dictation_failed(&error),
         }
     });
+}
+
+/// A dictation's text after `process`, the snippets and corrections. Text
+/// the engine left empty does not go through them.
+async fn with_vocabulary<F, Fut>(
+    transcribed: Result<Heard, CallError>,
+    process: F,
+) -> Result<Heard, CallError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = String>,
+{
+    match transcribed {
+        Ok(Heard::Text(text)) if !text.is_empty() => Ok(Heard::Text(process(text).await)),
+        other => other,
+    }
+}
+
+/// How a dictation's recording ends for the recovery, judged on its text
+/// after snippets and corrections, as the indicator judges it.
+fn recording_end<'a>(
+    transcribed: &'a Result<Heard, CallError>,
+    no_speech: &'a str,
+    needs_key: &'a str,
+    lost: &'a str,
+) -> End<'a> {
+    match transcribed {
+        Ok(Heard::TooShort) => End::TooShort,
+        Ok(Heard::Silent) => End::Silent,
+        // A correction can leave nothing but spaces.
+        Ok(Heard::Text(text)) if text.trim().is_empty() => End::Empty(no_speech),
+        Ok(Heard::Text(_)) => End::Transcribed,
+        Err(CallError::Failed(error)) => End::Failed(error),
+        Err(CallError::NeedsKey) => End::Failed(needs_key),
+        Err(CallError::Lost) => End::Failed(lost),
+    }
 }
 
 impl Heard {
@@ -4275,6 +4306,35 @@ impl CallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dictation_that_corrections_empty_is_kept_as_failed() {
+        let context = glib::MainContext::new();
+        let corrected = |transcribed| {
+            context.block_on(with_vocabulary(transcribed, |_| async { " ".to_owned() }))
+        };
+        let emptied = corrected(Ok(Heard::Text("um".to_owned())));
+        assert!(matches!(
+            recording_end(&emptied, "none", "key", "lost"),
+            End::Empty("none")
+        ));
+        let kept = context.block_on(with_vocabulary(
+            Ok(Heard::Text("hello".to_owned())),
+            |text| async move { text.to_uppercase() },
+        ));
+        assert!(matches!(&kept, Ok(Heard::Text(text)) if text == "HELLO"));
+        assert!(matches!(
+            recording_end(&kept, "none", "key", "lost"),
+            End::Transcribed
+        ));
+        // Empty text and failures do not go through the snippets.
+        let empty = corrected(Ok(Heard::Text(String::new())));
+        assert!(matches!(&empty, Ok(Heard::Text(text)) if text.is_empty()));
+        assert!(matches!(
+            recording_end(&corrected(Err(CallError::Lost)), "none", "key", "lost"),
+            End::Failed("lost")
+        ));
+    }
 
     fn plugin(id: &str, name: &str, category: &str) -> InstalledPlugin {
         let manifest = json!({
