@@ -259,6 +259,9 @@ fn transcribe(
     params.set_no_context(true);
     params.set_language(language);
     params.set_translate(options.translate && loaded.model.translates());
+    if let Some(prompt) = conditioning_prompt(options.prompt.as_deref()) {
+        params.set_initial_prompt(&prompt);
+    }
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
@@ -306,6 +309,51 @@ fn transcribe(
 /// whisper.cpp's times are in hundredths of a second.
 fn seconds(centiseconds: i64) -> f64 {
     centiseconds.max(0) as f64 / 100.0
+}
+
+/// The most characters Whisper reads before the recording, as on macOS.
+const PROMPT_MAX_CHARS: usize = 500;
+const TERMS_PREFIX: &str = "The audio may contain these names or technical terms: ";
+
+/// What Whisper reads before the recording, made from the dictionary terms
+/// in `prompt` as the macOS app's WhisperKit plugin makes it: a bare list of
+/// terms throws Whisper off, a sentence that names them helps it spell them.
+fn conditioning_prompt(prompt: Option<&str>) -> Option<String> {
+    // C strings end at a zero byte.
+    let prompt: String = prompt?
+        .trim()
+        .chars()
+        .filter(|&c| c != '\0')
+        .take(PROMPT_MAX_CHARS)
+        .collect();
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let terms: Vec<&str> = prompt
+        .split(',')
+        .map(str::trim)
+        .filter(|term| !term.is_empty() && seen.insert(term.to_lowercase()))
+        .collect();
+    let listed = prompt
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|term| !term.is_empty());
+    if terms.is_empty() || !listed.eq(terms.iter().copied()) {
+        return Some(prompt.to_owned());
+    }
+    let budget = PROMPT_MAX_CHARS - TERMS_PREFIX.chars().count() - 1;
+    let mut list = String::new();
+    for term in terms {
+        let separator = if list.is_empty() { "" } else { ", " };
+        if list.chars().count() + separator.len() + term.chars().count() > budget {
+            break;
+        }
+        list.push_str(separator);
+        list.push_str(term);
+    }
+    (!list.is_empty()).then(|| format!("{TERMS_PREFIX}{list}."))
 }
 
 /// The one of `hints` that Whisper finds most likely in the first 30 seconds,
@@ -484,6 +532,26 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_dictionary_terms_in_a_sentence() {
+        assert_eq!(
+            conditioning_prompt(Some(" Kubernetes, TypeWhisper ")).as_deref(),
+            Some("The audio may contain these names or technical terms: Kubernetes, TypeWhisper.")
+        );
+        assert_eq!(conditioning_prompt(Some(" \n ")), None);
+        assert_eq!(conditioning_prompt(None), None);
+        // Text that is no list of terms stays as it is, without zero bytes.
+        assert_eq!(
+            conditioning_prompt(Some("Notes on\nKubernetes\0")).as_deref(),
+            Some("Notes on\nKubernetes")
+        );
+        let many: Vec<String> = (0..100).map(|i| format!("Term{i}")).collect();
+        let many = many.join(", ");
+        let prompt = conditioning_prompt(Some(&many)).unwrap();
+        assert!(prompt.chars().count() <= PROMPT_MAX_CHARS);
+        assert!(prompt.starts_with(TERMS_PREFIX) && prompt.ends_with('.'));
+    }
 
     #[test]
     fn detects_only_among_the_selected_languages() {

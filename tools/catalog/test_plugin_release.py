@@ -50,7 +50,8 @@ def fake_build(root, slug):
 
 class Names(unittest.TestCase):
     def test_a_tag_names_a_plugin_and_its_version(self):
-        result = run("info", "--tag", "plugin-openai-compatible-v0.1.0")
+        version = plugin_release.Plugin("openai-compatible").version
+        result = run("info", "--tag", f"plugin-openai-compatible-v{version}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("id=com.typewhisper.openai-compatible\n", result.stdout)
         self.assertIn("addon_manifest=packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.json\n",
@@ -217,14 +218,19 @@ class Feed(unittest.TestCase):
 
     def test_the_first_release_of_every_plugin_makes_a_valid_feed(self):
         published = None
-        for slug in ("groq", "openai", "openai-compatible", "parakeet", "whisper-cpp"):
+        for slug in ("groq", "assemblyai", "cohere", "deepgram", "elevenlabs", "gemini", "gladia", "mistral", "openai",
+                     "openai-compatible", "openrouter", "parakeet", "speechmatics", "whisper-cpp", "xai"):
             self.zip_for(slug)
             result = self.feed(slug, published)
             self.assertEqual(result.returncode, 0, result.stderr)
             published = json.loads((self.tmp / "plugins-v1.json").read_text())
         self.assertEqual([entry["id"] for entry in published["plugins"]],
-                         ["com.typewhisper.groq", "com.typewhisper.openai", "com.typewhisper.openai-compatible",
-                          "com.typewhisper.parakeet", "com.typewhisper.whisper-cpp"])
+                         ["com.typewhisper.groq", "com.typewhisper.assemblyai", "com.typewhisper.cohere",
+                          "com.typewhisper.deepgram", "com.typewhisper.elevenlabs", "com.typewhisper.gemini",
+                          "com.typewhisper.gladia", "com.typewhisper.voxtral", "com.typewhisper.openai",
+                          "com.typewhisper.openai-compatible", "com.typewhisper.openrouter",
+                          "com.typewhisper.parakeet", "com.typewhisper.speechmatics",
+                          "com.typewhisper.whisper-cpp", "com.typewhisper.xai"])
         groq = published["plugins"][0]
         self.assertEqual(groq["description"], "Cloud speech recognition with Whisper on Groq")
         self.assertEqual(groq["descriptions"]["de"], "Cloud-Spracherkennung mit Whisper auf Groq")

@@ -713,8 +713,12 @@ impl DiscoverPage {
             Offer::Download { .. } | Offer::Package { .. } => {
                 gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast()
             }
-            Offer::Unavailable(reason) => gtk::Label::builder()
-                .label(unavailable_text(reason, package_form))
+            Offer::Unavailable(_) | Offer::Refused(_) => gtk::Label::builder()
+                .label(match &row.offer {
+                    Offer::Refused(reason) => reason.clone(),
+                    Offer::Unavailable(reason) => unavailable_text(reason, package_form),
+                    _ => String::new(),
+                })
                 .css_classes(["dim-label"])
                 .wrap(true)
                 .width_chars(12)

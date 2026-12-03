@@ -34,6 +34,7 @@ const TRANSCRIBE_FILE: &str = "transcribe-file";
 const COPY_LAST: &str = "copy-last-transcription";
 const HISTORY: &str = "history";
 const SETTINGS: &str = "settings";
+const ERROR_LOG: &str = "error-log";
 const ABOUT: &str = "about";
 const QUIT: &str = "quit";
 /// The prefixes of the IDs of an engine's or a model's entry.
@@ -197,6 +198,8 @@ pub enum Action {
     /// Opens the History window.
     History,
     Settings,
+    /// Opens the Error Log window, as on macOS.
+    ErrorLog,
     About,
     Quit,
 }
@@ -230,6 +233,7 @@ impl Action {
             COPY_LAST => Action::CopyLastTranscription,
             HISTORY => Action::History,
             SETTINGS => Action::Settings,
+            ERROR_LOG => Action::ErrorLog,
             ABOUT => Action::About,
             QUIT => Action::Quit,
             _ => return None,
@@ -430,6 +434,7 @@ impl Menu {
             Item::separator("separator-app"),
             Item::window(HISTORY, tr("History")),
             Item::window(SETTINGS, tr("Settings…")),
+            Item::window(ERROR_LOG, tr("Error Log")),
             Item::window(ABOUT, tr("About TypeWhisper")),
             Item::action(QUIT, tr("Quit"), true),
         ]);
@@ -668,6 +673,7 @@ mod tests {
                 "separator-app",
                 HISTORY,
                 SETTINGS,
+                ERROR_LOG,
                 ABOUT,
                 QUIT
             ]
@@ -1080,6 +1086,7 @@ mod tests {
                 TRANSCRIBE_FILE,
                 HISTORY,
                 SETTINGS,
+                ERROR_LOG,
                 ABOUT
             ]
         );

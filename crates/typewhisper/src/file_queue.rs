@@ -182,6 +182,17 @@ impl Queue {
             .count()
     }
 
+    /// How many files are done and how many failed, for what a batch says
+    /// when it ends.
+    pub fn outcome(&self) -> (usize, usize) {
+        let count =
+            |state: fn(&State) -> bool| self.items.iter().filter(|i| state(&i.state)).count();
+        (
+            count(|s| *s == State::Done),
+            count(|s| matches!(s, State::Failed(_))),
+        )
+    }
+
     /// Files that are done with text, for Copy All Text and Export All.
     pub fn with_text(&self) -> impl Iterator<Item = &Item> {
         self.items
@@ -237,6 +248,7 @@ mod tests {
         queue.set_state(ids[1], State::Failed("no".into()));
         queue.set_state(ids[2], State::Cancelled);
         assert_eq!(queue.processed(), 3);
+        assert_eq!(queue.outcome(), (1, 1));
         assert_eq!(queue.next_waiting(), None);
         queue.retry_all();
         assert_eq!(queue.item(ids[0]).unwrap().state, State::Done);

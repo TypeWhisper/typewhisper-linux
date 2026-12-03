@@ -2,7 +2,8 @@
 //
 // GNOME gives apps no always-on-top overlay, no way to learn the focused app and no
 // tray. This extension does all three for the TypeWhisper app and nothing else:
-// - it draws the dictation indicator from the app's StateChanged and Level signals;
+// - it draws the dictation indicator from the app's StateChanged and Level signals, as
+//   the app's IndicatorLayout says, and its notices in a card beside it;
 // - it reports focus changes to the app with FocusChangedWithId, only while the app runs;
 // - it shows the app's status menu from a button in the top bar while the app runs.
 //   The app sends the menu with its texts in the user's language, and shows a tray
@@ -18,6 +19,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -35,12 +37,31 @@ const PROTOCOL_VERSION = 1;
 // Owned while the extension shows the status menu, so that the app shows no tray icon.
 const EXTENSION_NAME = 'com.typewhisper.TypeWhisper.ShellExtension';
 // What the app may ask of this extension beyond the first version of the protocol.
-const FEATURES = ['cancel-key'];
+const FEATURES = ['cancel-key', 'indicator-layout'];
 
-// Distance from the bottom of the work area, and the pulse of the recording dot.
+// Distance from the edge of the work area, and the pulse of the recording dot. Minimal
+// sits closer to the edge.
 const EDGE_INSET = 20;
+const MINIMAL_EDGE_INSET = 8;
+const SIDE_INSET = 24;
+// Room between the indicator and the notice card.
+const NOTICE_GAP = 8;
 const PULSE_MS = 1000;
-const STATES = ['recording', 'processing', 'inserting', 'copied', 'error', 'cancelled'];
+const STATES = ['ready', 'recording', 'processing', 'inserting', 'copied', 'error', 'cancelled'];
+// The layout before the app names one: the indicator as it always was.
+const DEFAULT_LAYOUT = {
+    style: 'standard',
+    position: 'bottom',
+    alignment: 'center',
+    screen: 'active',
+    left: 'timer',
+    right: 'waveform',
+    model: '',
+    workflow: '',
+    app: null,
+};
+const STYLES = ['standard', 'compact', 'minimal'];
+const SPACING = {standard: 12, compact: 8, minimal: 8};
 const ICONS = {
     inserting: 'object-select-symbolic',
     copied: 'edit-copy-symbolic',
@@ -119,6 +140,93 @@ class BarModel {
     }
 }
 
+// One side of the indicator: a widget for each content, of which it shows one.
+class Slot {
+    constructor(drawBars) {
+        this.box = new St.BoxLayout({y_align: Clutter.ActorAlign.CENTER});
+        this.dot = new St.Widget({style_class: 'tw-dot', y_align: Clutter.ActorAlign.CENTER});
+        this.timer = new St.Label({style_class: 'tw-timer', y_align: Clutter.ActorAlign.CENTER});
+        // Decoration: the pill's name already says that it records.
+        this.waveform = new St.DrawingArea({
+            style_class: 'tw-waveform',
+            y_align: Clutter.ActorAlign.CENTER,
+            accessible_role: Atk.Role.INVALID,
+        });
+        this.waveform.connect('repaint', area => drawBars(area));
+        this.chip = new St.Label({style_class: 'tw-chip', y_align: Clutter.ActorAlign.CENTER});
+        this.chip.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this.app = new St.BoxLayout({style_class: 'tw-app', y_align: Clutter.ActorAlign.CENTER});
+        this.appIcon = new St.Icon({icon_size: 16, y_align: Clutter.ActorAlign.CENTER});
+        this.appName = new St.Label({style_class: 'tw-app-name', y_align: Clutter.ActorAlign.CENTER});
+        this.appName.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this.app.add_child(this.appIcon);
+        this.app.add_child(this.appName);
+        for (const child of [this.dot, this.timer, this.waveform, this.chip, this.app])
+            this.box.add_child(child);
+    }
+
+    // Shows `content`; the side stays empty when there is nothing to name, such as a
+    // workflow while none runs, or an app the app does not know.
+    show(content, layout) {
+        const text = content === 'workflow' ? layout.workflow : content === 'model' ? layout.model : '';
+        const chip = (content === 'workflow' || content === 'model') && Boolean(text);
+        const app = content === 'app' ? layout.app : null;
+        this.dot.visible = content === 'indicator';
+        this.timer.visible = content === 'timer';
+        this.waveform.visible = content === 'waveform';
+        this.chip.visible = chip;
+        this.chip.text = text ?? '';
+        this.app.visible = Boolean(app);
+        if (app) {
+            const known = appInfo(app);
+            this.appIcon.gicon = known.icon;
+            this.appName.text = known.name;
+        }
+        const shown = ['indicator', 'timer', 'waveform'].includes(content) || chip || Boolean(app);
+        this.box.visible = shown;
+    }
+
+    hide() {
+        this.box.visible = false;
+    }
+}
+
+// The icon and name of the app a dictation goes to, from the shell where it knows the
+// app, else as the app reported them.
+function appInfo(app) {
+    const system = Shell.AppSystem.get_default();
+    const id = String(app.id ?? '');
+    const known = id ? system.lookup_app(id) ?? system.lookup_app(`${id}.desktop`) : null;
+    if (known)
+        return {icon: known.get_icon(), name: known.get_name()};
+    let icon;
+    try {
+        icon = app.icon ? Gio.icon_new_for_string(app.icon) : null;
+    } catch {
+        icon = null;
+    }
+    return {
+        icon: icon ?? Gio.ThemedIcon.new('application-x-executable-symbolic'),
+        name: String(app.name || id),
+    };
+}
+
+// A layout from the app, with the defaults for what it leaves out or names unknown.
+function readLayout(json) {
+    let layout;
+    try {
+        layout = JSON.parse(json);
+    } catch {
+        return null;
+    }
+    if (typeof layout !== 'object' || layout === null)
+        return null;
+    const merged = {...DEFAULT_LAYOUT, ...layout};
+    if (!STYLES.includes(merged.style))
+        merged.style = DEFAULT_LAYOUT.style;
+    return merged;
+}
+
 export default class TypeWhisperExtension extends Extension {
     enable() {
         this._appOwner = null;
@@ -130,41 +238,65 @@ export default class TypeWhisperExtension extends Extension {
         this._state = 'idle';
         this._text = '';
         this._warning = '';
+        this._indicatorLayout = {...DEFAULT_LAYOUT};
+        // The monitor the indicator took when it appeared or a dictation began; it
+        // stays there during a dictation.
+        this._monitorIndex = -1;
+        this._noticeId = 0;
         this._cancelAction = Meta.KeyBindingAction.NONE;
         this._announcedTo = null;
 
-        // Left: what is happening (dot, spinner or icon) and, while recording,
-        // the elapsed time. Right: the step the app names while it works.
+        // Left: what is happening (dot, spinner or icon) and, while recording, the
+        // left side's content. Right: the step the app names while it works, or the
+        // right side's content while recording.
         this._indicator = new St.BoxLayout({
             style_class: 'tw-indicator',
             visible: false,
             accessible_role: Atk.Role.NOTIFICATION,
         });
         this._dot = new St.Widget({style_class: 'tw-dot', y_align: Clutter.ActorAlign.CENTER});
+        this._ready = new St.Widget({style_class: 'tw-dot tw-ready', y_align: Clutter.ActorAlign.CENTER});
         this._spinner = new Animation.Spinner(16);
         this._spinner.y_align = Clutter.ActorAlign.CENTER;
         this._spinner.play();
         this._icon = new St.Icon({style_class: 'tw-icon', y_align: Clutter.ActorAlign.CENTER});
-        this._timer = new St.Label({style_class: 'tw-timer', y_align: Clutter.ActorAlign.CENTER});
+        this._left = new Slot(area => this._drawBars(area));
         this._message = new St.Label({
             style_class: 'tw-message',
             y_align: Clutter.ActorAlign.CENTER,
             x_expand: true,
         });
+        this._message.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._spacer = new St.Widget({x_expand: true});
         this._phase = new St.Label({style_class: 'tw-phase', y_align: Clutter.ActorAlign.CENTER});
-        // Decoration: the pill's name already says that it records.
-        this._waveform = new St.DrawingArea({
-            style_class: 'tw-waveform',
-            y_align: Clutter.ActorAlign.CENTER,
-            accessible_role: Atk.Role.INVALID,
-        });
-        this._waveform.connect('repaint', area => this._drawBars(area));
-        for (const child of [this._dot, this._spinner, this._icon, this._timer, this._message,
-            this._spacer, this._phase, this._waveform])
+        this._right = new Slot(area => this._drawBars(area));
+        for (const child of [this._dot, this._ready, this._spinner, this._icon, this._left.box,
+            this._message, this._spacer, this._phase, this._right.box])
             this._indicator.add_child(child);
         // Top chrome stays above normal windows, like the shell's own OSDs.
         Main.layoutManager.addTopChrome(this._indicator);
+
+        // The notice card, beside the indicator, as on Windows. It takes no clicks.
+        this._notice = new St.BoxLayout({
+            style_class: 'tw-notice',
+            orientation: Clutter.Orientation.VERTICAL,
+            visible: false,
+            accessible_role: Atk.Role.NOTIFICATION,
+        });
+        this._noticeTitle = new St.Label({style_class: 'tw-notice-title'});
+        this._noticeText = new St.Label({style_class: 'tw-notice-text'});
+        this._noticeText.clutter_text.line_wrap = true;
+        this._noticeText.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        this._noticeText.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._noticeTrough = new St.Widget({style_class: 'tw-notice-trough', x_expand: true});
+        this._noticeBar = new St.Widget({style_class: 'tw-notice-bar'});
+        this._noticeTrough.add_child(this._noticeBar);
+        this._noticeTrough.connect('notify::width', () => this._sizeNoticeBar());
+        this._notice.add_child(this._noticeTitle);
+        this._notice.add_child(this._noticeText);
+        this._notice.add_child(this._noticeTrough);
+        Main.layoutManager.addTopChrome(this._notice);
+        this._noticeFraction = 1;
 
         this._menuButton = null;
         this._menuIcon = null;
@@ -186,7 +318,9 @@ export default class TypeWhisperExtension extends Extension {
                 this._appOwner = null;
                 this._announcedTo = null;
                 this._setCancelKey(false);
+                this._indicatorLayout = {...DEFAULT_LAYOUT};
                 this._setState('idle', '');
+                this._showNotice('', '', 0);
                 this._removeMenu();
             });
 
@@ -229,6 +363,25 @@ export default class TypeWhisperExtension extends Extension {
                     this._setState(state, text);
             });
 
+        this._layoutSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'IndicatorLayout',
+            APP_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [version, json] = params.deep_unpack();
+                if (version !== PROTOCOL_VERSION)
+                    return;
+                const layout = readLayout(json);
+                if (layout)
+                    this._setLayout(layout);
+            });
+
+        this._noticeSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'Notice',
+            APP_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [version, title, text, milliseconds] = params.deep_unpack();
+                if (version === PROTOCOL_VERSION)
+                    this._showNotice(title, text, milliseconds);
+            });
+
         this._levelSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'Level',
             APP_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _sender, _path, _iface, _signal, params) => {
@@ -238,11 +391,12 @@ export default class TypeWhisperExtension extends Extension {
                 this._level = level;
                 // Without the frame timer, each update moves the bars; it also
                 // starts the timer when animations were switched back on.
-                if (!this._frameId && this._waveform.visible)
+                if (!this._frameId && this._showsWaveform())
                     this._tickBars();
             });
 
         this._focusId = global.display.connect('notify::focus-window', () => this._reportFocus());
+        this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._monitorsChanged());
         this._acceleratorId = global.display.connect('accelerator-activated', (_d, action) => {
             if (action !== Meta.KeyBindingAction.NONE && action === this._cancelAction)
                 this._reportCancelKey();
@@ -253,43 +407,65 @@ export default class TypeWhisperExtension extends Extension {
         this._setCancelKey(false);
         global.display.disconnect(this._acceleratorId);
         global.display.disconnect(this._focusId);
+        Main.layoutManager.disconnect(this._monitorsId);
         Gio.DBus.session.signal_unsubscribe(this._stateSub);
         Gio.DBus.session.signal_unsubscribe(this._levelSub);
         Gio.DBus.session.signal_unsubscribe(this._menuSub);
         Gio.DBus.session.signal_unsubscribe(this._cancelKeySub);
         Gio.DBus.session.signal_unsubscribe(this._warningSub);
+        Gio.DBus.session.signal_unsubscribe(this._layoutSub);
+        Gio.DBus.session.signal_unsubscribe(this._noticeSub);
         Gio.bus_unwatch_name(this._watchId);
         Gio.bus_unown_name(this._nameId);
         this._removeMenu();
         this._menuEntries = null;
         this._stopTimer();
+        this._stopNotice();
         this._indicator.destroy();
         this._indicator = null;
+        this._notice.destroy();
+        this._notice = null;
+        this._noticeTitle = null;
+        this._noticeText = null;
+        this._noticeTrough = null;
+        this._noticeBar = null;
         this._dot = null;
+        this._ready = null;
         this._spinner = null;
         this._icon = null;
-        this._timer = null;
+        this._left = null;
         this._message = null;
         this._spacer = null;
         this._phase = null;
-        this._waveform = null;
+        this._right = null;
         this._bars = null;
         this._appOwner = null;
     }
 
     _setState(state, text) {
         this._stopTimer();
-        this._dot.remove_all_transitions();
+        for (const dot of this._dots())
+            dot.remove_all_transitions();
+        // A dictation begins: recording after something else, such as the dimmed dot
+        // between dictations or the last result.
+        const began = state === 'recording' && this._state !== 'recording';
         // A new state ends a warning; the app sends it again if it lasts.
         this._warning = '';
         this._state = state;
         this._text = text;
         if (state === 'idle') {
             this._indicator.hide();
+            this._placeNotice();
             return;
         }
-        this._timer.text = '0:00';
+        this._left.timer.text = '0:00';
+        this._right.timer.text = '0:00';
         this._layout();
+        // The monitor is picked when the indicator appears and when a dictation begins,
+        // also while it always shows. During a dictation it stays where it is, so it
+        // does not jump between monitors.
+        if (!this._indicator.visible || began)
+            this._monitorIndex = this._pickMonitor();
         this._indicator.show();
         this._place();
 
@@ -310,9 +486,31 @@ export default class TypeWhisperExtension extends Extension {
         this._place();
     }
 
+    // A new layout from the app, shown at once. A new screen setting moves a visible
+    // indicator too.
+    _setLayout(layout) {
+        const screenChanged = layout.screen !== this._indicatorLayout.screen;
+        this._indicatorLayout = layout;
+        if (!this._indicator.visible) {
+            this._placeNotice();
+            return;
+        }
+        if (screenChanged)
+            this._monitorIndex = this._pickMonitor();
+        this._layout();
+        this._place();
+        if (this._state === 'recording') {
+            this._startPulse();
+            if (!this._frameId)
+                this._tickBars();
+        }
+    }
+
     _layout() {
         // A state from a newer app shows its text, like a step of processing.
         const state = STATES.includes(this._state) ? this._state : 'processing';
+        const layout = this._indicatorLayout;
+        const minimal = layout.style === 'minimal';
         const recording = state === 'recording';
         const working = state === 'processing';
         const warned = this._warning !== '' && (recording || working);
@@ -320,30 +518,152 @@ export default class TypeWhisperExtension extends Extension {
         const message = state === 'copied' || state === 'error' || state === 'cancelled' ||
             (warned && recording);
 
-        this._indicator.style_class = `tw-indicator tw-state-${state}`;
+        this._indicator.style_class = `tw-indicator tw-state-${state} tw-style-${layout.style}`;
+        this._indicator.style = `spacing: ${SPACING[layout.style]}px;`;
         this._indicator.accessible_name = text;
         this._dot.visible = recording;
+        this._ready.visible = state === 'ready';
         this._spinner.visible = working;
         this._icon.visible = state in ICONS;
         this._icon.icon_name = ICONS[state] ?? '';
         this._icon.style_class = `tw-icon tw-${state}`;
-        this._timer.visible = recording;
         this._message.visible = message;
         this._message.text = text;
-        this._spacer.visible = !message;
-        this._phase.visible = working;
+        // Minimal keeps to its content; the pills spread theirs to the ends.
+        this._spacer.visible = !message && !minimal;
+        // Minimal shows the step only as a warning, as on macOS.
+        this._phase.visible = working && (!minimal || warned);
         this._phase.text = text;
-        this._waveform.visible = recording && !warned;
+        if (recording)
+            this._left.show(minimal ? 'none' : layout.left, layout);
+        else
+            this._left.hide();
+        if (recording && !warned)
+            this._right.show(layout.right, layout);
+        else
+            this._right.hide();
+    }
+
+    // Monitors came or went, and their numbers may have changed: the indicator and the
+    // notice card go to a monitor picked again, as when the indicator appears. Without
+    // monitors there is no work area to place them in; the next monitor places them.
+    _monitorsChanged() {
+        if (!this._indicator.visible && !this._notice.visible)
+            return;
+        if (!Main.layoutManager.monitors.length)
+            return;
+        this._monitorIndex = this._pickMonitor();
+        if (this._indicator.visible)
+            this._place();
+        else
+            this._placeNotice();
+    }
+
+    // The primary monitor, or where the user works: the monitor of the focused
+    // window, else the one with the pointer.
+    _pickMonitor() {
+        const layoutManager = Main.layoutManager;
+        if (this._indicatorLayout.screen === 'primary')
+            return layoutManager.primaryIndex;
+        const focused = global.display.focus_window?.get_monitor() ?? -1;
+        if (focused >= 0)
+            return focused;
+        const current = global.display.get_current_monitor();
+        return current >= 0 ? current : layoutManager.primaryIndex;
+    }
+
+    // Where an actor of this size goes on the indicator's monitor: at its edge and
+    // alignment, `offset` further from the edge.
+    _position(width, height, offset) {
+        const layoutManager = Main.layoutManager;
+        const index = this._monitorIndex >= 0 && this._monitorIndex < layoutManager.monitors.length
+            ? this._monitorIndex : layoutManager.primaryIndex;
+        const area = layoutManager.getWorkAreaForMonitor(index);
+        const layout = this._indicatorLayout;
+        const inset = (layout.style === 'minimal' ? MINIMAL_EDGE_INSET : EDGE_INSET) + offset;
+        let x = area.x + Math.floor((area.width - width) / 2);
+        if (layout.alignment === 'left')
+            x = area.x + SIDE_INSET;
+        else if (layout.alignment === 'right')
+            x = area.x + area.width - width - SIDE_INSET;
+        const y = layout.position === 'top'
+            ? area.y + inset : area.y + area.height - height - inset;
+        return [x, y];
     }
 
     _place() {
-        const monitor = Main.layoutManager.primaryMonitor;
-        const area = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
         const [, natWidth] = this._indicator.get_preferred_width(-1);
         const [, natHeight] = this._indicator.get_preferred_height(natWidth);
-        this._indicator.set_position(
-            area.x + Math.floor((area.width - natWidth) / 2),
-            area.y + area.height - natHeight - EDGE_INSET);
+        const [x, y] = this._position(natWidth, natHeight, 0);
+        this._indicator.set_position(x, y);
+        this._placeNotice();
+    }
+
+    // Shows a notice for `milliseconds`, beside a visible indicator without covering
+    // it; empty text hides the card.
+    _showNotice(title, text, milliseconds) {
+        this._stopNotice();
+        if (!text) {
+            this._notice.hide();
+            return;
+        }
+        this._noticeTitle.text = title;
+        this._noticeText.text = text;
+        this._notice.accessible_name = `${title}: ${text}`;
+        this._noticeFraction = 1;
+        this._sizeNoticeBar();
+        if (!this._indicator.visible)
+            this._monitorIndex = this._pickMonitor();
+        this._notice.show();
+        this._placeNotice();
+        const started = GLib.get_monotonic_time();
+        const duration = Math.max(1, milliseconds) * 1000;
+        this._noticeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+            this._noticeFraction = 1 - (GLib.get_monotonic_time() - started) / duration;
+            if (this._noticeFraction <= 0) {
+                this._noticeId = 0;
+                this._notice.hide();
+                return GLib.SOURCE_REMOVE;
+            }
+            this._sizeNoticeBar();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopNotice() {
+        if (this._noticeId) {
+            GLib.source_remove(this._noticeId);
+            this._noticeId = 0;
+        }
+    }
+
+    _sizeNoticeBar() {
+        const width = this._noticeTrough.width;
+        this._noticeBar.width = Math.max(0, Math.round(width * this._noticeFraction));
+    }
+
+    _placeNotice() {
+        if (!this._notice?.visible)
+            return;
+        let offset = 0;
+        if (this._indicator.visible) {
+            const [, width] = this._indicator.get_preferred_width(-1);
+            const [, height] = this._indicator.get_preferred_height(width);
+            offset = height + NOTICE_GAP;
+        }
+        const [, natWidth] = this._notice.get_preferred_width(-1);
+        const [, natHeight] = this._notice.get_preferred_height(natWidth);
+        const [x, y] = this._position(natWidth, natHeight, offset);
+        this._notice.set_position(x, y);
+    }
+
+    // The recording dots: the status and any side that shows one.
+    _dots() {
+        return [this._dot, this._left.dot, this._right.dot];
+    }
+
+    _showsWaveform() {
+        return this._left.waveform.visible || this._right.waveform.visible;
     }
 
     // Takes Esc from the other apps, or gives it back. Only in normal use: in the
@@ -411,16 +731,29 @@ export default class TypeWhisperExtension extends Extension {
             this._updateTimer();
             return GLib.SOURCE_CONTINUE;
         });
+        this._startPulse();
+    }
 
-        this._dot.opacity = 255;
-        if (St.Settings.get().enable_animations) {
-            this._dot.ease({
+    _startPulse() {
+        for (const dot of this._dots()) {
+            dot.remove_all_transitions();
+            dot.opacity = 255;
+            if (!dot.visible || !St.Settings.get().enable_animations)
+                continue;
+            dot.ease({
                 opacity: 140,
                 duration: PULSE_MS,
                 mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
                 repeatCount: -1,
                 autoReverse: true,
             });
+        }
+    }
+
+    _repaintBars() {
+        for (const slot of [this._left, this._right]) {
+            if (slot.waveform.visible)
+                slot.waveform.queue_repaint();
         }
     }
 
@@ -447,13 +780,13 @@ export default class TypeWhisperExtension extends Extension {
     _tickBars() {
         const animate = St.Settings.get().enable_animations;
         this._advanceBars(animate);
-        this._waveform.queue_repaint();
+        this._repaintBars();
         if (!animate || this._frameId)
             return;
         this._frameId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FRAME_MS, () => {
             const stillAnimated = St.Settings.get().enable_animations;
             this._advanceBars(stillAnimated);
-            this._waveform.queue_repaint();
+            this._repaintBars();
             if (stillAnimated)
                 return GLib.SOURCE_CONTINUE;
             this._frameId = 0;
@@ -490,8 +823,10 @@ export default class TypeWhisperExtension extends Extension {
     _updateTimer() {
         const seconds = Math.floor((GLib.get_monotonic_time() - this._recordingSince) / 1000000);
         const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-        if (this._timer.text !== text)
-            this._timer.text = text;
+        for (const timer of [this._left.timer, this._right.timer]) {
+            if (timer.text !== text)
+                timer.text = text;
+        }
     }
 
     _fetchMenu() {

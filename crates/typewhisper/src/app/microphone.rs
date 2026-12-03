@@ -16,6 +16,7 @@ use tw_platform::microphones::{self, Microphones};
 use tw_platform::settings::{self, Settings};
 
 use super::{App, Phase, discard_dictation, preroll};
+use crate::diagnostics::error_log::Category;
 use crate::microphone_priority::{Edit, Priority};
 use crate::pages::microphone::Notice;
 use crate::status_menu::MicrophoneChoice;
@@ -227,7 +228,7 @@ fn set_gain(app: &Rc<App>, setting: GainSetting) {
     app.microphone.borrow().gain.set(setting);
     let saved = app.settings.borrow_mut().set_values(stored_gain(setting));
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -319,7 +320,7 @@ fn apply(app: &Rc<App>, edit: Edit) {
     if edited {
         show_notice(app, None);
     }
-    changed(app);
+    changed(app, true);
 }
 
 /// Takes in what the audio server reports. A microphone in use that is gone
@@ -358,12 +359,13 @@ fn connected_changed(app: &Rc<App>, connected: Microphones) {
     if let Some(id) = gone(&recording).filter(|id| Some(id) != selected.as_ref()) {
         confirm_disconnect(app, id, false);
     }
-    changed(app);
+    changed(app, false);
 }
 
 /// Saves and shows the list after a change, and moves the test to the
-/// microphone a dictation would use now.
-fn changed(app: &Rc<App>) {
+/// microphone a dictation would use now. `asked` when the user changed it,
+/// not a microphone that came or went.
+fn changed(app: &Rc<App>, asked: bool) {
     let failed = {
         let mut microphone = app.microphone.borrow_mut();
         let mut settings = app.settings.borrow_mut();
@@ -376,10 +378,15 @@ fn changed(app: &Rc<App>) {
         }
     };
     if let Some(error) = failed {
-        app.toast(&tr_with(
+        let text = tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
-        ));
+        );
+        if asked {
+            app.notice(&text);
+        } else {
+            app.toast(&text);
+        }
     }
     app.ui
         .dictation
@@ -418,7 +425,7 @@ fn confirm_disconnect(app: &Rc<App>, id: String, selected: bool) {
         // As on macOS, the recording is dropped rather than transcribed with
         // a gap.
         if records && discard_dictation(&app) {
-            app.dictation_failed(&tr("Microphone disconnected"));
+            app.dictation_failed(&tr("Microphone disconnected"), Category::Recording);
         }
         if selected {
             let text = match app.microphone.borrow().priority.active() {

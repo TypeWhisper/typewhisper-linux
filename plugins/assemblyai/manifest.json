@@ -1,0 +1,26 @@
+{
+  "id": "com.typewhisper.assemblyai",
+  "name": "AssemblyAI",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-assemblyai",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"},
+  "settings": [
+    {
+      "key": "transcriptionMode",
+      "type": "choice",
+      "default": "sync",
+      "title": "Transcription",
+      "description": "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026.",
+      "options": [
+        {"value": "sync", "title": "Sync ($0.30/h)"},
+        {"value": "dictation", "title": "Dictation ($0.62/h)"},
+        {"value": "async", "title": "Async ($0.21/h)"}
+      ]
+    }
+  ]
+}

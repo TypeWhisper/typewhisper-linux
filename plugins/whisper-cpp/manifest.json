@@ -7,5 +7,6 @@
   "executable": "bin/tw-plugin-whisper-cpp",
   "categories": ["transcription"],
   "locality": "local",
-  "architectures": ["x64", "arm64"]
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported", "maxChars": 500}
 }

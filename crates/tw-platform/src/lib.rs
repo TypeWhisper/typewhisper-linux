@@ -16,6 +16,7 @@ pub mod insert;
 pub mod media;
 pub mod microphones;
 pub mod packagekit;
+pub mod policy;
 pub mod portal;
 pub mod secrets;
 pub mod settings;

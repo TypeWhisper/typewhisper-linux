@@ -169,6 +169,46 @@ pub fn options(
     options
 }
 
+/// The languages a dictation's text is in, for the steps after the engine.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextLanguages {
+    /// The one language of the text.
+    pub language: Option<String>,
+    /// The languages it may be in, in the user's order.
+    pub candidates: Vec<String>,
+}
+
+/// The languages of the text that an engine that does `support` gives with
+/// the options it was `sent` for the selection: those it was asked for, or,
+/// where it was asked for none, the part of the selection it knows. An
+/// engine that detects the language itself, such as Parakeet, still hears
+/// one of the selected languages, and the macOS app passes the selection on
+/// to the steps after it in any case.
+pub fn text_languages(
+    selection: &LanguageSelection,
+    support: &SpokenLanguages,
+    sent: &TranscriptionOptions,
+) -> TextLanguages {
+    if sent.language.is_some() || !sent.language_hints.is_empty() {
+        return TextLanguages {
+            language: sent.language.clone(),
+            candidates: sent.language_hints.clone(),
+        };
+    }
+    let supported = support.supported_languages.as_deref().unwrap_or_default();
+    match selection.normalized_for(supported) {
+        LanguageSelection::Auto => TextLanguages::default(),
+        LanguageSelection::Exact(code) => TextLanguages {
+            language: Some(code),
+            candidates: Vec::new(),
+        },
+        LanguageSelection::Hints(codes) => TextLanguages {
+            language: None,
+            candidates: codes,
+        },
+    }
+}
+
 /// How the engine uses the selection, for the Dictation page, or `None`
 /// when it does what the selection says. `engine` is the engine's name.
 pub fn hint(
@@ -647,6 +687,45 @@ mod tests {
                 "{selection:?} {task:?} {support:?}"
             );
             assert_eq!(options.prompt, None);
+        }
+    }
+
+    #[test]
+    fn the_text_keeps_the_selected_languages_where_the_engine_takes_none() {
+        let all = ["de", "en", "fr"];
+        let whisper = engine(Some(&all), true, true);
+        let english_only = engine(Some(&["en"]), true, false);
+        let groq = engine(Some(&all), false, true);
+        let parakeet = SpokenLanguages {
+            accepts_language: false,
+            ..engine(Some(&all), false, false)
+        };
+        let older = SpokenLanguages::default();
+        let text = |language: Option<&str>, candidates: &[&str]| TextLanguages {
+            language: language.map(str::to_owned),
+            candidates: codes(candidates),
+        };
+
+        let cases = [
+            (&parakeet, exact("de"), text(Some("de"), &[])),
+            (&parakeet, hints(&["de", "en"]), text(None, &["de", "en"])),
+            (&parakeet, hints(&["ja", "fr"]), text(Some("fr"), &[])),
+            (&parakeet, exact("ja"), text(None, &[])),
+            (&parakeet, LanguageSelection::Auto, text(None, &[])),
+            (&older, exact("de"), text(Some("de"), &[])),
+            // What the engine was asked for, as before.
+            (&whisper, hints(&["de", "en"]), text(None, &["de", "en"])),
+            (&groq, hints(&["de", "en"]), text(Some("de"), &[])),
+            // An English model's text is no German one.
+            (&english_only, exact("de"), text(None, &[])),
+        ];
+        for (support, selection, expected) in cases {
+            let sent = options(&selection, Task::Transcribe, support);
+            assert_eq!(
+                text_languages(&selection, support, &sent),
+                expected,
+                "{selection:?} {support:?}"
+            );
         }
     }
 

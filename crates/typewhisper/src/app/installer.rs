@@ -364,7 +364,7 @@ pub(super) fn install(
         let mut installer = app.installer.borrow_mut();
         let Some(store) = installer.store.clone() else {
             drop(installer);
-            app.toast(&tr("The plugin folder cannot be found."));
+            app.notice(&tr("The plugin folder cannot be found."));
             return;
         };
         let generation = installer.generation + 1;
@@ -377,7 +377,7 @@ pub(super) fn install(
         if let Err(refusal) = installer.begin(&id, Ask::Download, installed, operation) {
             drop(installer);
             if let Some(text) = refusal.text(&entry.name) {
-                app.toast(&text);
+                app.notice(&text);
             }
             return;
         }
@@ -551,7 +551,7 @@ pub(super) fn uninstall(app: &Rc<App>, id: &str, data: bool) {
             Err(None) => return,
             Err(Some(name)) => {
                 drop(installer);
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "{plugin} could not be uninstalled.",
                     &[("plugin", &name)],
                 ));
@@ -565,7 +565,7 @@ pub(super) fn uninstall(app: &Rc<App>, id: &str, data: bool) {
         if let Err(refusal) = installer.begin(id, Ask::Remove, true, Operation::Remove) {
             drop(installer);
             if let Some(text) = refusal.text(&name) {
-                app.toast(&text);
+                app.notice(&text);
             }
             return;
         }
@@ -805,7 +805,7 @@ pub(super) fn after_search(app: &Rc<App>) {
                 Ok(left) => finish_removal(app, id, name, left, false),
                 Err(error) => {
                     app.installer.borrow_mut().end(&id);
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "{plugin} could not be uninstalled: {error}",
                         &[("plugin", &name), ("error", &error)],
                     ));
@@ -862,7 +862,7 @@ pub(super) fn begin_package(app: &App, id: &str, name: &str) -> Option<u64> {
     if let Err(refusal) = installer.begin(id, Ask::Download, installed, operation) {
         drop(installer);
         if let Some(text) = refusal.text(name) {
-            app.toast(&text);
+            app.notice(&text);
         }
         return None;
     }
@@ -932,7 +932,7 @@ pub(super) fn begin_package_removal(app: &App, id: &str, name: &str) -> bool {
     if let Err(refusal) = installer.begin(id, Ask::Remove, true, Operation::Remove) {
         drop(installer);
         if let Some(text) = refusal.text(name) {
-            app.toast(&text);
+            app.notice(&text);
         }
         return false;
     }
@@ -982,7 +982,7 @@ fn finish_removal(app: &Rc<App>, id: String, name: String, mut left: Leftovers, 
             app.installer.borrow_mut().end(&id);
             show(&app);
             if left.is_empty() {
-                app.toast(&if cleanup {
+                app.notice(&if cleanup {
                     tr_with("The data of {plugin} is removed.", &[("plugin", &name)])
                 } else {
                     tr_with("{plugin} is uninstalled.", &[("plugin", &name)])
@@ -1001,13 +1001,11 @@ fn finish_removal(app: &Rc<App>, id: String, name: String, mut left: Leftovers, 
                 )
             };
             let weak = Rc::downgrade(&app);
-            app.ui
-                .window
-                .toast_with_button(&text, &tr("Retry"), move || {
-                    if let Some(app) = weak.upgrade() {
-                        retry_cleanup(&app, &id, &name, &left);
-                    }
-                });
+            app.notice_with_button(&text, &tr("Retry"), move || {
+                if let Some(app) = weak.upgrade() {
+                    retry_cleanup(&app, &id, &name, &left);
+                }
+            });
         }
     ));
 }
@@ -1022,7 +1020,7 @@ fn retry_cleanup(app: &Rc<App>, id: &str, name: &str, left: &Leftovers) {
         if let Err(refusal) = installer.begin(id, Ask::Cleanup, installed, Operation::Cleanup) {
             drop(installer);
             if let Some(text) = refusal.text(name) {
-                app.toast(&text);
+                app.notice(&text);
             }
             return;
         }
@@ -1039,7 +1037,7 @@ fn retry_cleanup(app: &Rc<App>, id: &str, name: &str, left: &Leftovers) {
 /// Dictation for the first speech engine, as macOS does.
 fn installed(app: &Rc<App>, id: &str, name: &str, update: bool) {
     if update {
-        app.toast(&tr_with("{plugin} is updated.", &[("plugin", name)]));
+        app.notice(&tr_with("{plugin} is updated.", &[("plugin", name)]));
         return;
     }
     let first_engine = {
@@ -1061,7 +1059,7 @@ fn installed(app: &Rc<App>, id: &str, name: &str, update: bool) {
         app,
         move || app.present(Some(&page), None)
     );
-    app.ui.window.toast_with_button(
+    app.notice_with_button(
         &tr_with("{plugin} is installed.", &[("plugin", name)]),
         &tr("Open"),
         opens,

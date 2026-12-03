@@ -67,7 +67,7 @@ pub async fn kwin_name(connection: &gio::DBusConnection) -> Option<String> {
 }
 
 /// Loads and starts the script. On an error, KWin may still have loaded it,
-/// for example when `run` timed out, so the script is unloaded again.
+/// for example when `start` timed out, so the script is unloaded again.
 pub async fn load(connection: &gio::DBusConnection) -> Result<(), glib::Error> {
     let path = script_path();
     let written = path
@@ -81,7 +81,7 @@ pub async fn load(connection: &gio::DBusConnection) -> Result<(), glib::Error> {
         ));
     }
     let _ = scripting(connection, "unloadScript", (PLUGIN,).to_variant()).await;
-    let started = start(connection, &path).await;
+    let started = start(connection, &path, PLUGIN).await;
     if started.is_err() {
         let _ = scripting(connection, "unloadScript", (PLUGIN,).to_variant()).await;
         let _ = std::fs::remove_file(&path);
@@ -89,11 +89,24 @@ pub async fn load(connection: &gio::DBusConnection) -> Result<(), glib::Error> {
     started
 }
 
-async fn start(connection: &gio::DBusConnection, path: &Path) -> Result<(), glib::Error> {
+/// Loads the script at `path` as `plugin` and runs it. KWin numbers a new
+/// script by how many it has loaded and reuses numbers after an unload, so
+/// the object path of the new script can still belong to another one. That
+/// happens when a run that ended without quitting left its scripts behind.
+/// `start` runs every loaded script that is not running yet, so the path is
+/// not needed. The scripts' objects do not name their plugin, so there is no
+/// other way to find the new one. `start` also loads and unloads the scripts
+/// the user switched on or off in KWin's settings, as applying those
+/// settings does. KWin reads and runs the new script after it has answered.
+pub(crate) async fn start(
+    connection: &gio::DBusConnection,
+    path: &Path,
+    plugin: &str,
+) -> Result<(), glib::Error> {
     let reply = scripting(
         connection,
         "loadScript",
-        (path.to_string_lossy().as_ref(), PLUGIN).to_variant(),
+        (path.to_string_lossy().as_ref(), plugin).to_variant(),
     )
     .await?;
     let id = reply.get::<(i32,)>().map_or(-1, |(id,)| id);
@@ -103,18 +116,7 @@ async fn start(connection: &gio::DBusConnection, path: &Path) -> Result<(), glib
             "KWin did not load the script",
         ));
     }
-    connection
-        .call_future(
-            Some(KWIN),
-            &format!("{SCRIPTING_PATH}/Script{id}"),
-            "org.kde.kwin.Script",
-            "run",
-            None,
-            None,
-            gio::DBusCallFlags::NONE,
-            TIMEOUT_MS,
-        )
-        .await?;
+    scripting(connection, "start", ().to_variant()).await?;
     Ok(())
 }
 
@@ -134,7 +136,7 @@ pub fn unload(connection: &gio::DBusConnection) {
     let _ = std::fs::remove_file(script_path());
 }
 
-async fn scripting(
+pub(crate) async fn scripting(
     connection: &gio::DBusConnection,
     method: &str,
     parameters: glib::Variant,

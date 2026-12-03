@@ -24,12 +24,15 @@ use tw_plugin_host::{InstalledPlugin, PluginProcess, Stopper};
 use tw_plugin_protocol::Segment;
 
 use super::{
-    App, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
-    load_model, save_choice,
+    App, Asked, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
+    load_model, save_choice, text_processing, vocabulary,
 };
+use crate::announce::{self, Urgency};
 use crate::engine_setup::ModelInfo;
 use crate::file_queue::{Finished, Item, Queue, State};
+use crate::languages::TextLanguages;
 use crate::pages::file_transcription::{Request, View};
+use crate::postprocessing;
 use crate::transcript_export::{self, Format, Transcript};
 use crate::{sandbox, window};
 
@@ -77,6 +80,20 @@ impl Files {
     /// The batch of `generation` while it goes on.
     fn running(&mut self, generation: u64) -> Option<&mut Batch> {
         self.batch.as_mut().filter(|b| b.goes_on(generation))
+    }
+
+    /// Ends the batch of `generation`, and returns what screen readers hear,
+    /// as on macOS: that it was stopped, or how many files are done. They hear
+    /// it with the window closed too, as the user may work elsewhere
+    /// meanwhile. The next batch starts only once this one ended, see
+    /// [`transcribe_all`].
+    fn end(&mut self, generation: u64) -> Option<String> {
+        let batch = self.batch.take_if(|b| b.generation == generation)?;
+        if batch.cancelled.load(Ordering::SeqCst) {
+            return Some(tr("Cancelled"));
+        }
+        let (done, failed) = self.queue.outcome();
+        Some(announce::batch_complete(done, self.queue.total(), failed))
     }
 
     /// Stop: the file that runs is cancelled, the others wait, as on macOS.
@@ -202,7 +219,7 @@ fn handle(app: &Rc<App>, request: Request) {
                 Value::Null,
             )]);
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -239,7 +256,7 @@ fn can_start(app: &App) -> bool {
 pub(super) fn add(app: &App, paths: Vec<PathBuf>) {
     let added = app.files.borrow_mut().queue.add(paths);
     if added.unsupported > 0 {
-        app.toast(&tr(
+        app.notice(&tr(
             "Some files were left out. Only audio and video files can be transcribed.",
         ));
     }
@@ -280,7 +297,7 @@ pub(super) fn choose_files(app: &Rc<App>) {
 
 fn copy(app: &App, text: &str) {
     app.ui.window.window.clipboard().set_text(text);
-    app.toast(&tr("Copied to clipboard"));
+    app.notice(&tr("Copied to clipboard"));
 }
 
 fn transcribe_all(app: &Rc<App>) {
@@ -293,10 +310,20 @@ fn transcribe_all(app: &Rc<App>) {
     let Some(model) = app.current_model() else {
         return;
     };
+    if let Some(refusal) = app.audio_refusal(&engine, Some(&model.id)) {
+        app.notice(&refusal.text());
+        return;
+    }
     let generation = app.files.borrow_mut().begin();
+    let Asked {
+        options,
+        text_languages,
+    } = app.transcription_options();
     let run = Run {
         source: app.source(),
-        options: app.transcription_options(),
+        options,
+        text_languages,
+        processing: text_processing::options(app),
         engine_name: engine_name(Some(&engine)),
         engine,
         model,
@@ -311,6 +338,9 @@ struct Run {
     model: ModelInfo,
     source: Source,
     options: tw_plugin_protocol::TranscriptionOptions,
+    /// The languages of the text, for its numbers, dates and times.
+    text_languages: TextLanguages,
+    processing: postprocessing::Options,
     engine_name: String,
     generation: u64,
 }
@@ -382,16 +412,32 @@ async fn run_batch(app: Rc<App>, run: Run) {
             break;
         }
 
+        // The managed settings may have changed since the batch began. They
+        // apply where audio goes to the engine, so no file is sent after.
+        if let Some(refusal) = app.audio_refusal(&run.engine, Some(&run.model.id)) {
+            let text = refusal.text();
+            fail(&app, id, &text);
+            app.files.borrow_mut().queue.fail_waiting(&text);
+            break;
+        }
         set_current(&app, id, State::Transcribing);
         let began = Instant::now();
         let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
         let options = run.options.clone();
         let source = run.source.clone();
-        let answer = gio::spawn_blocking(move || -> Result<Value, CallError> {
+        let text_languages = run.text_languages.clone();
+        let processing = run.processing.clone();
+        let answer = gio::spawn_blocking(move || -> Result<Answer, CallError> {
             let mut process = started.lock().map_err(|_| CallError::Lost)?;
-            process
+            let answer = process
                 .transcribe_with(&samples, &options)
-                .map_err(|e| CallError::from_plugin(e, &source))
+                .map_err(|e| CallError::from_plugin(e, &source))?;
+            Ok(Answer::normalized(
+                &answer,
+                &options,
+                &text_languages,
+                &processing,
+            ))
         })
         .await
         .unwrap_or(Err(CallError::Lost));
@@ -399,18 +445,12 @@ async fn run_batch(app: Rc<App>, run: Run) {
             break;
         }
         match answer {
-            Ok(answer) => {
+            Ok(mut answer) => {
+                answer.correct(|texts| vocabulary::correct(&app, texts));
                 let finished = Finished {
-                    text: answer["text"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned(),
-                    segments: Segment::list_from(&answer),
-                    language: answer["language"]
-                        .as_str()
-                        .filter(|l| !l.is_empty())
-                        .map(str::to_owned),
+                    text: answer.text,
+                    segments: answer.segments,
+                    language: answer.language,
                     duration,
                     processing: began.elapsed().as_secs_f64(),
                     engine: run.engine_name.clone(),
@@ -440,16 +480,81 @@ async fn run_batch(app: Rc<App>, run: Run) {
     if let Some(plugin) = plugin {
         drop(gio::spawn_blocking(move || drop(plugin)));
     }
-    let mut files = app.files.borrow_mut();
-    if files
-        .batch
-        .as_ref()
-        .is_some_and(|b| b.generation == run.generation)
-    {
-        files.batch = None;
-    }
-    drop(files);
+    let ended = app.files.borrow_mut().end(run.generation);
     refresh(&app);
+    if let Some(message) = ended {
+        app.announce(&message, Urgency::Normal);
+    }
+}
+
+/// A file's transcript and its segments.
+struct Answer {
+    text: String,
+    segments: Vec<Segment>,
+    language: Option<String>,
+}
+
+impl Answer {
+    /// The engine's answer with numbers, dates and times written as in
+    /// every transcription, in the text and in each segment, as on macOS.
+    fn normalized(
+        answer: &Value,
+        options: &tw_plugin_protocol::TranscriptionOptions,
+        text_languages: &TextLanguages,
+        processing: &postprocessing::Options,
+    ) -> Self {
+        let language = answer["language"]
+            .as_str()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned);
+        let source = postprocessing::Source {
+            language: text_languages.language.as_deref(),
+            language_hints: &text_languages.candidates,
+            detected_language: language.as_deref(),
+            translate: options.translate,
+            ..postprocessing::Source::default()
+        };
+        let normalize =
+            |text: &str| postprocessing::normalize_transcription(text, &source, processing);
+        let text = normalize(answer["text"].as_str().unwrap_or_default())
+            .trim()
+            .to_owned();
+        let segments = Segment::list_from(answer)
+            .into_iter()
+            .map(|segment| Segment {
+                text: normalize(&segment.text),
+                ..segment
+            })
+            .collect();
+        Self {
+            text,
+            segments,
+            language,
+        }
+    }
+
+    /// Applies the dictionary corrections to the text and its segments, as
+    /// on macOS, through `correct`, which gets the text first and then each
+    /// segment. Snippets are for dictations only. A segment that a
+    /// correction leaves blank goes, as blank ones from the engine do, so
+    /// that subtitles get no empty cue.
+    fn correct(&mut self, correct: impl FnOnce(&mut [String])) {
+        let mut texts: Vec<String> = std::iter::once(std::mem::take(&mut self.text))
+            .chain(
+                self.segments
+                    .iter_mut()
+                    .map(|s| std::mem::take(&mut s.text)),
+            )
+            .collect();
+        correct(&mut texts);
+        let mut texts = texts.into_iter();
+        self.text = texts.next().unwrap_or_default();
+        for (segment, text) in self.segments.iter_mut().zip(texts) {
+            segment.text = text;
+        }
+        self.segments
+            .retain(|segment| !segment.text.trim().is_empty());
+    }
 }
 
 fn set_current(app: &App, id: u64, state: State) {
@@ -464,11 +569,22 @@ fn set_current(app: &App, id: u64, state: State) {
 }
 
 fn fail(app: &App, id: u64, error: &str) {
-    app.files
-        .borrow_mut()
-        .queue
-        .set_state(id, State::Failed(error.to_owned()));
+    let name = {
+        let mut files = app.files.borrow_mut();
+        files.queue.set_state(id, State::Failed(error.to_owned()));
+        files
+            .queue
+            .item(id)
+            .and_then(|item| item.path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+    };
     refresh(app);
+    // As on macOS, with the file's name, as the user may be elsewhere.
+    let reason = match name {
+        Some(name) => format!("{name}: {error}"),
+        None => error.to_owned(),
+    };
+    app.announce(&announce::error(&reason), Urgency::Error);
 }
 
 /// Reads the audio of a file, showing how far it got.
@@ -764,7 +880,7 @@ fn dialog_result<T>(app: &App, result: Result<T, glib::Error>) -> Option<T> {
         }
         Err(error) => {
             eprintln!("typewhisper: the file dialog failed: {error}");
-            app.toast(&tr_with(
+            app.notice(&tr_with(
                 "The file dialog could not be opened: {error}",
                 &[("error", error.message())],
             ));
@@ -799,7 +915,81 @@ fn export_failed(app: &App, names: &[String]) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::dictionary::{self, Dictionary, Kind};
+
+    #[test]
+    fn a_files_text_and_segments_are_normalized_and_corrected_alike() {
+        let answer = json!({
+            "text": "  twenty three apples, teh rest  ",
+            "language": "en",
+            "segments": [
+                { "text": " twenty three apples, ", "start": 0.0, "end": 1.5 },
+                // Blank: left out.
+                { "text": " ", "start": 1.5, "end": 1.6 },
+                { "text": "teh rest", "start": 1.6, "end": 2.0 },
+            ],
+        });
+        let processing = postprocessing::Options {
+            numbers: Some(postprocessing::DEFAULT_MINIMUM_NUMBER),
+            keep_short_phrase_punctuation: true,
+            punctuation: Default::default(),
+            native_punctuation: false,
+        };
+        let languages = TextLanguages {
+            language: Some("en".to_owned()),
+            candidates: Vec::new(),
+        };
+        let mut answer = Answer::normalized(
+            &answer,
+            &tw_plugin_protocol::TranscriptionOptions::default(),
+            &languages,
+            &processing,
+        );
+        assert_eq!(answer.text, "23 apples, teh rest");
+        assert_eq!(answer.language.as_deref(), Some("en"));
+
+        let mut dictionary = Dictionary::default();
+        for (original, replacement) in [("teh", "the"), ("pears", "apples")] {
+            dictionary
+                .add(
+                    Kind::Correction,
+                    &dictionary::Draft {
+                        original: original.into(),
+                        replacement: replacement.into(),
+                        ..dictionary::Draft::default()
+                    },
+                )
+                .unwrap();
+        }
+        answer.correct(|texts| {
+            dictionary.apply_corrections_to_all(texts);
+        });
+        assert_eq!(answer.text, "23 apples, the rest");
+        // Each segment keeps its text's place and its times.
+        let segments: Vec<(&str, f64, f64)> = answer
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(segments, [("23 apples,", 0.0, 1.5), ("the rest", 1.6, 2.0)]);
+        // The correction counts once for the text and its segment.
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 0]);
+
+        // A segment that a correction leaves blank goes; the others keep
+        // their times.
+        answer.correct(|texts| texts[1] = " ".to_owned());
+        let segments: Vec<(&str, f64, f64)> = answer
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(segments, [("the rest", 1.6, 2.0)]);
+        assert_eq!(answer.text, "23 apples, the rest");
+    }
 
     #[test]
     fn a_batch_stopped_while_its_plugin_starts_goes_no_further() {
@@ -824,5 +1014,31 @@ mod tests {
         let newer = files.begin();
         assert!(files.running(newer).is_some());
         assert!(files.running(generation).is_none());
+    }
+
+    #[test]
+    fn a_batch_says_how_it_ended() {
+        let mut files = Files::default();
+        files
+            .queue
+            .add(["a.wav", "b.wav", "c.wav"].map(PathBuf::from));
+        let ids: Vec<u64> = files.queue.items().iter().map(|i| i.id).collect();
+        let generation = files.begin();
+        files.queue.set_state(ids[0], State::Done);
+        files.queue.set_state(ids[1], State::Done);
+        files
+            .queue
+            .set_state(ids[2], State::Failed("No speech".into()));
+        assert_eq!(
+            files.end(generation).as_deref(),
+            Some("Transcription complete: 2 of 3 files, 1 failed")
+        );
+        assert!(files.batch.is_none());
+
+        // A batch that was stopped ends once its file gave up.
+        let stopped = files.begin();
+        files.stop();
+        assert_eq!(files.end(stopped).as_deref(), Some("Cancelled"));
+        assert!(files.batch.is_none());
     }
 }

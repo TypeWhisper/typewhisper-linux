@@ -13,6 +13,7 @@ use crate::APP_ID;
 
 pub const HOME: &str = "home";
 pub const GENERAL: &str = "general";
+pub const APPEARANCE: &str = "appearance";
 pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
@@ -21,6 +22,8 @@ pub const HISTORY: &str = "history";
 pub const STATISTICS: &str = "statistics";
 pub const ADVANCED: &str = "advanced";
 pub const DISCOVER_PLUGINS: &str = "discover-plugins";
+pub const DICTIONARY: &str = "dictionary";
+pub const SNIPPETS: &str = "snippets";
 pub const PREMIUM: &str = "premium";
 pub const LICENSE: &str = "license";
 
@@ -32,7 +35,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
     &[
         (GENERAL, n_("General"), "applications-system-symbolic"),
         (
-            "appearance",
+            APPEARANCE,
             n_("Appearance"),
             "applications-graphics-symbolic",
         ),
@@ -63,11 +66,11 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
             "x-office-presentation-symbolic",
         ),
         (
-            "dictionary",
+            DICTIONARY,
             n_("Dictionary"),
             "tools-check-spelling-symbolic",
         ),
-        ("snippets", n_("Snippets"), "insert-text-symbolic"),
+        (SNIPPETS, n_("Snippets"), "insert-text-symbolic"),
         ("workflows", n_("Workflows"), "system-run-symbolic"),
         (PREMIUM, n_("Premium"), "starred-symbolic"),
     ],
@@ -196,9 +199,16 @@ impl SettingsWindow {
             .css_classes(["navigation-sidebar"])
             .build();
         sidebar.update_property(&[gtk::accessible::Property::Label(&tr("Settings"))]);
+        // As on macOS, the setup wizard and the Error Log open from the app.
+        let tools = gio::Menu::new();
+        tools.append(Some(&tr("TypeWhisper Setup")), Some("app.setup"));
+        tools.append(Some(&tr("Error Log")), Some("app.error-log"));
+        let about = gio::Menu::new();
+        about.append(Some(&tr("About TypeWhisper")), Some("app.about"));
+        about.append(Some(&tr("Quit")), Some("app.quit"));
         let menu = gio::Menu::new();
-        menu.append(Some(&tr("About TypeWhisper")), Some("app.about"));
-        menu.append(Some(&tr("Quit")), Some("app.quit"));
+        menu.append_section(None, &tools);
+        menu.append_section(None, &about);
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text(tr("Main Menu"))
@@ -593,6 +603,19 @@ impl SettingsWindow {
     pub fn toast(&self, text: &str) {
         self.toasts
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+    }
+
+    /// What says an announcement to a screen reader: the window while it
+    /// shows, else the toast overlay inside it. GTK 4.20 sends nothing for a
+    /// window once it is closed, but still does for a widget in it that a
+    /// screen reader has seen, as libadwaita's toasts in a closed window are
+    /// said. Before the window first shows, nothing is said either way.
+    pub fn speaker(&self) -> gtk::Widget {
+        if self.window.is_visible() {
+            self.window.clone().upcast()
+        } else {
+            self.toasts.clone().upcast()
+        }
     }
 
     /// A toast whose text wraps to more lines, for a notice that must be

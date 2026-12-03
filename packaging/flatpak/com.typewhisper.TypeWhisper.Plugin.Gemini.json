@@ -1,0 +1,37 @@
+{
+  "id": "com.typewhisper.TypeWhisper.Plugin.Gemini",
+  "runtime": "com.typewhisper.TypeWhisper",
+  "runtime-version": "master",
+  "sdk": "org.gnome.Sdk//51",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "build-extension": true,
+  "separate-locales": false,
+  "build-options": {
+    "prefix": "/app/plugins/Gemini",
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "modules": [
+    {
+      "name": "gemini",
+      "license-files": ["LICENSE", "packaging/licenses/gemini-crates.txt"],
+      "buildsystem": "simple",
+      "build-options": {
+        "env": {
+          "CARGO_HOME": "/run/build/gemini/cargo",
+          "CARGO_NET_OFFLINE": "true"
+        }
+      },
+      "build-commands": [
+        "cargo build --release --locked --offline -p tw-plugin-gemini",
+        "install -Dm755 target/release/tw-plugin-gemini ${FLATPAK_DEST}/com.typewhisper.gemini/bin/tw-plugin-gemini",
+        "install -Dm644 plugins/gemini/manifest.json ${FLATPAK_DEST}/com.typewhisper.gemini/manifest.json",
+        "tools/i18n/translate-packaging.sh translated",
+        "install -Dm644 translated/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml ${FLATPAK_DEST}/share/metainfo/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml"
+      ],
+      "sources": [
+        { "type": "dir", "path": "../..", "skip": ["target", ".flatpak-builder", "build-dir", "repo", ".git"] },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}
