@@ -122,13 +122,13 @@ pub fn terms_prompt(app: &App) -> Option<String> {
 /// changed it, as on macOS. The clipboard is read only for a snippet that
 /// puts it in.
 pub async fn process(app: &Rc<App>, text: &str) -> String {
-    let clipboard = if app.vocabulary.snippets.borrow().need_clipboard(text) {
+    let Ok(now) = glib::DateTime::now_local() else {
+        return text.to_owned();
+    };
+    let clipboard = if app.vocabulary.snippets.borrow().need_clipboard(text, &now) {
         read_clipboard(app).await.unwrap_or_default()
     } else {
         String::new()
-    };
-    let Ok(now) = glib::DateTime::now_local() else {
-        return text.to_owned();
     };
     let (text, expanded) = app
         .vocabulary

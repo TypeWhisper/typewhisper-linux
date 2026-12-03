@@ -4157,6 +4157,12 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        // Snippets and corrections first: a correction that removes every
+        // word leaves no speech, and the recording stays for another try.
+        let transcribed = match transcribed {
+            Ok(text) if !text.is_empty() => Ok(vocabulary::process(&app, &text).await),
+            other => other,
+        };
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
             Err(CallError::Lost) => Ending::Lost,
@@ -4165,11 +4171,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         app.state.borrow_mut().recovering = None;
         app.request(Request::DictationEnded(ending));
         let error = match transcribed {
-            Ok(text) if !text.is_empty() => {
+            Ok(text) if !text.trim().is_empty() => {
                 if kind == Kind::Failed {
                     discard_recoveries(&app, std::slice::from_ref(&path));
                 }
-                let text = vocabulary::process(&app, &text).await;
                 review::show(
                     app.ui.window.window.application().as_ref(),
                     &text,

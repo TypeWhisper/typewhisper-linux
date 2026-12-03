@@ -222,13 +222,28 @@ impl Snippets {
     }
 
     /// Whether expanding `text` reads the clipboard, so that it is read only
-    /// then.
-    pub fn need_clipboard(&self, text: &str) -> bool {
-        self.snippets.iter().any(|s| {
-            s.enabled()
-                && (s.replacement().contains(CLIPBOARD) || s.replacement().contains("{clipboard}"))
-                && !matches(s, text).is_empty()
-        })
+    /// then. It expands in the same order as `apply`, since one snippet can
+    /// put in the trigger of a later one.
+    pub fn need_clipboard(&self, text: &str, now: &glib::DateTime) -> bool {
+        let mut result = text.to_owned();
+        for snippet in &self.snippets {
+            if !snippet.enabled() || snippet.trigger().is_empty() {
+                continue;
+            }
+            let ranges = matches(snippet, &result);
+            if ranges.is_empty() {
+                continue;
+            }
+            let replacement = snippet.replacement();
+            if replacement.contains(CLIPBOARD) || replacement.contains("{clipboard}") {
+                return true;
+            }
+            let replacement = expand(replacement, now, "");
+            for range in ranges.into_iter().rev() {
+                result.replace_range(range, &replacement);
+            }
+        }
+        false
     }
 
     /// Expands every enabled snippet in `text`, as `SnippetService.applySnippets`
@@ -743,8 +758,18 @@ mod tests {
             snippet("paste here", "{{CLIPBOARD}}"),
             snippet("sig", "Ada"),
         ]);
-        assert!(snippets.need_clipboard("please paste here"));
-        assert!(!snippets.need_clipboard("sig only"));
+        assert!(snippets.need_clipboard("please paste here", &time()));
+        assert!(!snippets.need_clipboard("sig only", &time()));
+    }
+
+    #[test]
+    fn reads_the_clipboard_for_a_snippet_another_one_puts_in() {
+        let mut snippets = Snippets::with(vec![
+            snippet("address", "paste here"),
+            snippet("paste here", "{{CLIPBOARD}}"),
+        ]);
+        assert!(snippets.need_clipboard("address", &time()));
+        assert_eq!(snippets.apply("address", &time(), "copied").0, "copied");
     }
 
     #[test]
