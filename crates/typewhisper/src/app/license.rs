@@ -44,6 +44,11 @@ const PERSONAL_USE: &str = "personalOSS";
 /// The app runs for weeks; this often it looks whether a check is due.
 /// Passes over the activations to end have a timer of their own.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// The longest a pass's timer waits before it looks at the clock again.
+const RETIRE_TIMER_LONGEST: Duration = Duration::from_secs(30 * 60);
+/// When the timer finds another request running, it comes again after this
+/// many seconds.
+const RETIRE_WHILE_BUSY: u32 = 60;
 /// Points a debug build at a test server instead of Polar, such as
 /// `http://127.0.0.1:8765/v1/customer-portal/license-keys`. Release builds
 /// always ask Polar.
@@ -70,6 +75,9 @@ pub(super) struct License {
     hints_read: bool,
     /// Runs the next pass over the activations to end once it is due.
     retire_timer: Option<glib::SourceId>,
+    /// The user asked to activate a key while a pass of its own ran; the
+    /// activation starts once the pass is done.
+    activation_waits: bool,
 }
 
 impl License {
@@ -326,7 +334,16 @@ fn check_notice(checked: &Checked) -> (String, bool) {
 
 fn activate(app: &Rc<App>) {
     let key = app.ui.license.entered_key();
-    if key.is_empty() || !begin(app, Busy::Activating) {
+    if key.is_empty() {
+        return;
+    }
+    if app.license.borrow().busy == Some(Busy::Retiring) {
+        // A pass the user did not start: the activation follows it.
+        app.license.borrow_mut().activation_waits = true;
+        show(app);
+        return;
+    }
+    if !begin(app, Busy::Activating) {
         return;
     }
     notice_clear(app);
@@ -420,8 +437,9 @@ async fn enter(app: &Rc<App>, key: String) -> (String, bool) {
             (activation_error(&error), true)
         }
         Outcome::Activated(Ok(activated)) => {
-            // Only a failed try leaves an activation behind.
-            debug_assert!(entered.left.is_empty());
+            // A first try that failed may have left one behind before the
+            // second worked.
+            keep(app, entered.left.into_credentials()).await;
             // A stale key of the other kind; one of the same kind is
             // overwritten.
             let stale = entered
@@ -614,9 +632,16 @@ fn begin(app: &App, busy: Busy) -> bool {
     true
 }
 
-fn finish(app: &App) {
-    app.license.borrow_mut().busy = None;
+fn finish(app: &Rc<App>) {
+    let waits = {
+        let mut license = app.license.borrow_mut();
+        license.busy = None;
+        std::mem::take(&mut license.activation_waits)
+    };
     show(app);
+    if waits {
+        activate(app);
+    }
 }
 
 async fn read_credential(app: &App, kind: Kind) -> Result<Option<Credential>, String> {
@@ -667,13 +692,13 @@ async fn retire(
     current: Option<&str>,
     asked: &mut Asked,
 ) -> Pass {
-    let mut in_use: Vec<String> = current.map(str::to_owned).into_iter().collect();
     let before = match read_retirements(app).await {
         Ok(retirements) => retirements,
         Err(error) => {
             // A list that cannot be read is not overwritten: what was to be
             // added gets one try, and the list waits a day.
             eprintln!("typewhisper: license: activations to end: {error}");
+            let in_use = current.map(str::to_owned).into_iter().collect();
             let pass = give_back(add, in_use).await;
             if app.license.borrow().licenses.retirements_due.is_some() {
                 schedule(app, |licenses, now| {
@@ -689,13 +714,10 @@ async fn retire(
     }
     let mut pass = Pass::default();
     if !retirements.is_empty() {
-        // The keys this device holds, also one that a failed save left in
-        // the list, as on macOS.
-        for kind in Kind::ALL {
-            if let Ok(Some(credential)) = read_credential(app, kind).await {
-                in_use.push(credential.activation_id);
-            }
-        }
+        let Some(in_use) = spared(app, current, &before, &retirements).await else {
+            pass.left = Left::Failed;
+            return pass;
+        };
         let pending = retirements.clone();
         let flow = std::mem::take(asked);
         let flow_before = flow.clone();
@@ -728,6 +750,34 @@ async fn retire(
     })
     .await;
     pass
+}
+
+/// The activations a pass over `retirements` must not end: `current` and the
+/// keys this device holds, also one that a failed save left in the list, as
+/// on macOS. `None` when a key cannot be read, as the pass could end it: the
+/// pass stops before it asks Polar, the list keeps what it holds and takes
+/// what was to be added, and the next pass waits a day.
+async fn spared(
+    ledger: &impl Ledger,
+    current: Option<&str>,
+    before: &Retirements,
+    retirements: &Retirements,
+) -> Option<Vec<String>> {
+    let mut in_use: Vec<String> = current.map(str::to_owned).into_iter().collect();
+    for kind in Kind::ALL {
+        match ledger.credential(kind).await {
+            Ok(credential) => in_use.extend(credential.map(|c| c.activation_id)),
+            Err(error) => {
+                eprintln!("typewhisper: license: keyring: {error}; no activation ended");
+                settle(ledger, before, retirements, |licenses, now| {
+                    licenses.retirements_left(Left::Failed, now);
+                })
+                .await;
+                return None;
+            }
+        }
+    }
+    Some(in_use)
 }
 
 /// Adds activations to the list for a later pass rather than a request now:
@@ -810,12 +860,15 @@ async fn give_back(credentials: Vec<Credential>, in_use: Vec<String>) -> Pass {
 }
 
 /// Where a pass's outcome is saved: when the next pass is due in the
-/// settings, the list in the keyring. Tests replace both.
+/// settings, the list in the keyring, which also holds this device's keys.
+/// Tests replace them.
 trait Ledger {
     /// Sets when the next pass is due.
     fn schedule(&self, next: impl FnOnce(&mut Licenses, SystemTime));
     /// Saves the list.
     async fn store(&self, retirements: &Retirements) -> Result<(), String>;
+    /// Reads the key of `kind` this device holds.
+    async fn credential(&self, kind: Kind) -> Result<Option<Credential>, String>;
 }
 
 impl Ledger for Rc<App> {
@@ -825,6 +878,10 @@ impl Ledger for Rc<App> {
 
     async fn store(&self, retirements: &Retirements) -> Result<(), String> {
         store_retirements(self, retirements).await
+    }
+
+    async fn credential(&self, kind: Kind) -> Result<Option<Credential>, String> {
+        read_credential(self, kind).await
     }
 }
 
@@ -886,16 +943,30 @@ fn arm(app: &Rc<App>) {
         .borrow()
         .licenses
         .retirements_wait(SystemTime::now());
+    match wait {
+        Some(wait) => set_retire_timer(app, timer_seconds(wait)),
+        None => {
+            if let Some(timer) = app.license.borrow_mut().retire_timer.take() {
+                timer.remove();
+            }
+        }
+    }
+}
+
+/// The timer's seconds for a pass due after `wait`: whole seconds, rounded
+/// up, so that it never comes early. GLib's timers stand still while the
+/// computer sleeps, so a long wait is cut into parts, and the timer looks at
+/// the clock again after each.
+fn timer_seconds(wait: Duration) -> u32 {
+    let seconds = wait.min(RETIRE_TIMER_LONGEST).as_secs();
+    u32::try_from(seconds).unwrap_or(u32::MAX).saturating_add(1)
+}
+
+/// Runs [`retire_due`] in `seconds`, in place of the timer set before.
+fn set_retire_timer(app: &Rc<App>, seconds: u32) {
     if let Some(timer) = app.license.borrow_mut().retire_timer.take() {
         timer.remove();
     }
-    let Some(wait) = wait else {
-        return;
-    };
-    // Whole seconds, rounded up, so that it never comes early.
-    let seconds = u32::try_from(wait.as_secs())
-        .unwrap_or(u32::MAX)
-        .saturating_add(1);
     let timer = glib::timeout_add_seconds_local_once(
         seconds,
         glib::clone!(
@@ -910,17 +981,20 @@ fn arm(app: &Rc<App>) {
     app.license.borrow_mut().retire_timer = Some(timer);
 }
 
-/// The timer's pass. While another request runs, that one makes it, or the
-/// next look.
+/// The timer's pass. While another request runs, the timer comes again a
+/// little later, unless that request makes the pass.
 async fn retire_due(app: Rc<App>) {
     if !retirements_due(&app) {
-        // The clock changed: the timer waits for the time again.
+        // A part of a long wait, or the clock changed: the timer waits for
+        // the time again.
         arm(&app);
         return;
     }
     if begin(&app, Busy::Retiring) {
         retire(&app, Vec::new(), None, &mut Asked::new()).await;
         finish(&app);
+    } else {
+        set_retire_timer(&app, RETIRE_WHILE_BUSY);
     }
 }
 
@@ -1215,7 +1289,13 @@ pub(super) fn show(app: &App) {
         group.show_hint(license.hints[kind as usize].as_deref());
         group.set_busy(busy.is_some(), busy == Some(Busy::Checking(kind)));
     }
-    page.set_activating(busy == Some(Busy::Activating), busy.is_some());
+    // A pass of its own leaves the key free to enter; an activation then
+    // waits for it.
+    let waits = license.activation_waits;
+    page.set_activating(
+        busy == Some(Busy::Activating) || waits,
+        busy.is_some_and(|busy| busy != Busy::Retiring) || waits,
+    );
 
     app.ui.premium.show_access(if licenses.has_commercial() {
         Access::Commercial
@@ -1267,6 +1347,10 @@ mod tests {
         licenses: RefCell<Licenses>,
         steps: RefCell<Vec<String>>,
         fails: bool,
+        /// The activations of this device's keys.
+        held: Vec<(Kind, &'static str)>,
+        /// The keyring cannot read the keys.
+        locked: bool,
     }
 
     impl Ledger for Saved {
@@ -1291,6 +1375,31 @@ mod tests {
                 Ok(())
             }
         }
+
+        async fn credential(&self, kind: Kind) -> Result<Option<Credential>, String> {
+            if self.locked {
+                return Err("locked".to_owned());
+            }
+            Ok(self
+                .held
+                .iter()
+                .find(|(held, _)| *held == kind)
+                .map(|(_, id)| Credential {
+                    key: "TYPEWHISPER-B".to_owned(),
+                    activation_id: (*id).to_owned(),
+                }))
+        }
+    }
+
+    /// The output of a future that never waits, as `Saved`'s do.
+    fn ready<T>(future: impl Future<Output = T>) -> T {
+        match std::pin::pin!(future)
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("the future waited"),
+        }
     }
 
     fn list(ids: &[&str]) -> Retirements {
@@ -1306,16 +1415,9 @@ mod tests {
 
     /// Runs `settle` after a pass that left `left`; `Saved` never waits.
     fn settled(saved: &Saved, before: &Retirements, after: &Retirements, left: Left) -> bool {
-        let mut settling = std::pin::pin!(settle(saved, before, after, |licenses, now| {
+        ready(settle(saved, before, after, |licenses, now| {
             licenses.retirements_left(left, now);
-        }));
-        match settling
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(stored) => stored,
-            Poll::Pending => panic!("settle waited"),
-        }
+        }))
     }
 
     fn steps(saved: &Saved) -> Vec<String> {
@@ -1378,6 +1480,43 @@ mod tests {
             saved.licenses.borrow().retirements_due,
             Some(SystemTime::UNIX_EPOCH + tw_licensing::licenses::RETIREMENT_RETRY)
         );
+    }
+
+    #[test]
+    fn spares_the_current_activation_and_the_keys_this_device_holds() {
+        let saved = Saved {
+            held: vec![(Kind::Supporter, "s1")],
+            ..Saved::default()
+        };
+        let spared = ready(spared(&saved, Some("new"), &list(&["a1"]), &list(&["a1"])));
+        assert_eq!(spared, Some(vec!["new".to_owned(), "s1".to_owned()]));
+        assert!(steps(&saved).is_empty());
+    }
+
+    #[test]
+    fn stops_a_pass_when_a_key_of_this_device_cannot_be_read() {
+        // The list keeps its activation, takes the one to add and waits a
+        // day; Polar is not asked.
+        let saved = Saved {
+            held: vec![(Kind::Commercial, "a1")],
+            locked: true,
+            ..Saved::default()
+        };
+        let spared = ready(spared(&saved, None, &list(&["a1"]), &list(&["a1", "a2"])));
+        assert_eq!(spared, None);
+        assert_eq!(steps(&saved), ["schedule due", "store 2"]);
+        assert_eq!(
+            saved.licenses.borrow().retirements_due,
+            Some(SystemTime::UNIX_EPOCH + tw_licensing::licenses::RETIREMENT_RETRY)
+        );
+    }
+
+    #[test]
+    fn looks_at_the_clock_again_at_least_every_half_hour() {
+        assert_eq!(timer_seconds(Duration::ZERO), 1);
+        assert_eq!(timer_seconds(Duration::from_millis(59_500)), 60);
+        assert_eq!(timer_seconds(Duration::from_secs(60 * 60)), 30 * 60 + 1);
+        assert_eq!(timer_seconds(Duration::MAX), 30 * 60 + 1);
     }
 
     #[test]
