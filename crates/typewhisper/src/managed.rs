@@ -314,13 +314,25 @@ impl Restrictions {
         self.transcription(id, locality)
     }
 
-    /// Why audio may not go to this engine now: its plugin, the lists, the
-    /// cloud key and the enforced pair. As on macOS, this is checked where
-    /// audio is sent, so a change applies to a dictation or a batch of files
-    /// that already runs.
-    pub fn audio(&self, id: &str, locality: &str, categories: &[String]) -> Option<Refusal> {
+    /// Why audio may not go to this engine's `model` now: its plugin, the
+    /// lists, the cloud key and the enforced pair, also any other model of
+    /// the enforced engine, or a model that is not known (`None`). macOS
+    /// puts the enforced model in place of any other at every transcription.
+    /// As there, this is checked where audio is sent, so a change applies to
+    /// a dictation or a batch of files that already runs.
+    pub fn audio(
+        &self,
+        id: &str,
+        locality: &str,
+        categories: &[String],
+        model: Option<&str>,
+    ) -> Option<Refusal> {
         self.plugin(id, locality, categories)
             .or_else(|| self.engine(id, locality))
+            .or_else(|| {
+                let pair = self.enforced()?;
+                (!model.is_some_and(|model| pair.names_model(model))).then_some(Refusal::Managed)
+            })
     }
 
     /// Why the enforced pair cannot be used, from what is installed: each
@@ -652,16 +664,21 @@ mod tests {
         let transcription = strings(&["transcription"]);
         let open = Restrictions::default();
         assert_eq!(
-            open.audio("com.typewhisper.groq", "cloud", &transcription),
+            open.audio("com.typewhisper.groq", "cloud", &transcription, None),
             None
         );
         let local = restrictions(json!({"AllowCloudTranscription": false}));
         assert_eq!(
-            local.audio("com.typewhisper.groq", "cloud", &transcription),
+            local.audio(
+                "com.typewhisper.groq",
+                "cloud",
+                &transcription,
+                Some("whisper-large-v3")
+            ),
             Some(Refusal::CloudAudio)
         );
         assert_eq!(
-            local.audio("com.typewhisper.parakeet", "local", &transcription),
+            local.audio("com.typewhisper.parakeet", "local", &transcription, None),
             None
         );
         // Another enforced engine, a plugin outside the list, a file that
@@ -671,18 +688,49 @@ mod tests {
             "TranscriptionModelId": "parakeet-tdt-0.6b-v3",
         }));
         assert_eq!(
-            enforced.audio("com.typewhisper.groq", "cloud", &transcription),
+            enforced.audio("com.typewhisper.groq", "cloud", &transcription, None),
             Some(Refusal::Managed)
         );
         let listed = restrictions(json!({"AllowedPlugins": ["com.typewhisper.parakeet"]}));
         assert_eq!(
-            listed.audio("com.typewhisper.whisper-cpp", "local", &transcription),
+            listed.audio("com.typewhisper.whisper-cpp", "local", &transcription, None),
             Some(Refusal::Plugin)
         );
         let unreadable = Restrictions::new(&validate(Reading::Unreadable("x".to_owned())));
         assert_eq!(
-            unreadable.audio("com.typewhisper.parakeet", "local", &transcription),
+            unreadable.audio("com.typewhisper.parakeet", "local", &transcription, None),
             Some(Refusal::Blocked)
+        );
+    }
+
+    #[test]
+    fn audio_goes_only_to_the_enforced_model_of_the_enforced_engine() {
+        let transcription = strings(&["transcription"]);
+        let whisper = "com.typewhisper.whisper-cpp";
+        let enforced = restrictions(json!({
+            "TranscriptionProviderId": whisper,
+            "TranscriptionModelId": "small",
+        }));
+        let audio = |model| enforced.audio(whisper, "local", &transcription, model);
+        assert_eq!(audio(Some("small")), None);
+        assert_eq!(audio(Some("SMALL")), None);
+        // A batch or a dictation that began with another model of the same
+        // engine sends nothing more.
+        assert_eq!(audio(Some("tiny")), Some(Refusal::Managed));
+        assert_eq!(audio(None), Some(Refusal::Managed));
+        // Without an enforced pair, any model goes.
+        let open = Restrictions::default();
+        assert_eq!(
+            open.audio(whisper, "local", &transcription, Some("tiny")),
+            None
+        );
+        let recommended = restrictions(json!({"Recommended": {
+            "TranscriptionProviderId": whisper,
+            "TranscriptionModelId": "small",
+        }}));
+        assert_eq!(
+            recommended.audio(whisper, "local", &transcription, Some("tiny")),
+            None
         );
     }
 

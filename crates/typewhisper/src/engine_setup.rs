@@ -630,9 +630,11 @@ impl<P: Clone> EngineSetup<P> {
         &self.models
     }
 
-    /// The engine of the plugin that runs, which a dictation uses.
-    pub fn running_engine(&self) -> Option<&InstalledPlugin> {
-        self.engines.get(self.plugin.as_ref()?.engine)
+    /// The engine of the plugin that runs, which a dictation uses, and the
+    /// model it has loaded, if any.
+    pub fn running(&self) -> Option<(&InstalledPlugin, Option<&str>)> {
+        let plugin = self.plugin.as_ref()?;
+        Some((self.engines.get(plugin.engine)?, plugin.loaded.as_deref()))
     }
 
     pub fn model_index(&self) -> Option<usize> {

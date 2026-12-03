@@ -1517,20 +1517,29 @@ impl App {
 
     /// Why the managed settings do not offer the engine with the ID `id`.
     fn engine_refusal(&self, id: &str) -> Option<crate::managed::Refusal> {
-        let engine = {
-            let plugins = &self.state.borrow().plugins;
-            plugins.iter().find(|p| p.manifest.id == id)?.clone()
-        };
-        self.audio_refusal(&engine)
+        let plugins = &self.state.borrow().plugins;
+        let manifest = &plugins.iter().find(|p| p.manifest.id == id)?.manifest;
+        let restrictions = self.restrictions();
+        restrictions
+            .plugin(id, &manifest.locality, &manifest.categories)
+            .or_else(|| restrictions.engine(id, &manifest.locality))
     }
 
-    /// Why the managed settings do not let audio go to this engine now.
-    /// Checked right before audio is sent, so a dictation or a batch that
-    /// runs follows a change.
-    fn audio_refusal(&self, engine: &InstalledPlugin) -> Option<crate::managed::Refusal> {
+    /// Why the managed settings do not let audio go to this engine and its
+    /// `model` now. Checked right before audio is sent, so a dictation or a
+    /// batch that runs follows a change.
+    fn audio_refusal(
+        &self,
+        engine: &InstalledPlugin,
+        model: Option<&str>,
+    ) -> Option<crate::managed::Refusal> {
         let manifest = &engine.manifest;
-        self.restrictions()
-            .audio(&manifest.id, &manifest.locality, &manifest.categories)
+        self.restrictions().audio(
+            &manifest.id,
+            &manifest.locality,
+            &manifest.categories,
+            model,
+        )
     }
 
     /// Shows on each plugin's page, and in the sidebar, what the managed
@@ -4179,10 +4188,15 @@ async fn transcribe_dictation(
 }
 
 /// Why the managed settings no longer let a dictation's audio go to the
-/// engine that runs, checked right before it is sent.
+/// engine that runs and the model it has loaded, checked right before it is
+/// sent.
 fn dictation_refusal(app: &App) -> Option<CallError> {
-    let engine = app.setup.borrow().running_engine().cloned()?;
-    app.audio_refusal(&engine)
+    let (engine, model) = {
+        let setup = app.setup.borrow();
+        let (engine, model) = setup.running()?;
+        (engine.clone(), model.map(str::to_owned))
+    };
+    app.audio_refusal(&engine, model.as_deref())
         .map(|refusal| CallError::Failed(refusal.text()))
 }
 
