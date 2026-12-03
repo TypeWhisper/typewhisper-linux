@@ -250,6 +250,12 @@ fn show_launch_at_login(app: &App) {
 /// and that state comes back once the value is gone. A recommendation is
 /// set once, for a user who has not chosen.
 pub(super) fn apply_policy(app: &Rc<App>) {
+    // A request to the portal may still change the state; the managed
+    // settings apply once it is answered.
+    if app.state.borrow_mut().launch_requests.defer_policy() {
+        show_launch_at_login(app);
+        return;
+    }
     let current = starts_at_login(app);
     let plan = {
         let state = launch_state(&app.settings.borrow(), current, autostart::sandboxed());
@@ -436,6 +442,9 @@ pub(super) struct PortalRequests {
     latest: u64,
     /// How many wait for an answer.
     pending: usize,
+    /// The managed settings changed while a request waited, so they apply
+    /// once every answer is in.
+    policy_waits: bool,
 }
 
 /// What an answer of the portal means.
@@ -445,6 +454,8 @@ struct Answered {
     latest: bool,
     /// No other request waits.
     last: bool,
+    /// The managed settings apply now, as they changed meanwhile.
+    apply_policy: bool,
 }
 
 impl PortalRequests {
@@ -458,14 +469,23 @@ impl PortalRequests {
     /// The answer to the request `id` came.
     fn end(&mut self, id: u64) -> Answered {
         self.pending = self.pending.saturating_sub(1);
+        let last = self.pending == 0;
         Answered {
             latest: id == self.latest,
-            last: self.pending == 0,
+            last,
+            apply_policy: last && std::mem::take(&mut self.policy_waits),
         }
     }
 
     fn waiting(&self) -> bool {
         self.pending > 0
+    }
+
+    /// Whether the managed settings wait for a request, which they then
+    /// apply after.
+    fn defer_policy(&mut self) -> bool {
+        self.policy_waits |= self.waiting();
+        self.policy_waits
     }
 }
 
@@ -496,7 +516,13 @@ async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
     if answered.latest {
         remember_answer(&app, enable, change, answer);
     }
-    if answered.last {
+    if answered.apply_policy {
+        // The answer is saved first, so the plan starts from the state the
+        // portal confirmed: a state kept before enforcement comes back,
+        // also after a request that turned Launch at Login on while the
+        // managed settings let go of it.
+        apply_policy(&app);
+    } else if answered.last {
         show_launch_at_login(&app);
     }
 }
@@ -601,7 +627,8 @@ mod tests {
             requests.end(second),
             Answered {
                 latest: true,
-                last: false
+                last: false,
+                apply_policy: false
             }
         );
         assert!(requests.waiting());
@@ -609,7 +636,8 @@ mod tests {
             requests.end(first),
             Answered {
                 latest: false,
-                last: true
+                last: true,
+                apply_policy: false
             }
         );
         assert!(!requests.waiting());
@@ -618,9 +646,26 @@ mod tests {
             requests.end(third),
             Answered {
                 latest: true,
-                last: true
+                last: true,
+                apply_policy: false
             }
         );
+    }
+
+    #[test]
+    fn the_managed_settings_wait_for_a_portal_request() {
+        let mut requests = PortalRequests::default();
+        assert!(!requests.defer_policy());
+        let first = requests.begin();
+        // The policy is removed while the request waits.
+        assert!(requests.defer_policy());
+        let second = requests.begin();
+        assert!(!requests.end(first).apply_policy);
+        // They apply after the last answer, once.
+        assert!(requests.end(second).apply_policy);
+        assert!(!requests.defer_policy());
+        let third = requests.begin();
+        assert!(!requests.end(third).apply_policy);
     }
 
     #[test]
