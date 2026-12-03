@@ -453,11 +453,23 @@ fn read<F: FileSystem>(files: &F, location: &Location, user: &User) -> Reading {
                 // nowhere, or into the sandbox; an administrator learns why.
                 let leaves = host_etc.is_some()
                     && walk(files, path, user, host_etc) == Err(Problem::LeavesHost);
-                return if leaves {
-                    Reading::Unreadable(Problem::LeavesHost.to_string())
-                } else {
-                    Reading::Missing
-                };
+                if leaves {
+                    return Reading::Unreadable(Problem::LeavesHost.to_string());
+                }
+                // A link whose file is gone is a policy that went missing,
+                // not one that was removed, so its settings stay blocked.
+                match files.entry(path) {
+                    Ok(entry) if entry.kind == EntryKind::Link => {
+                        return Reading::Unreadable(
+                            "the policy is a link to a missing file".to_owned(),
+                        );
+                    }
+                    // The file was put in place meanwhile.
+                    Ok(_) if attempts < ATTEMPTS => continue,
+                    Ok(_) => return Reading::Unreadable(Problem::Changed.to_string()),
+                    Err(error) if error.kind() == ErrorKind::NotFound => return Reading::Missing,
+                    Err(error) => return Reading::Unreadable(error.kind().to_string()),
+                }
             }
             Err(error) => return Reading::Unreadable(error.kind().to_string()),
         };
@@ -1655,6 +1667,34 @@ mod tests {
         };
         let reading = read(&on_fuse, &Location::native(file), &root);
         assert!(matches!(reading, Reading::Object(..)), "{reading:?}");
+    }
+
+    #[test]
+    fn a_link_to_a_missing_file_keeps_the_settings_blocked() {
+        let user = native_user();
+        let file = "/etc/typewhisper/policy.json";
+        let dangling = host().with_link(file, 0, "/srv/policy.json");
+        assert_eq!(
+            read(&dangling, &Location::native(file), &user),
+            Reading::Unreadable("the policy is a link to a missing file".to_owned())
+        );
+        // Without the link, there is no policy.
+        let mut removed = host();
+        removed.entries.remove(Path::new(file));
+        removed.contents.remove(Path::new(file));
+        assert_eq!(
+            read(&removed, &Location::native(file), &user),
+            Reading::Missing
+        );
+        // On the disk as well.
+        let dir = folder("dangling");
+        let path = dir.join("policy.json");
+        std::os::unix::fs::symlink(dir.join("gone.json"), &path).unwrap();
+        assert_eq!(
+            read_here(&path),
+            Reading::Unreadable("the policy is a link to a missing file".to_owned())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
