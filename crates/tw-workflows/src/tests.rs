@@ -292,10 +292,14 @@ fn matches_app_workflows_before_always_and_honours_exclusions() {
 }
 
 #[test]
-fn always_and_manual_workflows_never_run_for_apps_of_their_own() {
+fn only_app_workflows_run_for_apps_of_their_own() {
     let editor = "org.gnome.TextEditor".to_owned();
     let mut manual = Trigger::manual();
     manual.app_bundle_identifiers = vec![editor.clone()];
+    let mut hotkey = Trigger::manual();
+    hotkey.kind = "hotkey".to_owned();
+    hotkey.hotkeys = vec![json!({"keyCode": 2})];
+    hotkey.app_bundle_identifiers = vec![editor.clone()];
     let mut always = Trigger::always(vec![editor.clone()]);
     always.app_bundle_identifiers = vec![editor.clone()];
     let workflows = Workflows::with(vec![
@@ -305,11 +309,15 @@ fn always_and_manual_workflows_never_run_for_apps_of_their_own() {
         },
         Workflow {
             sort_order: 1,
+            ..workflow("hotkey", "Hotkey", Template::Summary, hotkey)
+        },
+        Workflow {
+            sort_order: 2,
             ..workflow("always", "Always", Template::Summary, always)
         },
     ]);
-    // The Manual workflow does not start, and the Always one keeps its
-    // exclusion.
+    // The Manual and Hotkey workflows do not start, and the Always one
+    // keeps its exclusion.
     assert!(workflows.matching(Some(&editor)).is_none());
     assert_eq!(
         workflows

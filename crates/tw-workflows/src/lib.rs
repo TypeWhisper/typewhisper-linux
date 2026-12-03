@@ -655,16 +655,16 @@ impl Workflows {
     /// The workflow for a dictation into the app `app_id`, as macOS's
     /// `matchWorkflow` without websites: an enabled workflow for the app,
     /// else an enabled Always workflow that does not exclude it. Among
-    /// several, the first in the user's order wins. An Always or Manual
-    /// workflow never runs for apps of its own, which macOS does not write
-    /// for them, so that one from elsewhere neither starts by itself nor
+    /// several, the first in the user's order wins. Only an App trigger runs
+    /// for its apps. macOS writes apps for no other kind, so that a Hotkey,
+    /// Always or Manual workflow from elsewhere neither starts by itself nor
     /// skips its exclusions.
     pub fn matching(&self, app_id: Option<&str>) -> Option<Match<'_>> {
         let app_id = app_id.map(normalized_app_id).unwrap_or_default();
         let enabled = || self.workflows.iter().filter(|w| w.is_enabled);
         let for_app = enabled().find(|w| {
             w.active_trigger().is_some_and(|t| {
-                !matches!(t.kind(), Some(TriggerKind::Global | TriggerKind::Manual))
+                t.kind() == Some(TriggerKind::App)
                     && t.website_patterns.is_empty()
                     && contains_app(&t.app_bundle_identifiers, &app_id)
             })
