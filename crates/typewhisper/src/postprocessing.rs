@@ -164,8 +164,9 @@ pub struct Options {
     pub keep_short_phrase_punctuation: bool,
     pub punctuation: Profiles,
     /// While the punctuation test is open, the engine's punctuation stays as
-    /// it is, as with Native only, so that the test shows what the engine
-    /// writes. The macOS app keeps its strategy then.
+    /// it is, as with Native only and also in short phrases, so that the
+    /// test shows what the engine writes. The macOS app keeps its strategy
+    /// then.
     pub native_punctuation: bool,
 }
 
@@ -241,7 +242,8 @@ pub trait Vocabulary {
 /// in the recovery. `apply_vocabulary` follows.
 pub fn apply_rules(text: &str, source: &Source, options: &Options) -> String {
     // 50: Windows only.
-    let text = short_phrases::normalize(text, options.keep_short_phrase_punctuation);
+    let keep = options.keep_short_phrase_punctuation || options.native_punctuation;
+    let text = short_phrases::normalize(text, keep);
     // 100: numbers, English dates and German times.
     let text = normalization::normalize_text(&text, &source.languages(), options.numbers);
     // 200
@@ -438,6 +440,11 @@ mod tests {
             processed("明日は晴れますか ？", &source(Some("ja")), &options),
             "明日は晴れますか？"
         );
+        // Short phrases keep it too, whatever their setting says.
+        options.keep_short_phrase_punctuation = false;
+        for text in ["warning!", "Hello, world"] {
+            assert_eq!(processed(text, &source(Some("en")), &options), text);
+        }
     }
 
     #[test]
