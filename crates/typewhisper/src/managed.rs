@@ -5,13 +5,42 @@
 
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::policy::{self, Definition, OnLinux, Snapshot, Status, Value};
+use tw_platform::settings::{self, Settings};
 use tw_plugin_host::InstalledPlugin;
 
-use crate::engine_setup::ModelInfo;
+use crate::engine_setup::{EngineSetup, ModelInfo, ModelState};
 
 /// What a locked control says.
 pub fn managed_text() -> String {
     tr("Managed by your organization.")
+}
+
+/// Whether the user chose an engine, and whether the recommended engine and
+/// model were applied.
+pub fn recommendation_state(settings: &Settings) -> (bool, bool) {
+    (
+        settings.string(settings::SELECTED_ENGINE).is_some(),
+        settings.bool(
+            settings::MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED,
+            false,
+        ),
+    )
+}
+
+/// What saving the recommended `engine` and `model` as the user's choice
+/// writes, with the mark that the recommendation was applied, so it applies
+/// once. The settings keep the values also when writing them fails, so a
+/// recommendation that cannot be saved is tried once per session, not at
+/// every change of the engine setup.
+pub fn recommendation_saves(engine: &str, model: &str) -> Vec<(&'static str, serde_json::Value)> {
+    vec![
+        (settings::SELECTED_ENGINE, engine.into()),
+        (settings::SELECTED_MODEL, model.into()),
+        (
+            settings::MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED,
+            true.into(),
+        ),
+    ]
 }
 
 /// Why something managed is refused for now.
@@ -275,6 +304,25 @@ impl Restrictions {
                     Some(model),
                 )
                 .is_none()
+    }
+
+    /// The engine and model of `setup` to save as the user's choice: the
+    /// waiting recommendation, once the engine is set up and has loaded the
+    /// model, see [`Self::recommendation_ready`]. `settings` tell whether
+    /// the user chose an engine and whether the recommendation was applied.
+    pub fn ready_recommendation<'a, P: Clone>(
+        &self,
+        setup: &'a EngineSetup<P>,
+        settings: &Settings,
+    ) -> Option<(&'a InstalledPlugin, &'a ModelInfo)> {
+        let loaded = *setup.state() == ModelState::Ready && setup.is_set_up();
+        let (engine, model) = setup
+            .engine()
+            .zip(setup.current_model())
+            .filter(|_| loaded)?;
+        let (chosen, applied) = recommendation_state(settings);
+        self.recommendation_ready(engine, &model.id, chosen, applied)
+            .then_some((engine, model))
     }
 
     /// Whether the engine and model are the policy's, so the pickers are
@@ -1038,7 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recommendation_is_saved_once_its_model_is_loaded() {
+    fn only_the_recommended_engine_and_model_are_saved() {
         let pair = json!({
             "TranscriptionProviderId": "com.typewhisper.groq",
             "TranscriptionModelId": "whisper-large-v3",

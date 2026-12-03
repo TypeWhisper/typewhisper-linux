@@ -2084,6 +2084,87 @@ mod tests {
     }
 
     #[test]
+    fn a_recommendation_is_saved_once_its_model_is_loaded() {
+        use crate::managed::{Restrictions, recommendation_saves};
+        use tw_platform::policy::{Reading, validate};
+        use tw_platform::settings::Settings;
+
+        let recommend = |engine: &str, model: &str| {
+            let policy = json!({"Recommended": {
+                "TranscriptionProviderId": engine,
+                "TranscriptionModelId": model,
+            }});
+            let serde_json::Value::Object(object) = policy else {
+                unreachable!()
+            };
+            Restrictions::new(&validate(Reading::Object(object, Vec::new())))
+        };
+        let ready = |policy: &Restrictions, test: &Test, settings: &Settings| {
+            policy
+                .ready_recommendation(&test.setup, settings)
+                .map(|(engine, model)| format!("{} {}", engine.manifest.id, model.id))
+        };
+        // Settings that cannot be written, as on a full disk.
+        let blocker =
+            std::env::temp_dir().join(format!("tw-setup-recommend-{}", std::process::id()));
+        std::fs::write(&blocker, "").unwrap();
+        let settings = || Settings::load_from(blocker.join("settings.json"));
+
+        // A cloud engine: not before its key is saved and its model loaded.
+        let groq = recommend(GROQ, "large");
+        let mut stored = settings();
+        let mut test = Test::found(GROQ);
+        assert_eq!(ready(&groq, &test, &stored), None);
+        let models = vec![model("turbo", true), model("large", true)];
+        test.started(models, true, "large");
+        assert!(test.configured(false, None).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::NeedsKey);
+        assert_eq!(ready(&groq, &test, &stored), None);
+        test.ask(Request::SaveKey {
+            engine: GROQ.into(),
+            key: Some("gsk_new".into()),
+        });
+        test.finish(Outcome::KeySaved(Ok(())));
+        assert_eq!(test.configured(true, None), ["load large in 1"]);
+        assert_eq!(ready(&groq, &test, &stored), None);
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(ready(&groq, &test, &stored), Some(format!("{GROQ} large")));
+        // Only once, also when the settings cannot be written.
+        assert!(
+            stored
+                .set_values(recommendation_saves(GROQ, "large"))
+                .is_err()
+        );
+        assert_eq!(ready(&groq, &test, &stored), None);
+
+        // A local model that is not downloaded: once the user downloaded it
+        // and it loaded.
+        let whisper = recommend(WHISPER, "base");
+        let stored = settings();
+        let mut test = Test::found(WHISPER);
+        let models = vec![model("tiny", true), model("base", false)];
+        assert!(test.started(models, false, "base").is_empty());
+        assert_eq!(*test.setup.state(), ModelState::NotDownloaded);
+        assert_eq!(ready(&whisper, &test, &stored), None);
+        assert_eq!(test.press(ModelAction::Download), ["download base in 1"]);
+        assert_eq!(test.finish(Outcome::Downloaded(Ok(()))), ["load base in 1"]);
+        assert_eq!(ready(&whisper, &test, &stored), None);
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(
+            ready(&whisper, &test, &stored),
+            Some(format!("{WHISPER} base"))
+        );
+        // Another model that loaded is not the recommendation.
+        assert_eq!(
+            test.choose_model("tiny"),
+            ["save model tiny", "load tiny in 1"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(ready(&whisper, &test, &stored), None);
+        std::fs::remove_file(blocker).unwrap();
+    }
+
+    #[test]
     fn a_download_runs_once_and_late_progress_is_ignored() {
         let mut test = Test::whisper();
         assert_eq!(test.choose_model("base"), ["save model base"]);

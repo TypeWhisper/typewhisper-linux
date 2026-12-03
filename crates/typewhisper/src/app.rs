@@ -3984,25 +3984,15 @@ fn managed_model(app: &App, engine: &InstalledPlugin, models: &[ModelInfo]) -> O
 /// Saves the waiting recommendation as the user's choice once the setup has
 /// its engine set up and its model loaded, also a model the user downloaded
 /// meanwhile. The recommendation and the user's choice are checked then,
-/// see [`crate::managed::Restrictions::recommendation_ready`].
+/// see [`crate::managed::Restrictions::ready_recommendation`].
 fn apply_ready_recommendation(app: &App) {
     let ready = {
         let setup = app.setup.borrow();
-        let ready = *setup.state() == ModelState::Ready && setup.is_set_up();
-        setup
-            .engine()
-            .zip(setup.current_model())
-            .filter(|_| ready)
+        app.restrictions()
+            .ready_recommendation(&setup, &app.settings.borrow())
             .map(|(engine, model)| (engine.clone(), model.id.clone(), setup.takes_settings()))
     };
-    let Some((engine, model, takes_settings)) = ready else {
-        return;
-    };
-    let (chosen, applied) = recommendation_state(app);
-    if app
-        .restrictions()
-        .recommendation_ready(&engine, &model, chosen, applied)
-    {
+    if let Some((engine, model, takes_settings)) = ready {
         apply_recommendation(app, &engine, &model, takes_settings);
     }
 }
@@ -4019,27 +4009,15 @@ fn pending_recommendation(app: &App) -> Option<crate::managed::Pair> {
 /// Whether the user chose an engine, and whether the recommended engine and
 /// model were applied.
 fn recommendation_state(app: &App) -> (bool, bool) {
-    let settings = app.settings.borrow();
-    (
-        settings.string(settings::SELECTED_ENGINE).is_some(),
-        settings.bool(
-            settings::MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED,
-            false,
-        ),
-    )
+    crate::managed::recommendation_state(&app.settings.borrow())
 }
 
 /// Saves the recommended engine and model as the user's choice, and that
-/// the recommendation was applied, so it applies only once.
+/// the recommendation was applied, so it applies only once, see
+/// [`crate::managed::recommendation_saves`].
 fn apply_recommendation(app: &App, engine: &InstalledPlugin, model: &str, takes_settings: bool) {
-    let saved = app.settings.borrow_mut().set_values(vec![
-        (settings::SELECTED_ENGINE, json!(engine.manifest.id)),
-        (settings::SELECTED_MODEL, json!(model)),
-        (
-            settings::MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED,
-            json!(true),
-        ),
-    ]);
+    let values = crate::managed::recommendation_saves(&engine.manifest.id, model);
+    let saved = app.settings.borrow_mut().set_values(values);
     if let Err(error) = saved {
         app.toast(&tr_with(
             "The setting could not be saved: {error}",
