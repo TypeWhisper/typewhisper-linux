@@ -1464,6 +1464,10 @@ msgid "Chinese"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
+msgid "[FILE…]"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
 msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr ""
 
@@ -1473,6 +1477,19 @@ msgstr ""
 
 #: crates/typewhisper/src/launch.rs
 msgid "Show the setup steps"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Files open on File Transcription and cannot be combined with another page."
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Choose one page to open."
+msgstr ""
+
+#. Leave {name} and {pages} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Unknown page: {name}. Pages: {pages}."
 msgstr ""
 
 #: crates/typewhisper/src/main.rs

@@ -56,11 +56,8 @@ pub(super) struct Discover {
     new_addons: BTreeSet<String>,
     probing: bool,
     probed_at: Option<Instant>,
-    /// The page to open once the plugins' pages exist, after a restart or
-    /// for `--page`.
-    pending_page: Option<String>,
-    /// The plugins were found, and have their pages.
-    found: bool,
+    /// The plugin's page to open once the plugins' pages exist.
+    pending_page: PendingPage,
     icons: Icons,
     /// A restart is starting the new sandbox.
     restarting: bool,
@@ -115,8 +112,7 @@ impl Discover {
             new_addons: BTreeSet::new(),
             probing: false,
             probed_at: None,
-            pending_page: None,
-            found: false,
+            pending_page: PendingPage::default(),
             icons: Icons::default(),
             restarting: false,
             updates: HashMap::new(),
@@ -208,7 +204,7 @@ pub(super) fn start(app: &Rc<App>, restart_page: Option<&str>) {
     check_package_kit(app);
     // A plugin's page is there once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_some()) {
-        app.discover.borrow_mut().pending_page = Some(page.to_owned());
+        show_plugin_page(app, page);
     }
     // The copy is enough for the sidebar's updates; the server is asked
     // when the page opens.
@@ -333,26 +329,62 @@ async fn typewhisper_repository(kit: &PackageKit, reread: bool) -> Result<(bool,
 /// The plugins are found and have their pages.
 pub(super) fn plugins_found(app: &Rc<App>) {
     refresh(app);
-    app.discover.borrow_mut().found = true;
-    let page = app.discover.borrow_mut().pending_page.take();
+    let page = app.discover.borrow_mut().pending_page.found();
     if let Some(page) = page {
-        if app.ui.window.has_page(&page) {
-            app.ui.window.show(&page);
-        } else {
-            app.ui.window.show(window::DISCOVER_PLUGINS);
-        }
+        show_plugin_page(app, &page);
     }
 }
 
 /// Opens the plugin's page `page`, or Discover Plugins when there is no such
 /// plugin. Before the plugins are found, the page opens once they are.
 pub(super) fn show_plugin_page(app: &Rc<App>, page: &str) {
-    if app.ui.window.has_page(page) {
-        app.ui.window.show(page);
-    } else if app.discover.borrow().found {
-        app.ui.window.show(window::DISCOVER_PLUGINS);
-    } else {
-        app.discover.borrow_mut().pending_page = Some(page.to_owned());
+    let exists = app.ui.window.has_page(page);
+    let shown = app.discover.borrow_mut().pending_page.request(page, exists);
+    if let Some(shown) = shown {
+        app.ui.window.show(&shown);
+    }
+}
+
+/// Another page was asked for, and a plugin's page no longer opens once the
+/// plugins are found.
+pub(super) fn forget_pending_page(app: &App) {
+    app.discover.borrow_mut().pending_page.forget();
+}
+
+/// A plugin's page asked for before the plugins were found, after a restart
+/// or with `--page`.
+#[derive(Debug, Default)]
+struct PendingPage {
+    page: Option<String>,
+    /// The plugins were found, and have their pages.
+    found: bool,
+}
+
+impl PendingPage {
+    /// The page that a request for the plugin's page `page` shows: the page
+    /// if it `exists`, Discover Plugins once the plugins are found without
+    /// it, and none before, when the page waits for the plugins. A request
+    /// takes the place of a page that waits.
+    fn request(&mut self, page: &str, exists: bool) -> Option<String> {
+        self.page = None;
+        if exists {
+            Some(page.to_owned())
+        } else if self.found {
+            Some(window::DISCOVER_PLUGINS.to_owned())
+        } else {
+            self.page = Some(page.to_owned());
+            None
+        }
+    }
+
+    /// The plugins are found: the page that waits for them, if any.
+    fn found(&mut self) -> Option<String> {
+        self.found = true;
+        self.page.take()
+    }
+
+    fn forget(&mut self) {
+        self.page = None;
     }
 }
 
@@ -1249,6 +1281,34 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugins_page_waits_for_the_plugins_unless_another_page_is_asked_for() {
+        let groq = "plugin:com.typewhisper.groq";
+        let mut pending = PendingPage::default();
+        assert_eq!(pending.request(groq, false), None);
+        assert_eq!(pending.found(), Some(groq.to_owned()));
+
+        // Another page asked for meanwhile wins.
+        let mut pending = PendingPage::default();
+        assert_eq!(pending.request(groq, false), None);
+        pending.forget();
+        assert_eq!(pending.found(), None);
+
+        // So does a later plugin's page.
+        let mut pending = PendingPage::default();
+        assert_eq!(pending.request(groq, false), None);
+        assert_eq!(pending.request("plugin:other", false), None);
+        assert_eq!(pending.found(), Some("plugin:other".to_owned()));
+
+        // Once the plugins are found, a page opens at once.
+        assert_eq!(pending.request(groq, true), Some(groq.to_owned()));
+        assert_eq!(
+            pending.request("plugin:missing", false),
+            Some(window::DISCOVER_PLUGINS.to_owned())
+        );
+        assert_eq!(pending.found(), None);
+    }
 
     #[test]
     fn asks_for_each_icon_once_and_for_failed_ones_after_a_load() {

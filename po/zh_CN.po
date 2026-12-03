@@ -1464,6 +1464,10 @@ msgid "Chinese"
 msgstr "中文"
 
 #: crates/typewhisper/src/launch.rs
+msgid "[FILE…]"
+msgstr "[文件…]"
+
+#: crates/typewhisper/src/launch.rs
 msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr "打开指定名称的页面，例如 dictation 或 hotkeys"
 
@@ -1474,6 +1478,19 @@ msgstr "打开历史记录与同步"
 #: crates/typewhisper/src/launch.rs
 msgid "Show the setup steps"
 msgstr "显示设置步骤"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Files open on File Transcription and cannot be combined with another page."
+msgstr "文件会在文件转录中打开，不能与其他页面同时指定。"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Choose one page to open."
+msgstr "请只选择一个要打开的页面。"
+
+#. Leave {name} and {pages} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Unknown page: {name}. Pages: {pages}."
+msgstr "未知页面：{name}。页面：{pages}。"
 
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"

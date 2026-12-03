@@ -321,19 +321,31 @@ enum Delivered {
 /// With `--background`, as the autostart file starts it, the app starts
 /// without opening its window. When it runs already, that start leaves it as
 /// it is; any other start opens its window, on the page that `--page`,
-/// `--history`, `--setup` or `--files` asks for.
+/// `--history`, `--setup` or `--files` asks for, or on File Transcription
+/// with the files given.
 pub fn handle_local_options(
     application: &adw::Application,
     options: &glib::VariantDict,
 ) -> std::ops::ControlFlow<glib::ExitCode> {
-    match launch::destination(options, FILES_OPTION) {
+    let paths = launch::files(options);
+    match launch::destination(options, FILES_OPTION, !paths.is_empty()) {
         Err(message) => {
             eprintln!("typewhisper: {message}");
             return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
         }
-        Ok(Some(Destination::Files)) => return open_page(application, files::OPEN_PAGE, None),
+        Ok(Some(Destination::Files)) if !paths.is_empty() => {
+            let paths: Vec<gio::File> = paths.iter().map(gio::File::for_commandline_arg).collect();
+            return in_app(application, |application| application.open(&paths, ""));
+        }
+        Ok(Some(Destination::Files)) => {
+            return in_app(application, |application| {
+                application.activate_action(files::OPEN_PAGE, None)
+            });
+        }
         Ok(Some(Destination::Page(page))) => {
-            return open_page(application, launch::SHOW_PAGE, Some(&page.to_variant()));
+            return in_app(application, |application| {
+                application.activate_action(launch::SHOW_PAGE, Some(&page.to_variant()))
+            });
         }
         Ok(None) => {}
     }
@@ -356,18 +368,18 @@ pub fn handle_local_options(
 /// `--files` opens File Transcription, as on Windows.
 pub const FILES_OPTION: &str = "files";
 
-/// Opens a page through the app's `action` in the app that runs, or in
-/// this one, which then goes on.
-fn open_page(
+/// Does `request` in the app that runs, or in this one, which then goes on.
+/// Files given are among the options, so GLib leaves opening them to the
+/// app.
+fn in_app(
     application: &adw::Application,
-    action: &str,
-    parameter: Option<&glib::Variant>,
+    request: impl FnOnce(&adw::Application),
 ) -> std::ops::ControlFlow<glib::ExitCode> {
     if let Err(error) = application.register(gio::Cancellable::NONE) {
         eprintln!("typewhisper: {error}");
         return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
     }
-    application.activate_action(action, parameter);
+    request(application);
     if application.is_remote() {
         return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
     }
@@ -744,7 +756,10 @@ fn show_page(app: &Rc<App>, name: &str) {
     if page == launch::SETUP {
         let application = app.ui.window.window.application();
         match application.filter(|a| a.lookup_action(launch::SETUP).is_some()) {
-            Some(application) => application.activate_action(launch::SETUP, None),
+            Some(application) => {
+                discover::forget_pending_page(app);
+                application.activate_action(launch::SETUP, None);
+            }
             None => app.present(Some(window::HOME), None),
         }
     } else if window::plugin_of(&page).is_some() {
@@ -1795,11 +1810,13 @@ impl App {
         }
     }
 
-    /// Opens the window, on `page` if given. `token` comes with the click in
-    /// a menu or on the tray icon and lets the window take the focus, which
-    /// Wayland refuses an app in the background otherwise.
+    /// Opens the window, on `page` if given, which takes the place of a
+    /// plugin's page that waits for the plugins. `token` comes with the
+    /// click in a menu or on the tray icon and lets the window take the
+    /// focus, which Wayland refuses an app in the background otherwise.
     fn present(&self, page: Option<&str>, token: Option<String>) {
         if let Some(page) = page {
+            discover::forget_pending_page(self);
             self.ui.window.show(page);
         }
         let window = &self.ui.window.window;

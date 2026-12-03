@@ -3,9 +3,11 @@
 //! the page in the app that runs. A word without dashes stays free for
 //! commands.
 
+use std::ffi::OsString;
+
 use gtk::glib;
 use gtk::prelude::*;
-use tw_platform::i18n::tr;
+use tw_platform::i18n::{tr, tr_with};
 
 use crate::window;
 
@@ -20,6 +22,8 @@ pub const SHOW_PAGE: &str = "show-page";
 pub const SETUP: &str = "setup";
 /// History & Sync.
 const HISTORY: &str = "history";
+/// Starts the name of a plugin's page, in any case, as on Windows.
+const PLUGIN_PREFIX: &str = "plugin:";
 
 /// The page names of the Windows app where the pages are named otherwise
 /// here.
@@ -31,7 +35,17 @@ const ALIASES: [(&str, &str); 4] = [
 ];
 
 /// Adds the options to `--help`. `--files` comes with File Transcription.
+/// The files to open are an option as well, so that a start can see them
+/// next to a page.
 pub fn add_options(application: &adw::Application) {
+    application.add_main_option(
+        glib::OPTION_REMAINING.as_str(),
+        glib::Char::from(0),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::FilenameArray,
+        "",
+        Some(&tr("[FILE…]")),
+    );
     application.add_main_option(
         PAGE_OPTION,
         glib::Char::from(0),
@@ -67,19 +81,44 @@ pub enum Destination {
     Page(String),
 }
 
+/// The files given on the command line, as GLib would open them.
+pub fn files(options: &glib::VariantDict) -> Vec<OsString> {
+    options
+        .lookup::<Vec<OsString>>(glib::OPTION_REMAINING.as_str())
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
 /// What `options` ask to open, or why they cannot. The messages are for the
-/// terminal and stay English, as GLib's own.
+/// terminal, translated as GLib's own are. Files open on File
+/// Transcription, so they go with `--files` but with no other page.
 pub fn destination(
     options: &glib::VariantDict,
     files_option: &str,
+    has_files: bool,
 ) -> Result<Option<Destination>, String> {
     let page = options.lookup::<String>(PAGE_OPTION).ok().flatten();
-    choose(
+    let destination = choose(
         page.as_deref(),
         options.contains(HISTORY_OPTION),
         options.contains(files_option),
         options.contains(SETUP_OPTION),
-    )
+    )?;
+    with_files(destination, has_files)
+}
+
+fn with_files(
+    destination: Option<Destination>,
+    has_files: bool,
+) -> Result<Option<Destination>, String> {
+    match destination {
+        Some(Destination::Page(_)) if has_files => Err(tr(
+            "Files open on File Transcription and cannot be combined with another page.",
+        )),
+        None if has_files => Ok(Some(Destination::Files)),
+        destination => Ok(destination),
+    }
 }
 
 fn choose(
@@ -108,7 +147,7 @@ fn choose(
     }
     wanted.dedup();
     if wanted.len() > 1 {
-        return Err("Choose one page to open.".to_owned());
+        return Err(tr("Choose one page to open."));
     }
     Ok(wanted.pop())
 }
@@ -117,7 +156,9 @@ fn choose(
 /// Windows, `plugin:<id>` for a plugin's page, or the setup. `None` for
 /// any other name.
 pub fn resolve(name: &str) -> Option<String> {
-    if let Some(id) = window::plugin_of(name) {
+    let prefix = name.get(..PLUGIN_PREFIX.len());
+    if prefix.is_some_and(|prefix| prefix.eq_ignore_ascii_case(PLUGIN_PREFIX)) {
+        let id = &name[PLUGIN_PREFIX.len()..];
         let valid = (1..=128).contains(&id.len())
             && id
                 .chars()
@@ -132,11 +173,17 @@ pub fn resolve(name: &str) -> Option<String> {
     (name == SETUP || window::page_names().any(|page| page == name)).then(|| name.to_owned())
 }
 
+/// Names every page `resolve` knows: the window's, the setup, the Windows
+/// app's names and a plugin's.
 fn unknown(name: &str) -> String {
-    let pages: Vec<&str> = window::page_names().collect();
-    format!(
-        "Unknown page: {name}. Pages: {}, plugin:<id>.",
-        pages.join(", ")
+    let pages: Vec<&str> = window::page_names()
+        .chain([SETUP])
+        .chain(ALIASES.iter().map(|(alias, _)| *alias))
+        .chain(["plugin:<id>"])
+        .collect();
+    tr_with(
+        "Unknown page: {name}. Pages: {pages}.",
+        &[("name", name), ("pages", &pages.join(", "))],
     )
 }
 
@@ -179,6 +226,15 @@ mod tests {
             choose(Some("plugin:com.typewhisper.groq"), false, false, false),
             Ok(page("plugin:com.typewhisper.groq"))
         );
+        // The prefix in any case, as on Windows; the id stays as it is.
+        assert_eq!(
+            choose(Some("Plugin:com.typewhisper.Groq"), false, false, false),
+            Ok(page("plugin:com.typewhisper.Groq"))
+        );
+        assert_eq!(
+            choose(Some("PLUGIN:groq"), false, false, false),
+            Ok(page("plugin:groq"))
+        );
     }
 
     #[test]
@@ -201,7 +257,9 @@ mod tests {
     fn refuses_unknown_pages_and_two_destinations() {
         let error = choose(Some("settings"), false, false, false).unwrap_err();
         assert!(error.starts_with("Unknown page: settings. Pages: home, general,"));
-        assert!(error.ends_with(", plugin:<id>."));
+        // The setup and the Windows names open pages as well.
+        assert!(error.ends_with(", setup, shortcuts, plugins, audio, sync-backup, plugin:<id>."));
+        assert!(choose(Some("plugins:groq"), false, false, false).is_err());
         assert!(choose(Some(""), false, false, false).is_err());
         assert!(choose(Some("plugin:"), false, false, false).is_err());
         assert!(choose(Some("plugin:../groq"), false, false, false).is_err());
@@ -210,5 +268,24 @@ mod tests {
             Err("Choose one page to open.".to_owned())
         );
         assert!(choose(None, true, false, true).is_err());
+    }
+
+    #[test]
+    fn files_open_on_file_transcription_and_on_no_other_page() {
+        let files = Some(Destination::Files);
+        assert_eq!(with_files(None, true), Ok(files.clone()));
+        assert_eq!(with_files(files.clone(), true), Ok(files.clone()));
+        assert_eq!(with_files(files.clone(), false), Ok(files));
+        assert_eq!(with_files(None, false), Ok(None));
+        assert_eq!(with_files(page("history"), false), Ok(page("history")));
+        let refused = Err(
+            "Files open on File Transcription and cannot be combined with another page.".to_owned(),
+        );
+        assert_eq!(with_files(page("dictation"), true), refused);
+        assert_eq!(with_files(page("setup"), true), refused);
+        assert_eq!(
+            with_files(page("plugin:com.typewhisper.groq"), true),
+            refused
+        );
     }
 }
