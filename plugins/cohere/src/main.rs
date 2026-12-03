@@ -4,7 +4,11 @@
 //! after the other fields, as the Windows plugin sends it. Cohere Transcribe
 //! knows 14 languages and cannot detect them: a dictation without a chosen
 //! language uses the plugin's default language, as on Windows. It takes no
-//! dictionary terms and does not translate.
+//! dictionary terms and does not translate, so the manifest declares no
+//! `dictionaryTerms`, as the macOS plugin reports them unsupported.
+//!
+//! The answer holds only the text, without times, so the host gets the
+//! language that was sent, as a code, and no segments, as on macOS.
 //!
 //! Each request carries a 16 kHz WAV file. Cohere takes at most 25 MB, so
 //! recordings longer than ten minutes go in parts, as on macOS.
@@ -172,6 +176,8 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hallo Welt.");
         assert_eq!(reply["result"]["language"], "de");
+        // Cohere's answer has no times.
+        assert_eq!(reply["result"]["segments"], json!([]));
         let request = received.recv().unwrap();
         assert!(request.head.starts_with("POST / "));
         assert_eq!(request.header("Authorization"), Some("Bearer co-test"));
