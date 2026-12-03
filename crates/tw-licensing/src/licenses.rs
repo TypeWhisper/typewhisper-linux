@@ -23,6 +23,9 @@ pub mod keys {
     pub const SUPPORTER_STATUS: &str = "supporterStatus";
     pub const SUPPORTER_TIER: &str = "supporterTier";
     pub const LAST_SUPPORTER_VALIDATION: &str = "lastSupporterValidation";
+    /// Linux only: when the activations that new keys replaced, which wait
+    /// in the keyring, are tried again.
+    pub const RETIREMENTS_DUE: &str = "licenseRetirementsDue";
 }
 
 /// How often an active commercial license is checked, as on macOS and
@@ -37,6 +40,9 @@ pub const OFFLINE_ALLOWANCE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// A check time further ahead of the clock was not written by a check and
 /// counts as none.
 pub const CLOCK_SKEW: Duration = Duration::from_secs(5 * 60);
+/// How long replaced activations that Polar did not end wait for the next
+/// try, the longest wait of the macOS app.
+pub const RETIREMENT_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// One kind of key on this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +91,9 @@ pub enum Checked {
 pub struct Licenses {
     pub commercial: Record,
     pub supporter: Record,
+    /// Replaced activations wait in the keyring to be ended; the next try
+    /// is due then. Independent of the keys, so that it outlasts them.
+    pub retirements_due: Option<SystemTime>,
 }
 
 impl Licenses {
@@ -114,6 +123,7 @@ impl Licenses {
         Self {
             commercial,
             supporter,
+            retirements_due: checked(keys::RETIREMENTS_DUE),
         }
     }
 
@@ -146,6 +156,11 @@ impl Licenses {
             ),
             (keys::SUPPORTER_TIER, supporter_tier),
             (keys::LAST_SUPPORTER_VALIDATION, checked(&self.supporter)),
+            (
+                keys::RETIREMENTS_DUE,
+                self.retirements_due
+                    .map_or(Value::Null, |time| Value::String(clock::format(time))),
+            ),
         ]
     }
 
@@ -201,6 +216,18 @@ impl Licenses {
             Status::Expired => true,
             Status::Active => !record.checked_within(interval(kind), now),
         }
+    }
+
+    /// Whether replaced activations wait to be ended and their next try is
+    /// due. A time further ahead than a retry waits was not set by one.
+    pub fn retirements_due(&self, now: SystemTime) -> bool {
+        self.retirements_due
+            .is_some_and(|due| due <= now || due > now + RETIREMENT_RETRY + CLOCK_SKEW)
+    }
+
+    /// Notes after a try whether replaced activations are left to end.
+    pub fn retirements_left(&mut self, left: bool, now: SystemTime) {
+        self.retirements_due = left.then(|| now + RETIREMENT_RETRY);
     }
 
     /// Records a key that was just activated and validated.
@@ -345,6 +372,25 @@ mod tests {
         assert!(settings[keys::LICENSE_TIER].is_null());
         assert!(settings[keys::LAST_LICENSE_VALIDATION].is_null());
         assert_eq!(round_trip(&licenses), licenses);
+    }
+
+    #[test]
+    fn tries_replaced_activations_again_a_day_later() {
+        let mut licenses = Licenses::default();
+        assert!(!licenses.retirements_due(now()));
+        licenses.retirements_left(true, now());
+        assert_eq!(round_trip(&licenses), licenses);
+        assert!(!licenses.retirements_due(now() + DAY / 2));
+        assert!(licenses.retirements_due(now() + DAY));
+        // A clock set back does not hold the next try off for long.
+        assert!(licenses.retirements_due(now() - 2 * DAY));
+        // It outlasts the key it came with.
+        licenses.forget(Kind::Commercial);
+        assert!(licenses.retirements_due(now() + DAY));
+        licenses.retirements_left(false, now());
+        assert!(!licenses.retirements_due(now() + DAY));
+        let settings: HashMap<&str, Value> = licenses.to_settings().into_iter().collect();
+        assert!(settings[keys::RETIREMENTS_DUE].is_null());
     }
 
     #[test]

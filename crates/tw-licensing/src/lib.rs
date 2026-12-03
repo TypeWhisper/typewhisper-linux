@@ -52,11 +52,13 @@ pub struct Activated {
 /// Activates `key` on this device and validates the new activation to learn
 /// what it gives. When the validation fails or the key gives nothing
 /// TypeWhisper knows, the activation is ended again, so it does not hold one
-/// of the key's devices. Blocks until Polar answered.
+/// of the key's devices; if Polar does not end it, it goes into `left` for
+/// the app to end later. Blocks until Polar answered.
 pub fn activate<T: Transport>(
     client: &Client<T>,
     key: &str,
     device: &Device,
+    left: &mut Retirements,
 ) -> Result<Activated, ActivationError> {
     let key = key.trim();
     let activation_id = client
@@ -83,8 +85,14 @@ pub fn activate<T: Transport>(
             entitlement,
         }),
         Err(error) => {
-            if let Err(rollback) = client.deactivate(&credential) {
-                eprintln!("typewhisper: license: the new activation stays in Polar: {rollback}");
+            match client.deactivate(&credential) {
+                Ok(()) | Err(Error::NotFound) => {}
+                Err(rollback) => {
+                    eprintln!(
+                        "typewhisper: license: the new activation stays in Polar: {rollback}"
+                    );
+                    left.add(credential);
+                }
             }
             Err(error)
         }

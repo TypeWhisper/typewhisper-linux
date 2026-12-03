@@ -1,27 +1,22 @@
-//! Activations that a new key replaced on this device. Each one holds one of
-//! its key's devices until Polar has ended it, so the app keeps those Polar
-//! did not end in the keyring and tries again later, as the macOS app does
-//! for a managed key that changes.
+//! Activations to end: those that a new key replaced on this device, and
+//! one that a failed activation could not give back. Each holds one of its
+//! key's devices until Polar has ended it, so the app keeps those Polar did
+//! not end in the keyring and tries again later, as the macOS app does for a
+//! managed key that changes.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Client, Credential, Error, Kind, Transport};
+use crate::{Client, Credential, Error, Transport};
 
 /// Refusals that a retry does not change; after this many, an activation is
 /// given up, as on macOS.
 pub const MAX_REJECTIONS: u32 = 3;
 
-/// The keyring entry of a kind's replaced activations, named like the
-/// macOS app's Keychain account for them.
-pub fn entry(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Commercial => "polar-license-retirements",
-        Kind::Supporter => "polar-supporter-retirements",
-    }
-}
+/// The keyring entry of the activations to end, of both kinds, named like
+/// the macOS app's Keychain account for them.
+pub const ENTRY: &str = "polar-license-retirements";
 
-/// The replaced activations of one kind, in the shape of the macOS app's
-/// queue.
+/// The activations to end, in the shape of the macOS app's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retirements {
     version: u32,
@@ -62,6 +57,11 @@ impl Retirements {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// The activations, to add them to another list.
+    pub fn into_credentials(self) -> Vec<Credential> {
+        self.entries.into_iter().map(|e| e.credential).collect()
     }
 
     /// Adds an activation to end, once.
@@ -262,6 +262,5 @@ mod tests {
         };
         assert_eq!(read.entries[0].credential, expected);
         assert_eq!(Retirements::from_json("TYPEWHISPER-ABCD"), None);
-        assert_eq!(entry(Kind::Commercial), "polar-license-retirements");
     }
 }

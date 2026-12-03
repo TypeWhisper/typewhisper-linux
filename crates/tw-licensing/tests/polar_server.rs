@@ -13,7 +13,7 @@ use serde_json::Value;
 use tw_licensing::polar::{API_VERSION, Http, ORGANIZATION_ID};
 use tw_licensing::{
     ActivationError, Checked, Client, CommercialTier, Credential, Device, Entitlement, Error, Kind,
-    Licenses, Status, SupporterTier, activate,
+    Licenses, Retirements, Status, SupporterTier, activate,
 };
 
 const KEY: &str = "TYPEWHISPER-TEST-0000-1A2B";
@@ -166,7 +166,13 @@ fn activates_a_key_and_learns_its_plan() {
         reply(200, "activate-individual.json"),
         reply(200, "validate-individual.json"),
     ]);
-    let activated = activate(&server.client(), &format!("  {KEY}\n"), &device()).unwrap();
+    let activated = activate(
+        &server.client(),
+        &format!("  {KEY}\n"),
+        &device(),
+        &mut Retirements::default(),
+    )
+    .unwrap();
     assert_eq!(activated.credential, credential());
     assert_eq!(
         activated.entitlement,
@@ -211,7 +217,13 @@ fn tells_supporter_keys_apart() {
         reply(200, "activate-individual.json"),
         reply(200, "validate-supporter-gold.json"),
     ]);
-    let activated = activate(&server.client(), KEY, &device()).unwrap();
+    let activated = activate(
+        &server.client(),
+        KEY,
+        &device(),
+        &mut Retirements::default(),
+    )
+    .unwrap();
     assert_eq!(
         activated.entitlement,
         Entitlement::Supporter(SupporterTier::Gold)
@@ -229,9 +241,11 @@ fn gives_back_the_activation_of_a_key_it_does_not_know() {
             ..reply(204, "not-found.json")
         },
     ]);
-    let result = activate(&server.client(), KEY, &device());
+    let mut left = Retirements::default();
+    let result = activate(&server.client(), KEY, &device(), &mut left);
     assert_eq!(result, Err(ActivationError::Unrecognized));
     assert_eq!(server.paths(), ["activate", "validate", "deactivate"]);
+    assert!(left.is_empty());
     let requests = server.requests.lock().unwrap();
     assert_eq!(requests[2].body["activation_id"], ACTIVATION);
 }
@@ -246,23 +260,52 @@ fn gives_back_the_activation_when_its_validation_fails() {
             ..reply(204, "not-found.json")
         },
     ]);
-    let result = activate(&server.client(), KEY, &device());
+    let result = activate(
+        &server.client(),
+        KEY,
+        &device(),
+        &mut Retirements::default(),
+    );
     assert_eq!(result, Err(ActivationError::Polar(Error::Status(500))));
     assert_eq!(server.paths(), ["activate", "validate", "deactivate"]);
+}
+
+#[test]
+fn keeps_an_activation_it_could_not_give_back() {
+    let server = Server::start(vec![
+        reply(200, "activate-individual.json"),
+        reply(500, "not-found.json"),
+        reply(503, "not-found.json"),
+    ]);
+    let mut left = Retirements::default();
+    let result = activate(&server.client(), KEY, &device(), &mut left);
+    assert_eq!(result, Err(ActivationError::Polar(Error::Status(500))));
+    assert_eq!(server.paths(), ["activate", "validate", "deactivate"]);
+    assert_eq!(left.into_credentials(), [credential()]);
 }
 
 #[test]
 fn reports_a_full_key_and_a_mistyped_one() {
     let server = Server::start(vec![reply(403, "not-permitted.json")]);
     assert_eq!(
-        activate(&server.client(), KEY, &device()),
+        activate(
+            &server.client(),
+            KEY,
+            &device(),
+            &mut Retirements::default()
+        ),
         Err(ActivationError::Polar(Error::NotPermitted))
     );
     assert_eq!(server.paths(), ["activate"]);
 
     let server = Server::start(vec![reply(404, "not-found.json")]);
     assert_eq!(
-        activate(&server.client(), "TYPEWHISPER-TYPO", &device()),
+        activate(
+            &server.client(),
+            "TYPEWHISPER-TYPO",
+            &device(),
+            &mut Retirements::default()
+        ),
         Err(ActivationError::Polar(Error::NotFound))
     );
 }
