@@ -7,5 +7,6 @@
   "executable": "bin/tw-plugin-openai-compatible",
   "categories": ["transcription", "llm"],
   "locality": "configurable",
-  "architectures": ["x64", "arm64"]
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"}
 }

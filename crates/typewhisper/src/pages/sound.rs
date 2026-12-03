@@ -7,7 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use tw_platform::i18n::{tr, tr_with};
 
-use super::{show_full_choices, switch_row};
+use super::{icon_button, show_full_choices, switch_row};
 use crate::sounds::{Available, Choice, Event, menu};
 
 type OnChoose = Box<dyn Fn(Event, Choice)>;
@@ -195,17 +195,6 @@ fn icon(event: Event) -> &'static str {
         Event::TranscriptionSuccess => "object-select-symbolic",
         Event::Error => "dialog-error-symbolic",
     }
-}
-
-fn icon_button(icon: &str, tooltip: &str, label: &str) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(tooltip)
-        .valign(gtk::Align::Center)
-        .build();
-    button.add_css_class("flat");
-    button.update_property(&[gtk::accessible::Property::Label(label)]);
-    button
 }
 
 /// "Audio Ducking": the switch, and the volume the other apps keep while a
