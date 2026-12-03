@@ -75,9 +75,23 @@ for file in /usr/share/applications/com.typewhisper.TypeWhisper.desktop \
   /usr/share/metainfo/com.typewhisper.TypeWhisper.metainfo.xml \
   /usr/share/icons/hicolor/scalable/apps/com.typewhisper.TypeWhisper.svg \
   /usr/share/locale/de/LC_MESSAGES/typewhisper.mo \
-  /usr/share/gnome-shell/extensions/typewhisper@typewhisper.com/metadata.json; do
+  /usr/share/gnome-shell/extensions/typewhisper@typewhisper.com/metadata.json \
+  /usr/share/bash-completion/completions/typewhisper \
+  /usr/share/fish/vendor_completions.d/typewhisper.fish; do
   test -f "$file" || { echo "$file is missing" >&2; exit 1; }
 done
+if [ "$family" = deb ]; then
+  test -f /usr/share/zsh/vendor-completions/_typewhisper
+else
+  test -f /usr/share/zsh/site-functions/_typewhisper
+fi
+# The command line tool runs without the app, and says that nothing listens.
+cli_status=0
+typewhisper status > /dev/null 2>&1 || cli_status=$?
+if [ "$cli_status" != 2 ]; then
+  echo "typewhisper status exited with $cli_status, expected 2 without the app" >&2
+  exit 1
+fi
 
 count=0
 for folder in /usr/lib/typewhisper/plugins/*/; do

@@ -59,6 +59,18 @@ fi
 cd /src
 cargo build --release --locked -p typewhisper
 install -Dm755 "$CARGO_TARGET_DIR/release/typewhisper" "$files/usr/bin/typewhisper"
+# The command line tool's completions, where each shell looks for them.
+if [ "$format" = deb ]; then
+  zsh_completions=usr/share/zsh/vendor-completions
+else
+  zsh_completions=usr/share/zsh/site-functions
+fi
+for completion in bash:usr/share/bash-completion/completions/typewhisper \
+  zsh:$zsh_completions/_typewhisper fish:usr/share/fish/vendor_completions.d/typewhisper.fish; do
+  install -d "$files/$(dirname "${completion#*:}")"
+  "$files/usr/bin/typewhisper" completions "${completion%%:*}" > "$files/${completion#*:}"
+  chmod 644 "$files/${completion#*:}"
+done
 tools/i18n/build-catalogs.sh "$files/usr/share/locale"
 tools/i18n/translate-packaging.sh /cache/translated
 install -Dm644 /cache/translated/com.typewhisper.TypeWhisper.desktop \

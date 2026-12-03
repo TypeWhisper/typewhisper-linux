@@ -189,7 +189,7 @@ msgstr "GNOME Software o Discover no pudo abrir el complemento. Ejecuta esto en 
 msgid "Close"
 msgstr "Cerrar"
 
-#: crates/typewhisper/src/app/discover.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/advanced.rs
 msgid "Copy"
 msgstr "Copiar"
 
@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr "No se pudo reiniciar TypeWhisper: {error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "No se pudo guardar el ajuste: {error}"
 
@@ -264,6 +264,29 @@ msgstr "El escritorio no permitió que TypeWhisper se abra al iniciar sesión."
 #: crates/typewhisper/src/app/general.rs
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "El escritorio no permitió el cambio, así que TypeWhisper se sigue abriendo al iniciar sesión. Quítalo en los ajustes de inicio automático o de apps en segundo plano del escritorio."
+
+#: crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app.rs
+msgid "Copied to clipboard"
+msgstr "Copiado en el portapapeles"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "The API server could not start: {error}"
+msgstr "No se pudo iniciar el servidor API: {error}"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Port {port} is in use by another program."
+msgstr "Otro programa está usando el puerto {port}."
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Running on port {port}"
+msgstr "En ejecución en el puerto {port}"
+
+#: crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Not running"
+msgstr "Detenido"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -601,6 +624,10 @@ msgid "Still transcribing a recording from Recovery."
 msgstr "Todavía se está transcribiendo una grabación de Recuperación."
 
 #: crates/typewhisper/src/app.rs
+msgid "Still transcribing for another app."
+msgstr "Todavía se está transcribiendo para otra aplicación."
+
+#: crates/typewhisper/src/app.rs
 msgid "TypeWhisper is restarting."
 msgstr "TypeWhisper se está reiniciando."
 
@@ -615,10 +642,6 @@ msgstr "No se detectó voz"
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
 msgstr "El modelo de voz se detuvo. Reiniciándolo…"
-
-#: crates/typewhisper/src/app.rs
-msgid "Copied to clipboard"
-msgstr "Copiado en el portapapeles"
 
 #: crates/typewhisper/src/app.rs
 msgid "Not inserted. Copy the text from the review window."
@@ -1459,6 +1482,46 @@ msgid "Cancellation behavior"
 msgstr "Comportamiento de cancelación"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Enable API Server"
+msgstr "Activar servidor API"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Advanced automation interface for local tools. Disabled by default and bound to 127.0.0.1 only."
+msgstr "Interfaz de automatización avanzada para herramientas locales. Desactivada de forma predeterminada y vinculada solo a 127.0.0.1."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Require API Token"
+msgstr "Requerir token de API"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Clients must send the API token as a bearer token. The command line tool and other local tools read it from api-discovery.json in TypeWhisper's data folder."
+msgstr "Los clientes deben enviar el token de API como token de portador (bearer). La herramienta de línea de comandos y otras herramientas locales lo leen de api-discovery.json en la carpeta de datos de TypeWhisper."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Without a token, any app you run on this computer can start dictation and transcribe audio through the API."
+msgstr "Sin token, cualquier aplicación que ejecutes en este equipo puede iniciar dictados y transcribir audio a través de la API."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy API Token"
+msgstr "Copiar token de API"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "API Server"
+msgstr "Servidor API"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Command Line Tool"
+msgstr "Herramienta de línea de comandos"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Requires the API server to be running. The CLI tool connects to TypeWhisper's API for fast transcription without model cold starts."
+msgstr "Requiere que el servidor API esté en ejecución. La herramienta CLI se conecta a la API de TypeWhisper para transcribir rápido sin arranques en frío del modelo."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Examples"
+msgstr "Ejemplos de uso"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
 msgstr "Doble: presiona Esc dos veces para cancelar. Simple: presiona Esc una vez. Ambos muestran un aviso de cancelación durante 1,5 segundos. Instantáneo: presiona Esc una vez sin aviso. Desactivado: Esc nunca cancela y se pasa a la app. Se aplica a la grabación y al procesamiento."
 
@@ -1473,6 +1536,44 @@ msgstr "El escritorio no asignó ninguna tecla para cancelar con Esc. Asigna una
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "Otro atajo de los ajustes de teclado del escritorio usa Esc. Libera Esc allí para cancelar con ella; el atajo Cancelar sigue cancelando."
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Installed at {path}"
+msgstr "Instalada en {path}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Flatpak apps cannot add commands to your system. Run the tool through Flatpak, or add this alias to your shell's startup file:"
+msgstr "Las aplicaciones Flatpak no pueden añadir comandos al sistema. Ejecuta la herramienta a través de Flatpak o añade este alias al archivo de inicio de tu shell:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Show help:"
+msgstr "Mostrar ayuda:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Check status:"
+msgstr "Comprobar estado:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe audio:"
+msgstr "Transcribir audio:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe with language:"
+msgstr "Transcribir con idioma:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "JSON output:"
+msgstr "Salida JSON:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "List models:"
+msgstr "Listar modelos:"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy {name} command"
+msgstr "Copiar el comando {name}"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"

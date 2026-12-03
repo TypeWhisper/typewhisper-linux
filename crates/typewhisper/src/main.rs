@@ -1,5 +1,7 @@
+mod api;
 mod app;
 mod catalog;
+mod cli;
 mod cloud;
 mod dbusmenu;
 mod engine_setup;
@@ -33,6 +35,14 @@ use adw::prelude::*;
 pub const APP_ID: &str = "com.typewhisper.TypeWhisper";
 
 fn main() -> gtk::glib::ExitCode {
+    // A command runs the command line tool, without the app. A name that is
+    // not UTF-8 is not found rather than a panic.
+    let args: Vec<String> = std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    if cli::wanted(&args) {
+        std::process::exit(cli::run(&args));
+    }
     let settings = tw_platform::settings::Settings::load();
     let language = settings.string(tw_platform::settings::PREFERRED_APP_LANGUAGE);
     // The app sets the locale itself, so that a chosen language also shows

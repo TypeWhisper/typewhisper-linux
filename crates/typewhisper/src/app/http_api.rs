@@ -1,0 +1,1187 @@
+//! The local HTTP API in the app: its switches on Advanced, the server that
+//! runs while it is on, and the answers to the requests that need the app.
+//!
+//! Transcriptions for clients use the dictation's engine and model, and the
+//! engine's one dictation at a time: no dictation starts while one runs, and
+//! none runs while a dictation does, as on Windows. Dictations started
+//! through the API run like those of the hotkeys and insert their text.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use serde_json::{Map, Value, json};
+use tw_platform::i18n::{tr, tr_with};
+use tw_platform::settings;
+use tw_plugin_protocol::TranscriptionOptions;
+
+use super::{
+    App, CallError, Ending, ModelState, Phase, Request as SetupRequest, apply_setup, discover,
+    is_cloud, plugin_for_dictation, start_recording, stop_recording,
+};
+use crate::api::discovery::{self, API_VERSION, DEFAULT_PORT};
+use crate::api::http::{self, MAX_BODY, Request, Response};
+use crate::api::server::{Auth, Job, ROUTES, Server, SharedAuth};
+use crate::languages::{self, LanguageSelection, Task};
+use crate::sandbox;
+
+/// Dictation sessions kept for `GET /v1/dictation/transcription`.
+const KEPT_SESSIONS: usize = 32;
+/// The Flatpak's command, for the command line tool there.
+const FLATPAK_COMMAND: &str = "flatpak run com.typewhisper.TypeWhisper";
+/// Uploads wait here while they are decoded.
+const UPLOADS: &str = "api-uploads";
+
+#[derive(Default)]
+pub struct HttpApi {
+    server: Option<Server>,
+    auth: SharedAuth,
+    /// Why the server does not run although it is on.
+    error: Option<String>,
+    jobs: Option<async_channel::Sender<Job>>,
+    sessions: VecDeque<Session>,
+    /// A transcription for a client uses the engine.
+    pub transcribing: bool,
+}
+
+struct Session {
+    id: String,
+    /// The dictation's number.
+    run: u64,
+    state: SessionState,
+    /// When the recording began, as ISO 8601.
+    began: String,
+    engine: Option<String>,
+    model: Option<String>,
+}
+
+enum SessionState {
+    Recording,
+    Processing,
+    Completed { text: String, duration: f64 },
+    Failed(String),
+}
+
+impl SessionState {
+    fn name(&self) -> &'static str {
+        match self {
+            SessionState::Recording => "recording",
+            SessionState::Processing => "processing",
+            SessionState::Completed { .. } => "completed",
+            SessionState::Failed(_) => "failed",
+        }
+    }
+
+    fn open(&self) -> bool {
+        matches!(self, SessionState::Recording | SessionState::Processing)
+    }
+}
+
+/// Wires up Advanced and starts the server if the user turned it on.
+pub(super) fn start(app: &Rc<App>) {
+    let (jobs, inbox) = async_channel::unbounded::<Job>();
+    app.http_api.borrow_mut().jobs = Some(jobs);
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            while let Ok(job) = inbox.recv().await {
+                glib::spawn_future_local(answer(Rc::clone(&app), job));
+            }
+        }
+    ));
+    clear_uploads();
+    // A crash or a kill leaves the files of the last run behind.
+    discovery::remove();
+    let page = &app.ui.advanced;
+    let (enabled, required) = {
+        let settings = app.settings.borrow();
+        (
+            settings.bool(settings::API_SERVER_ENABLED, false),
+            settings.bool(settings::API_SERVER_REQUIRES_AUTHENTICATION, true),
+        )
+    };
+    page.api_enabled.set_active(enabled);
+    page.api_token_required.set_active(required);
+    page.api_enabled.connect_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |row| {
+            save_bool(&app, settings::API_SERVER_ENABLED, row.is_active());
+            apply(&app);
+        }
+    ));
+    page.api_token_required.connect_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |row| {
+            save_bool(
+                &app,
+                settings::API_SERVER_REQUIRES_AUTHENTICATION,
+                row.is_active(),
+            );
+            set_required(&app, row.is_active());
+        }
+    ));
+    page.copy_token.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |button| {
+            let token = app
+                .http_api
+                .borrow()
+                .auth
+                .read()
+                .ok()
+                .map(|a| a.token.clone());
+            if let Some(token) = token.filter(|t| !t.is_empty()) {
+                button.clipboard().set_text(&token);
+                app.toast(&tr("Copied to clipboard"));
+            }
+        }
+    ));
+    let (command, location) = command();
+    for (button, text) in page.show_cli(&command, location.as_deref()) {
+        button.connect_clicked(glib::clone!(
+            #[weak]
+            app,
+            move |button| {
+                button.clipboard().set_text(&text);
+                app.toast(&tr("Copied to clipboard"));
+            }
+        ));
+    }
+    apply(app);
+}
+
+/// Stops the server as the app quits, so that no client finds it.
+pub(super) fn quit(app: &App) {
+    let mut api = app.http_api.borrow_mut();
+    if api.server.take().is_some() {
+        discovery::remove();
+    }
+}
+
+fn save_bool(app: &App, key: &str, value: bool) {
+    if let Err(error) = app.settings.borrow_mut().set_bool(key, value) {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+}
+
+/// The command that runs the command line tool, and where it is installed:
+/// `typewhisper` where the shell finds the app as that, else its path; in
+/// Flatpak, `flatpak run`, with no place of its own.
+fn command() -> (String, Option<String>) {
+    if sandbox::in_flatpak() {
+        return (FLATPAK_COMMAND.to_owned(), None);
+    }
+    let Ok(program) = tw_platform::executable() else {
+        return ("typewhisper".to_owned(), Some("typewhisper".to_owned()));
+    };
+    let path = program.display().to_string();
+    let in_path = program.parent().is_some_and(|dir| {
+        std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|p| p == dir))
+    });
+    if in_path && program.file_name().is_some_and(|n| n == "typewhisper") {
+        return ("typewhisper".to_owned(), Some(path));
+    }
+    let command = if path.contains(|c: char| c.is_whitespace() || "'\"$\\".contains(c)) {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    } else {
+        path.clone()
+    };
+    (command, Some(path))
+}
+
+/// Starts or stops the server as the setting says, and shows its state.
+fn apply(app: &Rc<App>) {
+    let (enabled, required, port) = {
+        let settings = app.settings.borrow();
+        let port = settings
+            .integer(settings::API_SERVER_PORT)
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|p| *p > 0)
+            .unwrap_or(DEFAULT_PORT);
+        (
+            settings.bool(settings::API_SERVER_ENABLED, false),
+            settings.bool(settings::API_SERVER_REQUIRES_AUTHENTICATION, true),
+            port,
+        )
+    };
+    let mut api = app.http_api.borrow_mut();
+    // Withdraw the files first: while the old listener goes, another program
+    // may take the port.
+    if api.server.take().is_some() {
+        discovery::remove();
+    }
+    api.error = None;
+    if enabled {
+        match start_server(&api, port, required) {
+            Ok(server) => api.server = Some(server),
+            Err(error) => {
+                discovery::remove();
+                api.error = Some(error);
+            }
+        }
+    }
+    drop(api);
+    refresh(app);
+}
+
+fn start_server(api: &HttpApi, port: u16, required: bool) -> Result<Server, String> {
+    let failed = |error: &dyn std::fmt::Display| {
+        tr_with(
+            "The API server could not start: {error}",
+            &[("error", &error.to_string())],
+        )
+    };
+    let token = discovery::load_or_create_token().map_err(|e| failed(&e))?;
+    if let Ok(mut auth) = api.auth.write() {
+        *auth = Auth { required, token };
+    }
+    let token = api.auth.read().map(|a| a.token.clone()).unwrap_or_default();
+    let jobs = api.jobs.clone().ok_or_else(|| failed(&"no app"))?;
+    let server = Server::start(port, Arc::clone(&api.auth), jobs, true).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AddrInUse {
+            tr_with(
+                "Port {port} is in use by another program.",
+                &[("port", &port.to_string())],
+            )
+        } else {
+            failed(&e)
+        }
+    })?;
+    discovery::write(server.port(), &token, required).map_err(|e| failed(&e))?;
+    Ok(server)
+}
+
+/// "Require API Token" applies at once, also to a server that runs.
+fn set_required(app: &Rc<App>, required: bool) {
+    let api = app.http_api.borrow();
+    if let Ok(mut auth) = api.auth.write() {
+        auth.required = required;
+    }
+    if let Some(server) = &api.server {
+        let token = api.auth.read().map(|a| a.token.clone()).unwrap_or_default();
+        if let Err(error) = discovery::write(server.port(), &token, required) {
+            eprintln!("typewhisper: updating the API discovery file: {error}");
+        }
+    }
+    drop(api);
+    refresh(app);
+}
+
+fn refresh(app: &App) {
+    let api = app.http_api.borrow();
+    let page = &app.ui.advanced;
+    let required = page.api_token_required.is_active();
+    let status = match (&api.server, &api.error) {
+        (Some(server), _) => Ok(tr_with(
+            "Running on port {port}",
+            &[("port", &server.port().to_string())],
+        )),
+        (None, Some(error)) => Err(error.clone()),
+        (None, None) => Ok(tr("Not running")),
+    };
+    page.show_api(page.api_enabled.is_active(), required, status);
+    page.show_token(api.server.is_some() && required);
+}
+
+/// Empties the folder of uploads, which a crash may have left full.
+fn clear_uploads() {
+    if let Ok(dir) = tw_platform::cache_dir() {
+        let _ = std::fs::remove_dir_all(dir.join(UPLOADS));
+    }
+}
+
+async fn answer(app: Rc<App>, job: Job) {
+    let response = route(&app, &job.request).await;
+    let _ = job.reply.try_send(response);
+}
+
+async fn route(app: &Rc<App>, request: &Request) -> Response {
+    let head = &request.head;
+    match (head.method.as_str(), head.path.as_str()) {
+        ("GET", "/v1/status") => status(app),
+        ("GET", "/v1/models") => models(app),
+        ("GET", "/v1/capabilities") => capabilities(app),
+        ("POST", "/v1/transcribe") => transcribe_upload(app, request).await,
+        ("POST", "/v1/transcribe/local-file") => transcribe_local_file(app, request).await,
+        ("POST", "/v1/dictation/start") => dictation_start(app, request),
+        ("POST", "/v1/dictation/stop") => dictation_stop(app),
+        ("GET", "/v1/dictation/status") => dictation_status(app),
+        ("GET", "/v1/dictation/transcription") => dictation_transcription(app, request),
+        (method, path) => Response::error(404, &format!("Not found: {method} {path}")),
+    }
+}
+
+/// An object without the members that are `null`, as the macOS app leaves
+/// out what it has not got.
+fn object(members: Vec<(&str, Value)>) -> Value {
+    Value::Object(
+        members
+            .into_iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect::<Map<_, _>>(),
+    )
+}
+
+fn engine_and_model(app: &App) -> (Option<String>, Option<String>) {
+    let setup = app.setup.borrow();
+    (
+        setup.engine().map(|e| e.manifest.id.clone()),
+        setup.current_model().map(|m| m.id.clone()),
+    )
+}
+
+/// `GET /v1/status`, as on macOS. Linux has no workflows and no browser
+/// context yet, and says so.
+fn status(app: &App) -> Response {
+    let (engine, model) = engine_and_model(app);
+    let setup = app.setup.borrow();
+    let ready = matches!(setup.state(), ModelState::Ready | ModelState::Unloaded);
+    let translation = setup
+        .current_model()
+        .is_some_and(|m| m.languages.supports_translation);
+    Response::json(
+        200,
+        &object(vec![
+            ("status", json!(if ready { "ready" } else { "no_model" })),
+            ("engine", json!(engine)),
+            ("model", json!(model)),
+            ("api_version", json!(API_VERSION)),
+            ("supports_workflow_dictation", json!(false)),
+            ("supports_streaming", json!(false)),
+            ("supports_translation", json!(translation)),
+            ("supports_browser_context", json!(false)),
+            ("capabilities", json!(["transcribe"])),
+            ("remote_writing_allowed", json!(false)),
+        ]),
+    )
+}
+
+/// `GET /v1/models`: the models of the engine in use, in the macOS format.
+/// The app learns another engine's models only from its running plugin.
+fn models(app: &App) -> Response {
+    let setup = app.setup.borrow();
+    let mut models = Vec::new();
+    if let Some(engine) = setup.engine() {
+        let local = !is_cloud(engine) && engine.manifest.locality != "configurable";
+        let configured = *setup.state() != ModelState::NeedsKey;
+        for (index, model) in setup.models().iter().enumerate() {
+            let selected = setup.model_index() == Some(index);
+            let languages = model
+                .languages
+                .supported_languages
+                .as_ref()
+                .map_or(0, Vec::len);
+            models.push(object(vec![
+                ("id", json!(model.id)),
+                ("engine", json!(engine.manifest.id)),
+                ("engine_name", json!(engine.manifest.name)),
+                ("name", json!(model.name)),
+                (
+                    "size_description",
+                    json!(size_description(model.size_bytes)),
+                ),
+                ("language_count", json!(languages)),
+                (
+                    "status",
+                    json!(if configured {
+                        "ready"
+                    } else {
+                        "not_configured"
+                    }),
+                ),
+                ("selected", json!(selected)),
+                (
+                    "downloaded",
+                    if local {
+                        json!(model.installed)
+                    } else {
+                        Value::Null
+                    },
+                ),
+                (
+                    "loaded",
+                    if local {
+                        json!(selected && *setup.state() == ModelState::Ready)
+                    } else {
+                        Value::Null
+                    },
+                ),
+            ]));
+        }
+    }
+    Response::json(200, &json!({ "models": models }))
+}
+
+fn size_description(bytes: u64) -> String {
+    match bytes {
+        0 => String::new(),
+        b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
+        b => format!("{} MB", (b as f64 / 1e6).round().max(1.0)),
+    }
+}
+
+/// `GET /v1/capabilities`, as on Windows.
+fn capabilities(app: &App) -> Response {
+    let required = app
+        .http_api
+        .borrow()
+        .auth
+        .read()
+        .map(|a| a.required)
+        .unwrap_or(true);
+    let mut endpoints: Vec<&str> = ROUTES.iter().map(|(_, path)| *path).collect();
+    endpoints.dedup();
+    let routes: Vec<Value> = ROUTES
+        .iter()
+        .map(|(method, path)| json!({"method": method, "path": path}))
+        .collect();
+    Response::json(
+        200,
+        &json!({
+            "api_version": API_VERSION,
+            "endpoints": endpoints,
+            "routes": routes,
+            "response_formats": ["json", "text"],
+            "max_upload_bytes": MAX_BODY,
+            "model_selection": "the engine and model in use",
+            "saves_history": false,
+            "supports_dictation_control": true,
+            "requires_authentication": required,
+        }),
+    )
+}
+
+/// What a request asks of a transcription.
+#[derive(Debug, Default)]
+struct Options {
+    language: Option<String>,
+    hints: Vec<String>,
+    task: Option<Task>,
+    text: bool,
+    engine: Option<String>,
+    model: Option<String>,
+    target_language: Option<String>,
+    detect_speakers: bool,
+}
+
+/// A request's error answer.
+type Refusal = Box<Response>;
+
+fn bad_request(message: &str) -> Refusal {
+    Box::new(Response::error(400, message))
+}
+
+impl Options {
+    /// Sets an option from a form field, a header without its `x-`, or a
+    /// query parameter. Options this app ignores, such as `prompt`, pass.
+    fn set(&mut self, name: &str, value: &str) -> Result<(), Refusal> {
+        let value = value.trim();
+        let text = || (!value.is_empty()).then(|| value.to_owned());
+        let boolean = |name: &str| {
+            http::parse_bool(value).ok_or_else(|| bad_request(&format!("Invalid '{name}' value")))
+        };
+        match name {
+            "language" => self.language = text(),
+            "language_hint" => self.hints.extend(text()),
+            "language_hints" => self.hints.extend(
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            ),
+            "task" if value.is_empty() => {}
+            "task" => self.task = Some(parse_task(value)?),
+            "response_format" if value.is_empty() => {}
+            "response_format" => self.text = parse_format(value)?,
+            "engine" => self.engine = text(),
+            "model" => self.model = text(),
+            "target_language" => self.target_language = text(),
+            "apply_corrections" | "normalize_numbers" if !value.is_empty() => {
+                boolean(name)?;
+            }
+            "detect_speakers" if !value.is_empty() => self.detect_speakers = boolean(name)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The options of `/v1/transcribe/local-file`, in its JSON body.
+    fn from_json(body: &Value) -> Result<Self, Refusal> {
+        let mut options = Self::default();
+        let string = |name: &str| -> Result<Option<String>, Refusal> {
+            match &body[name] {
+                Value::Null => Ok(None),
+                Value::String(s) => Ok(Some(s.trim().to_owned()).filter(|s| !s.is_empty())),
+                _ => Err(bad_request(&format!("Invalid '{name}' value"))),
+            }
+        };
+        let boolean = |name: &str| -> Result<Option<bool>, Refusal> {
+            match &body[name] {
+                Value::Null => Ok(None),
+                Value::Bool(b) => Ok(Some(*b)),
+                _ => Err(bad_request(&format!("Invalid '{name}' value"))),
+            }
+        };
+        options.language = string("language")?;
+        options.hints = match &body["language_hints"] {
+            Value::Null => Vec::new(),
+            Value::Array(hints) => hints
+                .iter()
+                .map(|h| h.as_str().map(|s| s.trim().to_owned()))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| bad_request("Invalid 'language_hints' value"))?
+                .into_iter()
+                .filter(|h| !h.is_empty())
+                .collect(),
+            _ => return Err(bad_request("Invalid 'language_hints' value")),
+        };
+        options.task = string("task")?.map(|t| parse_task(&t)).transpose()?;
+        if let Some(format) = string("response_format")? {
+            options.text = parse_format(&format)?;
+        }
+        options.engine = string("engine")?;
+        options.model = string("model")?;
+        options.target_language = string("target_language")?;
+        boolean("apply_corrections")?;
+        boolean("normalize_numbers")?;
+        options.detect_speakers = boolean("detect_speakers")?.unwrap_or(false);
+        Ok(options)
+    }
+}
+
+fn parse_task(value: &str) -> Result<Task, Refusal> {
+    match value {
+        "transcribe" => Ok(Task::Transcribe),
+        "translate" => Ok(Task::Translate),
+        _ => Err(bad_request("Invalid 'task' value")),
+    }
+}
+
+/// Whether the answer is plain text rather than JSON.
+fn parse_format(value: &str) -> Result<bool, Refusal> {
+    match value {
+        "json" => Ok(false),
+        "text" => Ok(true),
+        _ => Err(bad_request(
+            "Unsupported 'response_format'. TypeWhisper for Linux answers with json or text.",
+        )),
+    }
+}
+
+/// `POST /v1/transcribe`: a multipart form with the file in `file`, or the
+/// audio as the body with the options in `X-…` headers (macOS) or in the
+/// query (Windows).
+async fn transcribe_upload(app: &Rc<App>, request: &Request) -> Response {
+    let head = &request.head;
+    let mut options = Options::default();
+    let content_type = head.header("content-type").unwrap_or_default();
+    let parts;
+    let (audio, extension) = if let Some(boundary) = http::boundary(content_type) {
+        parts = http::parse_multipart(&request.body, boundary);
+        let Some(file) = parts.iter().find(|p| p.name == "file") else {
+            return Response::error(400, "Missing 'file' part in multipart form data");
+        };
+        for part in parts.iter().filter(|p| p.name != "file") {
+            let name = part.name.trim_end_matches("[]");
+            if let Err(refusal) = options.set(name, &String::from_utf8_lossy(&part.data)) {
+                return *refusal;
+            }
+        }
+        let extension = file
+            .filename
+            .as_deref()
+            .and_then(|name| name.rsplit_once('.'))
+            .map(|(_, ext)| ext.to_owned())
+            .or_else(|| file.content_type.as_deref().map(extension_of_type));
+        (file.data.as_slice(), extension)
+    } else {
+        for (name, value) in &head.headers {
+            if let Some(name) = name.strip_prefix("x-") {
+                let name = name.replace('-', "_");
+                if let Err(refusal) = options.set(&name, value) {
+                    return *refusal;
+                }
+            }
+        }
+        for (name, value) in &head.query {
+            if let Err(refusal) = options.set(name, value) {
+                return *refusal;
+            }
+        }
+        (
+            request.body.as_slice(),
+            Some(extension_of_type(content_type)),
+        )
+    };
+    if audio.is_empty() {
+        return Response::error(400, "No audio data provided");
+    }
+    let extension = extension
+        .map(|e| e.to_ascii_lowercase())
+        .filter(|e| !e.is_empty() && e.len() <= 10 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| "wav".to_owned());
+    let upload = match save_upload(audio, &extension) {
+        Ok(path) => path,
+        Err(error) => {
+            return Response::error(500, &format!("The upload could not be saved: {error}"));
+        }
+    };
+    let response = transcribe(app, Source::Upload(upload.clone()), options).await;
+    let _ = std::fs::remove_file(&upload);
+    response
+}
+
+fn extension_of_type(content_type: &str) -> String {
+    let kind = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    match kind.as_str() {
+        "audio/flac" | "audio/x-flac" => "flac",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/ogg" | "audio/opus" => "ogg",
+        _ => "wav",
+    }
+    .to_owned()
+}
+
+fn save_upload(audio: &[u8], extension: &str) -> std::io::Result<PathBuf> {
+    let dir = tw_platform::cache_dir()?.join(UPLOADS);
+    tw_platform::files::create_private_folder(&dir)?;
+    let path = dir.join(format!("{}.{extension}", discovery::new_uuid()?));
+    tw_platform::files::write_private(&path, audio)?;
+    Ok(path)
+}
+
+/// `POST /v1/transcribe/local-file` with `{"path": "/absolute/file.wav", …}`.
+async fn transcribe_local_file(app: &Rc<App>, request: &Request) -> Response {
+    if request.body.is_empty() {
+        return Response::error(400, "Missing JSON body");
+    }
+    let Ok(body) = serde_json::from_slice::<Value>(&request.body) else {
+        return Response::error(400, "Invalid JSON body");
+    };
+    if !body.is_object() {
+        return Response::error(400, "Invalid JSON body");
+    }
+    let options = match Options::from_json(&body) {
+        Ok(options) => options,
+        Err(refusal) => return *refusal,
+    };
+    let Some(path) = body["path"].as_str().map(PathBuf::from) else {
+        return Response::error(400, "Missing 'path'");
+    };
+    if !path.is_absolute() {
+        return Response::error(400, "Use an absolute file path");
+    }
+    if !path.is_file() {
+        return Response::error(400, "File not found");
+    }
+    let mut options = options;
+    // The query of the macOS app.
+    for (name, value) in &request.head.query {
+        if let Err(refusal) = options.set(name, value) {
+            return *refusal;
+        }
+    }
+    transcribe(app, Source::File(path), options).await
+}
+
+enum Source {
+    Upload(PathBuf),
+    File(PathBuf),
+}
+
+impl Source {
+    fn path(&self) -> &Path {
+        match self {
+            Source::Upload(path) | Source::File(path) => path,
+        }
+    }
+}
+
+/// Why the engine cannot transcribe for a client now, if it cannot.
+fn engine_refusal(app: &App) -> Option<Response> {
+    let busy = {
+        let state = app.state.borrow();
+        state.phase != Phase::Idle
+            || state.busy
+            || state.recovering.is_some()
+            || app.http_api.borrow().transcribing
+    };
+    if busy || discover::restarting(app) || app.setup.borrow().dictating() {
+        return Some(Response::error(409, "The transcription engine is busy."));
+    }
+    let setup = app.setup.borrow();
+    if setup.can_dictate() {
+        return None;
+    }
+    let Some(engine) = setup.engine() else {
+        return Some(Response::error(
+            503,
+            "No engine selected. Select an engine in TypeWhisper first.",
+        ));
+    };
+    let id = &engine.manifest.id;
+    Some(match setup.state() {
+        ModelState::NeedsKey => Response::error(
+            409,
+            &format!(
+                "Engine '{id}' is not configured (missing API key). Add the key in TypeWhisper first."
+            ),
+        ),
+        ModelState::NotDownloaded => Response::error(
+            409,
+            &format!(
+                "The model of engine '{id}' is not downloaded. Download it on Dictation in TypeWhisper first."
+            ),
+        ),
+        ModelState::Searching | ModelState::Loading | ModelState::Downloading(_) => {
+            Response::error(503, "The model is loading. Try again in a moment.")
+        }
+        ModelState::Unavailable(error) | ModelState::Failed(error) => {
+            Response::error(503, &format!("No model loaded: {error}"))
+        }
+        _ => Response::error(503, "No model loaded"),
+    })
+}
+
+/// Checks the request's engine and model against those in use. Stage 1
+/// transcribes only with them.
+fn engine_choice_refusal(app: &App, options: &Options) -> Option<Response> {
+    let setup = app.setup.borrow();
+    let current = setup.engine().map(|e| e.manifest.id.as_str());
+    if let Some(engine) = options.engine.as_deref() {
+        let installed = setup.engines().iter().any(|e| e.manifest.id == engine);
+        if !installed {
+            return Some(Response::error(400, &format!("Unknown engine '{engine}'")));
+        }
+        if current != Some(engine) {
+            return Some(Response::error(
+                409,
+                &format!(
+                    "Engine '{engine}' is not the engine in use. TypeWhisper for Linux transcribes with the engine chosen on Dictation."
+                ),
+            ));
+        }
+    }
+    if let Some(model) = options.model.as_deref() {
+        let engine = current.unwrap_or_default();
+        if !setup.models().iter().any(|m| m.id == model) {
+            return Some(Response::error(
+                400,
+                &format!("Model '{model}' is not offered by engine '{engine}'"),
+            ));
+        }
+        if setup.current_model().is_none_or(|m| m.id != model) {
+            return Some(Response::error(
+                409,
+                &format!(
+                    "Model '{model}' is not the model in use. TypeWhisper for Linux transcribes with the model chosen on Dictation."
+                ),
+            ));
+        }
+    }
+    None
+}
+
+/// The options for the engine: the request's language and task, else those
+/// of Dictation, as on Windows.
+fn engine_options(app: &App, options: &Options) -> Result<TranscriptionOptions, Response> {
+    let selection = if let Some(language) = &options.language {
+        LanguageSelection::Exact(language.clone())
+    } else {
+        match options.hints.as_slice() {
+            [] => app.language_selection(),
+            [only] => LanguageSelection::Exact(only.clone()),
+            hints => LanguageSelection::Hints(hints.to_vec()),
+        }
+    };
+    let task = options.task.unwrap_or_else(|| app.task());
+    let Some(support) = app.spoken_languages() else {
+        return Ok(TranscriptionOptions::default());
+    };
+    if options.task == Some(Task::Translate) && !support.supports_translation {
+        return Err(Response::error(422, "The model in use cannot translate"));
+    }
+    Ok(languages::options(&selection, task, &support))
+}
+
+async fn transcribe(app: &Rc<App>, source: Source, options: Options) -> Response {
+    if options.language.is_some() && !options.hints.is_empty() {
+        return Response::error(400, "Use either 'language' or 'language_hint', not both");
+    }
+    if options.target_language.is_some() {
+        return Response::error(
+            501,
+            "Translation into other languages is not available in TypeWhisper for Linux yet",
+        );
+    }
+    if options.detect_speakers {
+        return Response::error(503, "Speaker detection is not available");
+    }
+    if let Some(refusal) = engine_choice_refusal(app, &options) {
+        return refusal;
+    }
+    if let Some(refusal) = engine_refusal(app) {
+        return refusal;
+    }
+    let engine_options = match engine_options(app, &options) {
+        Ok(options) => options,
+        Err(refusal) => return refusal,
+    };
+    // Holds the engine while the file is read, so no dictation starts.
+    app.http_api.borrow_mut().transcribing = true;
+    let response = transcribe_held(app, source, &options, engine_options).await;
+    app.http_api.borrow_mut().transcribing = false;
+    response
+}
+
+async fn transcribe_held(
+    app: &Rc<App>,
+    source: Source,
+    options: &Options,
+    engine_options: TranscriptionOptions,
+) -> Response {
+    let path = source.path().to_owned();
+    let samples =
+        gio::spawn_blocking(move || tw_platform::audio_file::read_for_transcription(&path))
+            .await
+            .unwrap_or_else(|_| Err("the audio could not be read".into()));
+    let samples = match samples {
+        Ok(samples) if samples.is_empty() => return Response::error(400, "Empty audio data"),
+        Ok(samples) => samples,
+        Err(error) => {
+            return Response::error(422, &format!("The audio could not be read: {error}"));
+        }
+    };
+    // The engine may have changed while the file was read.
+    if !app.setup.borrow().can_dictate() {
+        return engine_refusal_after_read(app);
+    }
+    let (engine, model) = engine_and_model(app);
+    let duration = samples.len() as f64 / f64::from(tw_platform::audio::SAMPLE_RATE);
+    let source = app.source();
+    let effects = app.setup.borrow_mut().begin_dictation();
+    apply_setup(app, effects);
+    let plugin = plugin_for_dictation(app, None, false).await;
+    let began = Instant::now();
+    let transcribed = gio::spawn_blocking(move || -> Result<Value, CallError> {
+        let (plugin, _) = plugin?;
+        let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
+        process
+            .transcribe_with(&samples, &engine_options)
+            .map_err(|e| CallError::from_plugin(e, &source))
+    })
+    .await
+    .unwrap_or(Err(CallError::Lost));
+    let processing_time = began.elapsed().as_secs_f64();
+    let ending = match &transcribed {
+        Err(CallError::NeedsKey) => Ending::NeedsKey,
+        Err(CallError::Lost) => Ending::Lost,
+        _ => Ending::Done,
+    };
+    app.request(SetupRequest::DictationEnded(ending));
+    let result = match transcribed {
+        Ok(result) => result,
+        Err(CallError::Failed(error)) => {
+            return Response::error(500, &format!("Transcription failed: {error}"));
+        }
+        Err(CallError::NeedsKey) => {
+            return Response::error(409, "An API key is required for transcription.");
+        }
+        Err(CallError::Lost) => {
+            return Response::error(
+                500,
+                "Transcription failed: the speech model stopped unexpectedly",
+            );
+        }
+    };
+    let text = result["text"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    if options.text {
+        return Response::text(200, &text);
+    }
+    let language = result["language"]
+        .as_str()
+        .map(str::to_owned)
+        .or(engine_options_language(&options.language, &options.hints));
+    Response::json(
+        200,
+        &object(vec![
+            ("text", json!(text)),
+            ("language", json!(language)),
+            ("duration", json!(duration)),
+            ("processing_time", json!(processing_time)),
+            ("engine", json!(engine)),
+            ("model", json!(model)),
+        ]),
+    )
+}
+
+fn engine_options_language(language: &Option<String>, hints: &[String]) -> Option<String> {
+    language.clone().or_else(|| match hints {
+        [only] => Some(only.clone()),
+        _ => None,
+    })
+}
+
+fn engine_refusal_after_read(app: &App) -> Response {
+    // The hold of this request is not the reason.
+    app.http_api.borrow_mut().transcribing = false;
+    let refusal = engine_refusal(app)
+        .unwrap_or_else(|| Response::error(409, "The transcription engine is busy."));
+    app.http_api.borrow_mut().transcribing = true;
+    refusal
+}
+
+/// `POST /v1/dictation/start`, with an optional `{"workflow_id": …}`.
+fn dictation_start(app: &Rc<App>, request: &Request) -> Response {
+    if !request.body.is_empty() {
+        let Ok(body) = serde_json::from_slice::<Value>(&request.body) else {
+            return Response::error(400, "Invalid JSON body");
+        };
+        match &body["workflow_id"] {
+            Value::Null => {}
+            Value::String(id) if discovery::is_uuid(id.trim()) => {
+                return Response::error(404, "Workflow not found");
+            }
+            _ => return Response::error(400, "Missing or invalid 'workflow_id'"),
+        }
+    }
+    let idle = {
+        let state = app.state.borrow();
+        state.phase == Phase::Idle && !state.busy && state.recovering.is_none()
+    };
+    if !idle || app.http_api.borrow().transcribing {
+        return Response::error(409, "Dictation is not idle");
+    }
+    let Ok(id) = discovery::new_uuid() else {
+        return Response::error(500, "Failed to reserve dictation session");
+    };
+    let (engine, model) = engine_and_model(app);
+    match start_recording(app) {
+        Ok(run) => {
+            add_session(app, id.clone(), run, engine, model);
+            Response::json(200, &json!({"id": id, "status": "recording"}))
+        }
+        Err(error) => Response::error(409, &error),
+    }
+}
+
+fn add_session(app: &App, id: String, run: u64, engine: Option<String>, model: Option<String>) {
+    let began = glib::DateTime::now_utc()
+        .and_then(|now| now.format("%Y-%m-%dT%H:%M:%SZ"))
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let mut api = app.http_api.borrow_mut();
+    api.sessions.push_back(Session {
+        id,
+        run,
+        state: SessionState::Recording,
+        began,
+        engine,
+        model,
+    });
+    while api.sessions.len() > KEPT_SESSIONS {
+        api.sessions.pop_front();
+    }
+}
+
+/// `POST /v1/dictation/stop`. It also stops a dictation of the hotkeys,
+/// which gets a session then.
+fn dictation_stop(app: &Rc<App>) -> Response {
+    let run = {
+        let state = app.state.borrow();
+        if state.phase != Phase::Recording {
+            return Response::error(409, "Not recording");
+        }
+        state.recorder.as_ref().map(|r| r.run)
+    };
+    let Some(run) = run else {
+        return Response::error(409, "Not recording");
+    };
+    let existing = app
+        .http_api
+        .borrow()
+        .sessions
+        .iter()
+        .find(|s| s.run == run)
+        .map(|s| s.id.clone());
+    let id = match existing {
+        Some(id) => id,
+        None => {
+            let Ok(id) = discovery::new_uuid() else {
+                return Response::error(500, "Missing active dictation session");
+            };
+            let (engine, model) = engine_and_model(app);
+            add_session(app, id.clone(), run, engine, model);
+            id
+        }
+    };
+    stop_recording(Rc::clone(app));
+    Response::json(200, &json!({"id": id, "status": "stopped"}))
+}
+
+/// `GET /v1/dictation/status`.
+fn dictation_status(app: &App) -> Response {
+    let phase = app.state.borrow().phase;
+    let state = match phase {
+        Phase::Idle => "idle",
+        Phase::Recording => "recording",
+        Phase::Transcribing => "processing",
+    };
+    let (_, model) = engine_and_model(app);
+    Response::json(
+        200,
+        &object(vec![
+            ("state", json!(state)),
+            ("is_recording", json!(phase == Phase::Recording)),
+            ("active_model", json!(model)),
+        ]),
+    )
+}
+
+/// `GET /v1/dictation/transcription?id=…`.
+fn dictation_transcription(app: &App, request: &Request) -> Response {
+    let Some(id) = request
+        .head
+        .query("id")
+        .map(str::trim)
+        .filter(|id| discovery::is_uuid(id))
+    else {
+        return Response::error(400, "Missing or invalid 'id' query parameter");
+    };
+    let api = app.http_api.borrow();
+    let Some(session) = api.sessions.iter().find(|s| s.id.eq_ignore_ascii_case(id)) else {
+        return Response::error(404, "Dictation session not found");
+    };
+    let transcription = match &session.state {
+        SessionState::Completed { text, duration } => object(vec![
+            ("text", json!(text)),
+            ("raw_text", json!(text)),
+            ("timestamp", json!(session.began)),
+            ("duration", json!(duration)),
+            ("engine", json!(session.engine.clone().unwrap_or_default())),
+            ("model", json!(session.model)),
+            ("words_count", json!(text.split_whitespace().count())),
+        ]),
+        _ => Value::Null,
+    };
+    let error = match &session.state {
+        SessionState::Failed(error) => json!(error),
+        _ => Value::Null,
+    };
+    Response::json(
+        200,
+        &object(vec![
+            ("id", json!(session.id)),
+            ("status", json!(session.state.name())),
+            ("transcription", transcription),
+            ("error", error),
+        ]),
+    )
+}
+
+/// The recording of dictation `run` stopped; its text is on the way.
+pub(super) fn recording_stopped(app: &App, run: u64) {
+    let mut api = app.http_api.borrow_mut();
+    if let Some(session) = api.sessions.iter_mut().find(|s| s.run == run)
+        && session.state.open()
+    {
+        session.state = SessionState::Processing;
+    }
+}
+
+/// Dictation `run` ended: with its text and the seconds it recorded, or why
+/// it has none.
+pub(super) fn dictation_finished(app: &App, run: u64, outcome: Result<(String, f64), String>) {
+    let mut api = app.http_api.borrow_mut();
+    if let Some(session) = api.sessions.iter_mut().find(|s| s.run == run)
+        && session.state.open()
+    {
+        session.state = match outcome {
+            Ok((text, duration)) => SessionState::Completed { text, duration },
+            Err(error) => SessionState::Failed(error),
+        };
+    }
+}
+
+/// Whether a client's transcription holds the engine, so that no dictation
+/// may start.
+pub(super) fn holds_engine(app: &App) -> bool {
+    app.http_api.borrow().transcribing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_options_of_both_apps() {
+        let mut options = Options::default();
+        for (name, value) in [
+            ("language_hint", "de"),
+            ("language_hint", " en "),
+            ("task", "translate"),
+            ("response_format", "text"),
+            ("prompt", "ignored"),
+            ("apply_corrections", "false"),
+        ] {
+            options.set(name, value).unwrap();
+        }
+        assert_eq!(options.hints, ["de", "en"]);
+        assert_eq!(options.task, Some(Task::Translate));
+        assert!(options.text);
+        assert!(options.set("apply_corrections", "maybe").is_err());
+        assert!(options.set("response_format", "srt").is_err());
+        assert!(options.set("task", "summarize").is_err());
+
+        let body =
+            json!({"path": "/a.wav", "language_hints": ["de", "en"], "apply_corrections": false});
+        let options = Options::from_json(&body).unwrap();
+        assert_eq!(options.hints, ["de", "en"]);
+        assert!(Options::from_json(&json!({"apply_corrections": "no"})).is_err());
+        assert!(Options::from_json(&json!({"language_hints": "de"})).is_err());
+        assert!(
+            Options::from_json(&json!({"detect_speakers": true}))
+                .unwrap()
+                .detect_speakers
+        );
+    }
+
+    #[test]
+    fn names_upload_types_and_sizes() {
+        assert_eq!(extension_of_type("audio/flac"), "flac");
+        assert_eq!(extension_of_type("application/octet-stream"), "wav");
+        assert_eq!(size_description(0), "");
+        assert_eq!(size_description(75_000_000), "75 MB");
+        assert_eq!(size_description(1_600_000_000), "1.6 GB");
+    }
+
+    #[test]
+    fn leaves_out_what_is_missing() {
+        assert_eq!(
+            object(vec![("a", json!(1)), ("b", Value::Null)]),
+            json!({"a": 1})
+        );
+    }
+}
