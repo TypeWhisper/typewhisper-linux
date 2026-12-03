@@ -16,19 +16,20 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Map, Value, json};
 use tw_platform::i18n::{tr, tr_with};
-use tw_platform::settings;
+use tw_platform::settings::{self, Settings};
 use tw_plugin_protocol::TranscriptionOptions;
 
 use super::{
-    App, CallError, Ending, ModelState, Phase, Request as SetupRequest, apply_setup, discover,
-    is_cloud, plugin_for_dictation, start_recording, stop_recording,
+    App, CallError, Ending, ModelState, Phase, Request as SetupRequest, apply_setup,
+    dictation_refusal, discover, is_cloud, plugin_for_dictation, start_recording, stop_recording,
+    support, text_processing, vocabulary,
 };
 use crate::api::discovery::{self, API_VERSION, DEFAULT_PORT};
 use crate::api::http::{self, Head, MAX_BODY, Part, Request, Response};
 use crate::api::server::{Auth, Job, ROUTES, Server, SharedAuth};
 use crate::engine_setup::ModelAction;
-use crate::languages::{self, LanguageSelection, Task};
-use crate::sandbox;
+use crate::languages::{self, LanguageSelection, Task, TextLanguages};
+use crate::{postprocessing, sandbox};
 
 /// Dictation sessions kept for `GET /v1/dictation/transcription`.
 const KEPT_SESSIONS: usize = 32;
@@ -207,19 +208,41 @@ fn command() -> (String, Option<String>) {
     (command, Some(path))
 }
 
+/// The port the server listens on: `apiServerPort`, as on macOS.
+fn configured_port(settings: &Settings) -> u16 {
+    settings
+        .integer(settings::API_SERVER_PORT)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p > 0)
+        .unwrap_or(DEFAULT_PORT)
+}
+
+/// The API's part of the support report, as on macOS, and whether it asks
+/// for the token, as on Windows. Neither the token nor an error message.
+pub(super) fn report(app: &App, settings: &Settings) -> Value {
+    let api = app.http_api.borrow();
+    let port = api
+        .server
+        .as_ref()
+        .map_or_else(|| configured_port(settings), Server::port);
+    json!({
+        "enabled": settings.bool(settings::API_SERVER_ENABLED, false),
+        "running": api.server.is_some(),
+        "port": port,
+        "loopbackOnly": true,
+        "remoteAccessAllowed": false,
+        "requiresAuthentication": settings.bool(settings::API_SERVER_REQUIRES_AUTHENTICATION, true),
+    })
+}
+
 /// Starts or stops the server as the setting says, and shows its state.
 fn apply(app: &Rc<App>) {
     let (enabled, required, port) = {
         let settings = app.settings.borrow();
-        let port = settings
-            .integer(settings::API_SERVER_PORT)
-            .and_then(|p| u16::try_from(p).ok())
-            .filter(|p| *p > 0)
-            .unwrap_or(DEFAULT_PORT);
         (
             settings.bool(settings::API_SERVER_ENABLED, false),
             settings.bool(settings::API_SERVER_REQUIRES_AUTHENTICATION, true),
-            port,
+            configured_port(&settings),
         )
     };
     let mut api = app.http_api.borrow_mut();
@@ -229,43 +252,64 @@ fn apply(app: &Rc<App>) {
         discovery::remove();
     }
     api.error = None;
+    let mut failure = None;
     if enabled {
         match start_server(&api, port, required) {
             Ok(server) => api.server = Some(server),
-            Err(error) => {
+            Err((error, reason)) => {
                 discovery::remove();
                 api.error = Some(error);
+                failure = Some(reason);
             }
         }
     }
     drop(api);
+    // As on Windows, the diagnostic log notes the failure without its
+    // message; the Error Log does not keep it, as on macOS, where Advanced
+    // alone shows it.
+    if let Some(reason) = failure {
+        support::event(app, "api.configure.failed", &[("reason", reason)]);
+    }
     refresh(app);
 }
 
-fn start_server(api: &HttpApi, port: u16, required: bool) -> Result<Server, String> {
-    let failed = |error: &dyn std::fmt::Display| {
-        tr_with(
-            "The API server could not start: {error}",
-            &[("error", &error.to_string())],
-        )
+/// Starts the server, or says why it did not start, also as a word for the
+/// diagnostic log.
+fn start_server(
+    api: &HttpApi,
+    port: u16,
+    required: bool,
+) -> Result<Server, (String, &'static str)> {
+    let failed = |reason: &'static str| {
+        move |error: std::io::Error| {
+            let text = tr_with(
+                "The API server could not start: {error}",
+                &[("error", &error.to_string())],
+            );
+            (text, reason)
+        }
     };
-    let token = discovery::load_or_create_token().map_err(|e| failed(&e))?;
+    let token = discovery::load_or_create_token().map_err(failed("token"))?;
     if let Ok(mut auth) = api.auth.write() {
         *auth = Auth { required, token };
     }
     let token = api.auth.read().map(|a| a.token.clone()).unwrap_or_default();
-    let jobs = api.jobs.clone().ok_or_else(|| failed(&"no app"))?;
+    let jobs = api
+        .jobs
+        .clone()
+        .ok_or_else(|| failed("listen")(std::io::Error::other("no app")))?;
     let server = Server::start(port, Arc::clone(&api.auth), jobs, true).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AddrInUse {
-            tr_with(
+            let text = tr_with(
                 "Port {port} is in use by another program.",
                 &[("port", &port.to_string())],
-            )
+            );
+            (text, "port_in_use")
         } else {
-            failed(&e)
+            failed("listen")(e)
         }
     })?;
-    discovery::write(server.port(), &token, required).map_err(|e| failed(&e))?;
+    discovery::write(server.port(), &token, required).map_err(failed("discovery"))?;
     Ok(server)
 }
 
@@ -483,6 +527,11 @@ struct Options {
     detect_speakers: bool,
     /// Waits for the engine's model, and downloads it if it is missing.
     await_download: bool,
+    /// `false` leaves out the dictionary corrections, as on macOS.
+    apply_corrections: Option<bool>,
+    /// Writes numbers as digits or leaves them words, whatever Dictation
+    /// says, as on macOS.
+    normalize_numbers: Option<bool>,
 }
 
 /// A request's error answer.
@@ -534,8 +583,11 @@ impl Options {
             "engine" => self.engine = text(),
             "model" => self.model = text(),
             "target_language" => self.target_language = text(),
-            "apply_corrections" | "normalize_numbers" if !value.is_empty() => {
-                boolean(name)?;
+            "apply_corrections" if !value.is_empty() => {
+                self.apply_corrections = Some(boolean(name)?);
+            }
+            "normalize_numbers" if !value.is_empty() => {
+                self.normalize_numbers = Some(boolean(name)?);
             }
             "detect_speakers" if !value.is_empty() => self.detect_speakers = boolean(name)?,
             "await_download" if !value.is_empty() => self.await_download = boolean(name)?,
@@ -581,8 +633,8 @@ impl Options {
         options.engine = string("engine")?;
         options.model = string("model")?;
         options.target_language = string("target_language")?;
-        boolean("apply_corrections")?;
-        boolean("normalize_numbers")?;
+        options.apply_corrections = boolean("apply_corrections")?;
+        options.normalize_numbers = boolean("normalize_numbers")?;
         options.detect_speakers = boolean("detect_speakers")?.unwrap_or(false);
         options.await_download = boolean("await_download")?.unwrap_or(false);
         Ok(options)
@@ -804,12 +856,15 @@ fn engine_refusal(app: &App) -> Option<Response> {
                 "Engine '{id}' is not configured (missing API key). Add the key in TypeWhisper first."
             ),
         ),
-        ModelState::NotDownloaded => Response::error(
-            409,
-            &format!(
-                "The model of engine '{id}' is not downloaded. Download it on Dictation in TypeWhisper first."
+        ModelState::NotDownloaded => match app.restrictions().model_downloads() {
+            Some(refusal) => policy_error(refusal),
+            None => Response::error(
+                409,
+                &format!(
+                    "The model of engine '{id}' is not downloaded. Download it on Dictation in TypeWhisper first."
+                ),
             ),
-        ),
+        },
         ModelState::Searching | ModelState::Loading | ModelState::Downloading(_) => {
             Response::error(503, "The model is loading. Try again in a moment.")
         }
@@ -818,6 +873,33 @@ fn engine_refusal(app: &App) -> Option<Response> {
         }
         _ => Response::error(503, "No model loaded"),
     })
+}
+
+/// Why the managed settings do not let audio go to the engine in use and its
+/// model, as File Transcription checks before a batch, or leave no engine
+/// to use.
+fn policy_refusal(app: &App) -> Option<Response> {
+    let setup = app.setup.borrow();
+    let Some(engine) = setup.engine() else {
+        // They refuse every installed engine: the setup says why, as
+        // Dictation shows it.
+        let engines = setup.engines();
+        let refused = !engines.is_empty()
+            && engines
+                .iter()
+                .all(|e| app.engine_refusal(&e.manifest.id).is_some());
+        return match setup.state() {
+            ModelState::Unavailable(reason) if refused => Some(Response::error(403, reason)),
+            _ => None,
+        };
+    };
+    let model = setup.current_model().map(|m| m.id.as_str());
+    app.audio_refusal(engine, model).map(policy_error)
+}
+
+/// A managed setting's refusal, with 403 as on Windows.
+fn policy_error(refusal: crate::managed::Refusal) -> Response {
+    Response::error(403, &refusal.text())
 }
 
 /// Checks the request's engine and model against those in use. Stage 1
@@ -829,6 +911,10 @@ fn engine_choice_refusal(app: &App, options: &Options) -> Option<Response> {
         let installed = setup.engines().iter().any(|e| e.manifest.id == engine);
         if !installed {
             return Some(Response::error(400, &format!("Unknown engine '{engine}'")));
+        }
+        // As on macOS, an engine the managed settings refuse gets 403.
+        if let Some(refusal) = app.engine_refusal(engine) {
+            return Some(policy_error(refusal));
         }
         if current != Some(engine) {
             return Some(Response::error(
@@ -847,6 +933,12 @@ fn engine_choice_refusal(app: &App, options: &Options) -> Option<Response> {
                 &format!("Model '{model}' is not offered by engine '{engine}'"),
             ));
         }
+        if let Some(refusal) = setup
+            .engine()
+            .and_then(|engine| app.audio_refusal(engine, Some(model)))
+        {
+            return Some(policy_error(refusal));
+        }
         if setup.current_model().is_none_or(|m| m.id != model) {
             return Some(Response::error(
                 409,
@@ -860,8 +952,12 @@ fn engine_choice_refusal(app: &App, options: &Options) -> Option<Response> {
 }
 
 /// The options for the engine: the request's language and task, else those
-/// of Dictation, as on Windows.
-fn engine_options(app: &App, options: &Options) -> Result<TranscriptionOptions, Response> {
+/// of Dictation, as on Windows, and the dictionary terms, as on macOS; with
+/// the languages of the text for the steps after the engine.
+fn engine_options(
+    app: &App,
+    options: &Options,
+) -> Result<(TranscriptionOptions, TextLanguages), Response> {
     let selection = if let Some(language) = &options.language {
         LanguageSelection::Exact(language.clone())
     } else {
@@ -873,12 +969,50 @@ fn engine_options(app: &App, options: &Options) -> Result<TranscriptionOptions, 
     };
     let task = options.task.unwrap_or_else(|| app.task());
     let Some(support) = app.spoken_languages() else {
-        return Ok(TranscriptionOptions::default());
+        return Ok(Default::default());
     };
     if options.task == Some(Task::Translate) && !support.supports_translation {
         return Err(Response::error(422, "The model in use cannot translate"));
     }
-    Ok(languages::options(&selection, task, &support))
+    let mut sent = languages::options(&selection, task, &support);
+    sent.prompt = vocabulary::terms_prompt(app);
+    let text_languages = languages::text_languages(&selection, &support, &sent);
+    Ok((sent, text_languages))
+}
+
+/// The steps of the text, as on macOS: numbers, dates and times as in every
+/// transcription, with `normalize_numbers` in place of the setting.
+/// Snippets and the other steps of a dictation do not apply.
+fn text_steps(app: &App, options: &Options) -> postprocessing::Options {
+    let mut steps = text_processing::options(app);
+    match options.normalize_numbers {
+        Some(false) => steps.numbers = None,
+        Some(true) if steps.numbers.is_none() => {
+            steps.numbers = Some(postprocessing::minimum_number(&app.settings.borrow()));
+        }
+        _ => {}
+    }
+    steps
+}
+
+/// The engine's text after the steps of [`text_steps`].
+fn normalized_text(
+    result: &Value,
+    sent: &TranscriptionOptions,
+    text_languages: &TextLanguages,
+    steps: &postprocessing::Options,
+) -> String {
+    let source = postprocessing::Source {
+        language: text_languages.language.as_deref(),
+        language_hints: &text_languages.candidates,
+        detected_language: result["language"].as_str().filter(|l| !l.is_empty()),
+        translate: sent.translate,
+        ..postprocessing::Source::default()
+    };
+    let text = result["text"].as_str().unwrap_or_default();
+    postprocessing::normalize_transcription(text, &source, steps)
+        .trim()
+        .to_owned()
 }
 
 async fn transcribe(app: &Rc<App>, source: Source, options: Options) -> Response {
@@ -897,6 +1031,9 @@ async fn transcribe(app: &Rc<App>, source: Source, options: Options) -> Response
     if let Some(refusal) = engine_choice_refusal(app, &options) {
         return refusal;
     }
+    if let Some(refusal) = policy_refusal(app) {
+        return refusal;
+    }
     if options.await_download {
         await_model(app).await;
         // The user may have chosen another engine or model meanwhile.
@@ -904,7 +1041,7 @@ async fn transcribe(app: &Rc<App>, source: Source, options: Options) -> Response
             return refusal;
         }
     }
-    if let Some(refusal) = engine_refusal(app) {
+    if let Some(refusal) = engine_refusal(app).or_else(|| policy_refusal(app)) {
         return refusal;
     }
     // Refuses what the model cannot do before the file is read; the options
@@ -984,7 +1121,11 @@ async fn await_model(app: &Rc<App>) {
             if press == Press::Sent && *setup.state() != ModelState::NotDownloaded {
                 press = Press::Taken;
             }
-            let next = model_wait(setup.state(), setup.button(), press, setup.settled());
+            // A download the managed settings refuse is not asked for.
+            let button = setup
+                .button()
+                .filter(|_| app.restrictions().model_downloads().is_none());
+            let next = model_wait(setup.state(), button, press, setup.settled());
             let request = (next == ModelWait::Download)
                 .then(|| setup.press_button())
                 .flatten();
@@ -1031,23 +1172,36 @@ async fn transcribe_held(app: &Rc<App>, source: Source, options: &Options) -> Re
     if let Some(refusal) = engine_choice_refusal(app, options) {
         return refusal;
     }
-    let engine_options = match engine_options(app, options) {
-        Ok(engine_options) => engine_options,
+    let (engine_options, text_languages) = match engine_options(app, options) {
+        Ok(chosen) => chosen,
         Err(refusal) => return refusal,
     };
+    let steps = text_steps(app, options);
     let (engine, model) = engine_and_model(app);
     let duration = samples.len() as f64 / f64::from(tw_platform::audio::SAMPLE_RATE);
     let source = app.source();
     let effects = app.setup.borrow_mut().begin_dictation();
     apply_setup(app, effects);
     let plugin = plugin_for_dictation(app, None, false).await;
+    // The managed settings may have changed while the file was read or the
+    // model loaded. As for a dictation, they apply right before the audio
+    // goes to the engine.
+    if plugin.is_ok()
+        && let Some(CallError::Failed(refusal)) = dictation_refusal(app)
+    {
+        app.request(SetupRequest::DictationEnded(Ending::Done));
+        return Response::error(403, &refusal);
+    }
     let began = Instant::now();
-    let transcribed = gio::spawn_blocking(move || -> Result<Value, CallError> {
+    let transcribed = gio::spawn_blocking(move || -> Result<(Value, String), CallError> {
         let (plugin, _) = plugin?;
         let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-        process
+        let result = process
             .transcribe_with(&samples, &engine_options)
-            .map_err(|e| CallError::from_plugin(e, &source))
+            .map_err(|e| CallError::from_plugin(e, &source))?;
+        drop(process);
+        let text = normalized_text(&result, &engine_options, &text_languages, &steps);
+        Ok((result, text))
     })
     .await
     .unwrap_or(Err(CallError::Lost));
@@ -1058,8 +1212,8 @@ async fn transcribe_held(app: &Rc<App>, source: Source, options: &Options) -> Re
         _ => Ending::Done,
     };
     app.request(SetupRequest::DictationEnded(ending));
-    let result = match transcribed {
-        Ok(result) => result,
+    let (result, mut text) = match transcribed {
+        Ok(transcribed) => transcribed,
         Err(CallError::Failed(error)) => {
             return Response::error(500, &format!("Transcription failed: {error}"));
         }
@@ -1073,11 +1227,9 @@ async fn transcribe_held(app: &Rc<App>, source: Source, options: &Options) -> Re
             );
         }
     };
-    let text = result["text"]
-        .as_str()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+    if options.apply_corrections != Some(false) {
+        vocabulary::correct(app, std::slice::from_mut(&mut text));
+    }
     if options.text {
         return Response::text(200, &text);
     }
@@ -1134,6 +1286,11 @@ fn dictation_start(app: &Rc<App>, request: &Request) -> Response {
     };
     if !idle || app.http_api.borrow().transcribing {
         return Response::error(409, "Dictation is not idle");
+    }
+    // As on Windows, before the recording starts. The dictation checks again
+    // right before its audio goes to the engine, as one of the hotkeys does.
+    if let Some(refusal) = policy_refusal(app) {
+        return refusal;
     }
     let Ok(id) = discovery::new_uuid() else {
         return Response::error(500, "Failed to reserve dictation session");
@@ -1312,6 +1469,10 @@ mod tests {
         assert_eq!(options.hints, ["de", "en"]);
         assert_eq!(options.task, Some(Task::Translate));
         assert!(options.text);
+        assert_eq!(options.apply_corrections, Some(false));
+        assert_eq!(options.normalize_numbers, None);
+        options.set("normalize_numbers", "0").unwrap();
+        assert_eq!(options.normalize_numbers, Some(false));
         assert!(options.set("apply_corrections", "maybe").is_err());
         assert!(options.set("response_format", "srt").is_err());
         assert!(options.set("task", "summarize").is_err());
@@ -1320,12 +1481,51 @@ mod tests {
             json!({"path": "/a.wav", "language_hints": ["de", "en"], "apply_corrections": false});
         let options = Options::from_json(&body).unwrap();
         assert_eq!(options.hints, ["de", "en"]);
+        assert_eq!(options.apply_corrections, Some(false));
+        assert_eq!(
+            Options::from_json(&json!({"normalize_numbers": true}))
+                .unwrap()
+                .normalize_numbers,
+            Some(true)
+        );
         assert!(Options::from_json(&json!({"apply_corrections": "no"})).is_err());
         assert!(Options::from_json(&json!({"language_hints": "de"})).is_err());
         assert!(
             Options::from_json(&json!({"detect_speakers": true}))
                 .unwrap()
                 .detect_speakers
+        );
+    }
+
+    #[test]
+    fn writes_numbers_as_the_steps_say_in_the_languages_of_the_text() {
+        let result = json!({"text": "  twenty three apples  ", "language": "en"});
+        let steps = |numbers| postprocessing::Options {
+            numbers,
+            keep_short_phrase_punctuation: true,
+            punctuation: Default::default(),
+            native_punctuation: false,
+        };
+        let languages = TextLanguages::default();
+        let sent = TranscriptionOptions::default();
+        let digits = steps(Some(postprocessing::DEFAULT_MINIMUM_NUMBER));
+        assert_eq!(
+            normalized_text(&result, &sent, &languages, &digits),
+            "23 apples"
+        );
+        assert_eq!(
+            normalized_text(&result, &sent, &languages, &steps(None)),
+            "twenty three apples"
+        );
+        // Without a language from the engine, the request's counts.
+        let german = TextLanguages {
+            language: Some("de".to_owned()),
+            candidates: Vec::new(),
+        };
+        let result = json!({"text": "dreiundzwanzig Äpfel"});
+        assert_eq!(
+            normalized_text(&result, &sent, &german, &digits),
+            "23 Äpfel"
         );
     }
 

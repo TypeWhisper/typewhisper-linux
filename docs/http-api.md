@@ -66,8 +66,13 @@ Errors use the format of the other apps:
 A transcription answers with `text`, `language`, `duration`,
 `processing_time`, `engine` and `model`, or with the text alone for
 `response_format=text`. It takes `language` or `language_hint` (repeatable),
-`task` (`transcribe` or `translate`), `engine`, `model`, `response_format`
-and `apply_corrections`. With `await_download` (usually `?await_download=1`,
+`task` (`transcribe` or `translate`), `engine`, `model`, `response_format`,
+`apply_corrections` and `normalize_numbers`. As on macOS, the engine gets the
+dictionary terms, and the text gets numbers, dates and times written as in
+every transcription (`normalize_numbers` overrides the setting on Dictation)
+and then the dictionary corrections (`apply_corrections=false` leaves them
+out). Snippets and the other steps of a dictation do not apply. With
+`await_download` (usually `?await_download=1`,
 as `typewhisper transcribe --await-download` sends it), it waits up to 20
 minutes while the model is found, downloaded or loaded, and downloads a model
 that is missing, as the model row's button does.
@@ -80,12 +85,36 @@ Where this app differs from the others:
   while a transcription runs, a hotkey says "Still transcribing for another
   app."
 - `response_format` is `json` or `text`; `verbose_json`, `srt` and `vtt` get
-  400. `target_language` gets 501 and `detect_speakers` 503. `prompt` and
-  `normalize_numbers` are accepted and have no effect yet.
-- Transcriptions are not saved to a history, since the app has none yet.
+  400. `target_language` gets 501 and `detect_speakers` 503. `prompt` is
+  accepted and has no effect yet.
+- As on macOS, transcriptions are not saved to History; dictations started
+  through the API are, as those of the hotkeys.
 - WAV files are read directly; other formats (FLAC, Ogg, MP3 and what else
   libsndfile reads) go through libsndfile.
 - `workflow_id` on `/v1/dictation/start` gets 404, as no workflows exist yet.
+
+## Managed settings
+
+No managed setting turns the API on or off, as on macOS and Windows. The API
+follows the same managed settings as the app (see
+[managed-settings.md](managed-settings.md)): a transcription whose engine or
+model they refuse, such as a cloud engine under `AllowCloudTranscription`,
+gets 403 with the reason, before the audio is read and again right before it
+goes to the engine, as for a dictation. So does any transcription while they
+refuse every installed engine. A request that names a refused engine
+or model gets 403 as well, and `await_download` does not download a model
+under `AllowModelDownloads: false`. `/v1/dictation/start` gets 403 before the
+recording starts, as on Windows; the dictation checks again before its audio
+goes to the engine, as one of the hotkeys does.
+
+## Diagnostics
+
+The support report on Advanced includes the API under `api`: whether it is
+on and runs, its port and whether it asks for the token, but not the token.
+As on Windows, the diagnostic log notes `api.configure.failed` when the
+server cannot start. As on macOS, failed requests go to the client and not to
+the Error Log, while a dictation started through the API is logged as one of
+the hotkeys.
 
 ## Command line tool
 
@@ -96,8 +125,8 @@ and fish. The app's own options, such as `--page` and `--setup`, start with
 dashes, and files given to the app, as Open With does, open File
 Transcription: a first word that is a command runs it, and another word that
 names an existing file or has a `/` goes to the app. A file named like a
-command needs a path, such as `./status`. `typewhisper --help` lists the
-commands and the app's options.
+command needs a path, such as `./status`. `typewhisper --help` lists the commands and the
+app's options.
 
 ```
 typewhisper status

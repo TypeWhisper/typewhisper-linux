@@ -12,7 +12,7 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_platform::settings::{self, Settings};
 use tw_plugin_host::{Incompatible, Origin};
 
-use super::{App, Phase, is_gnome, microphone};
+use super::{App, Phase, http_api, is_gnome, microphone};
 use crate::APP_ID;
 use crate::diagnostics::error_log::{Category, ErrorLog};
 use crate::diagnostics::log::{DiagnosticLog, Preferences};
@@ -543,8 +543,8 @@ async fn gnome_shell(bus: &gio::DBusConnection) -> Value {
 }
 
 /// The support report: the app, the system and desktop, the portals, the
-/// permissions, hotkeys, engine and plugins, the microphones, the known
-/// settings, the Error Log and the diagnostic log.
+/// permissions, hotkeys, the API server, engine and plugins, the
+/// microphones, the known settings, the Error Log and the diagnostic log.
 async fn build_report(app: &Rc<App>) -> Value {
     let bus = app
         .ui
@@ -660,6 +660,7 @@ async fn build_report(app: &Rc<App>) -> Value {
             "trayIcon": state.tray.is_some(),
             "overlay": state.overlay.is_some(),
         },
+        "api": http_api::report(app, &settings),
         "hotkeys": {
             "paused": hotkeys.is_paused(),
             "notice": notice_token(&notice),
