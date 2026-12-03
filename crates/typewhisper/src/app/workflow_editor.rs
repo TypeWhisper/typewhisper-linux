@@ -948,12 +948,9 @@ impl Editor {
         let target = self.target.text().trim().to_owned();
         if template == Template::Translation && !target.is_empty() {
             w.behavior.set_setting(wf::TARGET_LANGUAGE, &target);
-            // Linux translates with the language model; a macOS workflow
-            // keeps its choice.
-            let processor = processor
-                .and_then(|p| p.as_str().map(str::to_owned))
-                .unwrap_or_else(|| "llmPrompt".to_owned());
-            w.behavior.set_setting("translationProcessor", &processor);
+            if let Some(processor) = translation_processor(processor.as_ref(), self.is_new) {
+                w.behavior.set_setting("translationProcessor", &processor);
+            }
         }
         let tone = Tone::ALL
             .get(self.tone.selected() as usize)
@@ -1299,5 +1296,37 @@ impl Editor {
             Ok(false) => {}
             Err(error) => self.toast(&error),
         }
+    }
+}
+
+/// The translation processor a Translation workflow saves: its own, else
+/// `llmPrompt` for a new one, as Linux translates with the language model.
+/// One that has none keeps none, which macOS reads as `llmPrompt` too, so
+/// that opening it changes nothing.
+fn translation_processor(stored: Option<&serde_json::Value>, is_new: bool) -> Option<String> {
+    stored
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| is_new.then(|| "llmPrompt".to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_translation_keeps_its_processor_or_its_lack_of_one() {
+        let apple = json!("appleTranslate");
+        assert_eq!(
+            translation_processor(Some(&apple), false).as_deref(),
+            Some("appleTranslate")
+        );
+        assert_eq!(translation_processor(None, false), None);
+        assert_eq!(
+            translation_processor(None, true).as_deref(),
+            Some("llmPrompt")
+        );
     }
 }
