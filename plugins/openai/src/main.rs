@@ -322,6 +322,25 @@ mod tests {
     }
 
     #[test]
+    fn reports_the_language_whisper_1_detected_as_a_code() {
+        let answer = json!({"text": "Hallo Welt.", "language": "german",
+                            "segments": [{"text": "Hallo Welt.", "start": 0, "end": 1}]});
+        let (url, received) = fake_service(vec![ok(answer)]);
+        let mut plugin = plugin(&url, "whisper-1", "");
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation"}),
+            &[0.1; 32000],
+        );
+        assert_eq!(reply["result"]["text"], "Hallo Welt.");
+        // OpenAI names the language; the app reads its code.
+        assert_eq!(reply["result"]["language"], "de");
+        let request = received.recv().unwrap();
+        assert_eq!(path(&request), "/v1/audio/transcriptions");
+        assert!(fields(&request).iter().all(|(n, _)| n != "language"));
+    }
+
+    #[test]
     fn translates_with_whisper_1_without_the_spoken_language() {
         let answer = json!({"text": "Hello world.", "language": "german",
                             "segments": [{"text": "Hello world.", "start": 0, "end": 1,

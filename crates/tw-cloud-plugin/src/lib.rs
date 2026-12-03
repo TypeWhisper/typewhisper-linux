@@ -387,7 +387,9 @@ impl<E: Engine> Plugin<E> {
         Ok(json!({
             "requestId": pending.request_id,
             "text": transcript.text,
-            "language": transcript.language,
+            // Whisper-style services name the language, such as OpenAI's
+            // "german"; the app reads codes.
+            "language": transcript.language.as_deref().map(tw_openai_transcription::language_code),
             "noSpeechProbability": transcript.no_speech_probability(),
             "audioMs": audio.as_millis() as u64,
             "decodeMs": started.elapsed().as_millis() as u64
@@ -897,6 +899,28 @@ mod tests {
         assert!(soon.time_left().unwrap() > Duration::from_secs(59));
         let over = job(Instant::now()).time_left().unwrap_err();
         assert_eq!(over.kind, ErrorKind::Timeout);
+    }
+
+    #[test]
+    fn reports_the_detected_language_as_a_code() {
+        let fake = Fake::default();
+        for language in [Some("german"), Some("Haitian Creole"), Some("de-CH"), None] {
+            fake.answers.lock().unwrap().push(Ok(Transcript {
+                text: "Hallo.".into(),
+                language: language.map(str::to_owned),
+                ..Transcript::default()
+            }));
+        }
+        let mut plugin = Plugin::new(fake);
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        let mut detected = || {
+            let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.1; 10]);
+            reply["result"]["language"].clone()
+        };
+        assert_eq!(detected(), "de");
+        assert_eq!(detected(), "ht");
+        assert_eq!(detected(), "de-CH");
+        assert_eq!(detected(), Value::Null);
     }
 
     #[test]
