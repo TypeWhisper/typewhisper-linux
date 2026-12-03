@@ -1,4 +1,10 @@
 {
+  "cohere": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Cohere",
+    "detailsURL": "https://www.typewhisper.com/addons/cohere/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/cohere/logo.svg",
+    "packageName": "typewhisper-plugin-cohere"
+  },
   "groq": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Groq",
     "detailsURL": "https://www.typewhisper.com/addons/groq/",

@@ -990,7 +990,7 @@ msgstr ""
 msgid "Amharic"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr ""
 
@@ -1046,19 +1046,19 @@ msgstr ""
 msgid "Danish"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr ""
 
@@ -1082,7 +1082,7 @@ msgstr ""
 msgid "Faroese"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr ""
 
@@ -1134,11 +1134,11 @@ msgstr ""
 msgid "Icelandic"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr ""
 
@@ -1162,7 +1162,7 @@ msgstr ""
 msgid "Kannada"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr ""
 
@@ -1230,7 +1230,7 @@ msgstr ""
 msgid "Nepali"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr ""
 
@@ -1250,7 +1250,7 @@ msgstr ""
 msgid "Punjabi"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr ""
 
@@ -1258,7 +1258,7 @@ msgstr ""
 msgid "Pashto"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr ""
 
@@ -1362,7 +1362,7 @@ msgstr ""
 msgid "Uzbek"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr ""
 
@@ -1382,7 +1382,7 @@ msgstr ""
 msgid "Cantonese"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr ""
 
@@ -2815,6 +2815,14 @@ msgstr ""
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr ""
 
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr ""
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr ""
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr ""
@@ -2849,6 +2857,10 @@ msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in
 msgid "Local speech recognition for 99 languages"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in

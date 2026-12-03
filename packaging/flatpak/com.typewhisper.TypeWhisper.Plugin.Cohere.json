@@ -1,0 +1,37 @@
+{
+  "id": "com.typewhisper.TypeWhisper.Plugin.Cohere",
+  "runtime": "com.typewhisper.TypeWhisper",
+  "runtime-version": "master",
+  "sdk": "org.gnome.Sdk//51",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "build-extension": true,
+  "separate-locales": false,
+  "build-options": {
+    "prefix": "/app/plugins/Cohere",
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "modules": [
+    {
+      "name": "cohere",
+      "license-files": ["LICENSE", "packaging/licenses/cohere-crates.txt"],
+      "buildsystem": "simple",
+      "build-options": {
+        "env": {
+          "CARGO_HOME": "/run/build/cohere/cargo",
+          "CARGO_NET_OFFLINE": "true"
+        }
+      },
+      "build-commands": [
+        "cargo build --release --locked --offline -p tw-plugin-cohere",
+        "install -Dm755 target/release/tw-plugin-cohere ${FLATPAK_DEST}/com.typewhisper.cohere/bin/tw-plugin-cohere",
+        "install -Dm644 plugins/cohere/manifest.json ${FLATPAK_DEST}/com.typewhisper.cohere/manifest.json",
+        "tools/i18n/translate-packaging.sh translated",
+        "install -Dm644 translated/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml ${FLATPAK_DEST}/share/metainfo/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml"
+      ],
+      "sources": [
+        { "type": "dir", "path": "../..", "skip": ["target", ".flatpak-builder", "build-dir", "repo", ".git"] },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

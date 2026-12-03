@@ -990,7 +990,7 @@ msgstr "南非荷兰语"
 msgid "Amharic"
 msgstr "阿姆哈拉语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr "阿拉伯语"
 
@@ -1046,19 +1046,19 @@ msgstr "威尔士语"
 msgid "Danish"
 msgstr "丹麦语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr "德语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr "希腊语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr "英语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr "西班牙语"
 
@@ -1082,7 +1082,7 @@ msgstr "芬兰语"
 msgid "Faroese"
 msgstr "法罗语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr "法语"
 
@@ -1134,11 +1134,11 @@ msgstr "印度尼西亚语"
 msgid "Icelandic"
 msgstr "冰岛语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr "意大利语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr "日语"
 
@@ -1162,7 +1162,7 @@ msgstr "高棉语"
 msgid "Kannada"
 msgstr "卡纳达语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr "韩语"
 
@@ -1230,7 +1230,7 @@ msgstr "缅甸语"
 msgid "Nepali"
 msgstr "尼泊尔语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr "荷兰语"
 
@@ -1250,7 +1250,7 @@ msgstr "奥克语"
 msgid "Punjabi"
 msgstr "旁遮普语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr "波兰语"
 
@@ -1258,7 +1258,7 @@ msgstr "波兰语"
 msgid "Pashto"
 msgstr "普什图语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr "葡萄牙语"
 
@@ -1362,7 +1362,7 @@ msgstr "乌尔都语"
 msgid "Uzbek"
 msgstr "乌兹别克语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr "越南语"
 
@@ -1382,7 +1382,7 @@ msgstr "约鲁巴语"
 msgid "Cantonese"
 msgstr "粤语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr "中文"
 
@@ -2815,6 +2815,14 @@ msgstr "源代码"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "依据 {license} 授权。TypeWhisper 使用 sherpa-onnx 提供的 int8 ONNX 转换版本。"
 
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr "默认语言"
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr "Cohere Transcribe 无法识别所说的语言。未选择语言的听写会使用此语言。"
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "转录上下文"
@@ -2850,6 +2858,10 @@ msgstr "支持 25 种欧洲语言的本地语音识别"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in
 msgid "Local speech recognition for 99 languages"
 msgstr "支持 99 种语言的本地语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
+msgstr "通过 Cohere 进行云端语音识别"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"

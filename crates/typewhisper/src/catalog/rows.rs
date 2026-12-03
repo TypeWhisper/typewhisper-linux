@@ -306,6 +306,7 @@ mod tests {
             table(&rows),
             [
                 "Claude: restart",
+                "Cohere: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Cohere",
                 "Deepgram: DownloadsDisabled",
                 "File Memory: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FileMemory",
                 "Filler Words: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FillerWords",
@@ -322,7 +323,7 @@ mod tests {
             Counts {
                 installed: 4,
                 updates: 1,
-                available: 6
+                available: 7
             }
         );
     }
@@ -343,14 +344,15 @@ mod tests {
         let rows = rows(&catalog, &context);
         let offers: Vec<_> = rows.iter().map(|r| r.offer.clone()).collect();
         assert_eq!(
-            offers[..3],
+            offers[..4],
             [
                 Offer::Command("sudo dnf install typewhisper-plugin-claude".into()),
+                Offer::Command("sudo dnf install typewhisper-plugin-cohere".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-deepgram".into()),
                 Offer::Unavailable(Unavailable::PackageForm),
             ]
         );
-        assert_eq!(rows[2].entry.name, "File Memory");
+        assert_eq!(rows[3].entry.name, "File Memory");
         let arch = host(Installation::ArchLinux);
         let context = Context {
             host: &arch,
@@ -488,7 +490,7 @@ mod tests {
         // Functions in the app's words and the catalog's; the author.
         assert_eq!(shown(&search("nachbearb"), "de"), ["Filler Words"]);
         assert_eq!(shown(&search("post-proc"), "de"), ["Filler Words"]);
-        assert_eq!(shown(&search("typewhisper"), "en").len(), 14);
+        assert_eq!(shown(&search("typewhisper"), "en").len(), 15);
         assert_eq!(shown(&search("anthropic"), "en"), ["Claude"]);
     }
 
@@ -547,7 +549,7 @@ mod tests {
             .into_iter()
             .map(|row| row.entry.name)
             .collect();
-        assert_eq!(names[..3], ["aardvark", "Claude", "Deepgram"]);
+        assert_eq!(names[..3], ["aardvark", "Claude", "Cohere"]);
     }
 
     #[test]

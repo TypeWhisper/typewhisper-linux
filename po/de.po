@@ -990,7 +990,7 @@ msgstr "Afrikaans"
 msgid "Amharic"
 msgstr "Amharisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr "Arabisch"
 
@@ -1046,19 +1046,19 @@ msgstr "Walisisch"
 msgid "Danish"
 msgstr "Dänisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr "Deutsch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr "Griechisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr "Englisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr "Spanisch"
 
@@ -1082,7 +1082,7 @@ msgstr "Finnisch"
 msgid "Faroese"
 msgstr "Färöisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr "Französisch"
 
@@ -1134,11 +1134,11 @@ msgstr "Indonesisch"
 msgid "Icelandic"
 msgstr "Isländisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr "Italienisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr "Japanisch"
 
@@ -1162,7 +1162,7 @@ msgstr "Khmer"
 msgid "Kannada"
 msgstr "Kannada"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr "Koreanisch"
 
@@ -1230,7 +1230,7 @@ msgstr "Birmanisch"
 msgid "Nepali"
 msgstr "Nepalesisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr "Niederländisch"
 
@@ -1250,7 +1250,7 @@ msgstr "Okzitanisch"
 msgid "Punjabi"
 msgstr "Punjabi"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr "Polnisch"
 
@@ -1258,7 +1258,7 @@ msgstr "Polnisch"
 msgid "Pashto"
 msgstr "Paschtu"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr "Portugiesisch"
 
@@ -1362,7 +1362,7 @@ msgstr "Urdu"
 msgid "Uzbek"
 msgstr "Usbekisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr "Vietnamesisch"
 
@@ -1382,7 +1382,7 @@ msgstr "Yoruba"
 msgid "Cantonese"
 msgstr "Kantonesisch"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr "Chinesisch"
 
@@ -2815,6 +2815,14 @@ msgstr "Quellcode"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "Lizenziert unter {license}. TypeWhisper nutzt die int8-ONNX-Umwandlung von sherpa-onnx."
 
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr "Standardsprache"
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr "Cohere Transcribe kann die gesprochene Sprache nicht erkennen. Diktate ohne gewählte Sprache nutzen diese."
+
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
 msgstr "Transkriptionskontext"
@@ -2850,6 +2858,10 @@ msgstr "Lokale Spracherkennung für 25 europäische Sprachen"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in
 msgid "Local speech recognition for 99 languages"
 msgstr "Lokale Spracherkennung für 99 Sprachen"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
+msgstr "Cloud-Spracherkennung mit Cohere"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
