@@ -808,9 +808,17 @@ fn reads_forward(text: &str, part: &str, case_sensitive: bool) -> bool {
 }
 
 /// Two characters that differ at most in case, close to the case folding of
-/// the search: `K` and the Kelvin sign, `s` and `ſ`, `σ` and `ς`.
+/// the search: `K` and the Kelvin sign, `s` and `ſ`, `σ` and `ς`. The
+/// dotless `ı` and the dotted `İ` match only themselves there, though their
+/// upper or lower case is an ASCII letter.
 fn same_letter(a: char, b: char) -> bool {
-    a == b || a.to_lowercase().eq(b.to_lowercase()) || a.to_uppercase().eq(b.to_uppercase())
+    if a == b {
+        return true;
+    }
+    let turkish_i = |c: char| matches!(c, '\u{130}' | '\u{131}');
+    !turkish_i(a)
+        && !turkish_i(b)
+        && (a.to_lowercase().eq(b.to_lowercase()) || a.to_uppercase().eq(b.to_uppercase()))
 }
 
 /// A text being built that gives up past `limit` bytes.
@@ -1265,6 +1273,14 @@ mod tests {
             corrected(vec![correction("github", "GitHub")], "github"),
             "GitHub"
         );
+    }
+
+    #[test]
+    fn the_dotless_i_reads_as_itself_alone_as_in_the_search() {
+        let entries = || vec![correction("com", "altın.com")];
+        assert_eq!(corrected(entries(), "altın.com"), "altın.com");
+        assert_eq!(corrected(entries(), "ALTIN.COM"), "ALTIN.altın.com");
+        assert_eq!(corrected(entries(), "altin.com"), "altin.altın.com");
     }
 
     #[test]
