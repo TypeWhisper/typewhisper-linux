@@ -3484,8 +3484,8 @@ SOFTWARE.
 MIT License
 
 Used by:
-  gtk4-layer-shell-sys 0.6.1 (https://github.com/pentamassiv/gtk4-layer-shell-gir/tree/main/gtk4-layer-shell-sys)
-  gtk4-layer-shell 0.8.1 (https://github.com/pentamassiv/gtk4-layer-shell-gir/tree/main/gtk4-layer-shell)
+  gtk4-layer-shell-sys 0.7.0 (https://github.com/pentamassiv/gtk4-layer-shell-gir/tree/main/gtk4-layer-shell-sys)
+  gtk4-layer-shell 0.9.0 (https://github.com/pentamassiv/gtk4-layer-shell-gir/tree/main/gtk4-layer-shell)
   libm 0.2.16 (https://github.com/rust-lang/compiler-builtins)
 
 MIT License
@@ -3753,7 +3753,7 @@ MIT License
 
 Used by:
   tracing-core 0.1.36 (https://github.com/tokio-rs/tracing)
-  zip 9.7.3 (https://github.com/zip-rs/zip2)
+  zip 9.9.0 (https://github.com/zip-rs/zip2)
 
 The MIT License (MIT)
 
@@ -3841,7 +3841,7 @@ THE SOFTWARE.
 MIT License
 
 Used by:
-  gettext-rs 0.8.0 (https://github.com/gettext-rs/gettext-rs)
+  gettext-rs 0.9.0 (https://github.com/gettext-rs/gettext-rs)
   gettext-sys 0.27.0 (https://github.com/gettext-rs/gettext-rs)
 
 The MIT License (MIT)
