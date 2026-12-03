@@ -4,7 +4,8 @@
 //! `settings.json`, see `tw_licensing`. The app opens the keyring only when
 //! a check is due or the user acts, so a locked keyring never asks at a
 //! start without need, and a keyring that cannot be read keeps the status
-//! as it was. Requests to Polar run on a worker thread.
+//! as it was. Requests to Polar run on a worker thread. An activation that a
+//! new key replaced stays in the keyring until Polar has ended it.
 
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -15,7 +16,7 @@ use serde_json::Value;
 use tw_licensing::polar::Http;
 use tw_licensing::{
     ActivationError, Checked, Client, CommercialTier, Credential, Device, Entitlement, Error, Kind,
-    Licenses, Status, SupporterTier, masked_key,
+    Licenses, Retirements, Status, SupporterTier, masked_key,
 };
 use tw_platform::i18n::{self, n_, tr, tr_with};
 
@@ -249,6 +250,7 @@ async fn check(app: Rc<App>, kind: Kind, manual: bool) {
         }
     };
     *app.license.borrow_mut().hint(kind) = Some(masked_key(&credential.key));
+    let current = credential.activation_id.clone();
     let result = gio::spawn_blocking(move || client().validate(&credential))
         .await
         .unwrap_or_else(|_| Err(Error::Network("the request stopped".to_owned())));
@@ -261,6 +263,7 @@ async fn check(app: Rc<App>, kind: Kind, manual: bool) {
         delete_credential(&app, kind).await;
     }
     save(&app);
+    retire(&app, kind, None, Some(current.as_str())).await;
     finish(&app);
     let message = match &checked {
         Checked::Confirmed if manual => Some((tr("The license is active."), false)),
@@ -337,17 +340,6 @@ fn activate(app: &Rc<App>) {
                 );
                 return;
             }
-            if let Some(replaced) =
-                replaced.filter(|r| r.activation_id != activated.credential.activation_id)
-            {
-                drop(gio::spawn_blocking(move || {
-                    if let Err(error) = client().deactivate(&replaced) {
-                        eprintln!(
-                            "typewhisper: license: the replaced activation stays in Polar: {error}"
-                        );
-                    }
-                }));
-            }
             {
                 let mut license = app.license.borrow_mut();
                 license
@@ -357,6 +349,9 @@ fn activate(app: &Rc<App>) {
             }
             save(&app);
             app.ui.license.clear_key();
+            let current = &activated.credential.activation_id;
+            let replaced = replaced.filter(|r| &r.activation_id != current);
+            retire(&app, kind, replaced, Some(current.as_str())).await;
             finish(&app);
             notice(&app, &activated_text(activated.entitlement), false);
         }
@@ -433,6 +428,7 @@ async fn deactivate(app: Rc<App>, kind: Kind) {
         }
         delete_credential(&app, kind).await;
     }
+    retire(&app, kind, None, None).await;
     app.license.borrow_mut().licenses.forget(kind);
     *app.license.borrow_mut().hint(kind) = None;
     save(&app);
@@ -489,6 +485,81 @@ async fn delete_credential(app: &App, kind: Kind) {
     if let Err(error) = deleted {
         eprintln!("typewhisper: license: the key stays in the keyring: {error}");
     }
+}
+
+/// Ends the activations that newer keys of `kind` replaced, `replaced`
+/// among them, but never `current`, the one in use. Those Polar does not end
+/// now stay in the keyring for the next check, Refresh Status or
+/// deactivation, as the macOS app keeps them.
+async fn retire(app: &App, kind: Kind, replaced: Option<Credential>, current: Option<&str>) {
+    let current = current.map(str::to_owned);
+    let (before, mut retirements) = match read_retirements(app, kind).await {
+        Ok(retirements) => (retirements.clone(), retirements),
+        Err(error) => {
+            // A list that cannot be read is not overwritten; the replaced
+            // activation gets one try.
+            eprintln!("typewhisper: license: replaced activations: {error}");
+            let Some(replaced) = replaced else {
+                return;
+            };
+            let mut once = Retirements::default();
+            once.add(replaced);
+            let errors = gio::spawn_blocking(move || once.retire(&client(), current.as_deref()))
+                .await
+                .unwrap_or_default();
+            for error in errors {
+                eprintln!("typewhisper: license: the replaced activation stays in Polar: {error}");
+            }
+            return;
+        }
+    };
+    if let Some(replaced) = replaced {
+        retirements.add(replaced);
+    }
+    if retirements.is_empty() {
+        return;
+    }
+    let pending = retirements.clone();
+    let (retirements, errors) = gio::spawn_blocking(move || {
+        let errors = retirements.retire(&client(), current.as_deref());
+        (retirements, errors)
+    })
+    .await
+    .unwrap_or((pending, Vec::new()));
+    for error in errors {
+        eprintln!("typewhisper: license: a replaced activation was not ended: {error}");
+    }
+    if retirements != before
+        && let Err(error) = store_retirements(app, kind, &retirements).await
+    {
+        eprintln!("typewhisper: license: the replaced activations could not be saved: {error}");
+    }
+}
+
+async fn read_retirements(app: &App, kind: Kind) -> Result<Retirements, String> {
+    let store = secret_store(app).await.map_err(|e| e.to_string())?;
+    let stored = store
+        .load(SECRET_OWNER, tw_licensing::retirements::entry(kind))
+        .await
+        .map_err(|e| e.to_string())?;
+    match stored {
+        None => Ok(Retirements::default()),
+        Some(text) => Retirements::from_json(&text).ok_or_else(|| "unreadable entry".to_owned()),
+    }
+}
+
+/// Saves the list; an empty one removes its entry.
+async fn store_retirements(app: &App, kind: Kind, retirements: &Retirements) -> Result<(), String> {
+    let store = secret_store(app).await.map_err(|e| e.to_string())?;
+    let json = if retirements.is_empty() {
+        String::new()
+    } else {
+        retirements.to_json()
+    };
+    store
+        .store(SECRET_OWNER, tw_licensing::retirements::entry(kind), &json)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn save(app: &App) {

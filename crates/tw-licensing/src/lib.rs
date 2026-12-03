@@ -3,18 +3,21 @@
 //!
 //! A key is activated once per device and user, and validated again now and
 //! then. [`polar`] talks to Polar, [`licenses`] keeps the status between
-//! checks, [`model`] knows the plans. The crate does no I/O of its own beyond
-//! the requests; the app keeps the key in the keyring and the status in its
-//! settings.
+//! checks, [`model`] knows the plans, [`retirements`] keeps the activations
+//! that a new key replaced until Polar ended them. The crate does no I/O of
+//! its own beyond the requests; the app keeps the keys in the keyring and the
+//! status in its settings.
 
 pub mod clock;
 pub mod licenses;
 pub mod model;
 pub mod polar;
+pub mod retirements;
 
 pub use licenses::{Checked, Licenses, Record};
 pub use model::{CommercialTier, Entitlement, Kind, Status, SupporterTier, masked_key};
 pub use polar::{Client, Credential, Device, Error, Transport, Validation};
+pub use retirements::Retirements;
 
 /// Why a key could not be activated.
 #[derive(Clone, Debug, PartialEq, Eq)]
