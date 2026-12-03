@@ -132,13 +132,16 @@ pub struct PluginPage {
     /// Why the plugin does not run.
     notices: adw::PreferencesGroup,
     disabled_row: adw::ActionRow,
-    /// Why the managed settings refuse the plugin, or it as an engine.
+    /// Why the managed settings refuse the plugin, it as an engine, or its
+    /// language models.
     managed_row: adw::ActionRow,
     /// The managed settings refuse the plugin: it is off, whatever the
     /// switch was set to, and the switch is locked.
     refused: Cell<bool>,
     /// The managed settings refuse it as an engine.
     engine_refused: Cell<bool>,
+    /// The managed settings refuse its language models to workflows.
+    models_refused: Cell<bool>,
     /// Whether the user has the plugin on.
     user_enabled: Cell<bool>,
     enabled: adw::SwitchRow,
@@ -337,6 +340,7 @@ impl PluginPage {
             managed_row,
             refused: Cell::new(false),
             engine_refused: Cell::new(false),
+            models_refused: Cell::new(false),
             user_enabled: Cell::new(true),
             enabled,
             showing: Rc::default(),
@@ -545,19 +549,33 @@ impl PluginPage {
     }
 
     /// Shows why the managed settings refuse the plugin (`plugin`), or only
-    /// as an engine (`engine`). A refused plugin shows as off, with its
-    /// switch locked, as on macOS; the user's setting stays for later.
-    pub fn show_managed(&self, plugin: Option<String>, engine: Option<String>) {
+    /// as an engine (`engine`) or its language models to workflows
+    /// (`language_models`). A refused plugin shows as off, with its switch
+    /// locked, as on macOS; the user's setting stays for later.
+    pub fn show_managed(
+        &self,
+        plugin: Option<String>,
+        engine: Option<String>,
+        language_models: Option<String>,
+    ) {
         self.refused.set(plugin.is_some());
         self.engine_refused.set(engine.is_some());
-        match plugin.as_ref().or(engine.as_ref()) {
-            Some(reason) => {
+        self.models_refused.set(language_models.is_some());
+        let models = || tr("Its language models are not offered to workflows.");
+        let shown = match (&plugin, &engine, &language_models) {
+            (Some(reason), ..) => Some((reason, tr("It does not run."))),
+            (None, Some(reason), None) => Some((reason, tr("It is not offered as an engine."))),
+            (None, Some(reason), Some(_)) => Some((
+                reason,
+                format!("{} {}", tr("It is not offered as an engine."), models()),
+            )),
+            (None, None, Some(reason)) => Some((reason, models())),
+            (None, None, None) => None,
+        };
+        match shown {
+            Some((reason, subtitle)) => {
                 self.managed_row.set_title(reason);
-                self.managed_row.set_subtitle(&if plugin.is_some() {
-                    tr("It does not run.")
-                } else {
-                    tr("It is not offered as an engine.")
-                });
+                self.managed_row.set_subtitle(&subtitle);
                 self.managed_row.set_visible(true);
             }
             None => self.managed_row.set_visible(false),
@@ -577,7 +595,7 @@ impl PluginPage {
         self.showing.set(false);
         self.disabled_row
             .set_visible(!self.user_enabled.get() && !self.refused.get());
-        let managed = self.refused.get() || self.engine_refused.get();
+        let managed = self.refused.get() || self.engine_refused.get() || self.models_refused.get();
         self.notices
             .set_visible(!enabled || !self.compatible || managed);
         for group in &self.settings {

@@ -1856,6 +1856,15 @@ impl App {
         )
     }
 
+    /// Why the managed settings do not let text go to this plugin now, such
+    /// as a dictation to a workflow's language model. Checked right before
+    /// the text is sent, as for audio.
+    fn text_refusal(&self, plugin: &InstalledPlugin) -> Option<crate::managed::Refusal> {
+        let manifest = &plugin.manifest;
+        self.restrictions()
+            .text(&manifest.id, &manifest.locality, &manifest.categories)
+    }
+
     /// Shows on each plugin's page, and in the sidebar, what the managed
     /// settings refuse.
     fn refresh_managed_pages(&self) {
@@ -1869,7 +1878,11 @@ impl App {
                 .engine(&page.id, &manifest.locality)
                 .filter(|_| is_transcription(&page.plugin))
                 .map(|refusal| refusal.text());
-            page.show_managed(plugin, engine);
+            let language_models = restrictions
+                .text(&page.id, &manifest.locality, &manifest.categories)
+                .filter(|_| plugin.is_none() && language_model::offers_models(&page.plugin))
+                .map(|refusal| refusal.text());
+            page.show_managed(plugin, engine, language_models);
             self.ui
                 .window
                 .dim_plugin(&page.id, page.sidebar_note().as_deref());

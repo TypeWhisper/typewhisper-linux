@@ -3761,6 +3761,10 @@ msgid "Install its package with your package manager to update it."
 msgstr "Instala su paquete con tu gestor de paquetes para actualizarlo."
 
 #: crates/typewhisper/src/pages/plugin.rs
+msgid "Its language models are not offered to workflows."
+msgstr "Sus modelos de lenguaje no se ofrecen a los flujos de trabajo."
+
+#: crates/typewhisper/src/pages/plugin.rs
 msgid "It is not offered as an engine."
 msgstr "No se ofrece como motor."
 

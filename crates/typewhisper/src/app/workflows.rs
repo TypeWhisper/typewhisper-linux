@@ -431,14 +431,24 @@ fn show_default_model(app: &App) {
         .and_then(|d| d.model_id.as_deref())
         .and_then(|m| models.iter().position(|(id, _)| id == m))
         .map_or(0, |i| i as u32 + 1);
-    let description = match &known {
-        None => tr("Looking for language models…"),
-        Some(list) if list.is_empty() => tr(
+    // As on macOS, the providers the managed settings refuse are not
+    // listed; the page says why.
+    let refused = language_model::managed_refusal(app).map(|refusal| refusal.text());
+    let description = match (&known, refused) {
+        (None, _) => tr("Looking for language models…"),
+        (Some(list), Some(refused)) if list.is_empty() => refused,
+        (Some(list), None) if list.is_empty() => tr(
             "No language models found. Add a server profile with a language model on the OpenAI Compatible page.",
         ),
-        Some(_) => tr(
-            "Workflows that choose no language model use this one. Automatic uses the first one that is set up.",
-        ),
+        (Some(_), refused) => {
+            let description = tr(
+                "Workflows that choose no language model use this one. Automatic uses the first one that is set up.",
+            );
+            match refused {
+                Some(refused) => format!("{description} {refused}"),
+                None => description,
+            }
+        }
     };
     let names: Vec<String> = providers.into_iter().map(|(_, name)| name).collect();
     let model_names: Vec<String> = models.into_iter().map(|(_, name)| name).collect();
@@ -562,9 +572,9 @@ pub(super) fn configured_language<'a>(
 /// workflow for the app, else the first that runs always. A workflow with a
 /// language model first corrects the text with the dictionary, without its
 /// regular expressions (250). Dictation Only and short dictations then keep
-/// the text. When the language model fails, the text stays as it was before
-/// both steps, as on macOS. `run` is the dictation, which may be cancelled
-/// meanwhile.
+/// the text. When the language model fails or the managed settings refuse
+/// it, the text stays as it was before both steps, as on macOS. `run` is
+/// the dictation, which may be cancelled meanwhile.
 pub(super) async fn process(
     app: &Rc<App>,
     text: String,

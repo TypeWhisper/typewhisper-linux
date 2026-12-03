@@ -3758,6 +3758,10 @@ msgid "Install its package with your package manager to update it."
 msgstr "请用你的软件包管理器安装其软件包以进行更新。"
 
 #: crates/typewhisper/src/pages/plugin.rs
+msgid "Its language models are not offered to workflows."
+msgstr "其语言模型不会提供给工作流。"
+
+#: crates/typewhisper/src/pages/plugin.rs
 msgid "It is not offered as an engine."
 msgstr "不会作为引擎提供。"
 

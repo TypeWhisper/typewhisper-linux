@@ -4,6 +4,10 @@
 //! Each plugin with language models runs in a process of its own, apart from
 //! transcription. It gets its settings and keys before every request, so a
 //! changed server profile counts at once, and answers with its providers.
+//!
+//! As on macOS, the providers of a plugin that the managed settings do not
+//! let text go to, see `AllowCloudTextProcessing`, are not offered, and a
+//! request to one is refused right before it would be sent.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -19,6 +23,7 @@ use tw_plugin_protocol::{
 };
 
 use super::{App, secret_store};
+use crate::managed::Refusal;
 
 /// The category of plugins with language models.
 const CATEGORY: &str = "llm";
@@ -61,17 +66,31 @@ pub(super) struct Request {
     pub user_text: String,
 }
 
-/// The enabled plugins with language models that run here.
-fn plugins(app: &App) -> Vec<InstalledPlugin> {
+/// Whether `plugin` offers language models to workflows.
+pub(super) fn offers_models(plugin: &InstalledPlugin) -> bool {
+    plugin.manifest.categories.iter().any(|c| c == CATEGORY)
+}
+
+/// The enabled plugins with language models that run here, also those the
+/// managed settings refuse.
+fn llm_plugins(app: &App) -> Vec<InstalledPlugin> {
     let settings = app.settings.borrow();
     app.state
         .borrow()
         .plugins
         .iter()
-        .filter(|p| p.manifest.categories.iter().any(|c| c == CATEGORY))
+        .filter(|p| offers_models(p))
         .filter(|p| p.is_compatible() && settings.plugin_enabled(&p.manifest.id))
         .cloned()
         .collect()
+}
+
+/// The enabled plugins with language models that may run: the managed
+/// settings do not refuse them as a whole.
+fn plugins(app: &App) -> Vec<InstalledPlugin> {
+    let mut plugins = llm_plugins(app);
+    plugins.retain(|p| app.plugin_refusal(&p.manifest.id).is_none());
+    plugins
 }
 
 /// The plugins, their settings or their profiles changed: the providers are
@@ -111,14 +130,44 @@ pub(super) fn plugins_found(app: &Rc<App>) {
     changed(app);
 }
 
-/// The providers as last listed, without asking the plugins.
-pub(super) fn known_providers(app: &App) -> Option<Vec<Provider>> {
+/// The providers as last listed, also those the managed settings refuse.
+fn listed_providers(app: &App) -> Option<Vec<Provider>> {
     app.language_models.borrow().providers.clone()
 }
 
-/// The providers of all plugins, asked for when they are not known.
+/// Why the managed settings do not let text go to the plugin with the ID
+/// `id`, such as `AllowCloudTextProcessing` for one that is not local.
+fn refusal(app: &App, id: &str) -> Option<Refusal> {
+    let plugin = app
+        .state
+        .borrow()
+        .plugins
+        .iter()
+        .find(|p| p.manifest.id == id)
+        .cloned()?;
+    app.text_refusal(&plugin)
+}
+
+/// The providers as last listed that the managed settings offer, without
+/// asking the plugins.
+pub(super) fn known_providers(app: &App) -> Option<Vec<Provider>> {
+    let mut providers = listed_providers(app)?;
+    providers.retain(|p| refusal(app, &p.plugin_id).is_none());
+    Some(providers)
+}
+
+/// Whether the managed settings refuse the language models of a plugin
+/// that offers some: why, for Workflows.
+pub(super) fn managed_refusal(app: &App) -> Option<Refusal> {
+    llm_plugins(app)
+        .iter()
+        .find_map(|plugin| app.text_refusal(plugin))
+}
+
+/// The providers of all plugins, also those the managed settings refuse,
+/// asked for when they are not known.
 pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
-    if let Some(providers) = known_providers(app) {
+    if let Some(providers) = listed_providers(app) {
         return providers;
     }
     let generation = app.language_models.borrow().generation;
@@ -166,6 +215,33 @@ pub(super) fn resolve<'a>(
     }
 }
 
+/// The provider a workflow uses among those the managed settings offer, as
+/// [`resolve`] picks it; `refused` tells why they do not offer a plugin's.
+/// A refused provider counts as gone, so the default falls back to one that
+/// is offered. Without one, the refusal of the provider the workflow or the
+/// default chose, or of any refused provider, is the reason.
+fn choose(
+    providers: &[Provider],
+    chosen: Option<&str>,
+    default: Option<&str>,
+    refused: impl Fn(&str) -> Option<Refusal>,
+) -> Result<Provider, Option<Refusal>> {
+    let offered: Vec<Provider> = providers
+        .iter()
+        .filter(|p| refused(&p.plugin_id).is_none())
+        .cloned()
+        .collect();
+    if let Some(found) = resolve(&offered, chosen, default) {
+        return Ok(found.clone());
+    }
+    let named = chosen.or(default);
+    let refusal = providers
+        .iter()
+        .filter(|p| named.is_none_or(|id| p.info.id == id))
+        .find_map(|p| refused(&p.plugin_id));
+    Err(refusal)
+}
+
 /// The settings and keys the plugin gets before each request: those of the
 /// server profiles for OpenAI Compatible, else its saved settings and the
 /// keys in the keyring. Without `keys`, as for listing the providers, the
@@ -211,15 +287,14 @@ fn slot(app: &App, plugin_id: &str) -> Slot {
     )
 }
 
-/// Gives the plugin its settings and, with `call`, sends it a request off
+/// Gives the plugin its `settings` and, with `call`, sends it a request off
 /// the main thread. Returns the answer to the settings and to the request.
-/// Only a request reads the keys from the keyring.
 async fn run(
     app: &App,
     plugin: &InstalledPlugin,
+    settings: PluginSettings,
     call: Option<(&'static str, Value, Duration)>,
 ) -> Result<(Value, Value), PluginError> {
-    let settings = plugin_settings(app, plugin, call.is_some()).await;
     let slot = slot(app, &plugin.manifest.id);
     let installed = plugin.clone();
     gio::spawn_blocking(move || {
@@ -256,8 +331,11 @@ async fn run(
     .unwrap_or_else(|_| Err(PluginError::Protocol("the plugin host crashed".into())))
 }
 
+/// Gives the plugin its settings without the keys it has not been given
+/// before, so that listing the providers never asks to unlock the keyring.
 async fn configure(app: &App, plugin: &InstalledPlugin) -> Result<Value, PluginError> {
-    run(app, plugin, None)
+    let settings = plugin_settings(app, plugin, false).await;
+    run(app, plugin, settings, None)
         .await
         .map(|(configured, _)| configured)
 }
@@ -268,20 +346,25 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
     let providers = providers(app).await;
     let default = super::workflows::default_model(app);
     let chosen = request.provider_id.as_deref();
-    let Some(provider) = resolve(
+    let provider = match choose(
         &providers,
         chosen,
         default.as_ref().map(|d| d.provider_id.as_str()),
-    ) else {
-        return Err(match chosen {
-            Some(id) => tr_with(
-                "The language model “{provider}” is not available. Choose another one for the workflow.",
-                &[("provider", id)],
-            ),
-            None => tr(
-                "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page.",
-            ),
-        });
+        |id| refusal(app, id),
+    ) {
+        Ok(provider) => provider,
+        Err(Some(refusal)) => return Err(refusal.text()),
+        Err(None) => {
+            return Err(match chosen {
+                Some(id) => tr_with(
+                    "The language model “{provider}” is not available. Choose another one for the workflow.",
+                    &[("provider", id)],
+                ),
+                None => tr(
+                    "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page.",
+                ),
+            });
+        }
     };
     // The default language model's own model and effort count only for it.
     let (model, effort) = match (chosen, default) {
@@ -313,13 +396,14 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
         .timeout_seconds
         .map_or(DEFAULT_TIMEOUT, |s| Duration::from_secs(u64::from(s)));
     let name = provider.info.name.clone();
-    match run(
-        app,
-        &plugin,
-        Some((LLM_PROCESS, params, timeout + PLUGIN_MARGIN)),
-    )
-    .await
-    {
+    let settings = plugin_settings(app, &plugin, true).await;
+    // Right before the text is sent, as for audio: the managed settings may
+    // have changed while the keyring opened.
+    if let Some(refusal) = app.text_refusal(&plugin) {
+        return Err(refusal.text());
+    }
+    let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
+    match run(app, &plugin, settings, Some(call)).await {
         Ok((configured, answer)) => {
             remember(app, &plugin, &configured);
             let text = answer["text"]
@@ -429,5 +513,44 @@ mod tests {
         );
         assert_eq!(id(resolve(&providers, None, None)), Some("b".into()));
         assert_eq!(id(resolve(&[provider("a", false)], None, None)), None);
+    }
+
+    #[test]
+    fn refused_providers_count_as_gone_and_say_why_when_none_is_left() {
+        let mut cloud = provider("cloud", true);
+        cloud.plugin_id = "cloud-plugin".to_owned();
+        let providers = [cloud.clone(), provider("local", true)];
+        let refused = |id: &str| (id == "cloud-plugin").then_some(Refusal::CloudText);
+        let id = |chosen: Result<Provider, Option<Refusal>>| chosen.map(|p| p.info.id);
+        // The workflow's own choice is refused.
+        assert_eq!(
+            id(choose(&providers, Some("cloud"), None, refused)),
+            Err(Some(Refusal::CloudText))
+        );
+        // A refused default falls back to one that is offered.
+        assert_eq!(
+            id(choose(&providers, None, Some("cloud"), refused)),
+            Ok("local".into())
+        );
+        assert_eq!(
+            id(choose(&providers, None, None, refused)),
+            Ok("local".into())
+        );
+        // Without another, the refusal is the reason.
+        let only = [cloud];
+        assert_eq!(
+            id(choose(&only, None, None, refused)),
+            Err(Some(Refusal::CloudText))
+        );
+        assert_eq!(
+            id(choose(&only, None, Some("cloud"), refused)),
+            Err(Some(Refusal::CloudText))
+        );
+        // A provider that is gone is no refusal.
+        assert_eq!(id(choose(&only, Some("gone"), None, refused)), Err(None));
+        assert_eq!(
+            id(choose(&providers, Some("cloud"), None, |_| None)),
+            Ok("cloud".into())
+        );
     }
 }

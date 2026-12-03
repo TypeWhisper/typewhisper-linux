@@ -377,6 +377,16 @@ impl Restrictions {
         self.cloud_audio(locality)
     }
 
+    /// Why text may not go to this plugin, such as a dictation to the
+    /// language model of a workflow: its plugin, and the cloud key for text
+    /// while it does not run locally. As `textRefusal` on macOS, which also
+    /// checks `AllowedLlmProviders` for a language model; Linux does not
+    /// apply that key yet.
+    pub fn text(&self, id: &str, locality: &str, categories: &[String]) -> Option<Refusal> {
+        self.plugin(id, locality, categories)
+            .or_else(|| self.cloud_text(locality))
+    }
+
     /// Why an engine is not offered: [`Self::transcription`], and with an
     /// enforced pair every other engine.
     pub fn engine(&self, id: &str, locality: &str) -> Option<Refusal> {
@@ -733,6 +743,37 @@ mod tests {
         assert_eq!(
             r.plugin("com.typewhisper.openai-compatible", "configurable", &both),
             Some(Refusal::CloudAudio)
+        );
+    }
+
+    #[test]
+    fn text_goes_only_to_plugins_on_the_computer_without_cloud_text() {
+        let llm = strings(&["llm"]);
+        let both = strings(&["transcription", "llm"]);
+        let compatible = "com.typewhisper.openai-compatible";
+        let open = Restrictions::default();
+        assert_eq!(open.text(compatible, "configurable", &both), None);
+        let r = restrictions(json!({"AllowCloudTextProcessing": false}));
+        assert_eq!(r.text("local.llm", "local", &llm), None);
+        // As on macOS, only `local` counts as on the computer.
+        assert_eq!(
+            r.text(compatible, "configurable", &both),
+            Some(Refusal::CloudText)
+        );
+        assert_eq!(r.text("cloud.llm", "cloud", &llm), Some(Refusal::CloudText));
+        // Its engine still runs.
+        assert_eq!(r.plugin(compatible, "configurable", &both), None);
+        assert_eq!(r.engine(compatible, "configurable"), None);
+        // A value that cannot be read refuses until it can, also locally.
+        let broken = restrictions(json!({"AllowCloudTextProcessing": "no"}));
+        assert_eq!(
+            broken.text("local.llm", "local", &llm),
+            Some(Refusal::Blocked)
+        );
+        let listed = restrictions(json!({"AllowedPlugins": ["com.typewhisper.parakeet"]}));
+        assert_eq!(
+            listed.text(compatible, "configurable", &both),
+            Some(Refusal::Plugin)
         );
     }
 
