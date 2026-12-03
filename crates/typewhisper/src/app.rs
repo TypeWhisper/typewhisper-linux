@@ -3398,8 +3398,19 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
                 if app.restrictions().locks_engine() => {}
             Effect::SaveEngine(id) => save_choice(app, settings::SELECTED_ENGINE, &id),
             Effect::ReplaceEngine(id) => {
-                let saved = save_settings(app, vec![(settings::SELECTED_ENGINE, json!(id))]);
-                if let Err(text) = saved {
+                let keeps = {
+                    let settings = app.settings.borrow();
+                    let saved = settings.string(settings::SELECTED_ENGINE);
+                    keeps_saved_engine(
+                        saved.as_deref(),
+                        app.setup.borrow().engines(),
+                        pending_recommendation(app).is_some(),
+                    )
+                };
+                if !keeps
+                    && let Err(text) =
+                        save_settings(app, vec![(settings::SELECTED_ENGINE, json!(id))])
+                {
                     app.toast(&text);
                 }
             }
@@ -3602,6 +3613,17 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
         takes_settings,
         saved_model,
     })
+}
+
+/// Whether the engine that took the place of one that is gone stays
+/// unsaved. The user's `saved` engine stays while it is installed: the
+/// engine that is gone only ran in its place, as the managed settings
+/// refuse it or its plugin is off. As on macOS, an engine that runs while a
+/// recommendation is `waiting` is not saved either, as that would count as
+/// the user's choice.
+fn keeps_saved_engine(saved: Option<&str>, engines: &[InstalledPlugin], waiting: bool) -> bool {
+    let installed = |id: &str| engines.iter().any(|e| e.manifest.id == id);
+    waiting || saved.is_some_and(installed)
 }
 
 /// Saves a setting the user chose; a failure is a notice.
@@ -4844,6 +4866,26 @@ mod tests {
         let restrictions = crate::managed::Restrictions::new(&snapshot);
         assert!(restrictions.waiting_recommendation(false, false).is_some());
         assert!(restrictions.waiting_recommendation(true, false).is_none());
+    }
+
+    #[test]
+    fn an_engine_that_replaces_a_fallback_keeps_the_saved_one() {
+        let whisper = "com.typewhisper.whisper-cpp";
+        let engines = [
+            plugin(whisper, "Whisper", "transcription"),
+            plugin(PARAKEET, "NVIDIA Parakeet", "transcription"),
+        ];
+        // The saved engine is installed: another one only ran in its place.
+        assert!(keeps_saved_engine(Some(whisper), &engines, false));
+        // The saved engine is gone, or none was saved: the new one is saved.
+        assert!(!keeps_saved_engine(
+            Some("com.example.gone"),
+            &engines,
+            false
+        ));
+        assert!(!keeps_saved_engine(None, &engines, false));
+        // Not while a recommendation waits.
+        assert!(keeps_saved_engine(None, &engines, true));
     }
 
     #[test]

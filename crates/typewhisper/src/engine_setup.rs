@@ -395,7 +395,9 @@ pub enum Effect<P> {
     /// The user chose this engine; it is saved for the next start.
     SaveEngine(String),
     /// The chosen engine was gone after a search again, and this one took
-    /// its place; it is saved for the next start. The user did not ask.
+    /// its place; it is saved for the next start, unless the user's saved
+    /// engine is still installed or a recommendation waits. The user did
+    /// not ask.
     ReplaceEngine(String),
     /// The user chose this model. A cloud engine, `plugin_engine`, also keeps
     /// it in its own settings, as its macOS plugin does.
