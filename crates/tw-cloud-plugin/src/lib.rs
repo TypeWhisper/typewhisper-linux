@@ -43,6 +43,9 @@ pub struct Model {
     pub translates: bool,
     /// Takes several languages and detects the spoken one among them.
     pub language_hints: bool,
+    /// The spoken languages of this model, when they differ from the
+    /// plugin's [`Engine::languages`].
+    pub languages: Option<&'static [&'static str]>,
 }
 
 impl Model {
@@ -53,6 +56,7 @@ impl Model {
             name,
             translates: false,
             language_hints: false,
+            languages: None,
         }
     }
 
@@ -66,6 +70,13 @@ impl Model {
     pub const fn with_language_hints(self) -> Self {
         Self {
             language_hints: true,
+            ..self
+        }
+    }
+
+    pub const fn with_languages(self, languages: &'static [&'static str]) -> Self {
+        Self {
+            languages: Some(languages),
             ..self
         }
     }
@@ -92,7 +103,8 @@ pub trait Engine {
     }
 
     /// The codes of the spoken languages it transcribes, as Whisper writes
-    /// them, such as `de` or `yue`.
+    /// them, such as `de` or `yue`, or with a region, such as `en-GB`. A model
+    /// can name its own, see [`Model::languages`].
     fn languages(&self) -> &'static [&'static str];
 
     /// Turns one recording into text, each request within [`Job::time_left`].
@@ -151,13 +163,22 @@ impl Job<'_> {
         dictionary_terms(self.options.prompt.as_deref())
     }
 
-    /// A text setting, trimmed, or `None` when it is missing or blank.
+    /// A text setting or the value of a choice, trimmed, or `None` when it
+    /// is missing or blank.
     pub fn setting(&self, name: &str) -> Option<&str> {
         self.settings
             .get(name)
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
+    }
+
+    /// A switch, or `default` while the user has not flipped it.
+    pub fn switch(&self, name: &str, default: bool) -> bool {
+        self.settings
+            .get(name)
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
     }
 }
 
@@ -305,6 +326,9 @@ impl<E: Engine> Plugin<E> {
                 });
                 if m.language_hints {
                     model["acceptsLanguageHints"] = json!(true);
+                }
+                if let Some(languages) = m.languages {
+                    model["supportedLanguages"] = json!(languages);
                 }
                 model
             })
@@ -577,7 +601,8 @@ mod tests {
     static FAST: Model = Model::new("fast", "Fast");
     static WIDE: Model = Model::new("wide", "Wide")
         .translating()
-        .with_language_hints();
+        .with_language_hints()
+        .with_languages(&["de", "de-CH", "en"]);
 
     /// What the engine got for one job.
     struct Seen {
@@ -587,6 +612,7 @@ mod tests {
         languages: Vec<String>,
         terms: Vec<String>,
         context: Option<String>,
+        clean: bool,
     }
 
     /// An engine that answers from a list and remembers each job.
@@ -627,6 +653,7 @@ mod tests {
                 languages: job.languages().iter().map(|l| l.to_string()).collect(),
                 terms: job.terms().iter().map(|t| t.to_string()).collect(),
                 context: job.setting("context").map(str::to_owned),
+                clean: job.switch("clean", true),
             });
             assert!(job.time_left().unwrap() > Duration::from_secs(20));
             self.answers.lock().unwrap().remove(0)
@@ -657,12 +684,15 @@ mod tests {
         assert_eq!(info["models"][0]["recommended"], true);
         assert_eq!(info["models"][0]["supportsTranslation"], false);
         assert!(info["models"][0].get("acceptsLanguageHints").is_none());
+        assert!(info["models"][0].get("supportedLanguages").is_none());
         assert_eq!(info["models"][1]["recommended"], false);
         assert_eq!(info["models"][1]["acceptsLanguageHints"], true);
         assert_eq!(info["models"][1]["installed"], true);
         let languages = tw_plugin_protocol::SpokenLanguages::from_json(&info);
         let wide = languages.for_model(&info["models"][1]);
         assert!(wide.accepts_language_hints && wide.supports_translation);
+        let codes = ["de", "de-CH", "en"].map(String::from).to_vec();
+        assert_eq!(wide.supported_languages, Some(codes));
 
         let error = plugin
             .handle("initialize", &json!({"protocolVersion": 99}))
@@ -715,7 +745,8 @@ mod tests {
         let mut plugin = Plugin::new(fake);
         configure(
             &mut plugin,
-            json!({"values": {"selectedModel": "wide", "context": " Notes "}, "secrets": {"api-key": "k"}}),
+            json!({"values": {"selectedModel": "wide", "context": " Notes ", "clean": false},
+                   "secrets": {"api-key": "k"}}),
         );
         let reply = dictate(
             &mut plugin,
@@ -738,6 +769,7 @@ mod tests {
         assert_eq!(seen.languages, ["de", "EN"]);
         assert_eq!(seen.terms, ["TypeWhisper", "Groq"]);
         assert_eq!(seen.context.as_deref(), Some("Notes"));
+        assert!(!seen.clean);
     }
 
     #[test]

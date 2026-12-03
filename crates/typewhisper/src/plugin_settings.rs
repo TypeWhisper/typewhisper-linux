@@ -11,7 +11,7 @@ use adw::prelude::*;
 use gtk::glib;
 use serde_json::{Map, Value};
 use tw_platform::i18n::tr;
-use tw_plugin_protocol::{Setting, SettingKind};
+use tw_plugin_protocol::{Setting, SettingKind, SettingOption};
 
 /// A text is saved this long after the last key, so that the plugin gets
 /// it once and not for every key.
@@ -23,7 +23,7 @@ type Changed = Rc<dyn Fn(&str, Value)>;
 
 /// The groups for `settings`, filled with the saved `values`. A text with
 /// several lines gets a group of its own, with the setting's title and
-/// description above the field; the other settings share one group.
+/// description above the field; the other settings share one group, in rows.
 pub fn groups(
     settings: &[Setting],
     values: &Map<String, Value>,
@@ -33,29 +33,103 @@ pub fn groups(
     let mut groups = Vec::new();
     let mut rows: Option<adw::PreferencesGroup> = None;
     for setting in settings {
-        let saved = values.get(&setting.key).and_then(Value::as_str);
-        match setting.kind {
+        let saved = values.get(&setting.key);
+        let row: gtk::Widget = match &setting.kind {
             SettingKind::Text {
                 multiline: true,
                 max_length,
             } => {
                 rows = None;
-                groups.push(text_view(setting, saved, max_length, &changed));
+                let text = saved.and_then(Value::as_str);
+                groups.push(text_view(setting, text, *max_length, &changed));
+                continue;
             }
             SettingKind::Text {
                 multiline: false,
                 max_length,
             } => {
-                let group = rows.get_or_insert_with(|| {
-                    let group = adw::PreferencesGroup::new();
-                    groups.push(group.clone());
-                    group
-                });
-                group.add(&entry_row(setting, saved, max_length, &changed));
+                let text = saved.and_then(Value::as_str);
+                entry_row(setting, text, *max_length, &changed).upcast()
             }
-        }
+            SettingKind::Switch { default } => {
+                let on = saved.and_then(Value::as_bool).unwrap_or(*default);
+                switch_row(setting, on, &changed).upcast()
+            }
+            SettingKind::Choice { options, default } => {
+                let index = chosen(options, saved.and_then(Value::as_str), default.as_deref());
+                choice_row(setting, options, index, &changed).upcast()
+            }
+        };
+        let group = rows.get_or_insert_with(|| {
+            let group = adw::PreferencesGroup::new();
+            groups.push(group.clone());
+            group
+        });
+        group.add(&row);
     }
     groups
+}
+
+/// A switch, saved as soon as the user flips it.
+fn switch_row(setting: &Setting, on: bool, changed: &Changed) -> adw::SwitchRow {
+    let row = adw::SwitchRow::builder()
+        .title(tr(&setting.title))
+        .active(on)
+        .build();
+    if let Some(description) = &setting.description {
+        row.set_subtitle(&tr(description));
+    }
+    let key = setting.key.clone();
+    let changed = Rc::clone(changed);
+    row.connect_active_notify(move |row| changed(&key, Value::Bool(row.is_active())));
+    row
+}
+
+/// A list of options with the one at `index` shown, saved as soon as the
+/// user picks another.
+fn choice_row(
+    setting: &Setting,
+    options: &[SettingOption],
+    index: usize,
+    changed: &Changed,
+) -> adw::ComboRow {
+    let titles: Vec<String> = options.iter().map(option_title).collect();
+    let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let row = adw::ComboRow::builder()
+        .title(tr(&setting.title))
+        .model(&gtk::StringList::new(&titles))
+        .selected(index as u32)
+        .build();
+    if let Some(description) = &setting.description {
+        row.set_subtitle(&tr(description));
+    }
+    let key = setting.key.clone();
+    let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
+    let changed = Rc::clone(changed);
+    row.connect_selected_notify(move |row| {
+        if let Some(value) = values.get(row.selected() as usize) {
+            changed(&key, Value::String(value.clone()));
+        }
+    });
+    row
+}
+
+/// The name of an option in the app's language, or its value.
+fn option_title(option: &SettingOption) -> String {
+    match &option.title {
+        Some(title) => tr(title),
+        None => option.value.clone(),
+    }
+}
+
+/// The place among `options` of the saved value, else of the default, else
+/// the first: a plugin update may drop an option or a default.
+fn chosen(options: &[SettingOption], saved: Option<&str>, default: Option<&str>) -> usize {
+    let place = |value: &str| options.iter().position(|o| o.value == value);
+    saved
+        .and_then(place)
+        .or_else(|| default.and_then(place))
+        .unwrap_or(0)
 }
 
 /// The value to save for a text: trimmed and cut at the plugin's limit, or
@@ -176,6 +250,21 @@ fn entry_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_the_saved_option_else_the_default_else_the_first() {
+        let option = |value: &str| SettingOption {
+            value: value.into(),
+            title: None,
+        };
+        let options = [option("0"), option("1"), option("2")];
+        assert_eq!(chosen(&options, Some("2"), Some("1")), 2);
+        assert_eq!(chosen(&options, Some("9"), Some("1")), 1);
+        assert_eq!(chosen(&options, None, Some("1")), 1);
+        assert_eq!(chosen(&options, None, Some("9")), 0);
+        assert_eq!(chosen(&options, None, None), 0);
+        assert_eq!(option_title(&options[1]), "1");
+    }
 
     #[test]
     fn saves_texts_trimmed_cut_and_blank_ones_as_removed() {

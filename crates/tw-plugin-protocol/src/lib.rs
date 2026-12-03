@@ -346,11 +346,11 @@ pub struct Manifest {
 
 impl Manifest {
     /// The settings the host can show, in their order. Settings of a type
-    /// this host does not know, or without a key or title, are left out, so
-    /// that a newer plugin still runs. So are keys with a dot: the host keeps
-    /// a value as `plugin.<id>.<key>` and gives a plugin only the names
-    /// without one, which would otherwise include those of a plugin whose ID
-    /// starts with its own.
+    /// this host does not know, without a key or title, and choices without
+    /// options are left out, so that a newer plugin still runs. So are keys
+    /// with a dot: the host keeps a value as `plugin.<id>.<key>` and gives a
+    /// plugin only the names without one, which would otherwise include
+    /// those of a plugin whose ID starts with its own.
     pub fn settings(&self) -> Vec<Setting> {
         self.settings
             .iter()
@@ -358,6 +358,9 @@ impl Manifest {
             .filter(|s| {
                 !s.key.trim().is_empty() && !s.key.contains('.') && !s.title.trim().is_empty()
             })
+            .filter(
+                |s| !matches!(&s.kind, SettingKind::Choice { options, .. } if options.is_empty()),
+            )
             .collect()
     }
 }
@@ -367,9 +370,14 @@ impl Manifest {
 /// ```json
 /// {"key": "transcriptionContext", "type": "text", "multiline": true, "maxLength": 8000,
 ///  "title": "Transcription Context", "description": "Optional background for GPT Transcribe."}
+/// {"key": "noVerbatim", "type": "switch", "default": true, "title": "Clean transcript"}
+/// {"key": "mode", "type": "choice", "default": "verbatim", "title": "Mode",
+///  "options": [{"value": "verbatim", "title": "Verbatim"}, {"value": "smart", "title": "Smart"}]}
 /// ```
 ///
 /// The texts are English; the host translates them when its catalog has them.
+/// The host saves only what the user changes; until then the plugin uses its
+/// own default, which should be the `default` of the manifest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Setting {
@@ -396,6 +404,30 @@ pub enum SettingKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_length: Option<usize>,
     },
+    /// On or off, sent as a boolean.
+    Switch {
+        /// The state the host shows before the user changes it.
+        #[serde(default)]
+        default: bool,
+    },
+    /// One of several values, sent as the chosen option's `value`.
+    Choice {
+        options: Vec<SettingOption>,
+        /// The value the host shows before the user picks one; the first
+        /// option when it names none or one that is not there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default: Option<String>,
+    },
+}
+
+/// One option of a [`SettingKind::Choice`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingOption {
+    pub value: String,
+    /// The English name to show; the value itself, untranslated, when there
+    /// is none, as for numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[cfg(test)]
@@ -546,6 +578,10 @@ mod tests {
                 {"key": "name", "type": "text", "title": " "},
                 {"key": "decoder.context", "type": "text", "title": "Context"},
                 {"key": "nickname", "type": "text", "title": "Nickname"},
+                {"key": "clean", "type": "switch", "default": true, "title": "Clean"},
+                {"key": "speakers", "type": "choice", "default": "1", "title": "Speakers",
+                 "options": [{"value": "0", "title": "Automatic"}, {"value": "1"}]},
+                {"key": "empty", "type": "choice", "title": "Nothing to choose", "options": []},
                 "not a setting"
             ]
         }))
@@ -572,9 +608,33 @@ mod tests {
                         max_length: None
                     },
                 },
+                Setting {
+                    key: "clean".into(),
+                    title: "Clean".into(),
+                    description: None,
+                    kind: SettingKind::Switch { default: true },
+                },
+                Setting {
+                    key: "speakers".into(),
+                    title: "Speakers".into(),
+                    description: None,
+                    kind: SettingKind::Choice {
+                        options: vec![
+                            SettingOption {
+                                value: "0".into(),
+                                title: Some("Automatic".into())
+                            },
+                            SettingOption {
+                                value: "1".into(),
+                                title: None
+                            },
+                        ],
+                        default: Some("1".into())
+                    },
+                },
             ]
         );
         // The manifest keeps what it does not know, as it was written.
-        assert_eq!(manifest.settings.len(), 6);
+        assert_eq!(manifest.settings.len(), 9);
     }
 }

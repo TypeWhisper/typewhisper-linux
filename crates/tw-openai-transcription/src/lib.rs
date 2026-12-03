@@ -242,16 +242,35 @@ pub fn send(
     body: &Body,
     timeout: Duration,
 ) -> Result<Transcript, Error> {
+    let authorization = api_key.map(|key| format!("Bearer {key}"));
+    let headers: Vec<(&str, &str)> = authorization
+        .iter()
+        .map(|value| ("Authorization", value.as_str()))
+        .collect();
+    let answer = post(url, &headers, &body.content_type, &body.bytes, timeout)?;
+    parse_response(&answer)
+}
+
+/// Posts `body` as `content_type` with the other `headers` and returns the
+/// text of the answer, or the error its status stands for. `timeout` covers
+/// the whole request, from connecting to the last byte of the answer.
+pub fn post(
+    url: &str,
+    headers: &[(&str, &str)],
+    content_type: &str,
+    body: &[u8],
+    timeout: Duration,
+) -> Result<String, Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .into();
-    let mut post = agent.post(url).header("Content-Type", &body.content_type);
-    if let Some(key) = api_key {
-        post = post.header("Authorization", format!("Bearer {key}"));
+    let mut post = agent.post(url).header("Content-Type", content_type);
+    for &(name, value) in headers {
+        post = post.header(name, value);
     }
-    let mut response = post.send(&body.bytes[..]).map_err(transport_error)?;
+    let mut response = post.send(body).map_err(transport_error)?;
     let status = response.status().as_u16();
     let text = response
         .body_mut()
@@ -260,7 +279,7 @@ pub fn send(
     if !(200..300).contains(&status) {
         return Err(status_error(status, &text));
     }
-    parse_response(&text)
+    Ok(text)
 }
 
 fn transport_error(error: ureq::Error) -> Error {
@@ -296,11 +315,14 @@ pub fn status_error(status: u16, body: &str) -> Error {
     }
 }
 
-/// The message of an OpenAI-style error body, or the start of the body.
+/// The message of an error body: OpenAI's `error.message` or `error`, the
+/// `message` of other services or Deepgram's `err_msg`, or else the start of
+/// the body.
 pub fn error_message(body: &str) -> String {
     if let Ok(json) = serde_json::from_str::<Value>(body) {
         let error = &json["error"];
-        if let Some(message) = error["message"].as_str().or_else(|| error.as_str()) {
+        let candidates = [&error["message"], error, &json["message"], &json["err_msg"]];
+        if let Some(message) = candidates.into_iter().find_map(Value::as_str) {
             return message.to_owned();
         }
     }
@@ -639,6 +661,9 @@ mod tests {
             );
         }
         assert_eq!(error_message(r#"{"error": "plain"}"#), "plain");
+        assert_eq!(error_message(r#"{"message": "Mistral"}"#), "Mistral");
+        let deepgram = r#"{"err_code": "INVALID_AUTH", "err_msg": "Invalid credentials."}"#;
+        assert_eq!(error_message(deepgram), "Invalid credentials.");
         assert_eq!(error_message(&"x".repeat(300)).len(), 200);
         assert_eq!(ErrorKind::RateLimit.name(), "rateLimit");
     }

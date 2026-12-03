@@ -92,15 +92,16 @@ def source_texts():
 
 
 def manifest_texts():
-    """Returns {text: [files]} for the titles and descriptions of the settings that
-    the plugins in plugins/ list in their manifests. The app shows them on a
-    plugin's page and translates them with its own catalog."""
+    """Returns {text: [files]} for the titles, descriptions and option titles of
+    the settings that the plugins in plugins/ list in their manifests. The app
+    shows them on a plugin's page and translates them with its own catalog."""
     texts = {}
     for path in sorted(ROOT.glob("plugins/*/manifest.json")):
         manifest = json.loads(path.read_text(encoding="utf-8"))
         relative = path.relative_to(ROOT).as_posix()
         for setting in manifest.get("settings", []):
-            for text in (setting.get("title"), setting.get("description")):
+            options = [option.get("title") for option in setting.get("options", [])]
+            for text in (setting.get("title"), setting.get("description"), *options):
                 if text:
                     files = texts.setdefault(text, [])
                     if relative not in files:
