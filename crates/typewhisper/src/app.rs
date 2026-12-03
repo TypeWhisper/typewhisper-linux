@@ -3,12 +3,14 @@
 
 mod discover;
 mod feedback;
+mod files;
 mod general;
 mod installer;
 mod license;
 mod microphone;
 mod packages;
 mod preroll;
+mod usage;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -50,20 +52,25 @@ use crate::hotkeys::{
 use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task};
+use crate::launch::{self, Destination};
 use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
 use crate::pages::dictation::DictationPage;
 use crate::pages::discover::DiscoverPage;
+use crate::pages::file_transcription::FileTranscriptionPage;
 use crate::pages::general::GeneralPage;
+use crate::pages::history::HistoryPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::license::LicensePage;
 use crate::pages::plugin::{self, PluginPage};
 use crate::pages::premium::PremiumPage;
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
+use crate::pages::statistics::StatisticsPage;
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
+use crate::plugin_settings;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
 use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
@@ -103,6 +110,9 @@ const NOTHING_TO_PASTE_FEEDBACK: Duration = Duration::from_millis(2500);
 /// How often recovery recordings past their time are removed while the app
 /// runs; it also does so at the start, at each recording and on Recovery.
 const RECOVERY_CLEANUP: Duration = Duration::from_secs(60 * 60);
+/// How long quitting waits for a recording to stop; its tail takes a second
+/// at most.
+const QUIT_RECORDER_WAIT: Duration = Duration::from_secs(2);
 /// How long a model that loads again for a dictation may take before the
 /// indicator says so, as on macOS: a warm model loads in well under a second.
 const MODEL_LOADING_REVEAL: Duration = Duration::from_millis(750);
@@ -129,6 +139,9 @@ struct Ui {
     dictation: DictationPage,
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
+    files: FileTranscriptionPage,
+    history: HistoryPage,
+    statistics: Rc<StatisticsPage>,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
     premium: PremiumPage,
@@ -277,6 +290,10 @@ struct App {
     installer: RefCell<installer::Installer>,
     /// The commercial and supporter licenses.
     license: RefCell<license::License>,
+    /// The files on File Transcription and the batch that transcribes them.
+    files: RefCell<files::Files>,
+    /// History and the usage statistics.
+    usage: usage::Usage,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -301,6 +318,8 @@ struct Recording {
     microphone: Option<String>,
     /// When it began, which is when an unloaded model began to load again.
     began: Instant,
+    /// The app it is for and who transcribes it, for History.
+    origin: usage::Origin,
 }
 
 /// What a dictation's recording gave.
@@ -309,7 +328,8 @@ enum Heard {
     TooShort,
     /// No speech in it, so it did not go to the engine, as on macOS.
     Silent,
-    Text(String),
+    /// The text, and the language the engine found, if it says.
+    Text(String, Option<String>),
 }
 
 /// How a dictation's text left the app.
@@ -321,11 +341,42 @@ enum Delivered {
 
 /// With `--background`, as the autostart file starts it, the app starts
 /// without opening its window. When it runs already, that start leaves it as
-/// it is; any other start opens its window.
+/// it is; any other start opens its window, on the page that `--page`,
+/// `--history`, `--setup` or `--files` asks for, or on File Transcription
+/// with the files given. A page or files come first, so that a start with
+/// `--background` and files opens the window as well.
 pub fn handle_local_options(
     application: &adw::Application,
     options: &glib::VariantDict,
 ) -> std::ops::ControlFlow<glib::ExitCode> {
+    let paths = match launch::files(options) {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("typewhisper: the files given could not be read: {error}");
+            return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+        }
+    };
+    match launch::destination(options, FILES_OPTION, !paths.is_empty()) {
+        Err(message) => {
+            eprintln!("typewhisper: {message}");
+            return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+        }
+        Ok(Some(Destination::Files)) if !paths.is_empty() => {
+            let paths: Vec<gio::File> = paths.iter().map(gio::File::for_commandline_arg).collect();
+            return in_app(application, |application| application.open(&paths, ""));
+        }
+        Ok(Some(Destination::Files)) => {
+            return in_app(application, |application| {
+                application.activate_action(files::OPEN_PAGE, None)
+            });
+        }
+        Ok(Some(Destination::Page(page))) => {
+            return in_app(application, |application| {
+                application.activate_action(launch::SHOW_PAGE, Some(&page.to_variant()))
+            });
+        }
+        Ok(None) => {}
+    }
     let option = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
     if !options.contains(option) {
         return std::ops::ControlFlow::Continue(());
@@ -342,6 +393,38 @@ pub fn handle_local_options(
     std::ops::ControlFlow::Continue(())
 }
 
+/// `--files` opens File Transcription, as on Windows.
+pub const FILES_OPTION: &str = "files";
+
+/// Does `request` in the app that runs, or in this one, which then goes on.
+/// Files given are among the options, so GLib leaves opening them to the
+/// app.
+fn in_app(
+    application: &adw::Application,
+    request: impl FnOnce(&adw::Application),
+) -> std::ops::ControlFlow<glib::ExitCode> {
+    if let Err(error) = application.register(gio::Cancellable::NONE) {
+        eprintln!("typewhisper: {error}");
+        return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+    }
+    request(application);
+    if application.is_remote() {
+        return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+    }
+    std::ops::ControlFlow::Continue(())
+}
+
+/// Files given to the app, from the command line or the file manager, go
+/// to File Transcription, which opens. The app that runs gets them.
+pub fn open(application: &adw::Application, files: &[gio::File], _hint: &str) {
+    let paths: Vec<String> = files
+        .iter()
+        .filter_map(|file| file.path())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    application.activate_action(files::ADD_FILES, Some(&paths.to_variant()));
+}
+
 /// Builds the app. After a restart it opens `restart_page`.
 pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     // The shortcut keeps working after the window is closed.
@@ -354,6 +437,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     ));
     application.add_action(&quit);
     application.set_accels_for_action("app.quit", &["<Control>q"]);
+    crate::signals::quit_on_signals(application);
 
     // libadwaita has no style for a key that is named in running text, nor
     // for a row's subtitle that warns.
@@ -369,7 +453,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
          background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent); } \
          .tw-count { font-size: smaller; font-weight: bold; min-width: 12px; padding: 1px 5px; \
          border-radius: 999px; background-color: var(--accent-bg-color); \
-         color: var(--accent-fg-color); }",
+         color: var(--accent-fg-color); } \
+         .tw-stat { padding: 12px; } \
+         .tw-heat { background-color: var(--accent-bg-color); border-radius: 3px; }",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -393,9 +479,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
     );
     let license = license::License::load(&settings);
-    let recovery = tw_platform::data_dir()
-        .map(|dir| dir.join(recovery::DIRECTORY))
-        .unwrap_or_else(|_| PathBuf::from(recovery::DIRECTORY));
+    let data_dir = tw_platform::data_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let recovery = data_dir.join(recovery::DIRECTORY);
     let app = Rc::new(App {
         ui,
         plugin_pages: RefCell::default(),
@@ -423,9 +508,12 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
         license: RefCell::new(license),
+        files: RefCell::default(),
+        usage: usage::Usage::new(&data_dir),
     });
     installer::start(&app);
     start_recovery(&app);
+    usage::start(&app);
     app.refresh_model();
     app.refresh_typing_row();
     app.refresh_hotkeys();
@@ -636,6 +724,16 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         #[weak]
         app,
         move |application| {
+            // A recording that runs stops, so that its recovery file gets
+            // what the recorder still holds and is closed. The next start
+            // keeps it as after a crash. A recording thread that hangs gets
+            // only so long.
+            let recording = app.state.borrow_mut().recorder.take();
+            if let Some(Recording { recorder, .. }) = recording
+                && recorder.stop_within(QUIT_RECORDER_WAIT).is_none()
+            {
+                eprintln!("typewhisper: the recording did not stop in time; quitting anyway");
+            }
             feedback::quit(&app);
             if app.state.borrow().kwin_script
                 && let Some(connection) = application.dbus_connection()
@@ -661,8 +759,10 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     let defer_load = app.auto_unload() != AutoUnload::Never;
     app.request(Request::Start { defer_load });
     general::start(&app);
+    files::start(&app);
     discover::start(&app, restart_page);
     license::start(&app);
+    add_show_page(&app);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
         app.ui.window.show(page);
@@ -675,6 +775,47 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     }
     let bus = application.dbus_connection();
     glib::spawn_future_local(initialize(app, bus));
+}
+
+/// The action that opens the page a start asked for, see `launch`.
+fn add_show_page(app: &Rc<App>) {
+    let Some(application) = app.ui.window.window.application() else {
+        return;
+    };
+    let show = gio::SimpleAction::new(launch::SHOW_PAGE, Some(glib::VariantTy::STRING));
+    show.connect_activate(glib::clone!(
+        #[weak]
+        app,
+        move |_, name| {
+            let name: String = name.and_then(|n| n.get()).unwrap_or_default();
+            show_page(&app, &name);
+        }
+    ));
+    application.add_action(&show);
+}
+
+/// Opens the window on the page `name`. Other programs can ask for it over
+/// the bus as well, so the name is checked again.
+fn show_page(app: &Rc<App>, name: &str) {
+    let Some(page) = launch::resolve(name) else {
+        eprintln!("typewhisper: there is no page {name:?}");
+        return;
+    };
+    if page == launch::SETUP {
+        let application = app.ui.window.window.application();
+        match application.filter(|a| a.lookup_action(launch::SETUP).is_some()) {
+            Some(application) => {
+                discover::forget_pending_page(app);
+                application.activate_action(launch::SETUP, None);
+            }
+            None => app.present(Some(window::HOME), None),
+        }
+    } else if window::plugin_of(&page).is_some() {
+        app.present(None, None);
+        discover::show_plugin_page(app, &page);
+    } else {
+        app.present(Some(&page), None);
+    }
 }
 
 /// Started without the window, the app shows only in the status menu, as on
@@ -768,6 +909,9 @@ fn build_ui(application: &adw::Application) -> Ui {
     let dictation = DictationPage::new();
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
+    let files = FileTranscriptionPage::new();
+    let history = HistoryPage::new();
+    let statistics = StatisticsPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
     let premium = PremiumPage::new();
@@ -780,6 +924,9 @@ fn build_ui(application: &adw::Application) -> Ui {
             (window::DICTATION, dictation.page.clone().upcast()),
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
+            (window::FILE_TRANSCRIPTION, files.page.clone().upcast()),
+            (window::HISTORY, history.page.clone().upcast()),
+            (window::STATISTICS, statistics.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
             (window::PREMIUM, premium.page.clone().upcast()),
@@ -793,6 +940,9 @@ fn build_ui(application: &adw::Application) -> Ui {
         dictation,
         recovery,
         hotkeys,
+        files,
+        history,
+        statistics,
         advanced,
         discover,
         premium,
@@ -945,23 +1095,6 @@ impl App {
         };
         let added = self.settings.borrow().strings(settings::TERMINAL_APPS);
         terminals::is_terminal(&focused.app_id, &added)
-    }
-
-    /// The app the last text went to, when the GNOME Shell extension or the
-    /// KWin script reports it.
-    fn focused_target(&self) -> String {
-        let focused = self
-            .state
-            .borrow()
-            .bridge
-            .as_ref()
-            .map(|b| b.focused_app())
-            .unwrap_or_default();
-        if focused.title.is_empty() {
-            focused.app_id
-        } else {
-            focused.title
-        }
     }
 
     fn typing_approved(&self) -> bool {
@@ -1720,11 +1853,13 @@ impl App {
         }
     }
 
-    /// Opens the window, on `page` if given. `token` comes with the click in
-    /// a menu or on the tray icon and lets the window take the focus, which
-    /// Wayland refuses an app in the background otherwise.
+    /// Opens the window, on `page` if given, which takes the place of a
+    /// plugin's page that waits for the plugins. `token` comes with the
+    /// click in a menu or on the tray icon and lets the window take the
+    /// focus, which Wayland refuses an app in the background otherwise.
     fn present(&self, page: Option<&str>, token: Option<String>) {
         if let Some(page) = page {
+            discover::forget_pending_page(self);
             self.ui.window.show(page);
         }
         let window = &self.ui.window.window;
@@ -1813,6 +1948,11 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
         }
         Action::TogglePause => toggle_pause(app),
         Action::CopyLastTranscription => copy_last_transcription(app),
+        Action::TranscribeFile => {
+            app.present(Some(window::FILE_TRANSCRIPTION), token);
+            files::choose_files(app);
+        }
+        Action::History => usage::open_window(app, None, token),
         Action::Settings => app.present(Some(window::HOME), token),
         Action::About => {
             app.present(None, token);
@@ -2232,10 +2372,7 @@ async fn paste(
     };
     app.refresh_typing_row();
     match inserted {
-        Ok(Paste::Sent) => {
-            app.ui.home.show_last_target(&app.focused_target());
-            Ok(Paste::Sent)
-        }
+        Ok(Paste::Sent) => Ok(Paste::Sent),
         Ok(Paste::Withheld) => Ok(Paste::Withheld),
         Err(error) => Err(error.to_string()),
     }
@@ -2344,20 +2481,20 @@ fn add_plugin_pages(app: &Rc<App>) {
         let id = plugin.manifest.id.clone();
         // A plugin that cannot run here has no settings to show, and its
         // key is not read.
-        let settings = if !plugin.is_compatible() {
-            None
-        } else if is_server_engine(&plugin) {
-            Some(show_server_profiles(app, &plugin))
-        } else if is_cloud(&plugin) {
-            Some(show_api_key_group(app, &plugin))
-        } else {
-            None
-        };
+        let mut settings = Vec::new();
+        if plugin.is_compatible() {
+            if is_server_engine(&plugin) {
+                settings.push(show_server_profiles(app, &plugin));
+            } else if is_cloud(&plugin) {
+                settings.push(show_api_key_group(app, &plugin));
+            }
+            settings.extend(show_plugin_settings(app, &plugin));
+        }
         let page = PluginPage::new(
             &plugin,
             engines.contains(&id),
             &tr(plugin_summary(&plugin)),
-            settings.as_ref(),
+            &settings,
         );
         // The same request as the engine picker's.
         page.connect_use(glib::clone!(
@@ -2617,6 +2754,36 @@ fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::Preferenc
     let widget = group.group.clone();
     app.api_keys.borrow_mut().push(group);
     widget
+}
+
+/// The options the plugin lists in its manifest, for its page. A change is
+/// saved right away and reaches the plugin when it runs.
+fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::PreferencesGroup> {
+    let id = plugin.manifest.id.clone();
+    let values = app.settings.borrow().plugin_values(&id);
+    plugin_settings::groups(
+        &plugin.manifest.settings(),
+        &values,
+        glib::clone!(
+            #[weak]
+            app,
+            move |key: &str, value: Value| save_plugin_setting(&app, &id, key, value)
+        ),
+    )
+}
+
+fn save_plugin_setting(app: &App, plugin: &str, key: &str, value: Value) {
+    let saved = app
+        .settings
+        .borrow_mut()
+        .set_plugin_value(plugin, key, value);
+    match saved {
+        Ok(()) => app.request(Request::SettingsChanged(plugin.to_owned())),
+        Err(error) => app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        )),
+    }
 }
 
 /// The server profiles of the OpenAI-compatible engine, for its page.
@@ -3127,6 +3294,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
     }
     app.refresh_model();
     app.refresh_unload(false);
+    files::refresh(app);
     for waiter in app.setup_waiters.take() {
         let _ = waiter.try_send(());
     }
@@ -3559,6 +3727,11 @@ fn start_recording(app: &Rc<App>) {
                 glib::spawn_future_local(async move { current_target(&app).await })
             });
             state.silence_watch = watched.then_some(run);
+            let focused = state
+                .bridge
+                .as_ref()
+                .map(|b| b.focused_app())
+                .unwrap_or_default();
             state.recorder = Some(Recording {
                 recorder,
                 source: app.source(),
@@ -3568,6 +3741,11 @@ fn start_recording(app: &Rc<App>) {
                 target,
                 microphone: microphone::recording_device(app),
                 began: Instant::now(),
+                origin: usage::Origin::new(
+                    &focused,
+                    app.engine().as_ref(),
+                    app.current_model().as_ref(),
+                ),
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
@@ -3712,8 +3890,10 @@ fn stop_recording(app: Rc<App>) {
         output,
         target,
         began,
+        origin,
         ..
     } = recording;
+    let chosen_language = options.language.clone();
     // As on macOS, the setting counts as it is when the recording stops.
     let aggressive = app
         .settings
@@ -3739,8 +3919,14 @@ fn stop_recording(app: Rc<App>) {
         }
         // As on macOS, right after the recorder stopped.
         feedback::recording_ended(&app, run);
+        // How long it was, and the recording itself while History keeps
+        // recordings.
+        let mut recorded = None;
         let (transcribed, plugin_id) = match heard {
             Ok(Ok(samples)) => {
+                let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
+                let audio = usage::keeps_audio(&app).then(|| samples.clone());
+                recorded = Some((seconds, audio));
                 let shown = Some((run, began));
                 transcribe_dictation(&app, samples, source, options, shown, loading).await
             }
@@ -3771,8 +3957,8 @@ fn stop_recording(app: Rc<App>) {
         let kept = app.finish_recovery(match &transcribed {
             Ok(Heard::TooShort) => End::TooShort,
             Ok(Heard::Silent) => End::Silent,
-            Ok(Heard::Text(text)) if text.is_empty() => End::Empty(&no_speech),
-            Ok(Heard::Text(_)) => End::Transcribed,
+            Ok(Heard::Text(text, _)) if text.is_empty() => End::Empty(&no_speech),
+            Ok(Heard::Text(..)) => End::Transcribed,
             Err(CallError::Failed(error)) => End::Failed(error),
             Err(CallError::NeedsKey) => End::Failed(&needs_key),
             Err(CallError::Lost) => End::Failed(&lost),
@@ -3782,9 +3968,21 @@ fn stop_recording(app: Rc<App>) {
         // reason it did not.
         let outcome = match transcribed {
             Ok(Heard::TooShort | Heard::Silent) => Err(no_speech),
-            Ok(Heard::Text(text)) if text.is_empty() => Err(no_speech),
-            Ok(Heard::Text(text)) => {
-                app.ui.home.show_last(&text);
+            Ok(Heard::Text(text, _)) if text.is_empty() => Err(no_speech),
+            Ok(Heard::Text(text, detected)) => {
+                let language =
+                    chosen_language.or_else(|| detected.as_deref().and_then(usage::language_code));
+                let (seconds, audio) = recorded.unwrap_or_default();
+                usage::record_dictation(
+                    &app,
+                    usage::Dictated {
+                        text: text.clone(),
+                        language,
+                        seconds,
+                        audio,
+                        origin,
+                    },
+                );
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
                 deliver(&app, &text, inserter, output, target)
@@ -3893,6 +4091,7 @@ async fn transcribe_dictation(
             .map_err(|e| CallError::from_plugin(e, &source))?;
         Ok(Heard::Text(
             result["text"].as_str().unwrap_or_default().to_owned(),
+            result["language"].as_str().map(str::to_owned),
         ))
     })
     .await

@@ -87,8 +87,10 @@ for folder in /usr/lib/typewhisper/plugins/*/; do
   done
   count=$((count + 1))
 done
-if [ "$count" != 4 ]; then
-  echo "Expected 4 plugins in /usr/lib/typewhisper/plugins, found $count" >&2
+# Every package but the app's is a plugin.
+plugins=$((${#packages[@]} - 1))
+if [ "$count" != "$plugins" ]; then
+  echo "Expected $plugins plugins in /usr/lib/typewhisper/plugins, found $count" >&2
   exit 1
 fi
 

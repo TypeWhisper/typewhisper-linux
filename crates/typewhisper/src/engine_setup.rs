@@ -717,6 +717,17 @@ impl<P: Clone> EngineSetup<P> {
                 .is_none_or(|s| matches!(s.kind, Kind::SaveKey(..)))
     }
 
+    /// The chosen engine and model are set up, loaded or unloaded to load
+    /// again, whether a dictation runs or not. File Transcription starts a
+    /// plugin of its own with them.
+    pub fn is_set_up(&self) -> bool {
+        match self.model {
+            ModelState::Ready => self.choice_ready(),
+            ModelState::Unloaded => self.parked(),
+            _ => false,
+        }
+    }
+
     /// The model that the last dictation began to load again is still
     /// loading, and nothing was asked for since, as when that dictation was
     /// cancelled or too short. As on macOS, the next one waits for the same

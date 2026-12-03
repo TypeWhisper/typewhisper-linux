@@ -43,6 +43,8 @@ pub struct Transcript {
     pub language: Option<String>,
     pub duration_seconds: Option<f64>,
     pub no_speech_probability: Option<f64>,
+    /// Timed parts of the text; only `verbose_json` answers have them.
+    pub segments: Vec<tw_plugin_protocol::Segment>,
 }
 
 impl Transcript {
@@ -52,6 +54,7 @@ impl Transcript {
             "language": self.language,
             "durationSeconds": self.duration_seconds,
             "noSpeechProbability": self.no_speech_probability,
+            "segments": self.segments,
         })
     }
 }
@@ -139,6 +142,7 @@ pub fn parse_transcript(body: &str) -> Result<Transcript, Failure> {
     let transcript = openai::parse_response(body)?;
     Ok(Transcript {
         no_speech_probability: transcript.no_speech_probability(),
+        segments: transcript.timed_segments(),
         text: transcript.text,
         language: transcript.language,
         duration_seconds: transcript.duration,
@@ -197,6 +201,8 @@ mod tests {
         assert_eq!(transcript.language.as_deref(), Some("en"));
         assert_eq!(transcript.duration_seconds, Some(2.49));
         assert_eq!(transcript.no_speech_probability, Some(0.1));
+        // A segment without text gives no subtitle.
+        assert!(transcript.segments.is_empty());
         let malformed = parse_transcript(r#"{"text":"ok","duration":{},"language":5}"#).unwrap();
         assert_eq!(
             (malformed.language, malformed.duration_seconds),
