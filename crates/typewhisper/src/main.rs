@@ -17,6 +17,7 @@ mod kwin_script;
 mod languages;
 mod launch;
 mod login1;
+mod managed;
 mod microphone_priority;
 mod output;
 mod output_order;

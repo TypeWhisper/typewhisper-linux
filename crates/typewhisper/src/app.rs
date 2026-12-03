@@ -7,6 +7,7 @@ mod feedback;
 mod files;
 mod general;
 mod installer;
+mod managed;
 mod microphone;
 mod packages;
 mod preroll;
@@ -44,7 +45,7 @@ use crate::announce::{self, Urgency};
 use crate::cloud::{self, ApiKeyGroup};
 use crate::engine_setup::{
     AutoUnload, CallError, Configured, Effect, Ending, EngineSetup, ForDictation, Found, Idle,
-    Input, ModelInfo, ModelState, Outcome, Request, Started, Step,
+    Input, ModelAction, ModelInfo, ModelState, Outcome, Request, Started, Step,
 };
 use crate::formatting;
 use crate::hotkeys::{
@@ -257,6 +258,8 @@ struct State {
     recovering: Option<PathBuf>,
     /// Why the last try of a recovery recording failed, by recording.
     recovery_errors: HashMap<PathBuf, String>,
+    /// The Flatpak's requests to turn Launch at Login on or off.
+    launch_requests: general::PortalRequests,
 }
 
 struct App {
@@ -305,6 +308,8 @@ struct App {
     appearance: RefCell<appearance::Appearance>,
     /// The files on File Transcription and the batch that transcribes them.
     files: RefCell<files::Files>,
+    /// The settings an administrator manages, and what they allow.
+    managed: RefCell<managed::Managed>,
     /// History and the usage statistics.
     usage: usage::Usage,
 }
@@ -499,6 +504,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         .and_then(|c| ShellBridge::register(c).ok());
     let (setup_inputs, inputs) = async_channel::unbounded();
     let (tray_events, tray_inputs) = async_channel::unbounded();
+    // Before any setting is used, as the managed settings take precedence.
+    let managed = managed::Managed::load();
     let settings = Settings::load();
     let hotkeys = Hotkeys::new(
         load_hotkeys(),
@@ -536,6 +543,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         vocabulary,
         appearance: RefCell::new(appearance::Appearance::new()),
         files: RefCell::default(),
+        managed: RefCell::new(managed),
         usage: usage::Usage::new(&data_dir),
     });
     vocabulary::start(&app);
@@ -796,6 +804,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     appearance::start(&app);
     files::start(&app);
     discover::start(&app, restart_page);
+    managed::start(&app);
     add_show_page(&app);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
@@ -1057,6 +1066,10 @@ impl App {
     /// in the window until the user looks.
     fn toast(&self, text: &str) {
         self.ui.window.toast(text);
+    }
+
+    fn toast_long(&self, text: &str) {
+        self.ui.window.toast_long(text);
     }
 
     /// A toast in the window, and the notice card while the window is not
@@ -1656,7 +1669,9 @@ impl App {
         let state = self.state.borrow();
         let sensitive = self.setup.borrow().settled() && state.phase == Phase::Idle && !state.busy;
         drop(state);
-        self.ui.dictation.set_pickers_sensitive(sensitive);
+        // The engine and model the managed settings enforce stay.
+        let locked = self.restrictions().locks_engine();
+        self.ui.dictation.set_pickers_sensitive(sensitive, locked);
         for page in self.plugin_pages.borrow().iter() {
             page.set_use_sensitive(sensitive);
         }
@@ -1691,10 +1706,22 @@ impl App {
             (None, None) if matches!(model, ModelState::Unavailable(_)) => tr("No Engine"),
             (None, None) => PARAKEET_NAME.to_owned(),
         };
+        // A model the managed settings do not let download has no button, and
+        // the row says why.
+        let refused = self.restrictions().model_downloads().filter(|_| {
+            matches!(model, ModelState::NotDownloaded) || button == Some(ModelAction::Download)
+        });
         let subtitle = match &model {
             ModelState::Searching => tr("Starting…"),
             ModelState::Unavailable(error) | ModelState::Failed(error) => error.clone(),
             ModelState::Lost => tr("The speech model stopped unexpectedly."),
+            ModelState::NotDownloaded if refused.is_some() => format!(
+                "{} {}",
+                tr(MODEL_SUMMARY),
+                refused
+                    .map(crate::managed::Refusal::text)
+                    .unwrap_or_default()
+            ),
             ModelState::NotDownloaded => format!(
                 "{} {}",
                 tr(MODEL_SUMMARY),
@@ -1731,6 +1758,13 @@ impl App {
         };
         let set_up =
             model == ModelState::NeedsKey && engine.as_ref().is_some_and(|e| server || is_cloud(e));
+        let (subtitle, button) = match refused {
+            Some(refusal) if model != ModelState::NotDownloaded => {
+                (format!("{subtitle} {}", refusal.text()), None)
+            }
+            Some(_) => (subtitle, None),
+            None => (subtitle, button),
+        };
         self.ui
             .dictation
             .show_model(&title, &subtitle, &model, button, set_up);
@@ -1756,6 +1790,66 @@ impl App {
         }
     }
 
+    /// What the managed settings allow now.
+    fn restrictions(&self) -> crate::managed::Restrictions {
+        self.managed.borrow().restrictions.clone()
+    }
+
+    /// Why the managed settings do not let the plugin with the ID `id` run.
+    fn plugin_refusal(&self, id: &str) -> Option<crate::managed::Refusal> {
+        let plugins = &self.state.borrow().plugins;
+        let manifest = &plugins.iter().find(|p| p.manifest.id == id)?.manifest;
+        self.restrictions()
+            .plugin(id, &manifest.locality, &manifest.categories)
+    }
+
+    /// Why the managed settings do not offer the engine with the ID `id`.
+    fn engine_refusal(&self, id: &str) -> Option<crate::managed::Refusal> {
+        let plugins = &self.state.borrow().plugins;
+        let manifest = &plugins.iter().find(|p| p.manifest.id == id)?.manifest;
+        let restrictions = self.restrictions();
+        restrictions
+            .plugin(id, &manifest.locality, &manifest.categories)
+            .or_else(|| restrictions.engine(id, &manifest.locality))
+    }
+
+    /// Why the managed settings do not let audio go to this engine and its
+    /// `model` now. Checked right before audio is sent, so a dictation or a
+    /// batch that runs follows a change.
+    fn audio_refusal(
+        &self,
+        engine: &InstalledPlugin,
+        model: Option<&str>,
+    ) -> Option<crate::managed::Refusal> {
+        let manifest = &engine.manifest;
+        self.restrictions().audio(
+            &manifest.id,
+            &manifest.locality,
+            &manifest.categories,
+            model,
+        )
+    }
+
+    /// Shows on each plugin's page, and in the sidebar, what the managed
+    /// settings refuse.
+    fn refresh_managed_pages(&self) {
+        let restrictions = self.restrictions();
+        for page in self.plugin_pages.borrow().iter() {
+            let manifest = &page.plugin.manifest;
+            let plugin = restrictions
+                .plugin(&page.id, &manifest.locality, &manifest.categories)
+                .map(|refusal| refusal.text());
+            let engine = restrictions
+                .engine(&page.id, &manifest.locality)
+                .filter(|_| is_transcription(&page.plugin))
+                .map(|refusal| refusal.text());
+            page.show_managed(plugin, engine);
+            self.ui
+                .window
+                .dim_plugin(&page.id, page.sidebar_note().as_deref());
+        }
+    }
+
     /// Marks the engine's page as the one in use, with the model it runs.
     fn refresh_plugin_pages(&self) {
         let engine = self.engine().map(|e| e.manifest.id);
@@ -1774,18 +1868,20 @@ impl App {
             .map(str::to_owned)
     }
 
-    fn save_plugin_model(&self, engine: &InstalledPlugin, model: &str) {
+    /// Saves the model in a cloud engine's settings, or says why it could
+    /// not be saved.
+    fn save_plugin_model(&self, engine: &InstalledPlugin, model: &str) -> Result<(), String> {
         let saved = self.settings.borrow_mut().set_plugin_value(
             &engine.manifest.id,
             model_setting(engine),
             json!(model),
         );
-        if let Err(error) = saved {
-            self.notice(&tr_with(
+        saved.map_err(|error| {
+            tr_with(
                 "The setting could not be saved: {error}",
                 &[("error", &error.to_string())],
-            ));
-        }
+            )
+        })
     }
 
     fn set_phase(self: &Rc<Self>, phase: Phase) {
@@ -2613,6 +2709,8 @@ fn show_plugin_pages(app: &Rc<App>) {
         }
     }
     add_plugin_pages(app);
+    app.refresh_managed_pages();
+    managed::engines_changed(app);
     if let Some(page) = reopen {
         if app.ui.window.has_page(&page) {
             app.ui.window.show(&page);
@@ -2753,6 +2851,12 @@ fn add_plugin_pages(app: &Rc<App>) {
 /// The user switched a plugin on or off on its page. Switching off the
 /// engine in use asks first, as dictation changes to another engine.
 fn switch_plugin(app: &Rc<App>, id: &str, enabled: bool) {
+    if let Some(refusal) = app.plugin_refusal(id) {
+        // The switch is locked; this only guards against a late change.
+        app.refresh_managed_pages();
+        app.notice(&refusal.text());
+        return;
+    }
     let in_use = app.engine().is_some_and(|e| e.manifest.id == id);
     if !enabled && in_use {
         // The switch stays on until the user confirms.
@@ -2893,9 +2997,14 @@ fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
         return;
     }
     app.show_plugin_enabled(id, enabled);
+    app.refresh_managed_pages();
+    // Advanced says when the enforced engine's plugin is off.
+    managed::engines_changed(app);
+    // An engine the managed settings refuse stays off for the setup.
+    let allowed = app.engine_refusal(id).is_none();
     app.request(Request::SetEngineEnabled {
         engine: id.to_owned(),
-        enabled,
+        enabled: enabled && allowed,
     });
     // Its page is open and shows the key field again.
     if enabled {
@@ -3445,9 +3554,27 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
             Effect::EnginesFound => show_plugin_pages(app),
             Effect::Pickers => pickers = true,
             Effect::EngineStarting(engine) => app.expect_api_key(&engine),
+            // What the managed settings enforce is not the user's choice, so
+            // the user's comes back once they no longer do. While they lock
+            // the engine, one that takes the place of an engine that is gone
+            // is not saved either.
+            Effect::SaveEngine(_) | Effect::ReplaceEngine(_) | Effect::SaveModel { .. }
+                if app.restrictions().locks_engine() => {}
             Effect::SaveEngine(id) => save_choice(app, settings::SELECTED_ENGINE, &id),
             Effect::ReplaceEngine(id) => {
-                if let Err(text) = save_string(app, settings::SELECTED_ENGINE, &id) {
+                let keeps = {
+                    let settings = app.settings.borrow();
+                    let saved = settings.string(settings::SELECTED_ENGINE);
+                    keeps_saved_engine(
+                        saved.as_deref(),
+                        app.setup.borrow().engines(),
+                        pending_recommendation(app).is_some(),
+                    )
+                };
+                if !keeps
+                    && let Err(text) =
+                        save_settings(app, vec![(settings::SELECTED_ENGINE, json!(id))])
+                {
                     app.toast(&text);
                 }
             }
@@ -3455,9 +3582,17 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
                 model,
                 plugin_engine,
             } => {
-                save_choice(app, settings::SELECTED_MODEL, &model);
-                if let Some(engine) = plugin_engine {
-                    app.save_plugin_model(&engine, &model);
+                let engine = app.engine().map(|e| e.manifest.id);
+                let values = {
+                    let settings = app.settings.borrow();
+                    let saved = settings.string(settings::SELECTED_ENGINE).is_some();
+                    model_choice(&model, engine.as_deref().filter(|_| !saved))
+                };
+                save_values(app, values);
+                if let Some(engine) = plugin_engine
+                    && let Err(text) = app.save_plugin_model(&engine, &model)
+                {
+                    app.notice(&text);
                 }
             }
             Effect::KeySaved { engine, key } => {
@@ -3474,6 +3609,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
     if pickers {
         app.refresh_pickers();
     }
+    apply_ready_recommendation(app);
     app.refresh_model();
     app.refresh_unload(false);
     files::refresh(app);
@@ -3501,7 +3637,10 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
             engine,
             plugin,
             model,
-        } => Outcome::Downloaded(download_model(&app, generation, &engine, plugin, model).await),
+        } => Outcome::Downloaded(match app.restrictions().model_downloads() {
+            Some(refusal) => Err(CallError::Failed(refusal.text())),
+            None => download_model(&app, generation, &engine, plugin, model).await,
+        }),
         Step::SaveKey { engine, key } => {
             Outcome::KeySaved(store_api_key(&app, &engine, key.as_deref()).await)
         }
@@ -3551,15 +3690,56 @@ async fn find_engines(app: &App) -> Result<Found, String> {
         return Err(missing_plugin());
     }
     let stored = app.settings.borrow();
+    let restrictions = app.restrictions();
+    let refusal = |e: &InstalledPlugin| {
+        restrictions
+            .plugin(&e.manifest.id, &e.manifest.locality, &e.manifest.categories)
+            .or_else(|| restrictions.engine(&e.manifest.id, &e.manifest.locality))
+    };
     let disabled = engines
         .iter()
+        .filter(|e| !stored.plugin_enabled(&e.manifest.id) || refusal(e).is_some())
         .map(|e| e.manifest.id.clone())
-        .filter(|id| !stored.plugin_enabled(id))
         .collect();
+    let id_of = |pair: &crate::managed::Pair| {
+        engines
+            .iter()
+            .find(|e| pair.names_engine(&e.manifest.id))
+            .map(|e| e.manifest.id.clone())
+    };
+    let saved = if restrictions.locks_engine() {
+        restrictions.enforced().and_then(id_of)
+    } else {
+        // A recommended engine runs while its recommendation waits, and is
+        // saved once that applies.
+        stored
+            .string(settings::SELECTED_ENGINE)
+            .or_else(|| pending_recommendation(app).as_ref().and_then(id_of))
+    };
+    let no_engine = if restrictions.locks_engine() {
+        managed::pair_problem_of(app, &engines).map(|refusal| refusal.text())
+    } else if engines.iter().all(|e| refusal(e).is_some()) {
+        engines
+            .first()
+            .and_then(refusal)
+            .map(|refusal| refusal.text())
+    } else {
+        None
+    };
+    let (reselect, restart) = {
+        let mut managed = app.managed.borrow_mut();
+        (
+            std::mem::take(&mut managed.reselect),
+            std::mem::take(&mut managed.restart),
+        )
+    };
     Ok(Found {
         engines,
-        saved: stored.string(settings::SELECTED_ENGINE),
+        saved,
         disabled,
+        reselect,
+        restart,
+        no_engine,
     })
 }
 
@@ -3577,13 +3757,19 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
     })
     .await
     .unwrap_or_else(|_| Err(tr("The plugin host crashed.")));
-    let (process, models) = started?;
+    let (process, mut models) = started?;
+    if let Err(error) = managed_models(app, &engine, &mut models) {
+        drop(gio::spawn_blocking(move || drop(process)));
+        return Err(error);
+    }
     let takes_settings = process.takes_settings();
     // A cloud engine keeps its model as its macOS plugin does.
-    let saved_model = takes_settings
-        .then(|| app.plugin_model(&engine))
-        .flatten()
-        .or_else(|| app.settings.borrow().string(settings::SELECTED_MODEL));
+    let saved_model = managed_model(app, &engine, &models).or_else(|| {
+        takes_settings
+            .then(|| app.plugin_model(&engine))
+            .flatten()
+            .or_else(|| app.settings.borrow().string(settings::SELECTED_MODEL))
+    });
     Ok(Started {
         plugin: Arc::new(Mutex::new(process)),
         models,
@@ -3592,22 +3778,49 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
     })
 }
 
+/// Whether the engine that took the place of one that is gone stays
+/// unsaved. The user's `saved` engine stays while it is installed: the
+/// engine that is gone only ran in its place, as the managed settings
+/// refuse it or its plugin is off. As on macOS, an engine that runs while a
+/// recommendation is `waiting` is not saved either, as that would count as
+/// the user's choice.
+fn keeps_saved_engine(saved: Option<&str>, engines: &[InstalledPlugin], waiting: bool) -> bool {
+    let installed = |id: &str| engines.iter().any(|e| e.manifest.id == id);
+    waiting || saved.is_some_and(installed)
+}
+
 /// Saves a setting the user chose; a failure is a notice.
 fn save_choice(app: &App, key: &str, value: &str) {
-    if let Err(text) = save_string(app, key, value) {
+    save_values(app, vec![(key, json!(value))]);
+}
+
+/// Saves settings the user chose together; a failure is a notice.
+fn save_values(app: &App, values: Vec<(&str, Value)>) {
+    if let Err(text) = save_settings(app, values) {
         app.notice(&text);
     }
 }
 
-/// Saves a setting, or says why it could not be saved.
-fn save_string(app: &App, key: &str, value: &str) -> Result<(), String> {
-    let saved = app.settings.borrow_mut().set_string(key, value);
+/// Saves settings, or says why they could not be saved.
+fn save_settings(app: &App, values: Vec<(&str, Value)>) -> Result<(), String> {
+    let saved = app.settings.borrow_mut().set_values(values);
     saved.map_err(|error| {
         tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         )
     })
+}
+
+/// What a model the user chose saves: the model, and its `engine` when no
+/// engine was saved. As on macOS, choosing a model chooses its engine, so a
+/// recommendation, waiting or later, does not replace the model.
+fn model_choice(model: &str, engine: Option<&str>) -> Vec<(&'static str, Value)> {
+    let mut values = vec![(settings::SELECTED_MODEL, json!(model))];
+    if let Some(engine) = engine {
+        values.push((settings::SELECTED_ENGINE, json!(engine)));
+    }
+    values
 }
 
 /// Asks for the engine at `index` of the picker. The setup stops the running
@@ -3749,11 +3962,104 @@ async fn configure_plugin(
     )
     .await
     .unwrap_or(Err(CallError::Lost))?;
+    let mut models = models;
+    if let Some(models) = models.as_mut() {
+        managed_models(app, engine, models).map_err(CallError::Failed)?;
+    }
+    let configured = answer["configured"].as_bool().unwrap_or(true);
+    // Without a new list, the model picked when the plugin started.
+    let listed = models.as_deref().or(model.map(std::slice::from_ref));
+    let saved_model = listed
+        .and_then(|models| managed_model(app, engine, models))
+        .or_else(|| app.plugin_model(engine));
     Ok(Configured {
-        configured: answer["configured"].as_bool().unwrap_or(true),
+        configured,
         models,
-        saved_model: app.plugin_model(engine),
+        saved_model,
     })
+}
+
+/// Leaves the enforced model alone in the list of the enforced engine, or
+/// says that the engine does not offer it. An empty list is left as it is,
+/// as the engine lists its models only once it has its settings.
+fn managed_models(
+    app: &App,
+    engine: &InstalledPlugin,
+    models: &mut Vec<ModelInfo>,
+) -> Result<(), String> {
+    let restrictions = app.restrictions();
+    let id = &engine.manifest.id;
+    if let Some(refusal) = restrictions.model_problem(id, models.iter().map(|m| m.id.as_str())) {
+        return Err(refusal.text());
+    }
+    if let Some(pair) = restrictions.enforced().filter(|pair| pair.names_engine(id)) {
+        models.retain(|m| pair.names_model(&m.id));
+    }
+    Ok(())
+}
+
+/// The model the managed settings pick from the engine's list: the
+/// enforced one, or the recommended one while the recommendation waits, see
+/// [`pending_recommendation`]. The recommendation is saved once the model
+/// is loaded, see [`apply_ready_recommendation`].
+fn managed_model(app: &App, engine: &InstalledPlugin, models: &[ModelInfo]) -> Option<String> {
+    let restrictions = app.restrictions();
+    let id = &engine.manifest.id;
+    if let Some(pair) = restrictions.enforced() {
+        return pair.pick(id, models).map(|m| m.id.clone());
+    }
+    let (chosen, applied) = recommendation_state(app);
+    restrictions
+        .recommended_model(id, models, chosen, applied)
+        .map(|m| m.id.clone())
+}
+
+/// Saves the waiting recommendation as the user's choice once the setup has
+/// its engine set up and its model loaded, also a model the user downloaded
+/// meanwhile. The recommendation and the user's choice are checked then,
+/// see [`crate::managed::Restrictions::ready_recommendation`].
+fn apply_ready_recommendation(app: &App) {
+    let ready = {
+        let setup = app.setup.borrow();
+        app.restrictions()
+            .ready_recommendation(&setup, &app.settings.borrow())
+            .map(|(engine, model)| (engine.clone(), model.id.clone(), setup.takes_settings()))
+    };
+    if let Some((engine, model, takes_settings)) = ready {
+        apply_recommendation(app, &engine, &model, takes_settings);
+    }
+}
+
+/// The engine and model the managed settings recommend, while that waits to
+/// be applied: once, for a user who never chose an engine, as on macOS.
+fn pending_recommendation(app: &App) -> Option<crate::managed::Pair> {
+    let (chosen, applied) = recommendation_state(app);
+    app.restrictions()
+        .waiting_recommendation(chosen, applied)
+        .cloned()
+}
+
+/// Whether the user chose an engine, and whether the recommended engine and
+/// model were applied.
+fn recommendation_state(app: &App) -> (bool, bool) {
+    crate::managed::recommendation_state(&app.settings.borrow())
+}
+
+/// Saves the recommended engine and model as the user's choice, and that
+/// the recommendation was applied, so it applies only once, see
+/// [`crate::managed::recommendation_saves`].
+fn apply_recommendation(app: &App, engine: &InstalledPlugin, model: &str, takes_settings: bool) {
+    let values = crate::managed::recommendation_saves(&engine.manifest.id, model);
+    let saved = app.settings.borrow_mut().set_values(values);
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+    if takes_settings && let Err(text) = app.save_plugin_model(engine, model) {
+        app.toast(&text);
+    }
 }
 
 /// The `models` a plugin lists, each with what it does with spoken languages.
@@ -4341,6 +4647,10 @@ async fn transcribe_dictation(
         options,
         text_languages,
     } = asked;
+    // The managed settings may have changed while the user spoke.
+    if let Some(refused) = dictation_refusal(app) {
+        return (Err(refused), Some(id), None);
+    }
     // The text runs through the steps with the settings and the engine of
     // the moment the model is ready.
     let processing = Processing {
@@ -4423,6 +4733,19 @@ impl Processing {
         let source = self.source(detected);
         postprocessing::apply_vocabulary(text, &source, &mut vocabulary::Steps(app)).await
     }
+}
+
+/// Why the managed settings no longer let a dictation's audio go to the
+/// engine that runs and the model it has loaded, checked right before it is
+/// sent.
+fn dictation_refusal(app: &App) -> Option<CallError> {
+    let (engine, model) = {
+        let setup = app.setup.borrow();
+        let (engine, model) = setup.running()?;
+        (engine.clone(), model.map(str::to_owned))
+    };
+    app.audio_refusal(&engine, model.as_deref())
+        .map(|refusal| CallError::Failed(refusal.text()))
 }
 
 /// The plugin for the dictation that runs, and its ID, once the model the
@@ -4660,36 +4983,49 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         let file = path.clone();
         let translate = options.translate;
         let languages = text_languages.clone();
-        let transcribed = gio::spawn_blocking(move || -> Result<_, CallError> {
-            let samples = recovery::read_samples(&file).map_err(|e| {
+        let samples = gio::spawn_blocking(move || {
+            recovery::read_samples(&file).map_err(|e| {
                 CallError::Failed(tr_with(
                     "The recording could not be read: {error}",
                     &[("error", &e.to_string())],
                 ))
-            })?;
-            let (plugin, _) = plugin?;
-            let result = plugin
-                .lock()
-                .map_err(|_| CallError::Lost)?
-                .transcribe_with(&samples, &options)
-                .map_err(|e| CallError::from_plugin(e, &source))?;
-            // As on macOS, numbers, dates and times as in every
-            // transcription. Of the other steps for dictations, only the
-            // snippets and corrections follow, and the times they wrote.
-            let detected = result["language"].as_str();
-            let origin = postprocessing::Source {
-                language: languages.language.as_deref(),
-                language_hints: &languages.candidates,
-                detected_language: detected,
-                translate: options.translate,
-                ..postprocessing::Source::default()
-            };
-            let text = result["text"].as_str().unwrap_or_default();
-            let text = postprocessing::normalize_transcription(text, &origin, &processing);
-            Ok((text.trim().to_owned(), detected.map(str::to_owned)))
+            })
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        // The managed settings may have changed while the model loaded or
+        // the file was read. As for a dictation, they are checked right
+        // before the audio goes to the engine, once it is read.
+        let ready = samples.and_then(|samples| {
+            let (plugin, _) = plugin?;
+            dictation_refusal(&app).map_or(Ok((plugin, samples)), Err)
+        });
+        let transcribed = match ready {
+            Ok((plugin, samples)) => gio::spawn_blocking(move || -> Result<_, CallError> {
+                let result = plugin
+                    .lock()
+                    .map_err(|_| CallError::Lost)?
+                    .transcribe_with(&samples, &options)
+                    .map_err(|e| CallError::from_plugin(e, &source))?;
+                // As on macOS, numbers, dates and times as in every
+                // transcription. Of the other steps for dictations, only the
+                // snippets and corrections follow, and the times they wrote.
+                let detected = result["language"].as_str();
+                let origin = postprocessing::Source {
+                    language: languages.language.as_deref(),
+                    language_hints: &languages.candidates,
+                    detected_language: detected,
+                    translate: options.translate,
+                    ..postprocessing::Source::default()
+                };
+                let text = result["text"].as_str().unwrap_or_default();
+                let text = postprocessing::normalize_transcription(text, &origin, &processing);
+                Ok((text.trim().to_owned(), detected.map(str::to_owned)))
+            })
+            .await
+            .unwrap_or(Err(CallError::Lost)),
+            Err(error) => Err(error),
+        };
         // Snippets and corrections first: a correction that removes every
         // word leaves no speech, and the recording stays for another try.
         let transcribed = match transcribed {
@@ -4865,6 +5201,56 @@ mod tests {
             origin: tw_plugin_host::Origin::Catalog,
             incompatible: None,
         }
+    }
+
+    #[test]
+    fn a_model_choice_chooses_its_engine_once_none_is_saved() {
+        let whisper = "com.typewhisper.whisper-cpp";
+        assert_eq!(
+            model_choice("small", Some(whisper)),
+            [
+                (settings::SELECTED_MODEL, json!("small")),
+                (settings::SELECTED_ENGINE, json!(whisper)),
+            ]
+        );
+        assert_eq!(
+            model_choice("small", None),
+            [(settings::SELECTED_MODEL, json!("small"))]
+        );
+        // Once the engine is saved, a recommendation waits no longer.
+        let snapshot = tw_platform::policy::validate(tw_platform::policy::Reading::Object(
+            json!({"Recommended": {
+                "TranscriptionProviderId": whisper,
+                "TranscriptionModelId": "base",
+            }})
+            .as_object()
+            .unwrap()
+            .clone(),
+            Vec::new(),
+        ));
+        let restrictions = crate::managed::Restrictions::new(&snapshot);
+        assert!(restrictions.waiting_recommendation(false, false).is_some());
+        assert!(restrictions.waiting_recommendation(true, false).is_none());
+    }
+
+    #[test]
+    fn an_engine_that_replaces_a_fallback_keeps_the_saved_one() {
+        let whisper = "com.typewhisper.whisper-cpp";
+        let engines = [
+            plugin(whisper, "Whisper", "transcription"),
+            plugin(PARAKEET, "NVIDIA Parakeet", "transcription"),
+        ];
+        // The saved engine is installed: another one only ran in its place.
+        assert!(keeps_saved_engine(Some(whisper), &engines, false));
+        // The saved engine is gone, or none was saved: the new one is saved.
+        assert!(!keeps_saved_engine(
+            Some("com.example.gone"),
+            &engines,
+            false
+        ));
+        assert!(!keeps_saved_engine(None, &engines, false));
+        // Not while a recommendation waits.
+        assert!(keeps_saved_engine(None, &engines, true));
     }
 
     #[test]

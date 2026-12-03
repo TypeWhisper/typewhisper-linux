@@ -132,6 +132,15 @@ pub struct PluginPage {
     /// Why the plugin does not run.
     notices: adw::PreferencesGroup,
     disabled_row: adw::ActionRow,
+    /// Why the managed settings refuse the plugin, or it as an engine.
+    managed_row: adw::ActionRow,
+    /// The managed settings refuse the plugin: it is off, whatever the
+    /// switch was set to, and the switch is locked.
+    refused: Cell<bool>,
+    /// The managed settings refuse it as an engine.
+    engine_refused: Cell<bool>,
+    /// Whether the user has the plugin on.
+    user_enabled: Cell<bool>,
     enabled: adw::SwitchRow,
     /// Set while the app sets the switch, so that only the user's changes
     /// count.
@@ -257,6 +266,9 @@ impl PluginPage {
             "system-shutdown-symbolic",
         );
         notices.add(&disabled_row);
+        let managed_row = row("", "", "changes-prevent-symbolic");
+        managed_row.set_visible(false);
+        notices.add(&managed_row);
 
         let summary = adw::ActionRow::builder()
             .title(summary)
@@ -322,6 +334,10 @@ impl PluginPage {
             settings: settings.to_vec(),
             notices,
             disabled_row,
+            managed_row,
+            refused: Cell::new(false),
+            engine_refused: Cell::new(false),
+            user_enabled: Cell::new(true),
             enabled,
             showing: Rc::default(),
             compatible: plugin.is_compatible(),
@@ -524,11 +540,46 @@ impl PluginPage {
     /// Shows whether the plugin is on. A plugin that is off, or cannot run
     /// here, says so and hides its settings.
     pub fn show_enabled(&self, enabled: bool) {
+        self.user_enabled.set(enabled);
+        self.refresh_enabled();
+    }
+
+    /// Shows why the managed settings refuse the plugin (`plugin`), or only
+    /// as an engine (`engine`). A refused plugin shows as off, with its
+    /// switch locked, as on macOS; the user's setting stays for later.
+    pub fn show_managed(&self, plugin: Option<String>, engine: Option<String>) {
+        self.refused.set(plugin.is_some());
+        self.engine_refused.set(engine.is_some());
+        match plugin.as_ref().or(engine.as_ref()) {
+            Some(reason) => {
+                self.managed_row.set_title(reason);
+                self.managed_row.set_subtitle(&if plugin.is_some() {
+                    tr("It does not run.")
+                } else {
+                    tr("It is not offered as an engine.")
+                });
+                self.managed_row.set_visible(true);
+            }
+            None => self.managed_row.set_visible(false),
+        }
+        self.enabled.set_subtitle(&if plugin.is_some() {
+            crate::managed::managed_text()
+        } else {
+            String::new()
+        });
+        self.refresh_enabled();
+    }
+
+    fn refresh_enabled(&self) {
+        let enabled = self.user_enabled.get() && !self.refused.get();
         self.showing.set(true);
         self.enabled.set_active(enabled);
         self.showing.set(false);
-        self.disabled_row.set_visible(!enabled);
-        self.notices.set_visible(!enabled || !self.compatible);
+        self.disabled_row
+            .set_visible(!self.user_enabled.get() && !self.refused.get());
+        let managed = self.refused.get() || self.engine_refused.get();
+        self.notices
+            .set_visible(!enabled || !self.compatible || managed);
         for group in &self.settings {
             group.set_visible(enabled && self.compatible);
         }
@@ -568,9 +619,13 @@ impl PluginPage {
 
     fn refresh_engine_controls(&self) {
         let sensitive = self.engine_controls.get();
+        let refused = self.refused.get();
         if let Some(use_button) = &self.use_button {
-            use_button.set_sensitive(sensitive && self.enabled.is_active());
-            self.enabled.set_sensitive(sensitive);
+            use_button
+                .set_sensitive(sensitive && self.enabled.is_active() && !self.engine_refused.get());
+            self.enabled.set_sensitive(sensitive && !refused);
+        } else {
+            self.enabled.set_sensitive(!refused);
         }
     }
 }

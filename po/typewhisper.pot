@@ -401,6 +401,10 @@ msgstr ""
 msgid "Restart Now"
 msgstr ""
 
+#: crates/typewhisper/src/app/general.rs
+msgid "the desktop did not answer in time"
+msgstr ""
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/general.rs
 msgid "Launch at Login could not be changed: {error}"
@@ -1324,7 +1328,7 @@ msgstr ""
 msgid "Workflow"
 msgstr ""
 
-#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/sounds.rs
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/managed.rs crates/typewhisper/src/sounds.rs
 msgid "None"
 msgstr ""
 
@@ -1828,6 +1832,111 @@ msgstr ""
 msgid "Open File Transcription"
 msgstr ""
 
+#: crates/typewhisper/src/managed.rs
+msgid "Managed by your organization."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "This waits until your organization's settings can be applied."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this plugin."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this transcription provider."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow audio to be transcribed outside this computer."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow text to be processed outside this computer."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow plugin downloads."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow model downloads."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is not installed."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is turned off."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription model your organization requires is not offered by this provider."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "The managed settings could not be read. Managed features wait until they can be read again."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization manages these settings on this computer."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "No settings are managed on this computer."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Enforced"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Invalid value; the setting stays blocked"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Recommended"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "On"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs
+msgid "Off"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "External"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Check only"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "User-initiated"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Stable"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Daily"
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Release Candidate"
+msgstr ""
+
+#. Leave {time} as it is.
+#: crates/typewhisper/src/managed.rs
+msgid "Last checked {time}"
+msgstr ""
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr ""
@@ -2012,6 +2121,18 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native Works"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Managed Settings"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Refresh"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "TypeWhisper checks again every 30 seconds and when it becomes active."
 msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs
@@ -3016,10 +3137,6 @@ msgid "Stop Preview"
 msgstr ""
 
 #: crates/typewhisper/src/pages/microphone.rs
-msgid "Off"
-msgstr ""
-
-#: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr ""
 
@@ -3209,6 +3326,10 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Install its package with your package manager to update it."
+msgstr ""
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It is not offered as an engine."
 msgstr ""
 
 #: crates/typewhisper/src/pages/plugin.rs

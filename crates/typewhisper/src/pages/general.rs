@@ -96,10 +96,18 @@ impl GeneralPage {
         });
     }
 
-    pub fn show_launch_at_login(&self, enabled: bool) {
+    /// `locked` while the managed settings enforce it: the switch then
+    /// stays as it is and says so.
+    pub fn show_launch_at_login(&self, enabled: bool, locked: bool) {
         self.showing.set(true);
         self.launch_at_login.set_active(enabled);
         self.showing.set(false);
+        self.launch_at_login.set_sensitive(!locked);
+        self.launch_at_login.set_subtitle(&if locked {
+            crate::managed::managed_text()
+        } else {
+            tr("TypeWhisper will start automatically when you log in.")
+        });
     }
 
     /// True while the app itself sets the picker or the switch.

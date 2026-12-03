@@ -20,7 +20,9 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use tw_platform::i18n::{self, n_, tr, tr_with};
 use tw_platform::packagekit::{Failure, PackageKit, has_typewhisper_repository};
-use tw_plugin_catalog::{Catalog, Host, Installation, Route, SystemFacts, Version};
+use tw_plugin_catalog::{
+    Catalog, Entry, Host, Installation, Locality, Route, SystemFacts, Version,
+};
 use tw_plugin_host::Origin;
 
 use super::{App, Phase, installer, packages};
@@ -520,7 +522,7 @@ pub(super) fn refresh(app: &Rc<App>) {
         user_installation: sandbox::user_installation(),
         package_kit: matches!(discover.package_kit, PackageKitState::Ready { .. }),
     };
-    let rows = catalog::rows(catalog, &context);
+    let rows = managed_rows(app, catalog::rows(catalog, &context));
     // A plugin of a development folder is the developer's to update.
     let updatable: HashMap<String, Option<Version>> = app
         .state
@@ -556,9 +558,41 @@ pub(super) fn refresh(app: &Rc<App>) {
     }
 }
 
+/// The rows as the managed settings allow them: a plugin they refuse, or
+/// any plugin while they refuse plugin downloads, says why in place of its
+/// offer.
+fn managed_rows(app: &App, rows: Vec<Row>) -> Vec<Row> {
+    rows.into_iter()
+        .map(|mut row| {
+            if row.offer.is_available()
+                && row.offer != Offer::Restart
+                && let Some(refusal) = refusal(app, &row.entry)
+            {
+                row.offer = Offer::Refused(refusal.text());
+            }
+            row
+        })
+        .collect()
+}
+
+/// Why the managed settings do not let the user install this plugin.
+fn refusal(app: &App, entry: &Entry) -> Option<crate::managed::Refusal> {
+    let restrictions = app.restrictions();
+    let locality = match entry.locality {
+        Locality::Local => "local",
+        Locality::Cloud => "cloud",
+        Locality::Configurable => "configurable",
+    };
+    restrictions
+        .plugin(&entry.id, locality, &entry.categories)
+        .or_else(|| restrictions.plugin_downloads())
+}
+
 /// How each newer version reaches its plugin, by where the plugin comes
 /// from: a plugin from the catalog downloads it, if this build downloads; an
 /// add-on gets it with the software updates, a package with the system's.
+/// While the managed settings refuse plugin downloads, only the updates
+/// that come with the system's remain.
 fn update_offers(
     app: &App,
     catalog: &Catalog,
@@ -566,12 +600,16 @@ fn update_offers(
     updates: &[(String, Version)],
 ) -> HashMap<String, Update> {
     let state = app.state.borrow();
+    let refused = app.restrictions().plugin_downloads().is_some();
     updates
         .iter()
         .filter_map(|(id, version)| {
             let plugin = state.plugins.iter().find(|p| &p.manifest.id == id)?;
             let route = catalog.get(id)?.route(host).ok()?;
             let offer = update_offer(plugin.origin, &route)?;
+            if refused && !matches!(offer, UpdateOffer::Software | UpdateOffer::System) {
+                return None;
+            }
             let update = Update {
                 version: catalog::short_version(version),
                 offer,
@@ -738,6 +776,18 @@ fn date(time: SystemTime) -> String {
 const DATE_FORMAT: &str = n_("%b %-d, %Y");
 
 fn act(app: &Rc<App>, action: Action) {
+    // The page offers none of these for a refused plugin; the managed
+    // settings may have changed since it showed.
+    if let Action::Install(row)
+    | Action::Download(row)
+    | Action::InstallPackage(row)
+    | Action::CopyCommand(row) = &action
+        && let Some(refusal) = refusal(app, &row.entry)
+    {
+        app.notice(&refusal.text());
+        refresh(app);
+        return;
+    }
     match action {
         Action::Install(row) => open_in_software(app, &row),
         Action::Download(row) => download(app, &row.entry),
@@ -855,6 +905,11 @@ pub(super) fn update(app: &Rc<App>, id: &str) {
     let Some(entry) = entry else {
         return;
     };
+    if let Some(refusal) = app.restrictions().plugin_downloads() {
+        app.notice(&refusal.text());
+        refresh(app);
+        return;
+    }
     let route = entry.route(&app.discover.borrow().host);
     match route {
         #[cfg(feature = "plugin-downloads")]

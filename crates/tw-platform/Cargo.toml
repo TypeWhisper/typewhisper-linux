@@ -9,6 +9,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Reads the managed settings file with the keys it repeats.
+serde.workspace = true
 serde_json.workspace = true
 libpulse-binding.workspace = true
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "background", "global_shortcuts", "remote_desktop", "screencast", "clipboard"] }
@@ -22,3 +24,5 @@ oo7 = { version = "0.7.3", default-features = false, features = ["async-std", "n
 gettext-rs = { version = "0.9", features = ["gettext-system"] }
 # Reads the audio of the files on File Transcription.
 gstreamer = "0.25"
+# Whether the user may change the managed settings file.
+libc = "0.2"
