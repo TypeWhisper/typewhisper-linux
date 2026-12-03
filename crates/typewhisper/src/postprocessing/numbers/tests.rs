@@ -690,18 +690,58 @@ fn ascending_scales_multiply_what_was_said_before() {
 }
 
 // Linux addition: a scale that cannot follow the ones before ends the
-// number instead of adding to it.
+// number before the group that counts it, and the separator between the
+// two numbers stays. The macOS app adds the scales and writes 3000 for "one
+// thousand two thousand"; its Polish parser writes "1002 tysiące".
 #[test]
 fn repeated_scales_end_the_number() {
     for (spoken, language, expected) in [
-        ("mil doscientos mil", "es", "1200 1000"),
-        ("mille deux cents mille", "fr", "1200 1000"),
-        ("tausend zweihundert tausend", "de", "1200 1000"),
+        ("one thousand-two thousand euros", "en", "1000-2000 euros"),
+        ("one thousand two thousand", "en", "1000 2000"),
+        ("one thousand and two thousand", "en", "1000 and 2000"),
+        (
+            "two million three hundred thousand four thousand",
+            "en",
+            "2300000 4000",
+        ),
+        ("mil-dos mil euros", "es", "1000-2000 euros"),
+        ("mil doscientos mil", "es", "1000 200000"),
+        ("mille-deux mille euros", "fr", "1000-2000 euros"),
+        ("mille deux cents mille", "fr", "1000 200000"),
+        ("tausend-zwei tausend Euro", "de", "1000-2000 Euro"),
+        ("tausend zwei tausend", "de", "1000 2000"),
+        ("tausend zweihundert tausend", "de", "1000 200000"),
+        ("duizend-twee duizend euro", "nl", "1000-2000 euro"),
+        ("duizend en twee duizend", "nl", "1000 en 2000"),
+        ("tysiąc-dwa tysiące złotych", "pl", "1000-2000 złotych"),
+        ("tysiąc dwa tysiące", "pl", "1000 2000"),
+        ("milion dwa tysiące trzy tysiące", "pl", "1002000 3000"),
         ("one million thousand", "en", "1000000 thousand"),
         ("zero thousand", "en", "0 thousand"),
+        // Numbers that are one still are.
+        ("one thousand two hundred", "en", "1200"),
+        ("two million three thousand", "en", "2003000"),
+        ("mil doscientos", "es", "1200"),
+        ("dos millones tres mil", "es", "2003000"),
+        ("mille deux cents", "fr", "1200"),
+        ("deux millions trois mille", "fr", "2003000"),
+        ("tausend zwei", "de", "1002"),
+        ("zwei Millionen drei tausend", "de", "2003000"),
+        ("duizend twee", "nl", "1002"),
+        ("twee miljoen drie duizend", "nl", "2003000"),
+        ("tysiąc dwieście", "pl", "1200"),
+        ("dwa miliony trzy tysiące", "pl", "2003000"),
+        // Polish reads no ascending scale, so the count before it keeps
+        // its value.
+        ("dwa tysiące trzysta milionów", "pl", "2300 milionów"),
     ] {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
+    // At the default threshold, too.
+    assert_eq!(
+        at("one thousand-two thousand euros", "en", 10),
+        "1000-2000 euros"
+    );
 }
 
 #[test]

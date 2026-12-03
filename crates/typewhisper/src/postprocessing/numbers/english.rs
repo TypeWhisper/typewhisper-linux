@@ -292,16 +292,26 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let (mut current, mut index) = parse_group(words, start)?;
     let mut scales = Scales::default();
     let mut consumed_scale = false;
+    // Where the words after the last scale word start.
+    let mut after_scale = None;
     while index < words.len() {
         let Some(scale) = scale_value(&words[index]) else {
             break;
         };
         if !scales.push(current, scale, false) {
+            // "one thousand two thousand": the group after the last scale
+            // counts this one, so the number ends before that group. The
+            // macOS app adds both and writes 3000.
+            if let Some(after_scale) = after_scale {
+                current = 0;
+                index = after_scale;
+            }
             break;
         }
         current = 0;
         consumed_scale = true;
         index += 1;
+        after_scale = Some(index);
         // "and" belongs to the number only before its next group, so in
         // "one thousand and growing" it stays.
         let group_start = index + usize::from(is_and_before_group(words, index));

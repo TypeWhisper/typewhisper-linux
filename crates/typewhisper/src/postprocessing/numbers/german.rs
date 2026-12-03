@@ -93,6 +93,8 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let mut last_was_plain_small_number = false;
     // Where the count before a "hundert" starts, and the group before it.
     let mut count: Option<(usize, i64)> = None;
+    // Where the words after the last scale word start.
+    let mut after_scale = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -137,10 +139,17 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             }
             let scale = if word == "tausend" { 1_000 } else { 1_000_000 };
             if !scales.push(current, scale, true) {
+                // "tausend zwei tausend": the group after the last scale
+                // counts this one, so the number ends before that group.
+                if let Some(after_scale) = after_scale {
+                    current = 0;
+                    index = after_scale;
+                }
                 break;
             }
             current = 0;
             index += 1;
+            after_scale = Some(index);
             consumed = true;
             last_was_plain_small_number = false;
             count = None;

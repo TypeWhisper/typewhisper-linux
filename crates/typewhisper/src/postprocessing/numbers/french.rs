@@ -91,6 +91,8 @@ fn parse_integer(
     let mut last_was_plain_small_number = false;
     // Where the count before a "cent" starts, and the group before it.
     let mut count: Option<(usize, i64)> = None;
+    // Where the words after the last scale word start.
+    let mut after_scale = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -103,10 +105,17 @@ fn parse_integer(
         }
         if let Some(scale) = scale_value(word) {
             if !scales.push(current, scale, true) {
+                // "mille deux mille": the group after the last scale counts
+                // this one, so the number ends before that group.
+                if let Some(after_scale) = after_scale {
+                    current = 0;
+                    index = after_scale;
+                }
                 break;
             }
             current = 0;
             index += 1;
+            after_scale = Some(index);
             consumed = true;
             last_was_plain_small_number = false;
             count = None;

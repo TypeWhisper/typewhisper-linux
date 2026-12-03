@@ -689,7 +689,8 @@ impl Scales {
     /// Applies `scale` to `current`, the group said before it. A scale word
     /// without a group counts once where `bare_counts_one`. Returns `false`
     /// and changes nothing for a scale that cannot follow the ones before, as
-    /// the second "mil" in "mil doscientos mil": the number ends there.
+    /// the second "mil" in "mil doscientos mil". The parsers then end the
+    /// number before the group that counts it, so this is 1000 and 200000.
     fn push(&mut self, current: i64, scale: i64, bare_counts_one: bool) -> bool {
         if self.last == 0 || scale < self.last {
             let count = match current {
