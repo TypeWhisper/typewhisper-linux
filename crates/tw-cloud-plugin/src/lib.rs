@@ -387,8 +387,13 @@ impl<E: Engine> Plugin<E> {
         Ok(json!({
             "requestId": pending.request_id,
             "text": transcript.text,
-            "language": transcript.language,
+            // Whisper-style services name the language, such as OpenAI's
+            // "german"; the app reads codes.
+            "language": transcript.language.as_deref().map(tw_openai_transcription::language_code),
             "noSpeechProbability": transcript.no_speech_probability(),
+            // The host builds subtitles from them; without them a file's
+            // subtitles are one block.
+            "segments": transcript.timed_segments(),
             "audioMs": audio.as_millis() as u64,
             "decodeMs": started.elapsed().as_millis() as u64
         }))
@@ -801,6 +806,47 @@ mod tests {
     }
 
     #[test]
+    fn hands_the_timed_segments_to_the_host() {
+        let segment = |text: &str, start, end| Segment {
+            text: text.into(),
+            start,
+            end,
+            no_speech_probability: Some(0.1),
+        };
+        let fake = Fake::default();
+        fake.answers.lock().unwrap().push(Ok(Transcript {
+            text: "Hallo Welt. Wie geht's?".into(),
+            segments: vec![
+                segment(" Hallo Welt.", 0.0, 1.2),
+                // Blank, so no subtitle.
+                segment(" ", 1.2, 1.5),
+                segment(" Wie geht's?", 1.5, 2.75),
+            ],
+            ..Transcript::default()
+        }));
+        fake.answers.lock().unwrap().push(said("Hallo."));
+        let mut plugin = Plugin::new(fake);
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.1; 48000]);
+        let timed = |text: &str, start, end| tw_plugin_protocol::Segment {
+            text: text.into(),
+            start,
+            end,
+        };
+        assert_eq!(
+            tw_plugin_protocol::Segment::list_from(&reply["result"]),
+            [
+                timed("Hallo Welt.", 0.0, 1.2),
+                timed("Wie geht's?", 1.5, 2.75)
+            ]
+        );
+
+        // A service without times gives none.
+        let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.1; 16000]);
+        assert_eq!(reply["result"]["segments"], json!([]));
+    }
+
+    #[test]
     fn reports_failures_by_their_kind_with_the_service_words() {
         let fake = Fake::default();
         let refused = tw_openai_transcription::status_error(
@@ -897,6 +943,28 @@ mod tests {
         assert!(soon.time_left().unwrap() > Duration::from_secs(59));
         let over = job(Instant::now()).time_left().unwrap_err();
         assert_eq!(over.kind, ErrorKind::Timeout);
+    }
+
+    #[test]
+    fn reports_the_detected_language_as_a_code() {
+        let fake = Fake::default();
+        for language in [Some("german"), Some("Haitian Creole"), Some("de-CH"), None] {
+            fake.answers.lock().unwrap().push(Ok(Transcript {
+                text: "Hallo.".into(),
+                language: language.map(str::to_owned),
+                ..Transcript::default()
+            }));
+        }
+        let mut plugin = Plugin::new(fake);
+        configure(&mut plugin, json!({"secrets": {"api-key": "k"}}));
+        let mut detected = || {
+            let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.1; 10]);
+            reply["result"]["language"].clone()
+        };
+        assert_eq!(detected(), "de");
+        assert_eq!(detected(), "ht");
+        assert_eq!(detected(), "de-CH");
+        assert_eq!(detected(), Value::Null);
     }
 
     #[test]

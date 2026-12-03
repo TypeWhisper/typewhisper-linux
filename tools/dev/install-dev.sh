@@ -40,7 +40,7 @@ data="${XDG_DATA_HOME:-}"
 [[ $data == /* ]] || data="$HOME/.local/share"
 apps="$data/applications"
 mkdir -p "$apps"
-exec_line="Exec=$(desktop_quote "$target/typewhisper")"
+exec_line="Exec=$(desktop_quote "$target/typewhisper") %F"
 while IFS= read -r line; do
   if [[ $line == Exec=* ]]; then
     printf '%s\n' "$exec_line"

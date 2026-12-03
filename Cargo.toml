@@ -25,6 +25,7 @@ tw-openai-transcription = { path = "crates/tw-openai-transcription" }
 tw-cloud-plugin = { path = "crates/tw-cloud-plugin" }
 tw-openai-compatible = { path = "crates/tw-openai-compatible" }
 tw-plugin-catalog = { path = "crates/tw-plugin-catalog" }
+tw-formats = { path = "crates/tw-formats" }
 
 [profile.release]
 lto = "thin"

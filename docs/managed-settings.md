@@ -1,0 +1,150 @@
+# Managed settings
+
+Administrators can fix TypeWhisper's settings for everyone on a computer.
+The keys are the same as in the macOS app's configuration profiles and the
+Windows app's Group Policy, so one set of values works on all three.
+Advanced › Managed Settings in the app lists what it read and any problems.
+
+## The policy file
+
+TypeWhisper reads `/etc/typewhisper/policy.json`. The file and its folder
+must belong to root and be writable only by root:
+
+```sh
+sudo install -d -m 755 /etc/typewhisper
+sudo install -m 644 policy.json /etc/typewhisper/policy.json
+```
+
+A file that the user running TypeWhisper could change is ignored, and the
+app reports it. That is the case when the user owns the file or a folder on
+its path, even without write access, as an owner can change the rights, or
+may write to one of them. It is also the case when the file or a folder lies
+on FUSE, which users can mount. A folder with the sticky bit, such as
+`/tmp`, only counts when the user owns it. Links are followed one at a time,
+and every folder the path passes counts. Every link on the path must belong
+to root; otherwise the file counts as unreadable, and everything the keys
+control waits until it is fixed. A link whose file is missing counts as
+unreadable too: to remove the policy, remove the link.
+
+The native app checks the file as the user who runs it. A user who may
+create user namespaces can run TypeWhisper in a sandbox of their own, with
+another file in place of the policy or none, for example with `bwrap` or
+`unshare -Ur`, where they are root. The checks keep users from changing the
+managed settings of TypeWhisper as it is installed; they do not stop a user
+who builds such a sandbox. To close that, turn off user namespaces for users,
+for example with the sysctl `user.max_user_namespaces=0`. That also affects
+Flatpak and other software that uses them.
+
+### Flatpak
+
+The Flatpak sandbox does not see the host's `/etc`, and Flatpak does not
+allow a narrower path below it. Give every user's TypeWhisper read access to
+the host's `/etc` once:
+
+```sh
+sudo flatpak override --system --filesystem=host-etc:ro com.typewhisper.TypeWhisper
+```
+
+The app then reads the same file as `/run/host/etc/typewhisper/policy.json`.
+Only `/etc` and the folders below it count there, as the sandbox's own
+folders above it belong to the user. A link on the path must lead to a place
+inside `/etc` with a relative target: the sandbox cannot follow a link to
+another place on the host, so such a file counts as unreadable. The sandbox
+shows the host's groups other than the user's own as `nobody`, and access
+control lists only as the group's right to write. A file or folder there
+that a group may write therefore counts as one the user could change.
+
+A user can undo this for their own account with
+`flatpak override --user --nofilesystem=host-etc com.typewhisper.TypeWhisper`,
+and the Flatpak then runs without the managed settings. In the Flatpak they
+are defaults that users keep unless they work around them. To enforce them,
+install the native package, deb or rpm, and do not let users install the
+Flatpak.
+
+## Format
+
+The file holds one JSON object. Keys at the top are enforced: the user
+cannot change them. Keys in the `Recommended` object are defaults that the
+user can change.
+
+```json
+{
+  "TranscriptionProviderId": "com.typewhisper.parakeet",
+  "TranscriptionModelId": "parakeet-tdt-0.6b-v3",
+  "AllowCloudTranscription": false,
+  "AllowPluginDownloads": false,
+  "Recommended": {
+    "LaunchAtLogin": true
+  }
+}
+```
+
+- Keys are case-sensitive. Keys TypeWhisper does not know are reported and
+  have no effect.
+- Booleans are `true` or `false`. Texts have at most 1024 characters and no
+  control characters. Lists have at most 256 entries; an empty list allows
+  nothing.
+- `TranscriptionProviderId` and `TranscriptionModelId` only work together,
+  both enforced or both recommended.
+- An invalid enforced value blocks what its key controls until it is fixed.
+  An invalid recommendation is reported and ignored. A file that is not a
+  JSON object blocks everything the keys control.
+- A key set twice keeps its last value, as in JSON, and is reported. A UTF-8
+  byte order mark at the start of the file is skipped.
+- A file larger than 1 MiB counts as unreadable.
+
+TypeWhisper reads the file at the start, when it changes, every 30 seconds,
+when its window becomes active, and on Refresh in Advanced › Managed
+Settings.
+
+## Keys on Linux
+
+| Key | Type | Effect |
+| --- | --- | --- |
+| `TranscriptionProviderId`, `TranscriptionModelId` | text | The engine and model of every dictation; the pickers are locked. As a recommendation, the engine and model of a user who has not chosen one. |
+| `AllowedTranscriptionProviders` | list | The engines that may transcribe. |
+| `AllowedPlugins` | list | The plugins that may run and be installed. |
+| `AllowCloudTranscription` | boolean | `false`: only engines that run on the computer transcribe. |
+| `AllowCloudTextProcessing` | boolean | `false`: a cloud plugin that only processes text does not run and is not offered. |
+| `AllowPluginDownloads` | boolean | `false`: Discover Plugins installs nothing, and plugins update only with the system or the software center. |
+| `AllowModelDownloads` | boolean | `false`: models that are not downloaded yet cannot be downloaded. |
+| `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once for a user who has not chosen, unless the user's settings come from a Mac where the setup assistant was finished. |
+
+Engines and plugins are named by plugin ID: `com.typewhisper.parakeet`,
+`com.typewhisper.whisper-cpp`, `com.typewhisper.groq` and
+`com.typewhisper.openai-compatible`, or the ID of a plugin from the catalog.
+An entry of the form `<plugin ID>:<provider ID>`, which names one provider of
+a plugin on macOS, allows nothing on Linux.
+
+A model is named by the ID its engine gives it, in any letter case.
+Parakeet's model is `parakeet-tdt-0.6b-v3-int8` on Linux; the macOS ID
+`parakeet-tdt-0.6b-v3` names it too. For OpenAI Compatible, the model is the
+ID of a server profile.
+
+The restrictions apply where audio leaves for the engine: a dictation or a
+batch on File Transcription that runs when a key changes sends nothing more
+to an engine the key refuses, or to another model than the enforced one.
+
+A recommended engine and model apply once, for a user who has not chosen an
+engine, as soon as the model is downloaded. They are saved as the user's
+choice once the engine is set up, for example with its API key, and has
+loaded the model. A model the user picks counts as a choice of its engine.
+
+`AllowedPlugins`, `AllowCloudTranscription` and `AllowCloudTextProcessing`
+judge a plugin by its manifest: its ID, whether it runs on the computer
+(`locality`) and what it does. TypeWhisper also loads plugins from folders
+the user can write to, the user's data folder
+(`~/.local/share/typewhisper/plugins`) and the folders in
+`TYPEWHISPER_PLUGIN_PATH`. A user can put a plugin there whose manifest
+claims another ID or says that it runs locally. The keys keep users from
+using the plugins TypeWhisper offers against the policy; they do not stop a
+user who writes or changes a plugin.
+
+These keys are accepted, and Managed Settings says that they have no effect
+yet, as TypeWhisper for Linux does not have the features they control:
+`LlmProviderId`, `LlmModelId`, `AllowedLlmProviders`,
+`SkipOnboardingWhenReady`, `SuppressOptionalPrompts` and `AllowAPIKeySync`.
+
+These keys do not apply on Linux and are ignored: `UpdateMode`,
+`UpdateChannel` and `AllowedUpdateChannels` (updates come from the package
+manager or Flatpak), `AllowHistoryAsk` and `ManagedLicenseKey`.

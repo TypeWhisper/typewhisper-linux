@@ -133,7 +133,7 @@ pub(super) fn start(app: &Rc<App>) {
             move |row| {
                 let saved = app.settings.borrow_mut().set_bool(key, row.is_active());
                 if let Err(error) = saved {
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "The setting could not be saved: {error}",
                         &[("error", &error.to_string())],
                     ));

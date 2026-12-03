@@ -138,7 +138,7 @@ pub(super) fn start(app: &Rc<App>) {
                 .borrow_mut()
                 .set_number(settings::AUDIO_DUCKING_LEVEL, level);
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -354,7 +354,7 @@ fn add_sound(app: &Rc<App>, event: Event) {
                             show_sounds(&app);
                             preview(&app, &choice);
                         }
-                        Err(error) => app.toast(&tr_with(
+                        Err(error) => app.notice(&tr_with(
                             "The sound could not be added: {error}",
                             &[("error", &error)],
                         )),
