@@ -1215,3 +1215,24 @@ fn han_zero_counts_no_unit() {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
 }
+
+// Linux addition: "cien" is a hundred on its own or before a scale; only
+// "ciento" takes the rest. The macOS app reads both alike and writes 101
+// for "cien una".
+#[test]
+fn spanish_cien_takes_only_a_scale_after_it() {
+    for (spoken, expected) in [
+        ("cien una", "100 una"),
+        ("cien dos", "100 2"),
+        ("cien veinte", "100 20"),
+        ("ciento una", "101"),
+        ("ciento veinte", "120"),
+        ("cien", "100"),
+        ("cien mil", "100000"),
+        ("cien mil una", "100001"),
+        ("cien millones", "100000000"),
+        ("mil cien", "1100"),
+    ] {
+        assert_eq!(n(spoken, "es"), expected, "{spoken}");
+    }
+}
