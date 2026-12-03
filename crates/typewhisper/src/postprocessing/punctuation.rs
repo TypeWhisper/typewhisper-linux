@@ -11,6 +11,8 @@ use regex::Regex;
 use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::numbers::is_line_break;
+
 pub mod profiles;
 
 /// The rules of the macOS app, as it bundles them.
@@ -237,7 +239,8 @@ fn is_horizontal_space(character: char) -> bool {
 }
 
 /// Replaces each whole phrase of the rule in `text` with its placeholder,
-/// and trims the result.
+/// and trims the spaces at both ends of the result. Line breaks there stay;
+/// the macOS app trims them too.
 fn replace_phrase(rule: &Rule, text: &str, mode: Mode) -> String {
     let mut found = phrase_ranges(&rule.pattern, text);
     if rule.full_stop_word && mode == Mode::Selective {
@@ -256,7 +259,9 @@ fn replace_phrase(rule: &Rule, text: &str, mode: Mode) -> String {
         last = range.end;
     }
     result.push_str(&text[last..]);
-    result.trim().to_owned()
+    result
+        .trim_matches(|c: char| c.is_whitespace() && !is_line_break(c))
+        .to_owned()
 }
 
 /// Whether a full stop at `range` can end a sentence: nothing, punctuation
@@ -392,11 +397,17 @@ fn is_unspaced_script(grapheme: &str) -> bool {
 /// Spaces around punctuation as in writing: none before a comma or a closing
 /// bracket, none after an opening one, none around full-width punctuation
 /// next to Japanese or Chinese, and one space for each run of whitespace.
+/// A run with line breaks keeps them and loses its spaces, and punctuation
+/// that attaches to the word before goes in front of them: "ciao\n, mondo"
+/// becomes "ciao,\nmondo". The macOS app makes such a run one space too and
+/// joins the lines.
 fn normalize_spacing(text: &str, placeholders: &HashMap<char, Behavior>) -> String {
     let graphemes: Vec<&str> = text.graphemes(true).collect();
     let mut result: Vec<&str> = Vec::with_capacity(graphemes.len());
     // Each run of whitespace is scanned once.
     let mut next_non_whitespace = 0;
+    // Line breaks that wait for the punctuation after them.
+    let mut breaks: Vec<&str> = Vec::new();
     for (index, &grapheme) in graphemes.iter().enumerate() {
         if is_whitespace(grapheme) {
             let next = graphemes.get(index + 1).copied();
@@ -407,9 +418,24 @@ fn normalize_spacing(text: &str, placeholders: &HashMap<char, Behavior>) -> Stri
                 {
                     next_non_whitespace += 1;
                 }
+                breaks.extend(
+                    graphemes[index..next_non_whitespace]
+                        .iter()
+                        .filter(|run| run.chars().any(is_line_break)),
+                );
             }
             let following = graphemes.get(next_non_whitespace).copied();
+            if !breaks.is_empty() {
+                if !following.is_some_and(|f| attaches_to_previous(f, placeholders)) {
+                    push_breaks(&mut result, &mut breaks);
+                }
+                continue;
+            }
             let previous = result.last().copied();
+            // No spaces start a line.
+            if previous.is_some_and(|p| p.chars().any(is_line_break)) {
+                continue;
+            }
 
             if previous.and_then(|p| behavior(p, placeholders)) == Some(Behavior::Opening) {
                 continue;
@@ -436,6 +462,9 @@ fn normalize_spacing(text: &str, placeholders: &HashMap<char, Behavior>) -> Stri
             continue;
         }
 
+        if !breaks.is_empty() && !attaches_to_previous(grapheme, placeholders) {
+            push_breaks(&mut result, &mut breaks);
+        }
         if let Some(behavior) = behavior(grapheme, placeholders)
             && behavior != Behavior::Opening
         {
@@ -445,7 +474,28 @@ fn normalize_spacing(text: &str, placeholders: &HashMap<char, Behavior>) -> Stri
         }
         result.push(grapheme);
     }
+    push_breaks(&mut result, &mut breaks);
     result.concat()
+}
+
+/// Closing brackets and the punctuation that ends a word or sentence, which
+/// take no space before them.
+fn attaches_to_previous(grapheme: &str, placeholders: &HashMap<char, Behavior>) -> bool {
+    matches!(
+        behavior(grapheme, placeholders),
+        Some(Behavior::Closing | Behavior::Inline)
+    ) || is_member(grapheme, FULL_WIDTH_TRAILING)
+}
+
+/// Ends the line with `breaks`, without the spaces before them.
+fn push_breaks<'a>(result: &mut Vec<&'a str>, breaks: &mut Vec<&'a str>) {
+    if breaks.is_empty() {
+        return;
+    }
+    while result.last() == Some(&" ") {
+        result.pop();
+    }
+    result.append(breaks);
 }
 
 fn removes_space_after_unspaced(previous: &str, next: Option<&str>) -> bool {

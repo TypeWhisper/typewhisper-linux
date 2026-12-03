@@ -726,7 +726,7 @@ fn is_word_connector(text: &str) -> bool {
             .all(|c| (c.is_whitespace() && !is_line_break(c)) || c == '-' || c == '\u{2011}')
 }
 
-fn is_line_break(character: char) -> bool {
+pub(super) fn is_line_break(character: char) -> bool {
     matches!(
         character,
         '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
