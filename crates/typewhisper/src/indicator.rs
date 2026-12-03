@@ -426,18 +426,18 @@ pub struct TargetApp {
 impl TargetApp {
     /// The app `id` with the name and icon of its desktop file, the first
     /// `applications/<id>.desktop` in `dirs`. KWin may report a window class
-    /// such as `Firefox`, so the ID in lower case counts too. Without a
-    /// desktop file, the ID is the name.
+    /// such as `Firefox` or `zoom`, so the ID in lower case counts too, and
+    /// last a desktop file whose name differs only in case, such as
+    /// `Zoom.desktop`. Without a desktop file, the ID is the name.
     pub fn find(id: &str, dirs: &[PathBuf]) -> Self {
         let file = glib::KeyFile::new();
-        // A window names its own class, which must not lead out of the
-        // folders.
-        let found = !id.contains('/')
-            && [id.to_owned(), id.to_lowercase()].iter().any(|name| {
+        let found = desktop_id(id)
+            && ([id.to_owned(), id.to_lowercase()].iter().any(|name| {
                 let path = Path::new("applications").join(format!("{name}.desktop"));
                 file.load_from_dirs(path, dirs, glib::KeyFileFlags::NONE)
                     .is_ok()
-            });
+            }) || other_case(id, dirs)
+                .is_some_and(|path| file.load_from_file(path, glib::KeyFileFlags::NONE).is_ok()));
         let entry = |key| {
             found
                 .then(|| file.locale_string("Desktop Entry", key, None).ok())
@@ -453,6 +453,36 @@ impl TargetApp {
                 .map(|icon| icon_name(&icon)),
         }
     }
+}
+
+/// Whether `id` can name a desktop file: letters, digits, `.`, `_` and `-`,
+/// without `..`. The focused window names its own ID, also from a sandbox,
+/// and it must not lead out of the folders: GLib looks for `kde-foo` also
+/// as `kde/foo.desktop`, so `..-outside` would find `../outside.desktop`.
+fn desktop_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.contains("..")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The first `applications/<name>.desktop` in `dirs` whose name is `id` in
+/// other case.
+fn other_case(id: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().find_map(|dir| {
+        std::fs::read_dir(dir.join("applications"))
+            .ok()?
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".desktop"))
+                    .is_some_and(|name| desktop_id(name) && name.eq_ignore_ascii_case(id))
+            })
+            .map(|entry| entry.path())
+    })
 }
 
 /// The icon of a desktop file as `gio::Icon::for_string` takes it: a path,
@@ -739,6 +769,17 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
+            applications.join("Zoom.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Zoom Workplace\nIcon=Zoom\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(applications.join("kde")).unwrap();
+        std::fs::write(
+            applications.join("kde").join("foo.desktop"),
+            "[Desktop Entry]\nType=Application\nName=KDE Foo\nIcon=foo\n",
+        )
+        .unwrap();
+        std::fs::write(
             dir.0.join("outside.desktop"),
             "[Desktop Entry]\nType=Application\nName=Outside\nIcon=outside\n",
         )
@@ -752,13 +793,24 @@ mod tests {
         let firefox = TargetApp::find("Firefox", &dirs);
         assert_eq!(firefox.id, "Firefox");
         assert_eq!(firefox.icon.as_deref(), Some("firefox"));
+        // A window class in lower case, with a desktop file in mixed case.
+        let zoom = TargetApp::find("zoom", &dirs);
+        assert_eq!(
+            (zoom.id.as_str(), zoom.name.as_str()),
+            ("zoom", "Zoom Workplace")
+        );
+        // GLib finds `kde-foo` in a folder of its own.
+        assert_eq!(TargetApp::find("kde-foo", &dirs).name, "KDE Foo");
         // No desktop file, or an ID that would lead out of the folders.
         let unknown = TargetApp::find("org.example.Unknown", &dirs);
         assert_eq!(
             (unknown.name.as_str(), unknown.icon),
             ("org.example.Unknown", None)
         );
-        assert_eq!(TargetApp::find("../outside", &dirs).icon, None);
+        for id in ["../outside", "..-outside"] {
+            let app = TargetApp::find(id, &dirs);
+            assert_eq!((app.name.as_str(), app.icon), (id, None), "{id}");
+        }
     }
 
     #[test]
