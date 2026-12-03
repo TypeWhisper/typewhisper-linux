@@ -2854,6 +2854,7 @@ dependencies = [
  "sha2",
  "tw-formats",
  "tw-openai-compatible",
+ "tw-openai-transcription",
  "tw-platform",
  "tw-plugin-catalog",
  "tw-plugin-host",
