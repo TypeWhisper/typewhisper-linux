@@ -187,7 +187,8 @@ pub(super) fn pair_problem_of(app: &App, engines: &[InstalledPlugin]) -> Option<
     restrictions.pair_problem(engines)
 }
 
-/// Called when the engines were found, as the pair's problem depends on them.
-pub(super) fn engines_found(app: &App) {
+/// Called when the engines were found or a plugin was turned on or off, as
+/// the pair's problem depends on them.
+pub(super) fn engines_changed(app: &App) {
     show(app);
 }

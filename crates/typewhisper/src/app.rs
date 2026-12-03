@@ -2546,7 +2546,7 @@ fn show_plugin_pages(app: &Rc<App>) {
     }
     add_plugin_pages(app);
     app.refresh_managed_pages();
-    managed::engines_found(app);
+    managed::engines_changed(app);
     if let Some(page) = reopen {
         if app.ui.window.has_page(&page) {
             app.ui.window.show(&page);
@@ -2834,6 +2834,8 @@ fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
     }
     app.show_plugin_enabled(id, enabled);
     app.refresh_managed_pages();
+    // Advanced says when the enforced engine's plugin is off.
+    managed::engines_changed(app);
     // An engine the managed settings refuse stays off for the setup.
     let allowed = app.engine_refusal(id).is_none();
     app.request(Request::SetEngineEnabled {
