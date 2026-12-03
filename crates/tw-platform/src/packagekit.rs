@@ -201,8 +201,10 @@ pub struct KeyRequest {
 }
 
 impl KeyRequest {
-    /// Whether the key is the one with `fingerprint`, however either is
-    /// written: spaces, case, or only the last 16 or 8 hex digits.
+    /// Whether the key is the one with `fingerprint`, with spaces and case
+    /// ignored. Only the full fingerprint counts, from the request's
+    /// fingerprint or, if a backend puts it there, its key ID: anyone can
+    /// make a key with the same short ID.
     pub fn is_key(&self, fingerprint: &str) -> bool {
         let clean = |text: &str| -> String {
             text.chars()
@@ -211,10 +213,10 @@ impl KeyRequest {
                 .collect()
         };
         let wanted = clean(fingerprint);
-        let given = clean(&self.fingerprint);
-        let id = clean(&self.key_id);
-        let given = if given.is_empty() { id } else { given };
-        given.len() >= 8 && wanted.ends_with(&given)
+        wanted.len() >= 40
+            && [&self.fingerprint, &self.key_id]
+                .into_iter()
+                .any(|given| clean(given) == wanted)
     }
 }
 
@@ -352,6 +354,18 @@ impl PackageKit {
                 return Err(Failure::Unavailable(format!("{SERVICE} is not on the bus")));
             }
         }
+        // The bus can start PackageKit only if its service may run: a masked
+        // unit is still listed. Reading a property starts it.
+        connection
+            .call_method(
+                Some(SERVICE),
+                PATH,
+                Some(PROPERTIES),
+                "Get",
+                &(INTERFACE, "VersionMajor"),
+            )
+            .await
+            .map_err(|e| Failure::Unavailable(format!("{SERVICE} does not start: {e}")))?;
         let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
             .iter()
             .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()));
@@ -751,7 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn recognises_a_key_by_its_fingerprint_or_id() {
+    fn recognises_a_key_only_by_its_full_fingerprint() {
         let fingerprint = "9C82 972F 21B6 E2AC E6D5  3A3D B2FC 7386 5BAE E879";
         let key = |key_id: &str, fingerprint: &str| KeyRequest {
             package_id: String::new(),
@@ -760,10 +774,19 @@ mod tests {
             fingerprint: fingerprint.into(),
         };
         assert!(key("", "9c82972f21b6e2ace6d53a3db2fc73865baee879").is_key(fingerprint));
-        assert!(key("B2FC73865BAEE879", "").is_key(fingerprint));
-        assert!(key("5BAEE879", "").is_key(fingerprint));
-        assert!(!key("0000000000000000", "").is_key(fingerprint));
+        assert!(key("9C82972F21B6E2ACE6D53A3DB2FC73865BAEE879", "").is_key(fingerprint));
+        assert!(
+            key(
+                "B2FC73865BAEE879",
+                "9C82972F21B6E2ACE6D53A3DB2FC73865BAEE879"
+            )
+            .is_key(fingerprint)
+        );
+        // A short ID can belong to any key.
+        assert!(!key("B2FC73865BAEE879", "").is_key(fingerprint));
+        assert!(!key("5BAEE879", "").is_key(fingerprint));
+        assert!(!key("", "1C82972F21B6E2ACE6D53A3DB2FC73865BAEE879").is_key(fingerprint));
         assert!(!key("", "").is_key(fingerprint));
-        assert!(!key("E879", "").is_key(fingerprint));
+        assert!(!key("", "").is_key(""));
     }
 }

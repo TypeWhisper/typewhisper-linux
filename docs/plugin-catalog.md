@@ -323,8 +323,8 @@ packages through PackageKit on the system bus, as GNOME Software does.
 PackageKit does not know it yet, and installs it with `ONLY_TRUSTED`. The
 desktop asks for the password through polkit, and the row says "Waiting for
 authentication…" meanwhile; a dismissed dialog leaves "Retry". If PackageKit
-asks about a repository key, the app trusts it only when it is one of
-TypeWhisper's two keys in `REPOSITORY_KEYS`. Once the package is in place,
+asks about a repository key, the app trusts it only when its full
+fingerprint is one of TypeWhisper's two keys in `REPOSITORY_KEYS`. Once the package is in place,
 the next search finds the plugin in `/usr/lib/typewhisper/plugins`, and the
 toast says it is installed. The row shows a spinner without a percentage, as
 dnf5 starts its percentage again for every step.
@@ -342,7 +342,8 @@ comes back. Without an enabled repository whose ID or description contains
 repositories it read when PackageKit started, so after the app starts and
 after the commands were shown, a missing repository makes the app read the
 package lists again once, without asking for a password. Without PackageKit,
-the rows and pages show the package manager's commands.
+or when its service does not start, the rows and pages show the package
+manager's commands.
 
 `cargo run -p tw-platform --example packagekit -- repos` prints the
 repositories as PackageKit reports them; `resolve`, `refresh`, `install` and
