@@ -68,7 +68,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -174,6 +174,13 @@ pub fn multipart(request: &Request<'_>, wav: &[u8]) -> Body {
     if let Some(prompt) = request.prompt.filter(|p| !p.trim().is_empty()) {
         fields.push(("prompt", prompt));
     }
+    form(&fields, wav)
+}
+
+/// A multipart form with the WAV file first and then `fields` in their order.
+/// A name may come more than once, as `languages[]` does for OpenAI's GPT
+/// Transcribe.
+pub fn form(fields: &[(&str, &str)], wav: &[u8]) -> Body {
     let boundary = boundary(|candidate| {
         let needle = candidate.as_bytes();
         let contains = |haystack: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
@@ -189,7 +196,7 @@ pub fn multipart(request: &Request<'_>, wav: &[u8]) -> Body {
         .as_bytes(),
     );
     bytes.extend_from_slice(wav);
-    for (name, value) in &fields {
+    for (name, value) in fields {
         bytes.extend_from_slice(
             format!(
                 "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}"
@@ -224,15 +231,24 @@ pub fn transcribe(
     timeout: Duration,
 ) -> Result<Transcript, Error> {
     let body = multipart(request, wav);
+    send(request.url, request.api_key, &body, timeout)
+}
+
+/// Posts a form such as [`form`] makes, with `api_key` as a bearer token, and
+/// reads the answer. `timeout` covers the whole request.
+pub fn send(
+    url: &str,
+    api_key: Option<&str>,
+    body: &Body,
+    timeout: Duration,
+) -> Result<Transcript, Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .into();
-    let mut post = agent
-        .post(request.url)
-        .header("Content-Type", &body.content_type);
-    if let Some(key) = request.api_key {
+    let mut post = agent.post(url).header("Content-Type", &body.content_type);
+    if let Some(key) = api_key {
         post = post.header("Authorization", format!("Bearer {key}"));
     }
     let mut response = post.send(&body.bytes[..]).map_err(transport_error)?;
@@ -344,10 +360,23 @@ pub fn parse_response(body: &str) -> Result<Transcript, Error> {
         .collect();
     Ok(Transcript {
         text: text(&json["text"]).trim().to_owned(),
-        language: json["language"].as_str().map(str::to_owned),
+        language: detected_language(&json),
         duration: number(&json["duration"]),
         segments,
     })
+}
+
+/// `language`, or else the first of `languages`, which GPT Transcribe sends as
+/// `[{"code": "de"}]`, as the Windows app reads it.
+fn detected_language(json: &Value) -> Option<String> {
+    if let Some(language) = json["language"].as_str() {
+        return Some(language.to_owned());
+    }
+    json["languages"]
+        .as_array()?
+        .iter()
+        .find_map(|l| l.as_str().or_else(|| l["code"].as_str()))
+        .map(str::to_owned)
 }
 
 fn number(value: &Value) -> Option<f64> {
@@ -526,6 +555,28 @@ mod tests {
     }
 
     #[test]
+    fn repeats_fields_in_their_order() {
+        let wav = encode_wav(&[0.0; 16], usize::MAX).unwrap();
+        let fields = [
+            ("model", "gpt-transcribe"),
+            ("languages[]", "de"),
+            ("languages[]", "en"),
+        ];
+        let body = form(&fields, &wav);
+        let parts = parts(&body);
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[0].1, wav);
+        let values: Vec<_> = parts[1..]
+            .iter()
+            .map(|(headers, value)| (headers.clone(), String::from_utf8(value.clone()).unwrap()))
+            .collect();
+        assert!(values[1].0.ends_with("name=\"languages[]\""));
+        assert_eq!(values[1].1, "de");
+        assert!(values[2].0.ends_with("name=\"languages[]\""));
+        assert_eq!(values[2].1, "en");
+    }
+
+    #[test]
     fn leaves_out_automatic_language_and_blank_prompt() {
         let wav = encode_wav(&[0.0; 16], usize::MAX).unwrap();
         for (language, prompt) in [
@@ -610,6 +661,9 @@ mod tests {
         assert_eq!(transcript.segments[1].end, 2.49);
         assert_eq!(transcript.no_speech_probability(), Some(0.02));
 
+        // GPT Transcribe names the detected languages in a list.
+        let listed = parse_response(r#"{"text": "Hallo", "languages": [{"code": "de"}]}"#);
+        assert_eq!(listed.unwrap().language.as_deref(), Some("de"));
         let plain = parse_response(r#"{"text": "Hi"}"#).unwrap();
         assert_eq!((plain.text.as_str(), plain.segments.len()), ("Hi", 0));
         assert_eq!(plain.no_speech_probability(), None);

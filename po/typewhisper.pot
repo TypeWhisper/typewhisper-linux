@@ -2815,6 +2815,14 @@ msgstr ""
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr ""
 
+#: plugins/openai/manifest.json
+msgid "Transcription Context"
+msgstr ""
+
+#: plugins/openai/manifest.json
+msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
+msgstr ""
+
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
 msgstr ""
@@ -2845,6 +2853,10 @@ msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
+msgid "Cloud speech recognition with OpenAI"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in

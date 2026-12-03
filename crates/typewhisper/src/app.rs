@@ -61,6 +61,7 @@ use crate::pages::plugin::{self, PluginPage};
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
+use crate::plugin_settings;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
 use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
@@ -2325,20 +2326,20 @@ fn add_plugin_pages(app: &Rc<App>) {
         let id = plugin.manifest.id.clone();
         // A plugin that cannot run here has no settings to show, and its
         // key is not read.
-        let settings = if !plugin.is_compatible() {
-            None
-        } else if is_server_engine(&plugin) {
-            Some(show_server_profiles(app, &plugin))
-        } else if is_cloud(&plugin) {
-            Some(show_api_key_group(app, &plugin))
-        } else {
-            None
-        };
+        let mut settings = Vec::new();
+        if plugin.is_compatible() {
+            if is_server_engine(&plugin) {
+                settings.push(show_server_profiles(app, &plugin));
+            } else if is_cloud(&plugin) {
+                settings.push(show_api_key_group(app, &plugin));
+            }
+            settings.extend(show_plugin_settings(app, &plugin));
+        }
         let page = PluginPage::new(
             &plugin,
             engines.contains(&id),
             &tr(plugin_summary(&plugin)),
-            settings.as_ref(),
+            &settings,
         );
         // The same request as the engine picker's.
         page.connect_use(glib::clone!(
@@ -2598,6 +2599,36 @@ fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::Preferenc
     let widget = group.group.clone();
     app.api_keys.borrow_mut().push(group);
     widget
+}
+
+/// The options the plugin lists in its manifest, for its page. A change is
+/// saved right away and reaches the plugin when it runs.
+fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::PreferencesGroup> {
+    let id = plugin.manifest.id.clone();
+    let values = app.settings.borrow().plugin_values(&id);
+    plugin_settings::groups(
+        &plugin.manifest.settings(),
+        &values,
+        glib::clone!(
+            #[weak]
+            app,
+            move |key: &str, value: Value| save_plugin_setting(&app, &id, key, value)
+        ),
+    )
+}
+
+fn save_plugin_setting(app: &App, plugin: &str, key: &str, value: Value) {
+    let saved = app
+        .settings
+        .borrow_mut()
+        .set_plugin_value(plugin, key, value);
+    match saved {
+        Ok(()) => app.request(Request::SettingsChanged(plugin.to_owned())),
+        Err(error) => app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        )),
+    }
 }
 
 /// The server profiles of the OpenAI-compatible engine, for its page.

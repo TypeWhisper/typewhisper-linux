@@ -2516,6 +2516,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-cloud-plugin"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-openai-transcription",
+ "tw-plugin-protocol",
+]
+
+[[package]]
 name = "tw-formats"
 version = "0.1.0"
 dependencies = [
@@ -2581,6 +2590,15 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tw-plugin-protocol",
+]
+
+[[package]]
+name = "tw-plugin-openai"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
 ]
 
 [[package]]

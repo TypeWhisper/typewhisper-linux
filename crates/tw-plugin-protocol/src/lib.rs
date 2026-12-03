@@ -24,6 +24,13 @@
 //! the OpenAI-compatible plugin, answers with a `models` list in the format of
 //! `initialize`, and the host uses it instead of the earlier one.
 //!
+//! A plugin's other options, such as the context OpenAI's GPT Transcribe
+//! takes, are listed in the `settings` of its manifest, each a [`Setting`].
+//! The host shows them on the plugin's page, in the user's language where its
+//! translations have the English text, and sends what the user entered among
+//! the `values` under the setting's `key`. A host that does not know a
+//! setting's `type` leaves it out.
+//!
 //! # Spoken languages
 //!
 //! A transcription plugin says in `initialize` which spoken languages it knows
@@ -331,6 +338,59 @@ pub struct Manifest {
     pub locality: String,
     /// `x64` and `arm64`, as in the Windows plugin catalog.
     pub architectures: Vec<String>,
+    /// The options the host shows on the plugin's page, as written; see
+    /// [`Manifest::settings`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<Value>,
+}
+
+impl Manifest {
+    /// The settings the host can show, in their order. Settings of a type
+    /// this host does not know, or without a key or title, are left out, so
+    /// that a newer plugin still runs.
+    pub fn settings(&self) -> Vec<Setting> {
+        self.settings
+            .iter()
+            .filter_map(|s| serde_json::from_value::<Setting>(s.clone()).ok())
+            .filter(|s| !s.key.trim().is_empty() && !s.title.trim().is_empty())
+            .collect()
+    }
+}
+
+/// An option of a plugin, from the `settings` of its manifest:
+///
+/// ```json
+/// {"key": "transcriptionContext", "type": "text", "multiline": true, "maxLength": 8000,
+///  "title": "Transcription Context", "description": "Optional background for GPT Transcribe."}
+/// ```
+///
+/// The texts are English; the host translates them when its catalog has them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setting {
+    /// The name of the value in [`PluginSettings::values`].
+    pub key: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(flatten)]
+    pub kind: SettingKind,
+}
+
+/// What a [`Setting`] holds, by its `type`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SettingKind {
+    /// A text, sent as a string. Blank when the user entered nothing.
+    #[serde(rename_all = "camelCase")]
+    Text {
+        /// Several lines, such as a description of the recordings.
+        #[serde(default)]
+        multiline: bool,
+        /// The most characters the plugin takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_length: Option<usize>,
+    },
 }
 
 #[cfg(test)]
@@ -464,5 +524,51 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(manifest.protocol_version, PROTOCOL_VERSION);
+        assert!(manifest.settings().is_empty());
+    }
+
+    #[test]
+    fn reads_the_settings_it_knows_and_skips_the_others() {
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id": "com.typewhisper.openai", "name": "OpenAI", "version": "0.1.0",
+            "protocolVersion": 1, "minHostVersion": "0.1.0", "executable": "bin/tw-plugin-openai",
+            "categories": ["transcription"], "locality": "cloud", "architectures": ["arm64"],
+            "settings": [
+                {"key": "transcriptionContext", "type": "text", "multiline": true,
+                 "maxLength": 8000, "title": "Transcription Context",
+                 "description": "Background for GPT Transcribe."},
+                {"key": "region", "type": "region-picker", "title": "Region"},
+                {"key": "name", "type": "text", "title": " "},
+                {"key": "nickname", "type": "text", "title": "Nickname"},
+                "not a setting"
+            ]
+        }))
+        .unwrap();
+        let settings = manifest.settings();
+        assert_eq!(
+            settings,
+            [
+                Setting {
+                    key: "transcriptionContext".into(),
+                    title: "Transcription Context".into(),
+                    description: Some("Background for GPT Transcribe.".into()),
+                    kind: SettingKind::Text {
+                        multiline: true,
+                        max_length: Some(8000)
+                    },
+                },
+                Setting {
+                    key: "nickname".into(),
+                    title: "Nickname".into(),
+                    description: None,
+                    kind: SettingKind::Text {
+                        multiline: false,
+                        max_length: None
+                    },
+                },
+            ]
+        );
+        // The manifest keeps what it does not know, as it was written.
+        assert_eq!(manifest.settings.len(), 5);
     }
 }

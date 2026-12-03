@@ -125,9 +125,10 @@ pub struct PluginPage {
     active: gtk::Box,
     /// The model the engine runs, while this plugin is the engine.
     model_row: adw::ActionRow,
-    /// The plugin's own group, such as its API key. It shows only while the
-    /// plugin can run, as macOS hides the settings of a disabled plugin.
-    settings: Option<adw::PreferencesGroup>,
+    /// The plugin's own groups, such as its API key and the options its
+    /// manifest lists. They show only while the plugin can run, as macOS hides
+    /// the settings of a disabled plugin.
+    settings: Vec<adw::PreferencesGroup>,
     /// Why the plugin does not run.
     notices: adw::PreferencesGroup,
     disabled_row: adw::ActionRow,
@@ -172,13 +173,13 @@ fn removed_in_software() -> String {
 
 impl PluginPage {
     /// `engine` is true for a transcription plugin that can run here.
-    /// `summary` says what using it means; `settings` is the plugin's own
-    /// group, such as its API key.
+    /// `summary` says what using it means; `settings` are the plugin's own
+    /// groups, such as its API key.
     pub fn new(
         plugin: &InstalledPlugin,
         engine: bool,
         summary: &str,
-        settings: Option<&adw::PreferencesGroup>,
+        settings: &[adw::PreferencesGroup],
     ) -> Self {
         let manifest = &plugin.manifest;
         let image = gtk::Image::builder()
@@ -307,8 +308,8 @@ impl PluginPage {
         let page = adw::PreferencesPage::new();
         page.add(&head_group);
         page.add(&notices);
-        if let Some(settings) = settings {
-            page.add(settings);
+        for group in settings {
+            page.add(group);
         }
         page.add(&details);
         page.add(&plugin_group);
@@ -318,7 +319,7 @@ impl PluginPage {
             use_button,
             active,
             model_row,
-            settings: settings.cloned(),
+            settings: settings.to_vec(),
             notices,
             disabled_row,
             enabled,
@@ -528,8 +529,8 @@ impl PluginPage {
         self.showing.set(false);
         self.disabled_row.set_visible(!enabled);
         self.notices.set_visible(!enabled || !self.compatible);
-        if let Some(settings) = &self.settings {
-            settings.set_visible(enabled && self.compatible);
+        for group in &self.settings {
+            group.set_visible(enabled && self.compatible);
         }
         self.refresh_engine_controls();
     }
