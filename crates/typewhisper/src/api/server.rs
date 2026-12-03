@@ -484,8 +484,8 @@ mod tests {
         stream.write_all(b"{}").unwrap();
         let mut out = String::new();
         stream.read_to_string(&mut out).unwrap();
-        assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
-        assert!(out.contains(r#""body":"{}""#), "{out}");
+        assert!(out.starts_with("HTTP/1.1 200 OK"));
+        assert!(out.contains(r#""body":"{}""#));
         let (code, _) = send(
             port,
             b"POST /v1/transcribe HTTP/1.1\r\nAuthorization: Bearer secret\r\n\

@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn makes_version_4_uuids() {
         let id = new_uuid().unwrap();
-        assert!(is_uuid(&id), "{id}");
+        assert!(is_uuid(&id));
         assert_eq!(&id[14..15], "4");
         assert!(!is_uuid("not-a-uuid"));
         assert!(is_uuid("5f0c1c8e-2b8e-4c5a-9d55-0a1b2c3d4e5f"));
