@@ -72,9 +72,9 @@ msgstr "Umschalt"
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
 
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
-msgid "Recording"
-msgstr "Aufnahme"
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Indicator preview"
+msgstr "Indikator-Vorschau"
 
 #: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Ready"
@@ -522,6 +522,10 @@ msgstr "Entladen, um Arbeitsspeicher freizugeben. Es wird mit dem nächsten Dikt
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "Keine Verbindung zur Arbeitsumgebung"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Recording"
+msgstr "Aufnahme"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"

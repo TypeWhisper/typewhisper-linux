@@ -72,9 +72,9 @@ msgstr "Shift"
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
-msgid "Recording"
-msgstr "録音"
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Indicator preview"
+msgstr "インジケーターのプレビュー"
 
 #: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
 msgid "Ready"
@@ -522,6 +522,10 @@ msgstr "メモリを空けるためにアンロードしました。次の音声
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "デスクトップに接続できません"
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Recording"
+msgstr "録音"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"

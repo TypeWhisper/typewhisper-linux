@@ -5,8 +5,10 @@
 //! The GNOME Shell extension gets the layout as JSON, see [`protocol_json`];
 //! the overlay on other desktops takes the same [`Layout`] and [`Details`].
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use gtk::glib;
 use serde_json::{Value, json};
 use tw_platform::i18n::n_;
 use tw_platform::settings::{self, Settings};
@@ -421,6 +423,52 @@ pub struct TargetApp {
     pub icon: Option<String>,
 }
 
+impl TargetApp {
+    /// The app `id` with the name and icon of its desktop file, the first
+    /// `applications/<id>.desktop` in `dirs`. KWin may report a window class
+    /// such as `Firefox`, so the ID in lower case counts too. Without a
+    /// desktop file, the ID is the name.
+    pub fn find(id: &str, dirs: &[PathBuf]) -> Self {
+        let file = glib::KeyFile::new();
+        // A window names its own class, which must not lead out of the
+        // folders.
+        let found = !id.contains('/')
+            && [id.to_owned(), id.to_lowercase()].iter().any(|name| {
+                let path = Path::new("applications").join(format!("{name}.desktop"));
+                file.load_from_dirs(path, dirs, glib::KeyFileFlags::NONE)
+                    .is_ok()
+            });
+        let entry = |key| {
+            found
+                .then(|| file.locale_string("Desktop Entry", key, None).ok())
+                .flatten()
+        };
+        Self {
+            id: id.to_owned(),
+            name: entry("Name")
+                .filter(|name| !name.is_empty())
+                .map_or_else(|| id.to_owned(), String::from),
+            icon: entry("Icon")
+                .filter(|icon| !icon.is_empty())
+                .map(|icon| icon_name(&icon)),
+        }
+    }
+}
+
+/// The icon of a desktop file as `gio::Icon::for_string` takes it: a path,
+/// or a name from the icon theme, which some desktop files give with the
+/// extension of a file.
+fn icon_name(icon: &str) -> String {
+    if Path::new(icon).is_absolute() {
+        return icon.to_owned();
+    }
+    [".png", ".svg", ".xpm"]
+        .iter()
+        .find_map(|extension| icon.strip_suffix(extension))
+        .unwrap_or(icon)
+        .to_owned()
+}
+
 /// What the content of the sides names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Details {
@@ -494,12 +542,31 @@ pub fn visibility_value(visibility: Visibility) -> &'static str {
 mod tests {
     use super::*;
 
+    /// A folder of its own for a test, removed again when it ends.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("tw-indicator-{}-{count}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Settings read from `values`; the tests only read them, so the file
+    /// goes right away.
     fn settings(values: &str) -> Settings {
-        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("tw-indicator-{}-{count}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings.json");
+        let dir = TempDir::new();
+        let path = dir.0.join("settings.json");
         std::fs::write(&path, values).unwrap();
         Settings::load_from(path)
     }
@@ -612,6 +679,86 @@ mod tests {
         assert_eq!(json["right"], "waveform");
         assert_eq!(json["style"], "minimal");
         assert_eq!(json["app"], Value::Null);
+    }
+
+    #[test]
+    fn the_extension_gets_every_field_of_the_layout() {
+        // Each field differs from the default, so that none can fall back to it.
+        let layout = Layout {
+            style: Style::Compact,
+            edge: Edge::Top,
+            alignment: Alignment::Right,
+            screen: Screen::Primary,
+            left: Content::App,
+            right: Content::Workflow,
+        };
+        let details = Details {
+            model: "Parakeet TDT 0.6B v3".to_owned(),
+            workflow: "Polish Dictation".to_owned(),
+            app: Some(TargetApp {
+                id: "org.gnome.TextEditor".to_owned(),
+                name: "Text Editor".to_owned(),
+                icon: Some("org.gnome.TextEditor".to_owned()),
+            }),
+        };
+        let json: Value = serde_json::from_str(&protocol_json(&layout, &details)).unwrap();
+        let expected: Value = serde_json::from_str(
+            r#"{
+                "style": "compact",
+                "position": "top",
+                "alignment": "right",
+                "screen": "primary",
+                "left": "app",
+                "right": "workflow",
+                "model": "Parakeet TDT 0.6B v3",
+                "workflow": "Polish Dictation",
+                "app": {
+                    "id": "org.gnome.TextEditor",
+                    "name": "Text Editor",
+                    "icon": "org.gnome.TextEditor"
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(json, expected);
+    }
+
+    #[test]
+    fn the_target_app_comes_from_its_desktop_file() {
+        let dir = TempDir::new();
+        let applications = dir.0.join("applications");
+        std::fs::create_dir_all(&applications).unwrap();
+        std::fs::write(
+            applications.join("org.example.Editor.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Example Editor\nIcon=org.example.Editor\n",
+        )
+        .unwrap();
+        std::fs::write(
+            applications.join("firefox.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Firefox\nIcon=firefox.png\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.0.join("outside.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Outside\nIcon=outside\n",
+        )
+        .unwrap();
+        let dirs = [dir.0.join("missing"), dir.0.clone()];
+
+        let editor = TargetApp::find("org.example.Editor", &dirs);
+        assert_eq!(editor.name, "Example Editor");
+        assert_eq!(editor.icon.as_deref(), Some("org.example.Editor"));
+        // A window class in other case, and an icon named with its extension.
+        let firefox = TargetApp::find("Firefox", &dirs);
+        assert_eq!(firefox.id, "Firefox");
+        assert_eq!(firefox.icon.as_deref(), Some("firefox"));
+        // No desktop file, or an ID that would lead out of the folders.
+        let unknown = TargetApp::find("org.example.Unknown", &dirs);
+        assert_eq!(
+            (unknown.name.as_str(), unknown.icon),
+            ("org.example.Unknown", None)
+        );
+        assert_eq!(TargetApp::find("../outside", &dirs).icon, None);
     }
 
     #[test]

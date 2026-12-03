@@ -72,8 +72,8 @@ msgstr ""
 msgid "The setting could not be saved: {error}"
 msgstr ""
 
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
-msgid "Recording"
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Indicator preview"
 msgstr ""
 
 #: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
@@ -521,6 +521,10 @@ msgstr ""
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
+msgstr ""
+
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Recording"
 msgstr ""
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs

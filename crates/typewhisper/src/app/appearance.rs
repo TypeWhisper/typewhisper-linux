@@ -404,38 +404,51 @@ pub(super) fn show_state(app: &App, state: &str, text: &str) {
     }
 }
 
-/// The state the indicator shows, and its text: the preview's, the app's, or
-/// `idle` where Visibility hides it.
-fn shown_state(app: &App) -> (String, String) {
-    let appearance = app.appearance.borrow();
-    if appearance.preview.is_some() {
-        return ("recording".to_owned(), tr("Recording"));
+/// The state the indicator shows, and its text: the preview's, the app's
+/// `state`, or `idle` where Visibility hides it. The text is also what screen
+/// readers hear of the indicator.
+fn shown(preview: bool, state: &(String, String), visibility: Visibility) -> (String, String) {
+    if preview {
+        return ("recording".to_owned(), tr("Indicator preview"));
     }
-    let (state, text) = appearance.state.clone();
+    let (state, text) = state.clone();
     if state == "idle" {
-        if appearance.visibility == Visibility::Always {
+        if visibility == Visibility::Always {
             return ("ready".to_owned(), tr("Ready"));
         }
         return (state, text);
     }
-    if appearance.visibility.shows(&state) {
+    if visibility.shows(&state) {
         (state, text)
     } else {
         ("idle".to_owned(), String::new())
     }
 }
 
-/// Sends the state to the extension and, with `overlay`, to the overlay. An
-/// extension that does not take the layout knows no `ready`.
+/// What the extension gets of a state: one that does not take the layout
+/// knows no `ready`, and shows nothing between dictations, as before.
+fn for_extension<'a>(state: &'a str, text: &'a str, takes_layout: bool) -> (&'a str, &'a str) {
+    if state == "ready" && !takes_layout {
+        ("idle", "")
+    } else {
+        (state, text)
+    }
+}
+
+/// Sends the state to the extension and, with `overlay`, to the overlay.
 fn show(app: &App, overlay: bool) {
-    let (state, text) = shown_state(app);
+    let (state, text) = {
+        let appearance = app.appearance.borrow();
+        shown(
+            appearance.preview.is_some(),
+            &appearance.state,
+            appearance.visibility,
+        )
+    };
     let app_state = app.state.borrow();
     if let Some(bridge) = app_state.bridge.as_ref() {
-        if state == "ready" && !bridge.takes_indicator_layout() {
-            bridge.set_state("idle", "");
-        } else {
-            bridge.set_state(&state, &text);
-        }
+        let (state, text) = for_extension(&state, &text, bridge.takes_indicator_layout());
+        bridge.set_state(state, text);
     }
     if overlay && let Some(shown) = app_state.overlay.as_ref() {
         shown.set_state(&state, &text);
@@ -506,19 +519,11 @@ fn target_app(app: &App) -> Option<TargetApp> {
     if let Some(known) = known.filter(|known| known.id == id) {
         return Some(known);
     }
-    let desktop_id = format!("{id}.desktop").to_lowercase();
-    let info = gio::AppInfo::all()
-        .into_iter()
-        .find(|info| info.id().is_some_and(|i| i.to_lowercase() == desktop_id));
-    let name = info
-        .as_ref()
-        .map(|info| info.display_name().to_string())
-        .unwrap_or_else(|| id.clone());
-    let icon = info
-        .and_then(|info| info.icon())
-        .and_then(|icon| IconExt::to_string(&icon))
-        .map(|icon| icon.to_string());
-    Some(TargetApp { id, name, icon })
+    // Only its own desktop file: reading all of them would hold up the
+    // start of the recording.
+    let mut dirs = vec![glib::user_data_dir()];
+    dirs.extend(glib::system_data_dirs());
+    Some(TargetApp::find(&id, &dirs))
 }
 
 /// Whether the preview should run: Appearance is open in the active window
@@ -649,6 +654,57 @@ pub(super) fn notice(app: &App, text: &str, long: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state(state: &str, text: &str) -> (String, String) {
+        (state.to_owned(), text.to_owned())
+    }
+
+    #[test]
+    fn always_shows_the_ready_pill_between_dictations() {
+        let idle = state("idle", "");
+        assert_eq!(
+            shown(false, &idle, Visibility::Always),
+            state("ready", "Ready")
+        );
+        assert_eq!(shown(false, &idle, Visibility::DuringActivity), idle);
+        assert_eq!(shown(false, &idle, Visibility::Never), idle);
+    }
+
+    #[test]
+    fn never_hides_a_dictation_but_shows_where_the_text_went() {
+        assert_eq!(
+            shown(false, &state("inserting", "Inserted"), Visibility::Never),
+            state("idle", "")
+        );
+        assert_eq!(
+            shown(false, &state("recording", "Recording"), Visibility::Never),
+            state("idle", "")
+        );
+        let copied = state("copied", "Copied to clipboard");
+        assert_eq!(shown(false, &copied, Visibility::Never), copied);
+        let error = state("error", "No speech detected");
+        assert_eq!(shown(false, &error, Visibility::Never), error);
+    }
+
+    #[test]
+    fn the_preview_records_under_its_own_name() {
+        for visibility in Visibility::ALL {
+            assert_eq!(
+                shown(true, &state("idle", ""), visibility),
+                state("recording", "Indicator preview")
+            );
+        }
+    }
+
+    #[test]
+    fn an_older_extension_hides_instead_of_showing_ready() {
+        assert_eq!(for_extension("ready", "Ready", false), ("idle", ""));
+        assert_eq!(for_extension("ready", "Ready", true), ("ready", "Ready"));
+        assert_eq!(
+            for_extension("recording", "Recording", false),
+            ("recording", "Recording")
+        );
+    }
 
     #[test]
     fn the_last_change_of_the_capture_switch_wins() {

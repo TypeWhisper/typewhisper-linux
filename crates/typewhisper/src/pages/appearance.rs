@@ -366,8 +366,10 @@ fn position_row() -> (adw::PreferencesRow, Vec<gtk::ToggleButton>, gtk::Label) {
         rows[index / 3].append(&button);
         buttons.push(button);
     }
+    // A group of the six positions, which screen readers name "Position".
     let screen = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
+        .accessible_role(gtk::AccessibleRole::Group)
         .css_classes(["tw-screen"])
         .width_request(260)
         .height_request(150)
