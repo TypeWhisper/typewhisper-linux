@@ -13,8 +13,10 @@
 //! which no distribution ships yet.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use futures_util::StreamExt;
+use futures_util::lock::Mutex;
 
 use crate::zbus::{self, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant};
 
@@ -23,6 +25,13 @@ const PATH: &str = "/org/freedesktop/PackageKit";
 const INTERFACE: &str = "org.freedesktop.PackageKit";
 const TRANSACTION: &str = "org.freedesktop.PackageKit.Transaction";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const BUS: &str = "org.freedesktop.DBus";
+
+/// Installs and removals of this process, one at a time. A removal checks
+/// in a simulation what it would take along; another change between that
+/// and the removal could make it take more, such as the app once the last
+/// other plugin is gone.
+static CHANGES: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 // PkFilterEnum, as bits: 1 << value.
 const FILTER_NONE: u64 = 1 << 1;
@@ -418,13 +427,16 @@ impl PackageKit {
 
     /// Reads the repositories' package lists again, as `apt update` does.
     /// Unless `interactive`, PackageKit fails where polkit would ask for a
-    /// password.
+    /// password. Without `force`, dnf keeps lists it does not consider
+    /// expired yet, by default for 48 hours, so a package released since
+    /// stays unknown.
     pub async fn refresh(
         &self,
         interactive: bool,
+        force: bool,
         progress: impl FnMut(Progress),
     ) -> Result<(), Failure> {
-        self.transaction(interactive, "RefreshCache", &(false,), progress)
+        self.transaction(interactive, "RefreshCache", &(force,), progress)
             .await?
             .result()
             .map(drop)
@@ -437,6 +449,7 @@ impl PackageKit {
         progress: impl FnMut(Progress),
     ) -> Result<(), Failure> {
         let ids: Vec<&str> = packages.iter().map(PackageId::as_str).collect();
+        let _change = CHANGES.lock().await;
         self.transaction(true, "InstallPackages", &(ONLY_TRUSTED, ids), progress)
             .await?
             .result()
@@ -453,6 +466,8 @@ impl PackageKit {
         progress: impl FnMut(Progress),
     ) -> Result<(), Failure> {
         let ids: Vec<&str> = packages.iter().map(PackageId::as_str).collect();
+        // Held until the removal is done, so that the simulation still holds.
+        let _change = CHANGES.lock().await;
         let simulated = self
             .transaction(
                 false,
@@ -526,7 +541,18 @@ impl PackageKit {
             .sender(owner.as_str())
             .path(path.as_str())
             .build()?;
-        let mut messages = MessageStream::for_match_rule(rule, connection, None).await?;
+        let signals = MessageStream::for_match_rule(rule, connection, None).await?;
+        // PackageKit may stop before the transaction finishes, as when it
+        // crashes; its signals then never come.
+        let rule = MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(BUS)
+            .interface(BUS)
+            .member("NameOwnerChanged")
+            .arg(0, SERVICE)
+            .build()?;
+        let owners = MessageStream::for_match_rule(rule, connection, None).await?;
+        let mut messages = futures_util::stream::select(signals, owners);
         let mut hints = vec![
             format!("interactive={interactive}"),
             "background=false".to_owned(),
@@ -600,6 +626,16 @@ impl PackageKit {
                 }
                 // The transaction went away without saying how it ended.
                 (Some(TRANSACTION), "Destroy") => break,
+                (Some(BUS), "NameOwnerChanged") => {
+                    if let Ok((_name, old, _new)) = body.deserialize::<(String, String, String)>()
+                        && old == owner.as_str()
+                    {
+                        // What it changed before is unknown.
+                        return Err(Failure::Failed(
+                            "PackageKit stopped before the transaction finished".to_owned(),
+                        ));
+                    }
+                }
                 (Some(PROPERTIES), "PropertiesChanged") => {
                     let Ok((changed_interface, changed, _)) =
                         body.deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()

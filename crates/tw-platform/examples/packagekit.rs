@@ -42,7 +42,7 @@ async fn run(command: &str, names: &[&str]) -> Result<(), tw_platform::packageki
                 println!("{filter:?}: {:?}", kit.resolve(names, filter).await?);
             }
         }
-        "refresh" => kit.refresh(true, show).await?,
+        "refresh" => kit.refresh(true, true, show).await?,
         "install" => {
             let found = kit.resolve(names, Filter::Available).await?;
             println!("installing {found:?}");

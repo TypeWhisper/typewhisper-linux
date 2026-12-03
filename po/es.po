@@ -290,7 +290,7 @@ msgid "The plugin folder cannot be found."
 msgstr "No se encuentra la carpeta de plugins."
 
 #. Leave {plugin} as it is.
-#: crates/typewhisper/src/app/installer.rs
+#: crates/typewhisper/src/app/installer.rs crates/typewhisper/src/app/packages.rs
 msgid "{plugin} could not be uninstalled."
 msgstr "No se pudo desinstalar {plugin}."
 

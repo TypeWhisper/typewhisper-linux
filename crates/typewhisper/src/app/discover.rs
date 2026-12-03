@@ -320,7 +320,7 @@ async fn typewhisper_repository(kit: &PackageKit, reread: bool) -> Result<(bool,
     if !reread {
         return Ok((false, false));
     }
-    if let Err(error) = kit.refresh(false, |_| {}).await {
+    if let Err(error) = kit.refresh(false, false, |_| {}).await {
         eprintln!("typewhisper: reading the package lists: {error}");
     }
     Ok((has_typewhisper_repository(&kit.repositories().await?), true))
@@ -755,13 +755,7 @@ pub(super) fn uninstall_package(
             .map(|package| package.name.clone())
     };
     if let Some(package) = package {
-        packages::uninstall(
-            app,
-            &plugin.manifest.id,
-            &plugin.manifest.name,
-            &package,
-            data,
-        );
+        packages::uninstall(app, plugin, &package, data);
     }
 }
 

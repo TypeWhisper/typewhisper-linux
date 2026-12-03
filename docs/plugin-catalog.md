@@ -319,8 +319,9 @@ manager's command for a package the catalog names.
 
 A native install (APT, DNF, zypper) installs and removes the catalog's plugin
 packages through PackageKit on the system bus, as GNOME Software does.
-"Install" on a row finds the package, reads the package lists once more if
-PackageKit does not know it yet, and installs it with `ONLY_TRUSTED`. The
+"Install" on a row finds the package, reads the package lists once more
+from the servers if PackageKit does not know it yet (dnf keeps them for 48
+hours otherwise), and installs it with `ONLY_TRUSTED`. The
 desktop asks for the password through polkit, and the row says "Waiting for
 authentication…" meanwhile; a dismissed dialog leaves "Retry". If PackageKit
 asks about a repository key, the app trusts it only when its full

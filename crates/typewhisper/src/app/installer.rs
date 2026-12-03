@@ -541,12 +541,7 @@ pub(super) fn cancel(app: &Rc<App>, id: &str) {
 /// may have moved its folder.
 pub(super) fn uninstall(app: &Rc<App>, id: &str, data: bool) {
     let plugins = app.state.borrow().plugins.clone();
-    // The ID names its folder in plugin-data, so it must not lead elsewhere.
-    let models = if data && store::is_folder_name(id) {
-        tw_platform::plugin_data_path(id).ok()
-    } else {
-        None
-    };
+    let models = if data { data_folder(id) } else { None };
     {
         let mut installer = app.installer.borrow_mut();
         let removal = plan_removal(&plugins, installer.store.as_ref(), id, data, models);
@@ -578,6 +573,14 @@ pub(super) fn uninstall(app: &Rc<App>, id: &str, data: bool) {
     }
     app.request(Request::FindEngines);
     show(app);
+}
+
+/// The plugin's folder in plugin-data. The ID names it, so an ID that could
+/// lead elsewhere has none.
+pub(super) fn data_folder(id: &str) -> Option<PathBuf> {
+    store::is_folder_name(id)
+        .then(|| tw_platform::plugin_data_path(id).ok())
+        .flatten()
 }
 
 /// The removal of the plugin with this ID as it is installed now, with
@@ -939,17 +942,9 @@ pub(super) fn begin_package_removal(app: &App, id: &str, name: &str) -> bool {
 }
 
 /// PackageKit removed the package: the next search forgets the plugin, and
-/// with `data` removes its models, settings and secrets.
-pub(super) fn package_removed(app: &Rc<App>, id: &str, name: &str, data: bool) {
-    // The ID names its folder in plugin-data, so it must not lead elsewhere.
-    let models = if data && store::is_folder_name(id) {
-        tw_platform::plugin_data_path(id).ok()
-    } else {
-        None
-    };
-    if data && models.is_none() {
-        eprintln!("typewhisper: the data of {id} has no folder to remove");
-    }
+/// with `models`, its folder in plugin-data, removes its models, settings
+/// and secrets.
+pub(super) fn package_removed(app: &Rc<App>, id: &str, name: &str, models: Option<PathBuf>) {
     app.installer.borrow_mut().pending.push(Change::Forget {
         id: id.to_owned(),
         name: name.to_owned(),

@@ -7,12 +7,14 @@
 //! search of the engines finds the plugin in `/usr/lib/typewhisper/plugins`,
 //! or no longer finds it, as after a download.
 
+use std::path::Path;
 use std::rc::Rc;
 
 use gtk::glib;
 use tw_platform::i18n::tr_with;
 use tw_platform::packagekit::{Failure, Filter, PackageKit, Progress};
 use tw_plugin_catalog::REPOSITORY_KEYS;
+use tw_plugin_host::InstalledPlugin;
 
 use super::App;
 use super::installer::{self, PackagePhase};
@@ -49,7 +51,8 @@ pub(super) fn install(app: &Rc<App>, id: &str, name: &str, package: &str) {
 
 /// Finds the package and installs it. A package that is not there yet may
 /// be in a repository set up since PackageKit last read the package lists,
-/// so they are read once more. A repository key PackageKit asks about is
+/// or newer than the lists dnf keeps, so they are read once more from the
+/// servers. A repository key PackageKit asks about is
 /// trusted only if it is TypeWhisper's.
 async fn install_package(package: &str, mut progress: impl FnMut(Progress)) -> Result<(), Failure> {
     let kit = PackageKit::connect().await?;
@@ -60,7 +63,7 @@ async fn install_package(package: &str, mut progress: impl FnMut(Progress)) -> R
         if !kit.resolve(&names, Filter::Installed).await?.is_empty() {
             return Ok(());
         }
-        kit.refresh(true, &mut progress).await?;
+        kit.refresh(true, true, &mut progress).await?;
         found = kit.resolve(&names, Filter::Available).await?;
         if found.is_empty() {
             return Err(Failure::NotFound);
@@ -75,19 +78,39 @@ async fn install_package(package: &str, mut progress: impl FnMut(Progress)) -> R
     }
 }
 
-/// Removes the package `package` of the installed plugin `id`, named
-/// `name`, from its page; with `data` also its models, settings and API key.
-pub(super) fn uninstall(app: &Rc<App>, id: &str, name: &str, package: &str, data: bool) {
+/// Removes the package `package` of the installed plugin from its page;
+/// with `data` also its models, settings and API key.
+pub(super) fn uninstall(app: &Rc<App>, plugin: &InstalledPlugin, package: &str, data: bool) {
+    let (id, name) = (&plugin.manifest.id, &plugin.manifest.name);
+    // As for a download: data without a folder to remove from stops it
+    // before anything is gone.
+    let models = if data {
+        let Some(folder) = installer::data_folder(id) else {
+            app.toast(&tr_with(
+                "{plugin} could not be uninstalled.",
+                &[("plugin", name)],
+            ));
+            return;
+        };
+        Some(folder)
+    } else {
+        None
+    };
     if !installer::begin_package_removal(app, id, name) {
         return;
     }
-    let (id, name, package) = (id.to_owned(), name.to_owned(), package.to_owned());
+    let (id, name, package, dir) = (
+        id.clone(),
+        name.clone(),
+        package.to_owned(),
+        plugin.dir.clone(),
+    );
     glib::spawn_future_local(glib::clone!(
         #[strong]
         app,
         async move {
-            match remove_package(&package).await {
-                Ok(()) => installer::package_removed(&app, &id, &name, data),
+            match remove_package(&package, &dir).await {
+                Ok(()) => installer::package_removed(&app, &id, &name, models),
                 Err(failure) => {
                     eprintln!("typewhisper: removing {package}: {failure}");
                     installer::package_removal_failed(&app, &id);
@@ -100,12 +123,18 @@ pub(super) fn uninstall(app: &Rc<App>, id: &str, name: &str, package: &str, data
     ));
 }
 
-async fn remove_package(package: &str) -> Result<(), Failure> {
+/// Removes the package that holds the plugin in `dir`.
+async fn remove_package(package: &str, dir: &Path) -> Result<(), Failure> {
     let kit = PackageKit::connect().await?;
     let found = kit.resolve(&[package], Filter::Installed).await?;
-    // Removed meanwhile, as from a terminal.
     if found.is_empty() {
-        return Ok(());
+        // Removed meanwhile, as from a terminal, unless the plugin is still
+        // there: then another package holds it.
+        return if dir.exists() {
+            Err(Failure::NotFound)
+        } else {
+            Ok(())
+        };
     }
     kit.remove(&found, |_| {}).await
 }
