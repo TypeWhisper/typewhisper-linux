@@ -310,5 +310,6 @@ mod tests {
         let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["executable"], "bin/tw-plugin-mistral");
+        assert_eq!(manifest["dictionaryTerms"]["support"], "supported");
     }
 }
