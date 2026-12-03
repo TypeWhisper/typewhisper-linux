@@ -689,6 +689,41 @@ impl Scales {
         true
     }
 
+    /// Whether `value`, said after the group `current`, fills a lower place
+    /// of the same number, as "drei" after "zwanzig" or "zwanzig" after
+    /// "hundert". In "zehn zwanzig" or "vingt trente" each word is a number
+    /// of its own, as is a zero after a number. The group stays below the
+    /// last scale, so "tausend zweitausend" is two numbers too. The macOS
+    /// app adds such words and writes 30 and 3000.
+    fn continues(&self, current: i64, value: i64) -> bool {
+        if self.last > 0 && current.saturating_add(value) >= self.last {
+            return false;
+        }
+        if current <= 0 {
+            return true;
+        }
+        if value <= 0 || (10..20).contains(&(current % 100)) {
+            return false;
+        }
+        value < lowest_place(current)
+    }
+
+    /// The group `current` with "hundred" after it: the hundred multiplies
+    /// the count said last, as in "neunzehn hundert" (1900) or "zweitausend
+    /// drei hundert" (2300). `None` where the group has its hundreds already
+    /// or the count is too large, as in "hundert hundert": the hundred then
+    /// starts a number of its own. The macOS app multiplies the whole group
+    /// and writes 10000.
+    fn times_hundred(&self, current: i64) -> Option<i64> {
+        let count = current % 1_000;
+        let thousands = current - count;
+        if count >= 100 || (thousands > 0 && count >= 10) {
+            return None;
+        }
+        let group = thousands.checked_add(count.max(1).checked_mul(100)?)?;
+        (self.last == 0 || group < self.last).then_some(group)
+    }
+
     /// The sum of the scaled groups so far.
     fn total(&self) -> i64 {
         self.total
@@ -698,6 +733,18 @@ impl Scales {
     fn value(&self, current: i64) -> i64 {
         self.total.saturating_add(current)
     }
+}
+
+/// The place of the last nonzero digit of `value`, which is above zero: 10
+/// for 120, 1000 for 2000.
+fn lowest_place(value: i64) -> i64 {
+    let mut place: i64 = 1;
+    while let Some(next) = place.checked_mul(10)
+        && value % next == 0
+    {
+        place = next;
+    }
+    place
 }
 
 /// Lower case without accents, as Foundation's case- and

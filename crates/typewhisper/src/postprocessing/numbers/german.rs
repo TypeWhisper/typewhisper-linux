@@ -91,6 +91,8 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let mut index = start;
     let mut consumed = false;
     let mut last_was_plain_small_number = false;
+    // Where the count before a "hundert" starts, and the group before it.
+    let mut count: Option<(usize, i64)> = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -109,10 +111,20 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         }
 
         if word == "hundert" {
-            current = current.max(1).saturating_mul(100);
+            let Some(group) = scales.times_hundred(current) else {
+                // "zweihundert drei hundert": the count belongs to this
+                // hundert, so the number ends before it.
+                if let Some((start, before)) = count {
+                    index = start;
+                    current = before;
+                }
+                break;
+            };
+            current = group;
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
 
@@ -131,6 +143,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
 
@@ -138,9 +151,10 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         let Some(value) = parse_compound(word, allows_article_one) else {
             break;
         };
-        if last_was_plain_small_number && value < 10 {
+        if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
             break;
         }
+        count = (value < 100).then_some((index, current));
         current = current.saturating_add(value);
         index += 1;
         consumed = true;

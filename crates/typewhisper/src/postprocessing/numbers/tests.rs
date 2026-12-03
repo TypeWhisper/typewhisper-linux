@@ -839,3 +839,44 @@ fn han_numbers_before_counters_kana_and_punctuation_convert() {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
 }
+
+// Linux addition: words that cannot continue one number start the next,
+// and the separator between them stays. The macOS app adds them: 30 Euro,
+// 50 minutes.
+#[test]
+fn words_that_cannot_continue_a_number_start_the_next() {
+    for (spoken, language, expected) in [
+        ("zehn-zwanzig Euro", "de", "10-20 Euro"),
+        ("fünf-zehn Minuten", "de", "5-10 Minuten"),
+        ("zwanzig dreißig", "de", "20 30"),
+        ("drei zwanzig", "de", "3 20"),
+        ("tausend zweitausend", "de", "1000 2000"),
+        ("hundert hundert", "de", "100 100"),
+        ("zweihundert drei hundert", "de", "200 300"),
+        ("zwanzig null", "de", "20 0"),
+        ("vingt-trente minutes", "fr", "20-30 minutes"),
+        ("dix vingt", "fr", "10 20"),
+        ("cent cent", "fr", "100 100"),
+        ("deux cent trois cents", "fr", "200 300"),
+        ("diez veinte", "es", "10 20"),
+        ("doscientos trescientos", "es", "200 300"),
+        ("tien twintig", "nl", "10 20"),
+        ("honderd honderd", "nl", "100 100"),
+        ("one hundred two hundred", "en", "100 200"),
+        ("one hundred and two hundred", "en", "100 and 200"),
+        // Numbers that are one still are.
+        ("zwanzig drei", "de", "23"),
+        ("neunzehn hundert neunzig", "de", "1990"),
+        ("zweitausend drei hundert", "de", "2300"),
+        ("tausend neun hundert", "de", "1900"),
+        ("drei und zwanzig", "de", "23"),
+        ("mille neuf cent quatre vingt dix", "fr", "1990"),
+        ("deux cent trois", "fr", "203"),
+        ("ciento veinte", "es", "120"),
+        ("honderd en een", "nl", "101"),
+        ("one hundred twenty three", "en", "123"),
+        ("nineteen hundred", "en", "1900"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}

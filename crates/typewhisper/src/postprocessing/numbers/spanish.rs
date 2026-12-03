@@ -146,6 +146,9 @@ fn parse_integer(
             continue;
         }
         if let Some(hundred) = hundred_value(word) {
+            if !scales.continues(current, hundred) {
+                break;
+            }
             current = current.saturating_add(hundred);
             index += 1;
             consumed = true;
@@ -164,7 +167,7 @@ fn parse_integer(
         let Some((value, next)) = parse_under_hundred(words, index, allow_article_one) else {
             break;
         };
-        if last_was_plain_small_number && value < 10 {
+        if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
             break;
         }
         current = current.saturating_add(value);

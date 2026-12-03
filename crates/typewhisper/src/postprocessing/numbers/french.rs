@@ -89,6 +89,8 @@ fn parse_integer(
     let mut index = start;
     let mut consumed = false;
     let mut last_was_plain_small_number = false;
+    // Where the count before a "cent" starts, and the group before it.
+    let mut count: Option<(usize, i64)> = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -107,13 +109,24 @@ fn parse_integer(
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
         if matches!(word, "cent" | "cents") {
-            current = current.max(1).saturating_mul(100);
+            let Some(group) = scales.times_hundred(current) else {
+                // "deux cent trois cents": the count belongs to this cent,
+                // so the number ends before it.
+                if let Some((start, before)) = count {
+                    index = start;
+                    current = before;
+                }
+                break;
+            };
+            current = group;
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
 
@@ -128,9 +141,10 @@ fn parse_integer(
         let Some((value, next)) = parse_under_hundred(words, index, allow_article_one) else {
             break;
         };
-        if last_was_plain_small_number && value < 10 {
+        if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
             break;
         }
+        count = Some((index, current));
         current = current.saturating_add(value);
         index = next;
         consumed = true;

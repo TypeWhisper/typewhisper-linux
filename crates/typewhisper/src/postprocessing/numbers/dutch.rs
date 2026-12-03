@@ -95,6 +95,8 @@ fn parse_integer(
     let mut index = start;
     let mut consumed = false;
     let mut last_was_plain_small_number = false;
+    // Where the count before a "honderd" starts, and the group before it.
+    let mut count: Option<(usize, i64)> = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -102,7 +104,9 @@ fn parse_integer(
         if word == "en"
             && let Some((value, next)) =
                 parse_optional_and_remainder(words, index, current, scales.total())
+            && scales.continues(current, value)
         {
+            count = None;
             current = current.saturating_add(value);
             index = next;
             consumed = true;
@@ -123,13 +127,24 @@ fn parse_integer(
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
         if word == "honderd" {
-            current = current.max(1).saturating_mul(100);
+            let Some(group) = scales.times_hundred(current) else {
+                // "tweehonderd drie honderd": the count belongs to this
+                // honderd, so the number ends before it.
+                if let Some((start, before)) = count {
+                    index = start;
+                    current = before;
+                }
+                break;
+            };
+            current = group;
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
 
@@ -144,9 +159,10 @@ fn parse_integer(
         let Some((value, next)) = parse_segment(words, index, allow_article_one) else {
             break;
         };
-        if last_was_plain_small_number {
+        if last_was_plain_small_number || !scales.continues(current, value) {
             break;
         }
+        count = (value < 100).then_some((index, current));
         current = current.saturating_add(value);
         index = next;
         consumed = true;
