@@ -3,6 +3,7 @@ mod catalog;
 mod cloud;
 mod dbusmenu;
 mod engine_setup;
+mod file_queue;
 mod formatting;
 mod hotkeys;
 mod kglobalaccel;
@@ -24,6 +25,7 @@ mod silence;
 mod sounds;
 mod status_menu;
 mod terminals;
+mod transcript_export;
 mod tray;
 mod waveform;
 mod window;
@@ -49,7 +51,12 @@ fn main() -> gtk::glib::ExitCode {
         restart::collect_previous_children();
     }
     tw_platform::i18n::init();
-    let application = adw::Application::builder().application_id(APP_ID).build();
+    // Files given to the app, as Open With in the file manager passes them,
+    // go to File Transcription.
+    let application = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
     // GLib 2.80 and later answer --version with it.
     if application.find_property("version").is_some() {
         application.set_property("version", env!("CARGO_PKG_VERSION"));
@@ -62,7 +69,16 @@ fn main() -> gtk::glib::ExitCode {
         &tw_platform::i18n::tr("Start without opening the window, as at login"),
         None,
     );
+    application.add_main_option(
+        app::FILES_OPTION,
+        gtk::glib::Char::from(0),
+        gtk::glib::OptionFlags::NONE,
+        gtk::glib::OptionArg::None,
+        &tw_platform::i18n::tr("Open File Transcription"),
+        None,
+    );
     application.connect_handle_local_options(app::handle_local_options);
+    application.connect_open(app::open);
     application.connect_startup(move |application| {
         app::startup(application, restart_page.as_deref());
     });

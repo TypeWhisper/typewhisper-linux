@@ -32,6 +32,14 @@ GNOME while the extension is off, the app shows it from a tray icon
 (StatusNotifierItem), as KDE Plasma, XFCE, Cinnamon and GNOME's AppIndicator
 extension display it.
 
+File Transcription transcribes audio and video files with the engine and model
+of Dictation, in a plugin process of its own, so dictating goes on meanwhile.
+Files come from the file dialog, by dropping them on the page, from Open With in
+the file manager or as `typewhisper <files>`. GStreamer reads them, with the
+codecs the distribution or the Flatpak runtime has. Transcripts export as plain
+text, Markdown, SRT or WebVTT, with the timestamps of the engines that give them,
+and can be saved automatically as each file is done.
+
 As on macOS, a dictation can play a sound when the recording starts, when its
 text is in and at an error: one of the app's own sounds, a sound of the desktop's
 sound theme, or a file the user added. The start sound plays once the microphone
@@ -112,13 +120,13 @@ Service, and inside Flatpak a keyring file that the Secret portal unlocks.
 Fedora:
 
 ```sh
-sudo dnf install gcc gcc-c++ cargo rust gettext cmake clang-devel gtk4-devel gtk4-layer-shell-devel libadwaita-devel pulseaudio-libs-devel
+sudo dnf install gcc gcc-c++ cargo rust gettext cmake clang-devel gtk4-devel gtk4-layer-shell-devel libadwaita-devel pulseaudio-libs-devel gstreamer1-devel
 cargo build --workspace
 cargo test --workspace
 cargo run -p typewhisper
 ```
 
-Ubuntu 26.04: install `build-essential gettext cmake libclang-dev libgtk-4-dev libgtk4-layer-shell-dev libadwaita-1-dev libpulse-dev`
+Ubuntu 26.04: install `build-essential gettext cmake libclang-dev libgtk-4-dev libgtk4-layer-shell-dev libadwaita-1-dev libpulse-dev libgstreamer1.0-dev`
 and Rust through rustup.
 
 The Whisper plugin compiles whisper.cpp from source with CMake, and bindgen reads

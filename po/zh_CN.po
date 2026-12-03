@@ -55,7 +55,7 @@ msgstr "TypeWhisper 无权输入。请在桌面的对话框中允许远程交互
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper 无权使用剪贴板。请在桌面的对话框中允许访问剪贴板。"
 
-#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
 msgstr "已取消"
 
@@ -189,7 +189,7 @@ msgstr "GNOME Software 或 Discover 无法打开该附加组件。请改为在�
 msgid "Close"
 msgstr "关闭"
 
-#: crates/typewhisper/src/app/discover.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Copy"
 msgstr "复制"
 
@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr "无法重启 TypeWhisper：{error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
@@ -231,6 +231,99 @@ msgstr "自定义声音文件夹不可用。"
 #: crates/typewhisper/src/app/feedback.rs
 msgid "The sound could not be added: {error}"
 msgstr "无法添加声音：{error}"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Some files were left out. Only audio and video files can be transcribed."
+msgstr "部分文件已被略过。只能转录音频和视频文件。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Audio and video files"
+msgstr "音频和视频文件"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Choose Files"
+msgstr "选择文件"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+msgid "Copied to clipboard"
+msgstr "已复制到剪贴板"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The file could not be read."
+msgstr "无法读取该文件。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+msgid "The plugin host crashed."
+msgstr "插件主机崩溃了。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
+msgid "An API key is required for transcription."
+msgstr "转录需要 API 密钥。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+msgid "The speech model stopped unexpectedly."
+msgstr "语音模型意外停止。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "GStreamer is not available: {error}"
+msgstr "GStreamer 不可用：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The file could not be read: {error}"
+msgstr "无法读取文件：{error}"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "This is not an audio or video file."
+msgstr "这不是音频或视频文件。"
+
+#. Leave {codec} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The system lacks the {codec} to read this file."
+msgstr "系统缺少读取此文件所需的 {codec}。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The system lacks a decoder for the audio of this file."
+msgstr "系统缺少此文件音频的解码器。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The file has no audio."
+msgstr "此文件没有音频。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Couldn't save the transcript automatically. Choose an auto-save folder."
+msgstr "无法自动保存转录。请选择自动保存文件夹。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All"
+msgstr "导出全部"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export Transcript"
+msgstr "导出转录"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The file dialog could not be opened: {error}"
+msgstr "无法打开文件对话框：{error}"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Select Auto-Save Folder"
+msgstr "选择自动保存文件夹"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Export Failed"
+msgstr "导出失败"
+
+#. Leave {files} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "These transcripts weren't saved:\n{files}"
+msgstr "以下转录未保存：\n{files}"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "OK"
+msgstr "好"
 
 #: crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
@@ -384,10 +477,6 @@ msgstr "无引擎"
 msgid "Starting…"
 msgstr "正在启动…"
 
-#: crates/typewhisper/src/app.rs
-msgid "The speech model stopped unexpectedly."
-msgstr "语音模型意外停止。"
-
 #. Leave {size} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "Connect to the internet to download it ({size})."
@@ -409,10 +498,6 @@ msgstr "正在加载模型…"
 msgid "This server profile still needs a server URL and a transcription model."
 msgstr "此服务器配置文件还需要服务器 URL 和转录模型。"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
-msgid "An API key is required for transcription."
-msgstr "转录需要 API 密钥。"
-
 #. Leave {server} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "Sends recordings to {server}."
@@ -430,7 +515,7 @@ msgstr "未连接到桌面"
 msgid "Recording"
 msgstr "录音"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr "正在转录…"
 
@@ -584,10 +669,6 @@ msgid "API key removed."
 msgstr "API 密钥已移除。"
 
 #: crates/typewhisper/src/app.rs
-msgid "The plugin host crashed."
-msgstr "插件主机崩溃了。"
-
-#: crates/typewhisper/src/app.rs
 msgid "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why."
 msgstr "已安装的语音引擎无法在此版本的 TypeWhisper 中运行。原因见各插件页面。"
 
@@ -615,10 +696,6 @@ msgstr "未检测到语音"
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
 msgstr "语音模型已停止，正在重新启动…"
-
-#: crates/typewhisper/src/app.rs
-msgid "Copied to clipboard"
-msgstr "已复制到剪贴板"
 
 #: crates/typewhisper/src/app.rs
 msgid "Not inserted. Copy the text from the review window."
@@ -1390,6 +1467,10 @@ msgstr "中文"
 msgid "Start without opening the window, as at login"
 msgstr "像登录时一样启动，不打开窗口"
 
+#: crates/typewhisper/src/main.rs
+msgid "Open File Transcription"
+msgstr "打开文件转录"
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr "直接插入"
@@ -1734,6 +1815,174 @@ msgstr "复制命令"
 #: crates/typewhisper/src/pages/discover.rs
 msgid "{count} Functions"
 msgstr "{count} 个功能"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Set up an engine on Dictation to transcribe files."
+msgstr "请先在“听写”中设置引擎，才能转录文件。"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Open Dictation"
+msgstr "打开听写"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Choose Files…"
+msgstr "选择文件…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Drop audio or video files here"
+msgstr "将音频或视频文件拖到此处"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "or"
+msgstr "或"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Add Files…"
+msgstr "添加文件…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Copy All Text"
+msgstr "复制全部文本"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as Text"
+msgstr "全部导出为文本"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as Markdown"
+msgstr "全部导出为 Markdown"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as SRT"
+msgstr "全部导出为 SRT"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as VTT"
+msgstr "全部导出为 VTT"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcribe All"
+msgstr "全部转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Stop"
+msgstr "停止"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Clear All"
+msgstr "全部清除"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcribe All uses the engine, the model and the spoken language set on Dictation."
+msgstr "“全部转录”使用“听写”中设置的引擎、模型和口语语言。"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save transcripts"
+msgstr "自动保存转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Saves each file transcribed at the top of this page when it finishes."
+msgstr "在本页顶部转录的每个文件完成后自动保存。"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save format"
+msgstr "自动保存格式"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save folder"
+msgstr "自动保存文件夹"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Select Folder…"
+msgstr "选择文件夹…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Select Auto-Save Folder…"
+msgstr "选择自动保存文件夹…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-Save"
+msgstr "自动保存"
+
+#. Leave {processed} and {total} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "{processed} of {total} files"
+msgstr "{processed}/{total} 个文件"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "No folder selected"
+msgstr "未选择文件夹"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Next to the original file"
+msgstr "与原始文件相同的位置"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Forget the Auto-Save Folder"
+msgstr "取消自动保存文件夹"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Save Next to the Original File"
+msgstr "保存到原始文件旁边"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Copy the transcript of {file}"
+msgstr "复制 {file} 的转录"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export the transcript of {file}"
+msgstr "导出 {file} 的转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr "移除"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Remove {file}"
+msgstr "移除 {file}"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcript of {file}"
+msgstr "{file} 的转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Waiting"
+msgstr "等待中"
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Done"
+msgstr "完成"
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/sounds.rs
+msgid "Error"
+msgstr "错误"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Loading audio"
+msgstr "正在加载音频"
+
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Loading audio {percent}%"
+msgstr "正在加载音频 {percent}%"
+
+#. Leave {audio} and {seconds} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Audio {audio} s · processed in {seconds} s"
+msgstr "音频 {audio} 秒 · 处理用时 {seconds} 秒"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "No text found"
+msgstr "未找到文本"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Saved as {file}"
+msgstr "已保存为 {file}"
 
 #: crates/typewhisper/src/pages/general.rs
 msgid "App Language"
@@ -2230,10 +2479,6 @@ msgstr "上移 {language}"
 msgid "Move {language} down"
 msgstr "下移 {language}"
 
-#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr "移除"
-
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Remove {language}"
@@ -2246,10 +2491,6 @@ msgstr "搜索语言…"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "No languages found"
 msgstr "未找到语言"
-
-#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Done"
-msgstr "完成"
 
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
@@ -2610,10 +2851,6 @@ msgid "Transcription success"
 msgstr "转录成功"
 
 #: crates/typewhisper/src/sounds.rs
-msgid "Error"
-msgstr "错误"
-
-#: crates/typewhisper/src/sounds.rs
 msgid "None"
 msgstr "无"
 
@@ -2665,6 +2902,10 @@ msgstr "恢复听写快捷键"
 #: crates/typewhisper/src/status_menu.rs
 msgid "Pause Dictation Hotkeys"
 msgstr "暂停听写快捷键"
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Transcribe File…"
+msgstr "转录文件…"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Copy Last Transcription"
@@ -2729,6 +2970,22 @@ msgstr "将“{app_id}”添加为应用 ID"
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps"
 msgstr "选择应用"
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Plain Text (.txt)"
+msgstr "纯文本（.txt）"
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Markdown (.md)"
+msgstr "Markdown (.md)"
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Subtitles with timecodes (.srt)"
+msgstr "带时间码的字幕 (.srt)"
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Subtitles with timecodes (.vtt)"
+msgstr "带时间码的字幕 (.vtt)"
 
 #: crates/typewhisper/src/window.rs
 msgid "Home"

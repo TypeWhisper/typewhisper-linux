@@ -55,7 +55,7 @@ msgstr ""
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr ""
 
-#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
 msgstr ""
 
@@ -189,7 +189,7 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-#: crates/typewhisper/src/app/discover.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Copy"
 msgstr ""
 
@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr ""
 
@@ -230,6 +230,99 @@ msgstr ""
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/feedback.rs
 msgid "The sound could not be added: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Some files were left out. Only audio and video files can be transcribed."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Audio and video files"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Choose Files"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+msgid "Copied to clipboard"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The file could not be read."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+msgid "The plugin host crashed."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
+msgid "An API key is required for transcription."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+msgid "The speech model stopped unexpectedly."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "GStreamer is not available: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The file could not be read: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "This is not an audio or video file."
+msgstr ""
+
+#. Leave {codec} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The system lacks the {codec} to read this file."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The system lacks a decoder for the audio of this file."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The file has no audio."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Couldn't save the transcript automatically. Choose an auto-save folder."
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export Transcript"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The file dialog could not be opened: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Select Auto-Save Folder"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Export Failed"
+msgstr ""
+
+#. Leave {files} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "These transcripts weren't saved:\n{files}"
+msgstr ""
+
+#: crates/typewhisper/src/app/files.rs
+msgid "OK"
 msgstr ""
 
 #: crates/typewhisper/src/app/general.rs
@@ -384,10 +477,6 @@ msgstr ""
 msgid "Starting…"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs
-msgid "The speech model stopped unexpectedly."
-msgstr ""
-
 #. Leave {size} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "Connect to the internet to download it ({size})."
@@ -409,10 +498,6 @@ msgstr ""
 msgid "This server profile still needs a server URL and a transcription model."
 msgstr ""
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
-msgid "An API key is required for transcription."
-msgstr ""
-
 #. Leave {server} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "Sends recordings to {server}."
@@ -430,7 +515,7 @@ msgstr ""
 msgid "Recording"
 msgstr ""
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "Transcribing…"
 msgstr ""
 
@@ -584,10 +669,6 @@ msgid "API key removed."
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
-msgid "The plugin host crashed."
-msgstr ""
-
-#: crates/typewhisper/src/app.rs
 msgid "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why."
 msgstr ""
 
@@ -614,10 +695,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app.rs
 msgid "The speech model stopped. Starting it again…"
-msgstr ""
-
-#: crates/typewhisper/src/app.rs
-msgid "Copied to clipboard"
 msgstr ""
 
 #: crates/typewhisper/src/app.rs
@@ -1390,6 +1467,10 @@ msgstr ""
 msgid "Start without opening the window, as at login"
 msgstr ""
 
+#: crates/typewhisper/src/main.rs
+msgid "Open File Transcription"
+msgstr ""
+
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
 msgstr ""
@@ -1733,6 +1814,174 @@ msgstr ""
 #. Leave {count} as it is.
 #: crates/typewhisper/src/pages/discover.rs
 msgid "{count} Functions"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Set up an engine on Dictation to transcribe files."
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Open Dictation"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Choose Files…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Drop audio or video files here"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "or"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Add Files…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Copy All Text"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as Text"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as Markdown"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as SRT"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as VTT"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcribe All"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Stop"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Clear All"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcribe All uses the engine, the model and the spoken language set on Dictation."
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save transcripts"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Saves each file transcribed at the top of this page when it finishes."
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save format"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save folder"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Select Folder…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Select Auto-Save Folder…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-Save"
+msgstr ""
+
+#. Leave {processed} and {total} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "{processed} of {total} files"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "No folder selected"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Next to the original file"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Forget the Auto-Save Folder"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Save Next to the Original File"
+msgstr ""
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Copy the transcript of {file}"
+msgstr ""
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export the transcript of {file}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr ""
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Remove {file}"
+msgstr ""
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcript of {file}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Waiting"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Done"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/sounds.rs
+msgid "Error"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Loading audio"
+msgstr ""
+
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Loading audio {percent}%"
+msgstr ""
+
+#. Leave {audio} and {seconds} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Audio {audio} s · processed in {seconds} s"
+msgstr ""
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "No text found"
+msgstr ""
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Saved as {file}"
 msgstr ""
 
 #: crates/typewhisper/src/pages/general.rs
@@ -2230,10 +2479,6 @@ msgstr ""
 msgid "Move {language} down"
 msgstr ""
 
-#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr ""
-
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Remove {language}"
@@ -2245,10 +2490,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "No languages found"
-msgstr ""
-
-#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Done"
 msgstr ""
 
 #: crates/typewhisper/src/pages/spoken_language.rs
@@ -2610,10 +2851,6 @@ msgid "Transcription success"
 msgstr ""
 
 #: crates/typewhisper/src/sounds.rs
-msgid "Error"
-msgstr ""
-
-#: crates/typewhisper/src/sounds.rs
 msgid "None"
 msgstr ""
 
@@ -2664,6 +2901,10 @@ msgstr ""
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Pause Dictation Hotkeys"
+msgstr ""
+
+#: crates/typewhisper/src/status_menu.rs
+msgid "Transcribe File…"
 msgstr ""
 
 #: crates/typewhisper/src/status_menu.rs
@@ -2728,6 +2969,22 @@ msgstr ""
 
 #: crates/typewhisper/src/terminals.rs
 msgid "Select Apps"
+msgstr ""
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Plain Text (.txt)"
+msgstr ""
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Markdown (.md)"
+msgstr ""
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Subtitles with timecodes (.srt)"
+msgstr ""
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Subtitles with timecodes (.vtt)"
 msgstr ""
 
 #: crates/typewhisper/src/window.rs

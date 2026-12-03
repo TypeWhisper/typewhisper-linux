@@ -16,6 +16,7 @@ pub const GENERAL: &str = "general";
 pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
+pub const FILE_TRANSCRIPTION: &str = "file-transcription";
 pub const ADVANCED: &str = "advanced";
 pub const DISCOVER_PLUGINS: &str = "discover-plugins";
 
@@ -39,7 +40,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
         (RECOVERY, n_("Recovery"), "document-revert-symbolic"),
         (HOTKEYS, n_("Hotkeys"), "input-keyboard-symbolic"),
         (
-            "file-transcription",
+            FILE_TRANSCRIPTION,
             n_("File Transcription"),
             "text-x-generic-symbolic",
         ),
