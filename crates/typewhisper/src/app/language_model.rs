@@ -596,8 +596,10 @@ pub(super) fn resolve<'a>(
 /// The provider a workflow uses among those the managed settings offer, as
 /// [`resolve`] picks it; `refused` tells why they do not offer a plugin's.
 /// A refused provider counts as gone, so the default falls back to one that
-/// is offered. Without one, the refusal of the provider the workflow or the
-/// default chose, or of any refused provider, is the reason.
+/// is offered. Without one, the refusal of the provider the workflow chose
+/// is the reason. A workflow without a provider of its own takes the
+/// refusal of the default, else of any refused provider, also when the
+/// default is gone.
 fn choose(
     providers: &[Provider],
     chosen: Option<&str>,
@@ -612,11 +614,18 @@ fn choose(
     if let Some(found) = resolve(&offered, chosen, default) {
         return Ok(found.clone());
     }
-    let named = chosen.or(default);
-    let refusal = providers
-        .iter()
-        .filter(|p| named.is_none_or(|id| p.info.id == id))
-        .find_map(|p| refused(&p.plugin_id));
+    let refusal_of = |id: &str| {
+        providers
+            .iter()
+            .filter(|p| p.info.id == id)
+            .find_map(|p| refused(&p.plugin_id))
+    };
+    let refusal = match chosen {
+        Some(id) => refusal_of(id),
+        None => default
+            .and_then(refusal_of)
+            .or_else(|| providers.iter().find_map(|p| refused(&p.plugin_id))),
+    };
     Err(refusal)
 }
 
@@ -1139,8 +1148,18 @@ mod tests {
             id(choose(&only, None, Some("cloud"), refused)),
             Err(Some(Refusal::CloudText))
         );
-        // A provider that is gone is no refusal.
+        // A default that is gone falls back to the refused provider, which
+        // says why.
+        assert_eq!(
+            id(choose(&only, None, Some("gone"), refused)),
+            Err(Some(Refusal::CloudText))
+        );
+        // A provider the workflow chose that is gone is no refusal.
         assert_eq!(id(choose(&only, Some("gone"), None, refused)), Err(None));
+        assert_eq!(
+            id(choose(&only, Some("gone"), Some("cloud"), refused)),
+            Err(None)
+        );
         assert_eq!(
             id(choose(&providers, Some("cloud"), None, |_| None)),
             Ok("cloud".into())
