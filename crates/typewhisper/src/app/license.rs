@@ -150,6 +150,13 @@ impl License {
             Next::Nothing
         }
     }
+
+    /// Whether a notice should tell of activations held in memory, once.
+    /// A request that followed the one that ended clears the notice, so they
+    /// wait for the notice of that one.
+    fn take_untold(&mut self) -> bool {
+        self.busy.is_none() && std::mem::take(&mut self.held_untold)
+    }
 }
 
 pub(super) fn start(app: &Rc<App>) {
@@ -1299,7 +1306,7 @@ fn save(app: &App) {
 
 /// Says how a request went, and once of activations held in memory.
 fn notice(app: &App, text: &str, failed: bool) {
-    if std::mem::take(&mut app.license.borrow_mut().held_untold) {
+    if app.license.borrow_mut().take_untold() {
         show_notice(app, &format!("{text}\n{}", tr(HELD)), true);
     } else {
         show_notice(app, text, failed);
@@ -1309,7 +1316,7 @@ fn notice(app: &App, text: &str, failed: bool) {
 /// Tells of activations held in memory after a request of the app's own
 /// that says nothing else.
 fn tell_held(app: &App) {
-    if std::mem::take(&mut app.license.borrow_mut().held_untold) {
+    if app.license.borrow_mut().take_untold() {
         show_notice(app, &tr(HELD), true);
     }
 }
@@ -2245,6 +2252,25 @@ mod tests {
         license.busy = Some(Busy::Deactivating(Kind::Supporter));
         assert_eq!(license.end_request(), Next::Activate);
         assert_eq!(license.end_request(), Next::Nothing);
+    }
+
+    #[test]
+    fn leaves_held_activations_to_the_notice_of_the_request_that_follows() {
+        let mut license = License {
+            busy: Some(Busy::Retiring),
+            deactivation_waits: Some(Kind::Commercial),
+            held_untold: true,
+            ..License::default()
+        };
+        // A deactivation follows the pass and clears its notice.
+        assert_eq!(license.end_request(), Next::Deactivate(Kind::Commercial));
+        license.busy = Some(Busy::Deactivating(Kind::Commercial));
+        assert!(!license.take_untold());
+        assert!(license.held_untold);
+        // Its own notice tells of them, once.
+        assert_eq!(license.end_request(), Next::Nothing);
+        assert!(license.take_untold());
+        assert!(!license.take_untold());
     }
 
     #[test]
