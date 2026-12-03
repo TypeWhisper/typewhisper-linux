@@ -134,6 +134,15 @@ pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
 /// where it holds the user's choice.
 pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
 
+/// Save each dictation in History. On by default, as on macOS.
+pub const HISTORY_ENABLED: &str = "historyEnabled";
+/// Keep each dictation's recording with its History entry. Off by default,
+/// as on macOS.
+pub const SAVE_AUDIO_WITH_HISTORY: &str = "saveAudioWithHistory";
+/// How many days History entries stay: 0 (the default) for ever, or 30, 60,
+/// 90 or 180. The macOS key and values.
+pub const HISTORY_RETENTION_DAYS: &str = "historyRetentionDays";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {

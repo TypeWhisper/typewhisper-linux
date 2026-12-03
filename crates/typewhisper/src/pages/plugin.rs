@@ -221,9 +221,9 @@ impl PluginPage {
         // folder.
         let source = gtk::Box::builder()
             .spacing(6)
-            .css_classes(["dim-label"])
             .tooltip_text(plugin.dir.display().to_string())
             .build();
+        source.add_css_class("dim-label");
         source.append(&gtk::Image::from_icon_name("package-x-generic-symbolic"));
         source.append(
             &gtk::Label::builder()
