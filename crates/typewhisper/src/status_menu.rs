@@ -31,6 +31,7 @@ const MORE_LANGUAGES: &str = "more-languages";
 const DICTATION_SETTINGS: &str = "dictation-settings";
 const PAUSE: &str = "pause-hotkeys";
 const COPY_LAST: &str = "copy-last-transcription";
+const HISTORY: &str = "history";
 const SETTINGS: &str = "settings";
 const ABOUT: &str = "about";
 const QUIT: &str = "quit";
@@ -190,6 +191,8 @@ pub enum Action {
     /// Pauses the dictation hotkeys, or resumes them.
     TogglePause,
     CopyLastTranscription,
+    /// Opens the History window.
+    History,
     Settings,
     About,
     Quit,
@@ -221,6 +224,7 @@ impl Action {
             DICTATION_SETTINGS | MICROPHONE_SETTINGS => Action::DictationSettings,
             PAUSE => Action::TogglePause,
             COPY_LAST => Action::CopyLastTranscription,
+            HISTORY => Action::History,
             SETTINGS => Action::Settings,
             ABOUT => Action::About,
             QUIT => Action::Quit,
@@ -419,6 +423,7 @@ impl Menu {
                 state.has_last_transcription,
             ),
             Item::separator("separator-app"),
+            Item::window(HISTORY, tr("History")),
             Item::window(SETTINGS, tr("Settings…")),
             Item::window(ABOUT, tr("About TypeWhisper")),
             Item::action(QUIT, tr("Quit"), true),
@@ -655,6 +660,7 @@ mod tests {
                 PAUSE,
                 COPY_LAST,
                 "separator-app",
+                HISTORY,
                 SETTINGS,
                 ABOUT,
                 QUIT
@@ -1052,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_the_window_from_three_entries() {
+    fn opens_a_window_from_four_entries() {
         let menu = Menu::new(&ready());
         let windows: Vec<&str> = menu
             .items
@@ -1061,11 +1067,12 @@ mod tests {
             .map(|i| i.id.as_str())
             .collect();
         // "More Languages…" opens it from the language submenu.
-        assert_eq!(windows, [DICTATION_SETTINGS, SETTINGS, ABOUT]);
+        assert_eq!(windows, [DICTATION_SETTINGS, HISTORY, SETTINGS, ABOUT]);
         assert_eq!(
             menu.action(DICTATION_SETTINGS),
             Some(Action::DictationSettings)
         );
+        assert_eq!(menu.action(HISTORY), Some(Action::History));
         assert_eq!(menu.action(SETTINGS), Some(Action::Settings));
         assert_eq!(menu.action(ABOUT), Some(Action::About));
         assert_eq!(menu.action(QUIT), Some(Action::Quit));

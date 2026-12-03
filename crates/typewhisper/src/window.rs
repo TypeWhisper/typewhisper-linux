@@ -16,6 +16,8 @@ pub const GENERAL: &str = "general";
 pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
+pub const HISTORY: &str = "history";
+pub const STATISTICS: &str = "statistics";
 pub const ADVANCED: &str = "advanced";
 pub const DISCOVER_PLUGINS: &str = "discover-plugins";
 
@@ -48,12 +50,12 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
     ],
     &[
         (
-            "history",
+            HISTORY,
             n_("History & Sync"),
             "document-open-recent-symbolic",
         ),
         (
-            "statistics",
+            STATISTICS,
             n_("Statistics"),
             "x-office-presentation-symbolic",
         ),
