@@ -3,7 +3,8 @@
 
 As in the macOS app's string catalog, the English text is the message ID. The
 script collects every text passed to tr(), tr_with() and n_() in crates/*/src,
-and with xgettext the translatable texts of the desktop file and AppStream
+the titles and descriptions of the settings in plugins/*/manifest.json, and
+with xgettext the translatable texts of the desktop file and AppStream
 templates in packaging/, writes them to po/typewhisper.pot and to every
 po/<language>.po listed in po/LINGUAS. Translations already in a catalog are
 kept, texts no longer used are dropped. xgettext needs the AppStream ITS rules,
@@ -42,6 +43,7 @@ PACKAGING = [
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Parakeet.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Whisper.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in",
+    "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in",
     "packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in",
 ]
 
@@ -86,6 +88,24 @@ def source_texts():
             files = texts.setdefault(text, [])
             if relative not in files:
                 files.append(relative)
+    return texts
+
+
+def manifest_texts():
+    """Returns {text: [files]} for the titles, descriptions and option titles of
+    the settings that the plugins in plugins/ list in their manifests. The app
+    shows them on a plugin's page and translates them with its own catalog."""
+    texts = {}
+    for path in sorted(ROOT.glob("plugins/*/manifest.json")):
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        relative = path.relative_to(ROOT).as_posix()
+        for setting in manifest.get("settings", []):
+            options = [option.get("title") for option in setting.get("options", [])]
+            for text in (setting.get("title"), setting.get("description"), *options):
+                if text:
+                    files = texts.setdefault(text, [])
+                    if relative not in files:
+                        files.append(relative)
     return texts
 
 
@@ -230,7 +250,7 @@ def main():
     arguments = parser.parse_args()
 
     texts = source_texts()
-    for text, files in packaging_texts().items():
+    for text, files in [*manifest_texts().items(), *packaging_texts().items()]:
         entry = texts.setdefault(text, [])
         entry += [file for file in files if file not in entry]
     languages = (PO_DIR / "LINGUAS").read_text(encoding="utf-8").split()

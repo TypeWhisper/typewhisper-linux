@@ -27,7 +27,7 @@ Flatpak.
 | Package | Contents | Built in |
 | --- | --- | --- |
 | `typewhisper` | The app in `/usr/bin`, its desktop file, AppStream metadata, icon and translations, the GNOME Shell extension, and the empty plugin folder `/usr/lib/typewhisper/plugins` | `.deb`: Debian 13; `.rpm`: openSUSE Leap 16.0 |
-| `typewhisper-plugin-parakeet`, `-whisper`, `-groq`, `-openai-compatible` | The plugin folder `/usr/lib/typewhisper/plugins/<id>`; requires `typewhisper` at the plugin's `minHostVersion` or later | manylinux_2_28, once per architecture for both formats |
+| `typewhisper-plugin-parakeet`, `-whisper`, `-groq`, `-openai`, `-openai-compatible` | The plugin folder `/usr/lib/typewhisper/plugins/<id>`; requires `typewhisper` at the plugin's `minHostVersion` or later | manylinux_2_28, once per architecture for both formats |
 | `typewhisper-archive-keyring` (`.deb`, all architectures) | The repository key in `/usr/share/keyrings/typewhisper-archive-keyring.asc` and the apt source `/etc/apt/sources.list.d/typewhisper.sources` | anywhere |
 | `typewhisper-repo` (`.rpm`, noarch) | The repository key in `/etc/pki/rpm-gpg/RPM-GPG-KEY-typewhisper`, `/etc/yum.repos.d/typewhisper.repo` for dnf and `/etc/zypp/repos.d/typewhisper.repo` for zypper | anywhere |
 
@@ -153,8 +153,8 @@ sudo zypper refresh
 sudo zypper install typewhisper
 ```
 
-The plugins are `typewhisper-plugin-parakeet`, `-whisper`, `-groq` and
-`-openai-compatible`. "Discover Plugins" installs them through PackageKit
+The plugins are `typewhisper-plugin-parakeet`, `-whisper`, `-groq`, `-openai`
+and `-openai-compatible`. "Discover Plugins" installs them through PackageKit
 once the repository is set up; without PackageKit, install them the same way. The key's fingerprint
 belongs on the website next to the commands, so that users can compare it
 with what dnf and zypper show:

@@ -294,8 +294,8 @@ impl DiscoverPage {
         let retry = gtk::Button::builder()
             .label(tr("Retry"))
             .halign(gtk::Align::Center)
-            .css_classes(["pill"])
             .build();
+        retry.add_css_class("pill");
         let error = adw::StatusPage::builder()
             .icon_name("network-offline-symbolic")
             .title(tr("Could not load plugins."))

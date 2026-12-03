@@ -157,11 +157,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Transcription, text models and voices from OpenAI. Requires an API key.",
+      "description": "Cloud speech recognition with OpenAI",
       "descriptions": {
-        "de": "Transkription, Textmodelle und Stimmen von OpenAI. Erfordert einen API-Key."
+        "de": "Cloud-Spracherkennung mit OpenAI"
       },
-      "categories": ["transcription", "llm", "tts"],
+      "categories": ["transcription"],
       "locality": "cloud",
       "iconURL": "https://www.typewhisper.com/brand-logos/openai/logo-light.svg",
       "detailsURL": "https://www.typewhisper.com/addons/openai/",

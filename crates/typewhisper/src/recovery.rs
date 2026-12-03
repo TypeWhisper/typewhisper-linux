@@ -7,9 +7,10 @@
 //! The files are 16 kHz mono PCM16 WAV, as on macOS. A recording that failed
 //! keeps its reason in the file's INFO comment, so that one file holds all
 //! of it. Unlike on macOS, the file that was being recorded when the app
-//! ended unexpectedly is recovered at the next start: its header gets its
-//! length from the size of the file. Only the user can read the folder and
-//! its files.
+//! ended is recovered at the next start: its header gets its length from
+//! the size of the file. That holds for a crash and for Quit or a signal
+//! during the recording, which stop the recorder first so that the file has
+//! all of it. Only the user can read the folder and its files.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -511,7 +512,7 @@ fn timestamp(time: SystemTime) -> String {
 }
 
 /// The calendar date of a day since 1970-01-01 (Howard Hinnant's algorithm).
-fn civil_date(days: i64) -> (i64, u32, u32) {
+pub fn civil_date(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -522,6 +523,20 @@ fn civil_date(days: i64) -> (i64, u32, u32) {
     let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
     let year = yoe + era * 400 + i64::from(month <= 2);
     (year, month, day)
+}
+
+/// A whole 16 kHz mono PCM16 WAV file of `samples`, as recovery recordings
+/// are written, for History's audio.
+pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
+    let data_bytes = u32::try_from(samples.len() * BYTES_PER_SAMPLE as usize).unwrap_or(u32::MAX);
+    let mut bytes = Vec::with_capacity(HEADER_BYTES as usize + data_bytes as usize);
+    bytes.extend_from_slice(&header(data_bytes));
+    for sample in samples {
+        // As on macOS: clamped, scaled and truncated.
+        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
 }
 
 /// A 44-byte header for 16 kHz mono PCM16 with `data_bytes` of samples.

@@ -1,6 +1,7 @@
 //! Speech to text over an OpenAI-style `/audio/transcriptions` endpoint, as
 //! Groq, OpenAI and many self-hosted servers offer it. Cloud plugins share it:
-//! the WAV encoding, the multipart upload, the HTTP errors and the answer.
+//! the WAV encoding, the multipart upload, other requests, the HTTP errors
+//! and the answer.
 //!
 //! Ported from the Windows app's plugin SDK (`PcmWaveEncoder`,
 //! `OpenAiTranscriptionHelper` and `OpenAiApiHelper`), so that the requests and
@@ -28,6 +29,134 @@ pub const WHISPER_LANGUAGES: &[&str] = &[
     "ha", "ba", "jw", "su", "yue",
 ];
 const WAV_HEADER_BYTES: usize = 44;
+
+/// The code of a language that a Whisper-style service names in its answer,
+/// such as Groq's `German` or OpenAI's `german`, for the app, which reads
+/// codes. Anything else, a code included, stays as it is.
+pub fn language_code(language: &str) -> &str {
+    let name = language.trim();
+    WHISPER_LANGUAGE_NAMES
+        .iter()
+        .find(|(_, known)| known.eq_ignore_ascii_case(name))
+        .map_or(language, |(code, _)| code)
+}
+
+/// The language names of Whisper's tokenizer, with the other names it
+/// accepts at the end.
+const WHISPER_LANGUAGE_NAMES: &[(&str, &str)] = &[
+    ("en", "english"),
+    ("zh", "chinese"),
+    ("de", "german"),
+    ("es", "spanish"),
+    ("ru", "russian"),
+    ("ko", "korean"),
+    ("fr", "french"),
+    ("ja", "japanese"),
+    ("pt", "portuguese"),
+    ("tr", "turkish"),
+    ("pl", "polish"),
+    ("ca", "catalan"),
+    ("nl", "dutch"),
+    ("ar", "arabic"),
+    ("sv", "swedish"),
+    ("it", "italian"),
+    ("id", "indonesian"),
+    ("hi", "hindi"),
+    ("fi", "finnish"),
+    ("vi", "vietnamese"),
+    ("he", "hebrew"),
+    ("uk", "ukrainian"),
+    ("el", "greek"),
+    ("ms", "malay"),
+    ("cs", "czech"),
+    ("ro", "romanian"),
+    ("da", "danish"),
+    ("hu", "hungarian"),
+    ("ta", "tamil"),
+    ("no", "norwegian"),
+    ("th", "thai"),
+    ("ur", "urdu"),
+    ("hr", "croatian"),
+    ("bg", "bulgarian"),
+    ("lt", "lithuanian"),
+    ("la", "latin"),
+    ("mi", "maori"),
+    ("ml", "malayalam"),
+    ("cy", "welsh"),
+    ("sk", "slovak"),
+    ("te", "telugu"),
+    ("fa", "persian"),
+    ("lv", "latvian"),
+    ("bn", "bengali"),
+    ("sr", "serbian"),
+    ("az", "azerbaijani"),
+    ("sl", "slovenian"),
+    ("kn", "kannada"),
+    ("et", "estonian"),
+    ("mk", "macedonian"),
+    ("br", "breton"),
+    ("eu", "basque"),
+    ("is", "icelandic"),
+    ("hy", "armenian"),
+    ("ne", "nepali"),
+    ("mn", "mongolian"),
+    ("bs", "bosnian"),
+    ("kk", "kazakh"),
+    ("sq", "albanian"),
+    ("sw", "swahili"),
+    ("gl", "galician"),
+    ("mr", "marathi"),
+    ("pa", "punjabi"),
+    ("si", "sinhala"),
+    ("km", "khmer"),
+    ("sn", "shona"),
+    ("yo", "yoruba"),
+    ("so", "somali"),
+    ("af", "afrikaans"),
+    ("oc", "occitan"),
+    ("ka", "georgian"),
+    ("be", "belarusian"),
+    ("tg", "tajik"),
+    ("sd", "sindhi"),
+    ("gu", "gujarati"),
+    ("am", "amharic"),
+    ("yi", "yiddish"),
+    ("lo", "lao"),
+    ("uz", "uzbek"),
+    ("fo", "faroese"),
+    ("ht", "haitian creole"),
+    ("ps", "pashto"),
+    ("tk", "turkmen"),
+    ("nn", "nynorsk"),
+    ("mt", "maltese"),
+    ("sa", "sanskrit"),
+    ("lb", "luxembourgish"),
+    ("my", "myanmar"),
+    ("bo", "tibetan"),
+    ("tl", "tagalog"),
+    ("mg", "malagasy"),
+    ("as", "assamese"),
+    ("tt", "tatar"),
+    ("haw", "hawaiian"),
+    ("ln", "lingala"),
+    ("ha", "hausa"),
+    ("ba", "bashkir"),
+    ("jw", "javanese"),
+    ("su", "sundanese"),
+    ("yue", "cantonese"),
+    ("my", "burmese"),
+    ("ca", "valencian"),
+    ("nl", "flemish"),
+    ("ht", "haitian"),
+    ("lb", "letzeburgesch"),
+    ("ps", "pushto"),
+    ("pa", "panjabi"),
+    ("ro", "moldavian"),
+    ("ro", "moldovan"),
+    ("si", "sinhalese"),
+    ("es", "castilian"),
+    ("zh", "mandarin"),
+];
 
 /// What went wrong, in the terms of the plugin protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +197,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -174,6 +303,29 @@ pub fn multipart(request: &Request<'_>, wav: &[u8]) -> Body {
     if let Some(prompt) = request.prompt.filter(|p| !p.trim().is_empty()) {
         fields.push(("prompt", prompt));
     }
+    form(&fields, wav)
+}
+
+/// A multipart form with the WAV file first and then `fields` in their order.
+/// A name may come more than once, as `languages[]` does for OpenAI's GPT
+/// Transcribe.
+pub fn form(fields: &[(&str, &str)], wav: &[u8]) -> Body {
+    form_named("file", fields, wav)
+}
+
+/// A form like [`form`] with the file under `file_field`, for services that
+/// do not call it `file`, such as `audio`.
+pub fn form_named(file_field: &str, fields: &[(&str, &str)], wav: &[u8]) -> Body {
+    build_form(file_field, fields, wav, false)
+}
+
+/// A form like [`form`] with the file after the fields, for services such as
+/// xAI that may ignore fields that follow it.
+pub fn form_file_last(fields: &[(&str, &str)], wav: &[u8]) -> Body {
+    build_form("file", fields, wav, true)
+}
+
+fn build_form(file_field: &str, fields: &[(&str, &str)], wav: &[u8], file_last: bool) -> Body {
     let boundary = boundary(|candidate| {
         let needle = candidate.as_bytes();
         let contains = |haystack: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
@@ -181,23 +333,32 @@ pub fn multipart(request: &Request<'_>, wav: &[u8]) -> Body {
     });
 
     let mut bytes = Vec::with_capacity(wav.len() + 512);
-    bytes.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n\
-             Content-Type: audio/wav\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    bytes.extend_from_slice(wav);
-    for (name, value) in &fields {
+    let file = |bytes: &mut Vec<u8>| {
         bytes.extend_from_slice(
             format!(
-                "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}"
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"audio.wav\"\r\n\
+                 Content-Type: audio/wav\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        bytes.extend_from_slice(wav);
+        bytes.extend_from_slice(b"\r\n");
+    };
+    if !file_last {
+        file(&mut bytes);
+    }
+    for (name, value) in fields {
+        bytes.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
             )
             .as_bytes(),
         );
     }
-    bytes.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    if file_last {
+        file(&mut bytes);
+    }
+    bytes.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     Body {
         content_type: format!("multipart/form-data; boundary={boundary}"),
         bytes,
@@ -224,27 +385,139 @@ pub fn transcribe(
     timeout: Duration,
 ) -> Result<Transcript, Error> {
     let body = multipart(request, wav);
+    send(request.url, request.api_key, &body, timeout)
+}
+
+/// Posts a form such as [`form`] makes, with `api_key` as a bearer token, and
+/// reads the answer. `timeout` covers the whole request.
+pub fn send(
+    url: &str,
+    api_key: Option<&str>,
+    body: &Body,
+    timeout: Duration,
+) -> Result<Transcript, Error> {
+    let authorization = api_key.map(|key| format!("Bearer {key}"));
+    let headers: Vec<(&str, &str)> = authorization
+        .iter()
+        .map(|value| ("Authorization", value.as_str()))
+        .collect();
+    let answer = post(url, &headers, &body.content_type, &body.bytes, timeout)?;
+    parse_response(&answer)
+}
+
+/// Posts `body` as `content_type` with the other `headers` and returns the
+/// text of the answer, or the error its status stands for. `timeout` covers
+/// the whole request, from connecting to the last byte of the answer.
+pub fn post(
+    url: &str,
+    headers: &[(&str, &str)],
+    content_type: &str,
+    body: &[u8],
+    timeout: Duration,
+) -> Result<String, Error> {
+    request(
+        Method::Post,
+        url,
+        headers,
+        Some((content_type, body)),
+        timeout,
+    )?
+    .into_text()
+}
+
+/// The method of a [`request`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Delete,
+}
+
+/// A service's answer, with any status.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub status: u16,
+    pub text: String,
+    /// The headers, with names in lower case.
+    pub headers: Vec<(String, String)>,
+}
+
+impl Answer {
+    /// A header's value; names compare without case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The text, or the error the status stands for when it is not 2xx.
+    pub fn into_text(self) -> Result<String, Error> {
+        if !(200..300).contains(&self.status) {
+            return Err(status_error(self.status, &self.text));
+        }
+        Ok(self.text)
+    }
+}
+
+/// Sends one request with `headers` and `body` (content type and bytes) and
+/// returns the answer whatever its status, for services whose errors need more
+/// than [`status_error`] or whose answers carry headers. `timeout` covers the
+/// whole request, from connecting to the last byte of the answer.
+pub fn request(
+    method: Method,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<(&str, &[u8])>,
+    timeout: Duration,
+) -> Result<Answer, Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .into();
-    let mut post = agent
-        .post(request.url)
-        .header("Content-Type", &body.content_type);
-    if let Some(key) = request.api_key {
-        post = post.header("Authorization", format!("Bearer {key}"));
-    }
-    let mut response = post.send(&body.bytes[..]).map_err(transport_error)?;
+    let response = match method {
+        Method::Post => {
+            let mut post = agent.post(url);
+            for &(name, value) in headers {
+                post = post.header(name, value);
+            }
+            match body {
+                Some((content_type, bytes)) => {
+                    post.header("Content-Type", content_type).send(bytes)
+                }
+                None => post.send_empty(),
+            }
+        }
+        Method::Get | Method::Delete => {
+            let mut call = match method {
+                Method::Get => agent.get(url),
+                _ => agent.delete(url),
+            };
+            for &(name, value) in headers {
+                call = call.header(name, value);
+            }
+            call.call()
+        }
+    };
+    let mut response = response.map_err(transport_error)?;
     let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+        })
+        .collect();
     let text = response
         .body_mut()
         .read_to_string()
         .map_err(transport_error)?;
-    if !(200..300).contains(&status) {
-        return Err(status_error(status, &text));
-    }
-    parse_response(&text)
+    Ok(Answer {
+        status,
+        text,
+        headers,
+    })
 }
 
 fn transport_error(error: ureq::Error) -> Error {
@@ -280,12 +553,36 @@ pub fn status_error(status: u16, body: &str) -> Error {
     }
 }
 
-/// The message of an OpenAI-style error body, or the start of the body.
+/// The message of an error body: OpenAI's `error.message` or `error`, the
+/// `message` of other services, Deepgram's `err_msg`, ElevenLabs'
+/// `detail.message`, a `detail` text, or the `msg` of each entry of a
+/// validation error's `detail` list, which Mistral nests in `message`. Else
+/// the start of the body.
 pub fn error_message(body: &str) -> String {
     if let Ok(json) = serde_json::from_str::<Value>(body) {
         let error = &json["error"];
-        if let Some(message) = error["message"].as_str().or_else(|| error.as_str()) {
+        let detail = &json["detail"];
+        let candidates = [
+            &error["message"],
+            error,
+            &json["message"],
+            &json["err_msg"],
+            &detail["message"],
+            detail,
+        ];
+        if let Some(message) = candidates.into_iter().find_map(Value::as_str) {
             return message.to_owned();
+        }
+        let list = [detail, &json["message"]["detail"]]
+            .into_iter()
+            .find_map(Value::as_array);
+        let messages: Vec<&str> = list
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["msg"].as_str())
+            .collect();
+        if !messages.is_empty() {
+            return messages.join("; ");
         }
     }
     body.chars().take(200).collect()
@@ -358,10 +655,23 @@ pub fn parse_response(body: &str) -> Result<Transcript, Error> {
         .collect();
     Ok(Transcript {
         text: text(&json["text"]).trim().to_owned(),
-        language: json["language"].as_str().map(str::to_owned),
+        language: detected_language(&json),
         duration: number(&json["duration"]),
         segments,
     })
+}
+
+/// `language`, or else the first of `languages`, which GPT Transcribe sends as
+/// `[{"code": "de"}]`, as the Windows app reads it.
+fn detected_language(json: &Value) -> Option<String> {
+    if let Some(language) = json["language"].as_str() {
+        return Some(language.to_owned());
+    }
+    json["languages"]
+        .as_array()?
+        .iter()
+        .find_map(|l| l.as_str().or_else(|| l["code"].as_str()))
+        .map(str::to_owned)
 }
 
 fn number(value: &Value) -> Option<f64> {
@@ -415,6 +725,32 @@ fn is_thank_you(text: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn names_of_whisper_languages_give_their_codes() {
+        assert_eq!(language_code("German"), "de");
+        assert_eq!(language_code("english"), "en");
+        assert_eq!(language_code(" Haitian Creole "), "ht");
+        assert_eq!(language_code("Cantonese"), "yue");
+        assert_eq!(language_code("Mandarin"), "zh");
+        assert_eq!(language_code("de"), "de");
+        assert_eq!(language_code("yue"), "yue");
+        assert_eq!(language_code("Klingon"), "Klingon");
+        assert_eq!(language_code(""), "");
+    }
+
+    #[test]
+    fn names_every_whisper_language() {
+        for code in WHISPER_LANGUAGES {
+            assert!(
+                WHISPER_LANGUAGE_NAMES.iter().any(|(c, _)| c == code),
+                "{code}"
+            );
+        }
+        for (code, _) in WHISPER_LANGUAGE_NAMES {
+            assert!(WHISPER_LANGUAGES.contains(code), "{code}");
+        }
+    }
 
     #[test]
     fn lists_each_whisper_language_once() {
@@ -540,6 +876,115 @@ mod tests {
     }
 
     #[test]
+    fn repeats_fields_in_their_order() {
+        let wav = encode_wav(&[0.0; 16], usize::MAX).unwrap();
+        let fields = [
+            ("model", "gpt-transcribe"),
+            ("languages[]", "de"),
+            ("languages[]", "en"),
+        ];
+        let body = form(&fields, &wav);
+        let parts = parts(&body);
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[0].1, wav);
+        let values: Vec<_> = parts[1..]
+            .iter()
+            .map(|(headers, value)| (headers.clone(), String::from_utf8(value.clone()).unwrap()))
+            .collect();
+        assert!(values[1].0.ends_with("name=\"languages[]\""));
+        assert_eq!(values[1].1, "de");
+        assert!(values[2].0.ends_with("name=\"languages[]\""));
+        assert_eq!(values[2].1, "en");
+        let last = form_file_last(&fields, &wav);
+        let last_parts = self::parts(&last);
+        assert!(last_parts[0].0.ends_with("name=\"model\""));
+        assert!(
+            last_parts[3]
+                .0
+                .contains("name=\"file\"; filename=\"audio.wav\"")
+        );
+        assert_eq!(last_parts[3].1, wav);
+        let named = form_named("audio", &fields, &wav);
+        assert!(
+            self::parts(&named)[0]
+                .0
+                .contains("name=\"audio\"; filename=\"audio.wav\"")
+        );
+    }
+
+    /// Answers one request with `answer` on a local port and hands back what
+    /// came in, head and body.
+    fn answer_once(answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/files", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            let mut received = Vec::new();
+            let mut buffer = [0; 4096];
+            while let Ok(read) = stream.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+                received.extend_from_slice(&buffer[..read]);
+            }
+            stream.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8(received).unwrap()
+        });
+        (url, server)
+    }
+
+    #[test]
+    fn sends_each_method_and_keeps_any_answer() {
+        let ok = "HTTP/1.1 200 OK\r\nX-Upload-URL: http://up/1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        let (url, server) = answer_once(ok);
+        let answer = super::request(
+            Method::Get,
+            &url,
+            &[("Authorization", "Bearer k")],
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let head = server.join().unwrap();
+        assert!(head.starts_with("GET /v1/files HTTP/1.1\r\n"), "{head}");
+        assert!(
+            head.contains("authorization: Bearer k\r\n")
+                || head.contains("Authorization: Bearer k\r\n")
+        );
+        assert_eq!((answer.status, answer.text.as_str()), (200, "{}"));
+        assert_eq!(answer.header("x-upload-url"), Some("http://up/1"));
+
+        let gone = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+        let (url, server) = answer_once(gone);
+        let answer =
+            super::request(Method::Delete, &url, &[], None, Duration::from_secs(5)).unwrap();
+        assert!(server.join().unwrap().starts_with("DELETE /v1/files "));
+        assert_eq!(answer.into_text().unwrap(), "");
+
+        let refused = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 40\r\nConnection: close\r\n\r\n{\"detail\": {\"status\": \"quota_exceeded\"}}";
+        let (url, server) = answer_once(refused);
+        let answer = post(
+            &url,
+            &[],
+            "application/json",
+            b"{\"a\": 1}",
+            Duration::from_secs(5),
+        );
+        let head = server.join().unwrap();
+        assert!(head.starts_with("POST /v1/files "));
+        assert!(head.ends_with("\r\n\r\n{\"a\": 1}"), "{head}");
+        let error = answer.unwrap_err();
+        assert_eq!(
+            (error.kind, error.status),
+            (ErrorKind::Authentication, Some(401))
+        );
+    }
+
+    #[test]
     fn leaves_out_automatic_language_and_blank_prompt() {
         let wav = encode_wav(&[0.0; 16], usize::MAX).unwrap();
         for (language, prompt) in [
@@ -602,6 +1047,15 @@ mod tests {
             );
         }
         assert_eq!(error_message(r#"{"error": "plain"}"#), "plain");
+        assert_eq!(error_message(r#"{"message": "Mistral"}"#), "Mistral");
+        let deepgram = r#"{"err_code": "INVALID_AUTH", "err_msg": "Invalid credentials."}"#;
+        assert_eq!(error_message(deepgram), "Invalid credentials.");
+        let elevenlabs = r#"{"detail": {"status": "quota_exceeded", "message": "No credits."}}"#;
+        assert_eq!(error_message(elevenlabs), "No credits.");
+        assert_eq!(error_message(r#"{"detail": "Not Found"}"#), "Not Found");
+        let mistral = r#"{"object": "error", "message": {"detail": [
+            {"loc": ["body", "language"], "msg": "Bad language"}, {"msg": "Bad model"}]}}"#;
+        assert_eq!(error_message(mistral), "Bad language; Bad model");
         assert_eq!(error_message(&"x".repeat(300)).len(), 200);
         assert_eq!(ErrorKind::RateLimit.name(), "rateLimit");
     }
@@ -633,6 +1087,9 @@ mod tests {
             [("Hallo".into(), 0.0, 1.2), ("Welt.".into(), 1.2, 2.49)]
         );
 
+        // GPT Transcribe names the detected languages in a list.
+        let listed = parse_response(r#"{"text": "Hallo", "languages": [{"code": "de"}]}"#);
+        assert_eq!(listed.unwrap().language.as_deref(), Some("de"));
         let plain = parse_response(r#"{"text": "Hi"}"#).unwrap();
         assert_eq!((plain.text.as_str(), plain.segments.len()), ("Hi", 0));
         assert_eq!(plain.no_speech_probability(), None);
