@@ -690,18 +690,58 @@ fn ascending_scales_multiply_what_was_said_before() {
 }
 
 // Linux addition: a scale that cannot follow the ones before ends the
-// number instead of adding to it.
+// number before the group that counts it, and the separator between the
+// two numbers stays. The macOS app adds the scales and writes 3000 for "one
+// thousand two thousand"; its Polish parser writes "1002 tysiące".
 #[test]
 fn repeated_scales_end_the_number() {
     for (spoken, language, expected) in [
-        ("mil doscientos mil", "es", "1200 1000"),
-        ("mille deux cents mille", "fr", "1200 1000"),
-        ("tausend zweihundert tausend", "de", "1200 1000"),
+        ("one thousand-two thousand euros", "en", "1000-2000 euros"),
+        ("one thousand two thousand", "en", "1000 2000"),
+        ("one thousand and two thousand", "en", "1000 and 2000"),
+        (
+            "two million three hundred thousand four thousand",
+            "en",
+            "2300000 4000",
+        ),
+        ("mil-dos mil euros", "es", "1000-2000 euros"),
+        ("mil doscientos mil", "es", "1000 200000"),
+        ("mille-deux mille euros", "fr", "1000-2000 euros"),
+        ("mille deux cents mille", "fr", "1000 200000"),
+        ("tausend-zwei tausend Euro", "de", "1000-2000 Euro"),
+        ("tausend zwei tausend", "de", "1000 2000"),
+        ("tausend zweihundert tausend", "de", "1000 200000"),
+        ("duizend-twee duizend euro", "nl", "1000-2000 euro"),
+        ("duizend en twee duizend", "nl", "1000 en 2000"),
+        ("tysiąc-dwa tysiące złotych", "pl", "1000-2000 złotych"),
+        ("tysiąc dwa tysiące", "pl", "1000 2000"),
+        ("milion dwa tysiące trzy tysiące", "pl", "1002000 3000"),
         ("one million thousand", "en", "1000000 thousand"),
         ("zero thousand", "en", "0 thousand"),
+        // Numbers that are one still are.
+        ("one thousand two hundred", "en", "1200"),
+        ("two million three thousand", "en", "2003000"),
+        ("mil doscientos", "es", "1200"),
+        ("dos millones tres mil", "es", "2003000"),
+        ("mille deux cents", "fr", "1200"),
+        ("deux millions trois mille", "fr", "2003000"),
+        ("tausend zwei", "de", "1002"),
+        ("zwei Millionen drei tausend", "de", "2003000"),
+        ("duizend twee", "nl", "1002"),
+        ("twee miljoen drie duizend", "nl", "2003000"),
+        ("tysiąc dwieście", "pl", "1200"),
+        ("dwa miliony trzy tysiące", "pl", "2003000"),
+        // Polish reads no ascending scale, so the count before it keeps
+        // its value.
+        ("dwa tysiące trzysta milionów", "pl", "2300 milionów"),
     ] {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
+    // At the default threshold, too.
+    assert_eq!(
+        at("one thousand-two thousand euros", "en", 10),
+        "1000-2000 euros"
+    );
 }
 
 #[test]
@@ -795,4 +835,285 @@ fn english_compound_ordinals_are_read_as_a_whole() {
         at("two hundredth anniversary", "en", 10),
         "200th anniversary"
     );
+}
+
+// Linux addition: a Han numeral inside a word or name stays. The macOS app
+// writes 1000葉県 and 10分に.
+#[test]
+fn han_numerals_inside_words_stay() {
+    for (spoken, language) in [
+        ("千葉県に住んでいます", "ja"),
+        ("十分に確認してください", "ja"),
+        ("万が一のために", "ja"),
+        ("万歳と叫んだ", "ja"),
+        ("五十嵐さんと八百屋に行った", "ja"),
+        ("千歳空港", "ja"),
+        ("这个问题十分重要", "zh"),
+        ("他对她十分钟情", "zh"),
+        ("你千万别忘了", "zh"),
+        ("我们去荡秋千", "zh"),
+        ("百分之", "zh"),
+        ("用百度搜索", "zh"),
+    ] {
+        assert_eq!(n(spoken, language), spoken, "{language}: {spoken}");
+    }
+}
+
+#[test]
+fn han_numbers_before_counters_kana_and_punctuation_convert() {
+    for (spoken, language, expected) in [
+        ("千円です", "ja", "1000円です"),
+        ("三十分後に", "ja", "30分後に"),
+        ("十時に会いましょう", "ja", "10時に会いましょう"),
+        ("二十三の例", "ja", "23の例"),
+        ("百人以上", "ja", "100人以上"),
+        ("一万人", "ja", "10000人"),
+        ("十。", "ja", "10。"),
+        ("十分钟", "zh", "10分钟"),
+        ("二十分钟", "zh", "20分钟"),
+        ("一百多个人", "zh", "100多个人"),
+        ("百分之五十", "zh", "百分之50"),
+        ("第十名", "zh", "第10名"),
+        ("三千米", "zh", "3000米"),
+        ("マイナス 十", "ja", "-10"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: words that cannot continue one number start the next,
+// and the separator between them stays. The macOS app adds them: 30 Euro,
+// 50 minutes.
+#[test]
+fn words_that_cannot_continue_a_number_start_the_next() {
+    for (spoken, language, expected) in [
+        ("zehn-zwanzig Euro", "de", "10-20 Euro"),
+        ("fünf-zehn Minuten", "de", "5-10 Minuten"),
+        ("zwanzig dreißig", "de", "20 30"),
+        ("drei zwanzig", "de", "3 20"),
+        ("tausend zweitausend", "de", "1000 2000"),
+        ("hundert hundert", "de", "100 100"),
+        ("zweihundert drei hundert", "de", "200 300"),
+        ("zwanzig null", "de", "20 0"),
+        ("vingt-trente minutes", "fr", "20-30 minutes"),
+        ("dix vingt", "fr", "10 20"),
+        ("cent cent", "fr", "100 100"),
+        ("deux cent trois cents", "fr", "200 300"),
+        ("diez veinte", "es", "10 20"),
+        ("doscientos trescientos", "es", "200 300"),
+        ("tien twintig", "nl", "10 20"),
+        ("honderd honderd", "nl", "100 100"),
+        ("one hundred two hundred", "en", "100 200"),
+        ("one hundred and two hundred", "en", "100 and 200"),
+        // Numbers that are one still are.
+        ("zwanzig drei", "de", "23"),
+        ("neunzehn hundert neunzig", "de", "1990"),
+        ("zweitausend drei hundert", "de", "2300"),
+        ("tausend neun hundert", "de", "1900"),
+        ("drei und zwanzig", "de", "23"),
+        ("mille neuf cent quatre vingt dix", "fr", "1990"),
+        ("deux cent trois", "fr", "203"),
+        ("ciento veinte", "es", "120"),
+        ("honderd en een", "nl", "101"),
+        ("one hundred twenty three", "en", "123"),
+        ("nineteen hundred", "en", "1900"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: Han numbers that only a hyphen or a space separates are
+// a range or a list where the second cannot continue the first, and the
+// separator stays. The macOS app adds them: 50人.
+#[test]
+fn han_words_that_cannot_continue_a_number_start_the_next() {
+    for (spoken, language, expected) in [
+        ("二十-三十人", "zh", "20-30人"),
+        ("二十-三十人", "ja", "20-30人"),
+        ("一百-二百个", "zh", "100-200个"),
+        ("五千-一万元", "zh", "5000-10000元"),
+        ("一万-两万人", "zh", "10000-20000人"),
+        ("二十 三十个", "zh", "20 30个"),
+        ("三点五-四点五米", "zh", "3.5-4.5米"),
+        // Range words separate the numbers anyway.
+        ("二十到三十人", "zh", "20到30人"),
+        ("二十至三十人", "zh", "20至30人"),
+        ("二十から三十人", "ja", "20から30人"),
+        ("十から二十人", "ja", "10から20人"),
+        ("二十～三十人", "ja", "20～30人"),
+        // Words that go on with the number before them still join it.
+        ("一万 二千", "zh", "12000"),
+        ("一千 二百 三十 四", "zh", "1234"),
+        ("一 万人", "zh", "10000人"),
+        ("一万 亿", "zh", "1000000000000"),
+        ("マイナス 二十", "ja", "-20"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+    // One word with two numbers in it stays as said.
+    for spoken in ["二十三十人", "一百二百个", "一万两万人"] {
+        assert_eq!(n(spoken, "zh"), spoken);
+    }
+}
+
+// Linux addition: a number ends at a line break. The macOS app joins the
+// lines and writes "23 attendees".
+#[test]
+fn numbers_end_at_a_line_break() {
+    assert_eq!(n("twenty\nthree attendees", "en"), "20\n3 attendees");
+    assert_eq!(n("twenty\r\nthree", "en"), "20\r\n3");
+    assert_eq!(n("twenty three", "en"), "23");
+    assert_eq!(n("twenty-three", "en"), "23");
+    assert_eq!(n("twenty\u{2011}three", "en"), "23");
+    assert_eq!(n("twenty \t three", "en"), "23");
+}
+
+// Linux addition: German "komma" between digits is a decimal comma, which
+// the spoken comma would otherwise split.
+#[test]
+fn german_digits_with_komma_are_a_decimal() {
+    assert_eq!(
+        at("Temperatur 3 komma 5 Grad", "de", 10),
+        "Temperatur 3,5 Grad"
+    );
+    assert_eq!(at("3 Komma 25", "de", 100), "3,25");
+    assert_eq!(at("hallo komma welt", "de", 10), "hallo komma welt");
+    assert_eq!(at("3 komma welt", "de", 10), "3 komma welt");
+}
+
+// Linux addition: a zero is a number of its own and counts no scale. The
+// macOS app writes 20 for "cero veinte" and 1000 for "null tausend".
+#[test]
+fn a_zero_is_a_number_of_its_own() {
+    for (spoken, language, expected) in [
+        ("cero veinte", "es", "cero 20"),
+        ("null zwanzig", "de", "null 20"),
+        ("zéro vingt", "fr", "zéro 20"),
+        ("nul twintig", "nl", "nul 20"),
+        ("mil cero", "es", "1000 cero"),
+        ("tausend null", "de", "1000 null"),
+        ("null tausend", "de", "null tausend"),
+        ("null hundert", "de", "null hundert"),
+        ("cero mil", "es", "cero mil"),
+        ("zéro mille", "fr", "zéro mille"),
+        ("nul duizend", "nl", "nul duizend"),
+        // A bare scale word still counts once.
+        ("tausend", "de", "1000"),
+        ("mil", "es", "1000"),
+    ] {
+        assert_eq!(at(spoken, language, 10), expected, "{language}: {spoken}");
+    }
+    for (spoken, language, expected) in [
+        ("cero veinte", "es", "0 20"),
+        ("null tausend", "de", "null tausend"),
+        ("cero coma cinco", "es", "0,5"),
+        ("null komma fünf", "de", "0,5"),
+        ("zéro virgule cinq", "fr", "0,5"),
+        ("nul komma vijf", "nl", "0,5"),
+        ("zero thousand", "en", "0 thousand"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: the macOS app joins "und" only to a number below ten and
+// writes "103 und 20".
+#[test]
+fn german_und_joins_the_unit_after_hundreds() {
+    for (spoken, expected) in [
+        ("hundert drei und zwanzig", "123"),
+        ("zweihundert drei und zwanzig", "223"),
+        ("tausend drei und zwanzig", "1023"),
+        ("drei und zwanzig", "23"),
+        ("hundert und zwanzig", "100 und 20"),
+        ("zwanzig drei und zwanzig", "23 und 20"),
+    ] {
+        assert_eq!(n(spoken, "de"), expected, "{spoken}");
+    }
+}
+
+// Linux addition: plural "quatre-vingts" ends the number. The macOS app
+// writes "81 ami".
+#[test]
+fn french_plural_vingts_ends_the_number() {
+    assert_eq!(
+        n("Il en a quatre-vingts et un ami en a dix", "fr"),
+        "Il en a 80 et un ami en a 10"
+    );
+    assert_eq!(n("quatre-vingt-un", "fr"), "81");
+    assert_eq!(n("quatre-vingts", "fr"), "80");
+    assert_eq!(n("quatre-vingt-dix-sept", "fr"), "97");
+}
+
+// Linux addition: the last digit of a sequence that counts a scale after it
+// starts the next number. The macOS app writes "1234 hundred".
+#[test]
+fn a_digit_sequence_leaves_the_count_of_a_scale() {
+    assert_eq!(n("one two three four five hundred", "en"), "1234 500");
+    assert_eq!(n("one two three oh four five thousand", "en"), "12304 5000");
+    assert_eq!(n("one two three four hundred", "en"), "1 2 3 400");
+    assert_eq!(n("one two three four", "en"), "1234");
+    assert_eq!(n("one two three four apples", "en"), "1234 apples");
+}
+
+// Linux addition: "één" with its accents is the numeral, "een" also the
+// article. The macOS app folds both and keeps "één" as a word.
+#[test]
+fn dutch_een_with_accents_is_the_numeral() {
+    assert_eq!(n("Ik heb er één", "nl"), "Ik heb er 1");
+    assert_eq!(n("Ik heb er e\u{301}e\u{301}n", "nl"), "Ik heb er 1");
+    assert_eq!(n("Één boek", "nl"), "1 boek");
+    assert_eq!(n("een boek", "nl"), "een boek");
+    assert_eq!(n("eenentwintig", "nl"), "21");
+    assert_eq!(n("één komma vijf", "nl"), "1,5");
+    assert_eq!(at("Ik heb er één", "nl", 10), "Ik heb er één");
+}
+
+// Linux addition: a counter longer than the end of a word such as 十分 makes
+// the numeral a number at the default threshold.
+#[test]
+fn han_minutes_after_a_lexical_word_convert() {
+    for (spoken, expected) in [
+        ("十分钟", "10分钟"),
+        ("十二分钟后", "12分钟后"),
+        ("十分鐘", "10分鐘"),
+        ("十个", "10个"),
+        // The words themselves stay.
+        ("这个问题十分重要", "这个问题十分重要"),
+        ("他对她十分钟情", "他对她十分钟情"),
+        ("用百度搜索", "用百度搜索"),
+    ] {
+        assert_eq!(at(spoken, "zh", 10), expected, "{spoken}");
+    }
+}
+
+// Linux addition: a sign or a decimal marker on its own joins the words
+// around it, as the macOS app joins all words of a run.
+#[test]
+fn han_signs_and_decimal_markers_between_spaces_join_the_number() {
+    for (spoken, language, expected) in [
+        ("二十 点 五", "zh", "20.5"),
+        ("二十点 五", "zh", "20.5"),
+        ("負 二十", "zh", "-20"),
+        ("负 二十 点 五", "zh", "-20.5"),
+        // A decimal marker takes only digits after it.
+        ("二十 点 三十", "zh", "20 点 30"),
+        ("三点", "zh", "三点"),
+        ("负责", "zh", "负责"),
+        ("二十 三十", "zh", "20 30"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: a large unit that does not compose with all before it
+// starts a second number, so the word stays as said. The macOS app
+// multiplies the total by it.
+#[test]
+fn han_large_units_repeat_only_inside_a_larger_one() {
+    assert_eq!(n("一億二萬三億", "zh"), "一億二萬三億");
+    assert_eq!(n("一万两万", "zh"), "一万两万");
+    assert_eq!(n("一萬億二萬", "zh"), "1000000020000");
+    assert_eq!(n("一萬億", "zh"), "1000000000000");
+    assert_eq!(n("一億二萬", "zh"), "100020000");
 }

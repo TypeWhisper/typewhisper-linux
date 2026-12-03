@@ -50,7 +50,8 @@ use futures_util::{AsyncReadExt, FutureExt, Stream, StreamExt, future, pin_mut};
 const KEYSYM_CONTROL_L: i32 = 0xffe3;
 const KEYSYM_SHIFT_L: i32 = 0xffe1;
 const KEYSYM_V: i32 = 0x76;
-const MIME_TYPES: &[&str] = &[
+/// The clipboard types of text, in the order they are read.
+pub const MIME_TYPES: &[&str] = &[
     "text/plain;charset=utf-8",
     "text/plain",
     "UTF8_STRING",
@@ -65,6 +66,8 @@ const PASTE_GRACE: Duration = Duration::from_millis(400);
 const OWNER_WAIT: Duration = Duration::from_millis(300);
 /// Longest wait for one clipboard type to be read.
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
+/// Clipboard text larger than this does not go into a snippet.
+pub const TEXT_LIMIT: u64 = 1024 * 1024;
 /// Clipboard content larger than this in total is not preserved.
 const SNAPSHOT_LIMIT: u64 = 32 * 1024 * 1024;
 /// How long a late owner report may take once a read showed the clipboard has content.
@@ -271,6 +274,28 @@ impl TextInserter {
         let result = offer(&clipboard, &session, text.as_bytes()).await;
         let _ = session.close().await;
         result
+    }
+
+    /// The clipboard's text, as a snippet's clipboard placeholder needs it.
+    /// Through the portal only once the user has approved it, so that
+    /// reading asks nothing. `None` when there is no text to read.
+    pub async fn read_text(&self) -> Option<String> {
+        if crate::data_control::available().await {
+            return crate::data_control::text(TEXT_LIMIT, READ_TIMEOUT * 4).await;
+        }
+        if !self.is_approved() {
+            return None;
+        }
+        let (_remote, clipboard, session) = self.open().await.ok()?;
+        let mut text = None;
+        for mime in MIME_TYPES {
+            if let Some(bytes) = read_selection(&clipboard, &session, mime, TEXT_LIMIT).await {
+                text = String::from_utf8(bytes).ok();
+                break;
+            }
+        }
+        let _ = session.close().await;
+        text
     }
 
     /// Sets the clipboard through data-control, presses the paste keys through

@@ -135,6 +135,7 @@ impl Session {
             language: self.language.take(),
             duration_seconds: None,
             no_speech_probability: None,
+            segments: Vec::new(),
         })
     }
 }

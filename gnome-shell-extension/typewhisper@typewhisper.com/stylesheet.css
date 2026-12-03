@@ -1,4 +1,5 @@
-/* A dark pill at the bottom of the screen, the same in the light and dark style. */
+/* A dark pill, the same in the light and dark style. The extension sets its spacing
+   for each style. */
 .tw-indicator {
   background-color: rgba(0, 0, 0, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.15);
@@ -16,12 +17,48 @@
   border-color: rgba(255, 69, 58, 0.55);
 }
 
+/* Compact: a slimmer pill with the same content. */
+.tw-indicator.tw-style-compact {
+  min-width: 170px;
+  min-height: 34px;
+  border-radius: 18px;
+  padding: 0 14px;
+}
+
+.tw-indicator.tw-style-compact.tw-state-error {
+  min-width: 220px;
+}
+
+/* Minimal: a small capsule that grows only for a message. */
+.tw-indicator.tw-style-minimal {
+  min-width: 0;
+  min-height: 28px;
+  border-radius: 14px;
+  padding: 0 10px;
+}
+
+.tw-indicator.tw-style-minimal.tw-state-error {
+  min-width: 0;
+}
+
 .tw-dot {
   width: 8px;
   height: 8px;
   border-radius: 4px;
   background-color: #ff453a;
   box-shadow: 0 0 6px rgba(255, 214, 10, 0.8);
+}
+
+.tw-style-minimal .tw-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+}
+
+/* Between dictations, when the indicator always shows. */
+.tw-dot.tw-ready {
+  background-color: rgba(255, 255, 255, 0.4);
+  box-shadow: none;
 }
 
 .tw-icon {
@@ -60,10 +97,77 @@
   color: rgba(255, 255, 255, 0.7);
 }
 
+.tw-style-compact .tw-timer,
+.tw-style-compact .tw-message,
+.tw-style-compact .tw-phase,
+.tw-style-minimal .tw-timer,
+.tw-style-minimal .tw-message,
+.tw-style-minimal .tw-phase {
+  font-size: 12px;
+}
+
+/* The workflow or the model, as a chip. */
+.tw-chip {
+  max-width: 170px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.tw-app {
+  spacing: 6px;
+}
+
+.tw-app-name {
+  max-width: 130px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+}
+
 /* Five bars of 3 px with 2 px between them, up to 16 px high. */
 .tw-waveform {
   width: 23px;
   height: 16px;
+}
+
+/* The notice card, beside the indicator, as on Windows. */
+.tw-notice {
+  width: 360px;
+  spacing: 4px;
+  background-color: rgba(0, 0, 0, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 12px 16px 10px 16px;
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+}
+
+.tw-notice-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff9f0a;
+}
+
+.tw-notice-text {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.tw-notice-trough {
+  height: 2px;
+  margin-top: 4px;
+  border-radius: 1px;
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.tw-notice-bar {
+  height: 2px;
+  border-radius: 1px;
+  background-color: #ff9f0a;
 }
 
 /* The top bar button turns red while a dictation records, like the dot above. */

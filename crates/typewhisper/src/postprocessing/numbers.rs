@@ -23,6 +23,8 @@ use super::language_code;
 
 const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "nl", "pl", "zh", "ja"];
 
+/// Words that follow 十分 ("very") and start like a counter, as 钟 in 十分钟情.
+const HAN_WORDS_AFTER_LEXICAL: &[&str] = &["钟情", "钟爱", "鐘情", "鐘愛"];
 /// Han words that start with a number character but are no number, such as
 /// 万一 ("in case").
 const HAN_LEXICAL_NUMBER_WORDS: &[&str] = &[
@@ -37,6 +39,52 @@ const HAN_FRACTIONAL_DIGITS: &[char] = &[
     '零', '〇', '一', '二', '两', '兩', '三', '四', '五', '六', '七', '八', '九',
 ];
 const CJK_NUMBER_CHARACTERS: &str = "零〇一二两兩三四五六七八九十百千万萬亿億点點負负";
+/// Counters and units after which a Han numeral is a number, in Chinese and
+/// Japanese, as in 二十三个 or 千円. Characters that often continue a word
+/// that starts with a numeral are missing: 家, 里, 头, 代 and 位, for 百家,
+/// 千里, 千头万绪, 千代田 and 十位数.
+const HAN_COUNTERS: &[&str] = &[
+    // Things and people.
+    "个", "個", "箇", "人", "名", "件", "本", "枚", "台", "辆", "輛", "只", "隻", "条", "條", "张",
+    "張", "册", "冊", "匹", "杯", "瓶", "碗", "盒", "箱", "袋", "双", "雙", "套", "份", "种", "種",
+    "类", "類", "样", "樣", "项", "項", "组", "組", "队", "隊", "班", "页", "頁", "章", "节", "節",
+    "课", "課", "题", "題", "道", "场", "場", "届", "屆", "期", "层", "層", "楼", "樓", "階",
+    // Times.
+    "次", "回", "遍", "趟", "倍", "岁", "歲", "歳", "才", "年", "月", "日", "号", "號", "天", "周",
+    "週", "星期", "世纪", "世紀", "小时", "小時", "时", "時", "分", "分钟", "分鐘", "秒",
+    // Money and measures.
+    "元", "円", "块", "塊", "角", "美元", "欧元", "歐元", "英镑", "英鎊", "港币", "港幣", "米",
+    "公里", "公尺", "厘米", "公分", "毫米", "公斤", "斤", "克", "吨", "噸", "升", "毫升", "度",
+    // Approximations, as in 一百多个 or 三十几岁.
+    "多", "余", "餘", "几", "幾",
+];
+/// Words between the two numbers of a range, as in 二十到三十人 or
+/// 十から二十人.
+const HAN_RANGE_WORDS: &[&str] = &["到", "至", "から", "～", "〜"];
+/// Words that start with a Han numeral and a counter but are no number,
+/// such as 十分 ("enough", "very") and 万歳 ("hurray").
+const HAN_WORDS_WITH_COUNTERS: &[&str] = &[
+    "十分",
+    "百分",
+    "千分",
+    "十二分",
+    "万人",
+    "萬人",
+    "百人一首",
+    "十人十色",
+    "万年",
+    "萬年",
+    "万歳",
+    "萬歳",
+    "万岁",
+    "萬歲",
+    "千歳",
+    "百日",
+    "千日",
+    "百度",
+    "千层",
+    "千層",
+];
 
 /// Whether there are number words for `language`.
 pub fn supports(language: &str) -> bool {
@@ -185,17 +233,20 @@ struct ParsedNumber {
     end_index: usize,
 }
 
-/// `3 point 6` in French, where the speech model wrote the digits already.
+/// `3 point 6` in French or `3 komma 5` in German, where the speech model
+/// wrote the digits already. The German spoken comma would otherwise make
+/// it "3, 5"; the macOS app reads only the French one.
 fn parse_digit_decimal(index: usize, tokens: &[Token], code: &str) -> Option<ParsedNumber> {
-    let separator = match code {
-        "fr" => ".",
+    let (word, separator) = match code {
+        "fr" => ("point", "."),
+        "de" => ("komma", ","),
         _ => return None,
     };
     let matches = index + 4 < tokens.len()
         && tokens[index].kind == TokenKind::Digit
         && is_word_connector(&tokens[index + 1].text)
         && tokens[index + 2].kind.is_word()
-        && fold_latin(&tokens[index + 2].text) == "point"
+        && fold_latin(&tokens[index + 2].text) == word
         && is_word_connector(&tokens[index + 3].text)
         && tokens[index + 4].kind == TokenKind::Digit;
     matches.then(|| ParsedNumber {
@@ -336,7 +387,24 @@ fn parse_number(
     if parsed.consumed_words == 0 || parsed.consumed_words > run.len() {
         return None;
     }
+    // "null tausend": a zero counts no scale, and the scale word on its own
+    // would be 1000, so both stay words. The macOS app writes 1000.
+    let next = word + parsed.consumed_words;
+    let parsed = if parser.is_some()
+        && parsed.kind == Kind::Number
+        && parsed.value.trim_start_matches('-') == "0"
+        && next < run.end
+        && parse_words(words, next..next + 1, code, parser)
+            .is_some_and(|alone| is_scale_value(&alone))
+    {
+        ParsedWords::unchanged(parsed.consumed_words + 1)
+    } else {
+        parsed
+    };
     let final_token = words.tokens[word + parsed.consumed_words - 1];
+    if parser.is_none() && is_part_of_han_word(tokens, index, final_token + 1) {
+        return None;
+    }
     Some(ParsedNumber {
         words: parsed,
         end_index: final_token + 1,
@@ -523,6 +591,85 @@ fn should_preserve_han_run_after_period(text: &str) -> bool {
         .all(|c| HAN_LARGE_UNITS.contains(&c))
 }
 
+/// Whether the Han numeral in `tokens[start..end]` is part of a word or
+/// name rather than a number, as the 千 of 千葉県 or the 十 of 十分に
+/// ("enough"). Without a dictionary this errs towards keeping the
+/// characters. A numeral is a number before a counter such as 个 or 円,
+/// before kana if it has a digit in it (二十三の, but not 万が一), before a
+/// range to another number (二十到三十人), and where it stands on its own,
+/// unless it is a bare unit such as 十 or 千万 right after another Han
+/// character (秋千). The macOS app converts them all.
+fn is_part_of_han_word(tokens: &[Token], start: usize, end: usize) -> bool {
+    let numeral: String = tokens[start..end]
+        .iter()
+        .filter(|token| token.kind == TokenKind::CjkNumber)
+        .map(|token| token.text.as_str())
+        .collect();
+    let following: String = tokens[end..]
+        .iter()
+        .flat_map(|token| token.text.chars())
+        .take(4)
+        .collect();
+    if HAN_WORDS_WITH_COUNTERS.iter().any(|word| {
+        word.strip_prefix(numeral.as_str()).is_some_and(|rest| {
+            !rest.is_empty()
+                && following.starts_with(rest)
+                && !starts_longer_counter(&following, rest)
+        })
+    }) {
+        return true;
+    }
+
+    // マイナス before the numeral makes it a number.
+    let bare = tokens[start].kind == TokenKind::CjkNumber && is_bare_han_unit_run(&numeral);
+    match following.chars().next() {
+        _ if starts_range(&following) => false,
+        Some(next) if is_han(next) => !HAN_COUNTERS
+            .iter()
+            .any(|counter| following.starts_with(counter)),
+        Some(next) if is_kana(next) => bare,
+        _ => {
+            bare && start
+                .checked_sub(1)
+                .and_then(|previous| tokens[previous].text.chars().next_back())
+                .is_some_and(is_han)
+        }
+    }
+}
+
+/// Whether a counter that is longer than `rest`, the end of a word such as
+/// 十分, starts `following`: 十分钟 is ten minutes. In 十分钟情 ("deeply in
+/// love") the 钟 belongs to the next word.
+fn starts_longer_counter(following: &str, rest: &str) -> bool {
+    HAN_COUNTERS.iter().any(|counter| {
+        counter.len() > rest.len() && counter.starts_with(rest) && following.starts_with(counter)
+    }) && !HAN_WORDS_AFTER_LEXICAL
+        .iter()
+        .any(|word| following[rest.len()..].starts_with(word))
+}
+
+/// Whether `following` starts with a range word and the number after it.
+fn starts_range(following: &str) -> bool {
+    HAN_RANGE_WORDS.iter().any(|word| {
+        following
+            .strip_prefix(word)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|next| {
+                next.is_ascii_digit()
+                    || HAN_FRACTIONAL_DIGITS.contains(&next)
+                    || HAN_UNITS.contains(&next)
+            })
+    })
+}
+
+fn is_han(character: char) -> bool {
+    HAN.is_match(character.encode_utf8(&mut [0; 4]))
+}
+
+fn is_kana(character: char) -> bool {
+    KANA.is_match(character.encode_utf8(&mut [0; 4]))
+}
+
 fn is_bare_han_unit_run(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| HAN_UNITS.contains(&c))
 }
@@ -531,6 +678,11 @@ fn is_bare_han_unit_run(text: &str) -> bool {
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Nd}+$").expect("valid"));
 /// Letters and marks, as Foundation's `letters`.
 static LETTERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{M}]+$").expect("valid"));
+/// A Han character: kanji or hanzi.
+static HAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Han}$").expect("valid"));
+/// A hiragana or katakana character.
+static KANA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\p{Hiragana}\p{Katakana}]$").expect("valid"));
 
 fn token_kind(grapheme: &str) -> TokenKind {
     let mut chars = grapheme.chars();
@@ -547,12 +699,21 @@ fn token_kind(grapheme: &str) -> TokenKind {
     }
 }
 
-/// Spaces, line breaks and hyphens between the words of one number.
+/// Spaces and hyphens between the words of one number. A number ends at a
+/// line break, so "twenty" and "three" on two lines stay two numbers. The
+/// macOS app joins them and drops the line break.
 fn is_word_connector(text: &str) -> bool {
     !text.is_empty()
         && text
             .chars()
-            .all(|c| c.is_whitespace() || c == '-' || c == '\u{2011}')
+            .all(|c| (c.is_whitespace() && !is_line_break(c)) || c == '-' || c == '\u{2011}')
+}
+
+fn is_line_break(character: char) -> bool {
+    matches!(
+        character,
+        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 /// The scale words of one spoken number, such as "dos mil millones". A scale
@@ -570,7 +731,8 @@ impl Scales {
     /// Applies `scale` to `current`, the group said before it. A scale word
     /// without a group counts once where `bare_counts_one`. Returns `false`
     /// and changes nothing for a scale that cannot follow the ones before, as
-    /// the second "mil" in "mil doscientos mil": the number ends there.
+    /// the second "mil" in "mil doscientos mil". The parsers then end the
+    /// number before the group that counts it, so this is 1000 and 200000.
     fn push(&mut self, current: i64, scale: i64, bare_counts_one: bool) -> bool {
         if self.last == 0 || scale < self.last {
             let count = match current {
@@ -589,6 +751,41 @@ impl Scales {
         true
     }
 
+    /// Whether `value`, said after the group `current`, fills a lower place
+    /// of the same number, as "drei" after "zwanzig" or "zwanzig" after
+    /// "hundert". In "zehn zwanzig" or "vingt trente" each word is a number
+    /// of its own, as is a zero after a number. The group stays below the
+    /// last scale, so "tausend zweitausend" is two numbers too. The macOS
+    /// app adds such words and writes 30 and 3000.
+    fn continues(&self, current: i64, value: i64) -> bool {
+        if self.last > 0 && current.saturating_add(value) >= self.last {
+            return false;
+        }
+        if current <= 0 {
+            return true;
+        }
+        if value <= 0 || (10..20).contains(&(current % 100)) {
+            return false;
+        }
+        value < lowest_place(current)
+    }
+
+    /// The group `current` with "hundred" after it: the hundred multiplies
+    /// the count said last, as in "neunzehn hundert" (1900) or "zweitausend
+    /// drei hundert" (2300). `None` where the group has its hundreds already
+    /// or the count is too large, as in "hundert hundert": the hundred then
+    /// starts a number of its own. The macOS app multiplies the whole group
+    /// and writes 10000.
+    fn times_hundred(&self, current: i64) -> Option<i64> {
+        let count = current % 1_000;
+        let thousands = current - count;
+        if count >= 100 || (thousands > 0 && count >= 10) {
+            return None;
+        }
+        let group = thousands.checked_add(count.max(1).checked_mul(100)?)?;
+        (self.last == 0 || group < self.last).then_some(group)
+    }
+
     /// The sum of the scaled groups so far.
     fn total(&self) -> i64 {
         self.total
@@ -598,6 +795,18 @@ impl Scales {
     fn value(&self, current: i64) -> i64 {
         self.total.saturating_add(current)
     }
+}
+
+/// The place of the last nonzero digit of `value`, which is above zero: 10
+/// for 120, 1000 for 2000.
+fn lowest_place(value: i64) -> i64 {
+    let mut place: i64 = 1;
+    while let Some(next) = place.checked_mul(10)
+        && value % next == 0
+    {
+        place = next;
+    }
+    place
 }
 
 /// Lower case without accents, as Foundation's case- and

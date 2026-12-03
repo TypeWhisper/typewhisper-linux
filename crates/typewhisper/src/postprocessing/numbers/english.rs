@@ -253,7 +253,17 @@ fn parse_digit_sequence(words: &[String]) -> Option<ParsedWords> {
             break;
         }
     }
-    let positions = last_real_digit? + 1;
+    let mut positions = last_real_digit? + 1;
+    // "one two three four hundred": the last digit counts the word after it,
+    // so it starts the next number. The macOS app writes "1234 hundred".
+    if words.get(positions).is_some_and(|next| {
+        next == "hundred" || scale_value(next).is_some() || is_multiplying_ordinal(next)
+    }) {
+        positions = words[..positions - 1]
+            .iter()
+            .rposition(|word| unit_value(word).is_some())?
+            + 1;
+    }
     if positions < MIN_DIGIT_SEQUENCE_LENGTH {
         return None;
     }
@@ -292,16 +302,26 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let (mut current, mut index) = parse_group(words, start)?;
     let mut scales = Scales::default();
     let mut consumed_scale = false;
+    // Where the words after the last scale word start.
+    let mut after_scale = None;
     while index < words.len() {
         let Some(scale) = scale_value(&words[index]) else {
             break;
         };
         if !scales.push(current, scale, false) {
+            // "one thousand two thousand": the group after the last scale
+            // counts this one, so the number ends before that group. The
+            // macOS app adds both and writes 3000.
+            if let Some(after_scale) = after_scale {
+                current = 0;
+                index = after_scale;
+            }
             break;
         }
         current = 0;
         consumed_scale = true;
         index += 1;
+        after_scale = Some(index);
         // "and" belongs to the number only before its next group, so in
         // "one thousand and growing" it stays.
         let group_start = index + usize::from(is_and_before_group(words, index));
@@ -319,47 +339,38 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
 }
 
 fn parse_group(words: &[String], start: usize) -> Option<(i64, usize)> {
-    if start >= words.len() {
-        return None;
-    }
-    let mut index = start;
-    let mut value = 0;
-    let mut consumed = false;
-
-    if let Some(base) = small_number_value(&words[index])
-        && index + 1 < words.len()
-        && words[index + 1] == "hundred"
+    if let Some(base) = words.get(start).and_then(|word| small_number_value(word))
+        && words.get(start + 1).is_some_and(|word| word == "hundred")
     {
-        value = base * 100;
-        index += 2;
-        consumed = true;
-        if is_and_before_group(words, index) {
-            index += 1;
-        }
+        let value = base * 100;
+        let hundreds_end = start + 2;
+        let index = hundreds_end + usize::from(is_and_before_group(words, hundreds_end));
+        return match parse_tens(words, index) {
+            // "one hundred two hundred": the "two" counts the next hundred,
+            // so the group ends before it. The macOS app writes "102
+            // hundred".
+            Some((_, next)) if words.get(next).is_some_and(|word| word == "hundred") => {
+                Some((value, hundreds_end))
+            }
+            Some((tens, next)) => Some((value + tens, next)),
+            None => Some((value, hundreds_end)),
+        };
     }
+    parse_tens(words, start)
+}
 
-    if index < words.len()
-        && let Some(tens) = tens_value(&words[index])
-    {
-        value += tens;
-        index += 1;
-        consumed = true;
-        if index < words.len()
-            && let Some(unit) = unit_value(&words[index])
+/// A tens word with its unit, or a unit or teen.
+fn parse_tens(words: &[String], start: usize) -> Option<(i64, usize)> {
+    let word = words.get(start)?;
+    if let Some(tens) = tens_value(word) {
+        if let Some(unit) = words.get(start + 1).and_then(|word| unit_value(word))
             && unit > 0
         {
-            value += unit;
-            index += 1;
+            return Some((tens + unit, start + 2));
         }
-    } else if index < words.len()
-        && let Some(small) = small_number_value(&words[index])
-    {
-        value += small;
-        index += 1;
-        consumed = true;
+        return Some((tens, start + 1));
     }
-
-    consumed.then_some((value, index))
+    small_number_value(word).map(|small| (small, start + 1))
 }
 
 /// Whether the word at `index` is an "and" that a tens or small number word

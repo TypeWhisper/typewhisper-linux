@@ -20,7 +20,9 @@ use std::time::Instant;
 use models::{MODELS, Model};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tw_plugin_protocol::{Frame, PROTOCOL_VERSION, TranscriptionOptions, read_frame, write_frame};
+use tw_plugin_protocol::{
+    Frame, PROTOCOL_VERSION, Segment, TranscriptionOptions, read_frame, write_frame,
+};
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
 };
@@ -168,12 +170,13 @@ impl Plugin {
                     .take()
                     .ok_or((-32003, "no open request".to_string()))?;
                 let started = Instant::now();
-                let (text, language) = transcribe(loaded, &pending.samples, &pending.options)
+                let heard = transcribe(loaded, &pending.samples, &pending.options)
                     .map_err(|e| (-32004, format!("Transcription failed: {e:?}")))?;
                 Ok(json!({
                     "requestId": pending.request_id,
-                    "text": text,
-                    "language": language,
+                    "text": heard.text,
+                    "language": heard.language,
+                    "segments": heard.segments,
                     "audioMs": (pending.samples.len() * 1000 / SAMPLE_RATE) as u64,
                     "decodeMs": started.elapsed().as_millis() as u64
                 }))
@@ -207,13 +210,21 @@ fn usable(code: &str) -> bool {
     !code.is_empty() && code != "auto" && !code.contains('\0')
 }
 
-/// Runs the whole recording through Whisper. Returns the text and the language
-/// Whisper heard.
+/// What Whisper heard in a recording.
+struct Heard {
+    text: String,
+    /// The language Whisper heard.
+    language: Option<String>,
+    /// Whisper's segments with their times, for subtitles.
+    segments: Vec<Segment>,
+}
+
+/// Runs the whole recording through Whisper.
 fn transcribe(
     loaded: &mut Loaded,
     samples: &[f32],
     options: &TranscriptionOptions,
-) -> Result<(String, Option<String>), whisper_rs::WhisperError> {
+) -> Result<Heard, whisper_rs::WhisperError> {
     let mut padded = Vec::new();
     let audio = if samples.len() < MIN_SAMPLES {
         padded.extend_from_slice(samples);
@@ -248,6 +259,9 @@ fn transcribe(
     params.set_no_context(true);
     params.set_language(language);
     params.set_translate(options.translate && loaded.model.translates());
+    if let Some(prompt) = conditioning_prompt(options.prompt.as_deref()) {
+        params.set_initial_prompt(&prompt);
+    }
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
@@ -258,17 +272,88 @@ fn transcribe(
 
     // Whisper puts its own spaces between segments, and none in Chinese or Japanese.
     let mut text = String::new();
+    let mut segments = Vec::new();
     let mut least_no_speech = 1.0f32;
     for segment in state.as_iter() {
-        text.push_str(&segment.to_str_lossy()?);
+        let words = segment.to_str_lossy()?;
+        text.push_str(&words);
         least_no_speech = least_no_speech.min(segment.no_speech_probability());
+        segments.push(Segment {
+            text: words.trim().to_owned(),
+            start: seconds(segment.start_timestamp()),
+            end: seconds(segment.end_timestamp()),
+        });
     }
-    let heard = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned);
+    let language = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned);
     let text = text.trim();
     if least_no_speech > NO_SPEECH || is_annotation(text) {
-        return Ok((String::new(), heard));
+        return Ok(Heard {
+            text: String::new(),
+            language,
+            segments: Vec::new(),
+        });
     }
-    Ok((text.to_owned(), heard))
+    // The audio padded to a second ends after the recording.
+    let length = samples.len() as f64 / SAMPLE_RATE as f64;
+    segments.retain(|s| !s.text.is_empty());
+    for segment in &mut segments {
+        segment.end = segment.end.min(length).max(segment.start);
+    }
+    Ok(Heard {
+        text: text.to_owned(),
+        language,
+        segments,
+    })
+}
+
+/// whisper.cpp's times are in hundredths of a second.
+fn seconds(centiseconds: i64) -> f64 {
+    centiseconds.max(0) as f64 / 100.0
+}
+
+/// The most characters Whisper reads before the recording, as on macOS.
+const PROMPT_MAX_CHARS: usize = 500;
+const TERMS_PREFIX: &str = "The audio may contain these names or technical terms: ";
+
+/// What Whisper reads before the recording, made from the dictionary terms
+/// in `prompt` as the macOS app's WhisperKit plugin makes it: a bare list of
+/// terms throws Whisper off, a sentence that names them helps it spell them.
+fn conditioning_prompt(prompt: Option<&str>) -> Option<String> {
+    // C strings end at a zero byte.
+    let prompt: String = prompt?
+        .trim()
+        .chars()
+        .filter(|&c| c != '\0')
+        .take(PROMPT_MAX_CHARS)
+        .collect();
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let terms: Vec<&str> = prompt
+        .split(',')
+        .map(str::trim)
+        .filter(|term| !term.is_empty() && seen.insert(term.to_lowercase()))
+        .collect();
+    let listed = prompt
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|term| !term.is_empty());
+    if terms.is_empty() || !listed.eq(terms.iter().copied()) {
+        return Some(prompt.to_owned());
+    }
+    let budget = PROMPT_MAX_CHARS - TERMS_PREFIX.chars().count() - 1;
+    let mut list = String::new();
+    for term in terms {
+        let separator = if list.is_empty() { "" } else { ", " };
+        if list.chars().count() + separator.len() + term.chars().count() > budget {
+            break;
+        }
+        list.push_str(separator);
+        list.push_str(term);
+    }
+    (!list.is_empty()).then(|| format!("{TERMS_PREFIX}{list}."))
 }
 
 /// The one of `hints` that Whisper finds most likely in the first 30 seconds,
@@ -447,6 +532,26 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_dictionary_terms_in_a_sentence() {
+        assert_eq!(
+            conditioning_prompt(Some(" Kubernetes, TypeWhisper ")).as_deref(),
+            Some("The audio may contain these names or technical terms: Kubernetes, TypeWhisper.")
+        );
+        assert_eq!(conditioning_prompt(Some(" \n ")), None);
+        assert_eq!(conditioning_prompt(None), None);
+        // Text that is no list of terms stays as it is, without zero bytes.
+        assert_eq!(
+            conditioning_prompt(Some("Notes on\nKubernetes\0")).as_deref(),
+            Some("Notes on\nKubernetes")
+        );
+        let many: Vec<String> = (0..100).map(|i| format!("Term{i}")).collect();
+        let many = many.join(", ");
+        let prompt = conditioning_prompt(Some(&many)).unwrap();
+        assert!(prompt.chars().count() <= PROMPT_MAX_CHARS);
+        assert!(prompt.starts_with(TERMS_PREFIX) && prompt.ends_with('.'));
+    }
 
     #[test]
     fn detects_only_among_the_selected_languages() {

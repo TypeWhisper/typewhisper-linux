@@ -2,9 +2,10 @@
 Type=Application
 Name=TypeWhisper
 Comment=Dictate into any app and transform text with workflows
-Exec=typewhisper
+Exec=typewhisper %F
 Icon=com.typewhisper.TypeWhisper
 Categories=Utility;Accessibility;AudioVideo;
 Keywords=dictation;speech;transcription;voice;
 StartupNotify=true
+MimeType=audio/x-wav;audio/mpeg;audio/mp4;audio/flac;audio/aac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/x-ms-wma;audio/webm;audio/x-matroska;audio/x-aiff;video/mp4;video/quicktime;video/x-matroska;video/x-msvideo;video/webm;
 DBusActivatable=false

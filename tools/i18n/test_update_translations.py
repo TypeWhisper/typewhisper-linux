@@ -40,6 +40,72 @@ class PoFileTest(unittest.TestCase):
             self.assertEqual(update.read_po(path), {})
 
 
+class PluralTest(unittest.TestCase):
+    SOURCE = """
+        let words = tr_plural(
+            "Transcription complete, {count} word",
+            "Transcription complete, {count} words",
+            count,
+            &[("count", &count.to_string())],
+        );
+        let done = tr("Done");
+    """
+
+    def test_reads_both_texts_of_tr_plural(self):
+        texts, plurals = {}, {}
+        update.texts_in(self.SOURCE, "a.rs", texts, plurals)
+        self.assertEqual(list(texts), ["Transcription complete, {count} word", "Done"])
+        self.assertEqual(
+            plurals,
+            {"Transcription complete, {count} word": "Transcription complete, {count} words"},
+        )
+
+    def test_rendered_plurals_read_back(self):
+        texts = {"{count} file": ["a.rs"], "Done": ["a.rs"]}
+        plurals = {"{count} file": "{count} files"}
+        cases = {
+            "de": {"{count} file": ["{count} Datei", "{count} Dateien"], "Done": "Fertig"},
+            "ja": {"{count} file": ["{count}件のファイル"], "Done": "完了"},
+        }
+        for language, translations in cases.items():
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / f"{language}.po"
+                content = update.render(texts, translations, language, plurals)
+                path.write_text(content, encoding="utf-8")
+                self.assertIn('msgid_plural "{count} files"\n', content)
+                self.assertIn("Plural-Forms: " + update.PLURAL_FORMS[language], content)
+                self.assertEqual(update.read_po(path), translations)
+
+    def test_an_untranslated_plural_has_a_form_each(self):
+        content = update.render({"{count} file": ["a.rs"]}, {}, "de", {"{count} file": "{count} files"})
+        self.assertIn('msgstr[0] ""\nmsgstr[1] ""\n', content)
+        self.assertNotIn("msgstr[2]", content)
+
+    def test_a_plural_needs_each_form_of_the_language(self):
+        plurals = {"{count} file": "{count} files"}
+        self.assertTrue(update.fits("{count} file", ["a", "b"], plurals, "de"))
+        self.assertFalse(update.fits("{count} file", ["a"], plurals, "de"))
+        self.assertTrue(update.fits("{count} file", ["a"], plurals, "ja"))
+        # A text that became plural needs a translation of each form again.
+        self.assertFalse(update.fits("{count} file", "{count} Datei", plurals, "de"))
+        self.assertFalse(update.fits("Done", ["Fertig"], plurals, "de"))
+
+    def test_a_partly_translated_plural_counts_as_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "de.po"
+            path.write_text(
+                'msgid "{n} file"\nmsgid_plural "{n} files"\nmsgstr[0] "{n} Datei"\nmsgstr[1] ""\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(update.read_po(path), {})
+
+    def test_each_form_keeps_the_placeholders(self):
+        self.assertEqual(
+            update.placeholder_problems("{count} files", ["eine Datei", "{count} Dateien"]),
+            ["missing {count}"],
+        )
+
+
 class PlaceholderTest(unittest.TestCase):
     def test_reordered_placeholders_are_fine(self):
         self.assertEqual(update.placeholder_problems("Remove {app}", "{app} entfernen"), [])

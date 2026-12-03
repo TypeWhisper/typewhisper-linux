@@ -1,11 +1,12 @@
 {
   "id": "com.typewhisper.openai-compatible",
   "name": "OpenAI Compatible",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "protocolVersion": 1,
   "minHostVersion": "0.1.0",
   "executable": "bin/tw-plugin-openai-compatible",
   "categories": ["transcription", "llm"],
   "locality": "configurable",
-  "architectures": ["x64", "arm64"]
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"}
 }

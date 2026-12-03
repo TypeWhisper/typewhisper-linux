@@ -81,6 +81,23 @@ pub async fn snapshot(limit: u64, timeout: Duration) -> Option<Snapshot> {
     .flatten()
 }
 
+/// The clipboard's text, or `None` when it holds none or it cannot be read
+/// in full within `timeout` and `limit` bytes.
+pub async fn text(limit: u64, timeout: Duration) -> Option<String> {
+    let deadline = std::time::Instant::now() + timeout;
+    unblock(move || {
+        let (pipe, _) = paste::get_contents(
+            paste::ClipboardType::Regular,
+            paste::Seat::Unspecified,
+            paste::MimeType::Text,
+        )
+        .ok()?;
+        String::from_utf8(read_until(pipe, limit, deadline)?).ok()
+    })
+    .await
+    .flatten()
+}
+
 /// Reads a transfer pipe to its end. `None` when it holds more than `limit`
 /// bytes or does not finish by `deadline`; the pipe is closed either way, so an
 /// owner that never finishes cannot keep this thread or its descriptor.

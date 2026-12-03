@@ -83,7 +83,8 @@ fn normalize_number_words(text: &str, languages: &[String], minimum_value: u64) 
 /// hour and two-digit minutes. Dates (`19.04.2026`), thousands (`20.450`),
 /// versions and decimals stay, and so do words that only start with `Uhr`
 /// (`Uhren`, `Uhrzeit`). A range joined by `bis`, `und`, `-` or `–` is
-/// rewritten on both sides: `von 9.00 bis 17.00 Uhr`.
+/// rewritten on both sides: `von 9.00 bis 17.00 Uhr`, also where the end
+/// has its colon already, which the macOS app leaves.
 ///
 /// This does not depend on the number setting: turning spoken numbers off
 /// must not bring back a separator that DIN 5008 calls wrong.
@@ -111,7 +112,7 @@ fn rewrite_clock_times(text: &str, range: bool) -> String {
     while index < chars.len() {
         let free = index == 0 || !(chars[index - 1].is_ascii_digit() || chars[index - 1] == '.');
         if free
-            && let Some(period) = clock_time(&chars, index)
+            && let Some(period) = clock_time(&chars, index, &['.'])
             && (if range {
                 range_follows(&chars, period + 3)
             } else {
@@ -131,20 +132,21 @@ fn rewrite_clock_times(text: &str, range: bool) -> String {
     result
 }
 
-/// The position of the period when an hour from 0 to 23 starts at `start`,
-/// followed by a period and minutes from 00 to 59.
-fn clock_time(chars: &[char], start: usize) -> Option<usize> {
+/// The position of the separator when an hour from 0 to 23 starts at
+/// `start`, followed by one of `separators` and minutes from 00 to 59.
+fn clock_time(chars: &[char], start: usize, separators: &[char]) -> Option<usize> {
+    let separator_at = |index: usize| chars.get(index).is_some_and(|c| separators.contains(c));
     let first = *chars.get(start)?;
     if !first.is_ascii_digit() {
         return None;
     }
-    let period = if chars.get(start + 1) == Some(&'.') {
+    let period = if separator_at(start + 1) {
         start + 1
     } else {
         let second = *chars.get(start + 1)?;
         let two_digits = (matches!(first, '0' | '1') && second.is_ascii_digit())
             || (first == '2' && ('0'..='3').contains(&second));
-        if !two_digits || chars.get(start + 2) != Some(&'.') {
+        if !two_digits || !separator_at(start + 2) {
             return None;
         }
         start + 2
@@ -185,7 +187,8 @@ fn uhr_follows(chars: &[char], index: usize) -> bool {
             .is_none_or(|next| !WORD_CHARACTER.is_match(next.encode_utf8(&mut [0; 4])))
 }
 
-/// `bis`, `und`, `-` or `–`, then another clock time and `Uhr`.
+/// `bis`, `und`, `-` or `–`, then another clock time, with a period or a
+/// colon, and `Uhr`.
 fn range_follows(chars: &[char], index: usize) -> bool {
     let index = skip_blanks(chars, index);
     let after = if word_at(chars, index, "bis") || word_at(chars, index, "und") {
@@ -196,7 +199,7 @@ fn range_follows(chars: &[char], index: usize) -> bool {
         return false;
     };
     let start = skip_blanks(chars, after);
-    clock_time(chars, start).is_some_and(|period| uhr_follows(chars, period + 3))
+    clock_time(chars, start, &['.', ':']).is_some_and(|period| uhr_follows(chars, period + 3))
 }
 
 /// Rewrites English month and day phrases to the compact form, such as
@@ -352,8 +355,7 @@ mod english_dates {
                 continue;
             };
             let followed = text[day.end()..].chars().next().is_some_and(|next| {
-                next == '-'
-                    || next == '\''
+                matches!(next, '-' | '\'' | '\u{2019}')
                     || WORD_CHARACTER.is_match(next.encode_utf8(&mut [0; 4]))
             });
             if followed {
@@ -362,6 +364,13 @@ mod english_dates {
             let Some(number) = convertible_day(month.as_str(), day.as_str()) else {
                 continue;
             };
+            if is_verb_month(month.as_str())
+                && starts_sentence(&text[..month.start()])
+                && !NUMERIC_DAY.is_match(day.as_str())
+                && !ends_date(&text[day.end()..])
+            {
+                continue;
+            }
             result.push_str(&text[copied..month.end()]);
             result.push(' ');
             result.push_str(&number.to_string());
@@ -388,10 +397,42 @@ mod english_dates {
     /// `May` and `March` are verbs too (`you may first try`), so only the
     /// capitalized form is a month.
     fn month_allows_conversion(month: &str) -> bool {
-        match month.to_lowercase().as_str() {
-            "may" | "march" => month.chars().next().is_some_and(char::is_uppercase),
-            _ => true,
+        !is_verb_month(month) || month.chars().next().is_some_and(char::is_uppercase)
+    }
+
+    fn is_verb_month(month: &str) -> bool {
+        matches!(month.to_lowercase().as_str(), "may" | "march")
+    }
+
+    /// Whether a sentence starts after `before`, where a capital proves no
+    /// month.
+    fn starts_sentence(before: &str) -> bool {
+        let trimmed = before.trim_end();
+        trimmed.is_empty()
+            || trimmed.ends_with(['.', '!', '?', '…'])
+            || before[trimmed.len()..].contains('\n')
+    }
+
+    /// Words that follow a date, as in `May first at noon`.
+    const AFTER_DATE: &[&str] = &[
+        "at", "on", "in", "by", "from", "to", "through", "until", "till", "and", "or", "is", "was",
+        "will",
+    ];
+
+    /// Whether the date phrase ends before `rest`, or a word that follows
+    /// dates comes next. At the start of a sentence, `May first impressions
+    /// guide us?` is the verb; the macOS app writes `May 1 impressions`.
+    fn ends_date(rest: &str) -> bool {
+        let rest = rest.trim_start_matches([' ', '\t']);
+        if !rest.starts_with(char::is_alphanumeric) {
+            return true;
         }
+        let word: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase();
+        AFTER_DATE.contains(&word.as_str())
     }
 
     /// A day in plain digits (`Jul 07`) stays as written, which also keeps

@@ -22,7 +22,7 @@ const RULES: &[(&str, &str)] = &[
 ];
 
 /// Start of the Supplementary Private Use Area-A, which speech engines never
-/// write: stand-ins for rules with their own spacing.
+/// write: stand-ins for what the rules write.
 const PLACEHOLDER_BASE: u32 = 0xF0000;
 
 const OPENING: &str = "([{";
@@ -53,12 +53,18 @@ enum Behavior {
 struct Rule {
     pattern: Regex,
     replacement: String,
+    /// What the rule writes until all rules ran, so that a later rule
+    /// tells it from the engine's punctuation.
+    placeholder: char,
     /// The category `punctuation`: a command next to the same character
     /// gives it only once.
     punctuation: bool,
     /// Attaches to the next word (opening) or the previous one (closing),
     /// for characters such as `"` that are the same on both sides.
-    spacing: Option<(char, Behavior)>,
+    spacing: Option<Behavior>,
+    /// A one-word full stop, such as "period" or "punto", which is an
+    /// ordinary noun too.
+    full_stop_word: bool,
 }
 
 /// A spoken phrase and the text it should give, to check whether an engine
@@ -146,17 +152,13 @@ impl RuleSet {
                     return None;
                 }
                 let pattern = Regex::new(&format!("(?i){}", words.join(r"\s+"))).ok()?;
-                let spacing = match spacing {
-                    Some(behavior) => {
-                        Some((char::from_u32(PLACEHOLDER_BASE + index as u32)?, behavior))
-                    }
-                    None => None,
-                };
                 Some(Rule {
                     pattern,
                     replacement: replacement.to_owned(),
+                    placeholder: char::from_u32(PLACEHOLDER_BASE + index as u32)?,
                     punctuation,
                     spacing,
+                    full_stop_word: words.len() == 1 && replacement == ".",
                 })
             })
             .collect();
@@ -170,11 +172,7 @@ impl RuleSet {
         let mut result = text.to_owned();
         let mut applied = false;
         for rule in &self.rules {
-            let replacement = match rule.spacing {
-                Some((placeholder, _)) => placeholder.to_string(),
-                None => rule.replacement.clone(),
-            };
-            let updated = replace_phrase(rule, &replacement, &result);
+            let updated = replace_phrase(rule, &result, mode);
             if updated != result {
                 applied = true;
                 result = updated;
@@ -184,13 +182,18 @@ impl RuleSet {
             return text.to_owned();
         }
 
-        let placeholders: HashMap<char, Behavior> =
-            self.rules.iter().filter_map(|rule| rule.spacing).collect();
+        // Characters without spacing of their own are spaced as written.
+        for rule in self.rules.iter().filter(|rule| rule.spacing.is_none()) {
+            result = result.replace(rule.placeholder, &rule.replacement);
+        }
+        let placeholders: HashMap<char, Behavior> = self
+            .rules
+            .iter()
+            .filter_map(|rule| Some((rule.placeholder, rule.spacing?)))
+            .collect();
         let mut spaced = normalize_spacing(&result, &placeholders);
-        for rule in &self.rules {
-            if let Some((placeholder, _)) = rule.spacing {
-                spaced = spaced.replace(placeholder, &rule.replacement);
-            }
+        for rule in self.rules.iter().filter(|rule| rule.spacing.is_some()) {
+            spaced = spaced.replace(rule.placeholder, &rule.replacement);
         }
         spaced
     }
@@ -233,9 +236,13 @@ fn is_horizontal_space(character: char) -> bool {
     )
 }
 
-/// Replaces each whole phrase of the rule in `text`, and trims the result.
-fn replace_phrase(rule: &Rule, replacement: &str, text: &str) -> String {
-    let found = phrase_ranges(&rule.pattern, text);
+/// Replaces each whole phrase of the rule in `text` with its placeholder,
+/// and trims the result.
+fn replace_phrase(rule: &Rule, text: &str, mode: Mode) -> String {
+    let mut found = phrase_ranges(&rule.pattern, text);
+    if rule.full_stop_word && mode == Mode::Selective {
+        found.retain(|range| ends_sentence(text, range));
+    }
     if found.is_empty() {
         return text.to_owned();
     }
@@ -243,13 +250,24 @@ fn replace_phrase(rule: &Rule, replacement: &str, text: &str) -> String {
     let mut last = 0;
     for range in found {
         result.push_str(&text[last..range.start]);
-        if !is_duplicate(text, &range, replacement, rule.punctuation) {
-            result.push_str(replacement);
+        if !is_duplicate(text, &range, &rule.replacement, rule.punctuation) {
+            result.push(rule.placeholder);
         }
         last = range.end;
     }
     result.push_str(&text[last..]);
     result.trim().to_owned()
+}
+
+/// Whether a full stop at `range` can end a sentence: nothing, punctuation
+/// or a capital follows it, but no lower-case word or number. Where the
+/// engine may write punctuation itself, "the trial period ends tomorrow"
+/// keeps its noun. The macOS app writes "the trial. ends tomorrow".
+fn ends_sentence(text: &str, range: &Range<usize>) -> bool {
+    text[range.end..]
+        .chars()
+        .find(|c| !c.is_whitespace())
+        .is_none_or(|next| !(next.is_lowercase() || next.is_numeric()))
 }
 
 /// Where the phrase stands as words of its own. A phrase glued to `#` or `@`
@@ -288,7 +306,9 @@ fn is_letter_or_number(character: char) -> bool {
 }
 
 /// A punctuation command right next to the character it stands for, which the
-/// engine wrote already: "come stai punto interrogativo?" gives one "?".
+/// engine wrote already: "come stai punto interrogativo?" gives one "?". What
+/// an earlier rule wrote is still its placeholder, so "period full stop"
+/// gives two. The macOS app writes one there.
 fn is_duplicate(text: &str, range: &Range<usize>, replacement: &str, punctuation: bool) -> bool {
     if !punctuation {
         return false;

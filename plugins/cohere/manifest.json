@@ -1,0 +1,36 @@
+{
+  "id": "com.typewhisper.cohere",
+  "name": "Cohere",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-cohere",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "settings": [
+    {
+      "key": "language",
+      "type": "choice",
+      "default": "en",
+      "title": "Default language",
+      "description": "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one.",
+      "options": [
+        {"value": "ar", "title": "Arabic"},
+        {"value": "zh", "title": "Chinese"},
+        {"value": "nl", "title": "Dutch"},
+        {"value": "en", "title": "English"},
+        {"value": "fr", "title": "French"},
+        {"value": "de", "title": "German"},
+        {"value": "el", "title": "Greek"},
+        {"value": "it", "title": "Italian"},
+        {"value": "ja", "title": "Japanese"},
+        {"value": "ko", "title": "Korean"},
+        {"value": "pl", "title": "Polish"},
+        {"value": "pt", "title": "Portuguese"},
+        {"value": "es", "title": "Spanish"},
+        {"value": "vi", "title": "Vietnamese"}
+      ]
+    }
+  ]
+}

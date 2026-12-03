@@ -24,6 +24,13 @@
 //! the OpenAI-compatible plugin, answers with a `models` list in the format of
 //! `initialize`, and the host uses it instead of the earlier one.
 //!
+//! A plugin's other options, such as the context OpenAI's GPT Transcribe
+//! takes, are listed in the `settings` of its manifest, each a [`Setting`].
+//! The host shows them on the plugin's page, in the user's language where its
+//! translations have the English text, and sends what the user entered among
+//! the `values` under the setting's `key`. A host that does not know a
+//! setting's `type` leaves it out.
+//!
 //! # Spoken languages
 //!
 //! A transcription plugin says in `initialize` which spoken languages it knows
@@ -42,6 +49,37 @@
 //! `languageHints` for one that accepts them, and `translate` for one that
 //! translates. A plugin without these members gets `"language": null` and
 //! nothing else, as before they existed.
+//!
+//! # Dictionary terms
+//!
+//! A transcription plugin whose engine can be told which names and terms to
+//! expect says so in its `manifest.json`, so that the host can show it before
+//! the plugin runs:
+//!
+//! ```json
+//! "dictionaryTerms": {"support": "supported", "maxChars": 500}
+//! ```
+//!
+//! With `supported`, `transcription.begin` carries the user's dictionary terms
+//! in `prompt`, separated by `, ` and at most `maxChars` characters long. With
+//! `setting`, the host sends them only while the plugin value named in
+//! `setting` is `true`, because the terms can make that engine worse; the user
+//! turns it on. A plugin without the member gets no terms.
+//!
+//! # Segments
+//!
+//! The answer to `transcription.end` carries the `text`, and may carry its
+//! `segments`, each a [`Segment`] with its time in the audio:
+//!
+//! ```json
+//! "text": "Hello there. How are you?",
+//! "segments": [{"text": "Hello there.", "start": 0.0, "end": 1.4},
+//!              {"text": "How are you?", "start": 1.9, "end": 3.1}]
+//! ```
+//!
+//! The host builds subtitles from them, as for a file transcription. A
+//! plugin whose engine gives no times leaves them out; the host then has
+//! only the text.
 //!
 //! # Language models
 //!
@@ -72,7 +110,8 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 /// Version of this protocol. Host and plugin compare it in `initialize`.
@@ -353,6 +392,45 @@ pub struct TranscriptionOptions {
     pub prompt: Option<String>,
 }
 
+/// A stretch of a transcript with its time in the audio, in the `segments`
+/// of the answer to `transcription.end`. The segments follow the order of
+/// the text, as the macOS plugins' `TranscriptionSegment`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    pub text: String,
+    /// Seconds from the start of the audio.
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Segment {
+    /// The segments of a `transcription.end` answer. Those with blank text
+    /// or times that are not numbers, or that end before they start, are
+    /// left out, so one mistake does not cost the others.
+    pub fn list_from(answer: &Value) -> Vec<Segment> {
+        answer["segments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|segment| {
+                let text = segment["text"].as_str()?.trim();
+                let start = segment["start"].as_f64()?;
+                let end = segment["end"].as_f64()?;
+                let valid = !text.is_empty()
+                    && start.is_finite()
+                    && end.is_finite()
+                    && start >= 0.0
+                    && end >= start;
+                valid.then(|| Segment {
+                    text: text.to_owned(),
+                    start,
+                    end,
+                })
+            })
+            .collect()
+    }
+}
+
 /// The `data` member of a JSON-RPC error from a plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ErrorData {
@@ -483,6 +561,160 @@ pub struct Manifest {
     pub locality: String,
     /// `x64` and `arm64`, as in the Windows plugin catalog.
     pub architectures: Vec<String>,
+    /// Whether the plugin passes dictionary terms on to its engine. A value
+    /// this host cannot read counts as missing, so that the plugin stays
+    /// usable.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub dictionary_terms: Option<DictionaryTerms>,
+    /// The options the host shows on the plugin's page, as written; see
+    /// [`Manifest::settings`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<Value>,
+}
+
+/// The `dictionaryTerms` member of a [`Manifest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictionaryTerms {
+    pub support: TermsSupport,
+    /// For [`TermsSupport::Setting`]: the boolean plugin value that turns
+    /// the terms on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
+    /// The longest `prompt` the engine takes, in characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TermsSupport {
+    /// The terms always go to the engine.
+    Supported,
+    /// The terms go to the engine while the user's setting allows it.
+    Setting,
+    /// A kind of support this host does not know; it sends no terms.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Manifest {
+    /// The most characters of terms to send, or `None` for no terms. `values`
+    /// are the plugin's settings.
+    pub fn terms_limit(&self, values: &Map<String, Value>, host_limit: usize) -> Option<usize> {
+        let terms = self.dictionary_terms.as_ref()?;
+        let allowed = match terms.support {
+            TermsSupport::Supported => true,
+            TermsSupport::Setting => terms
+                .setting
+                .as_ref()
+                .is_some_and(|name| values.get(name).and_then(Value::as_bool) == Some(true)),
+            TermsSupport::Unknown => false,
+        };
+        allowed.then(|| {
+            terms
+                .max_chars
+                .map_or(host_limit, |max| max.min(host_limit))
+        })
+    }
+
+    /// The settings the host can show, in their order. Settings of a type
+    /// this host does not know, without a key or title, and choices without
+    /// options are left out, so that a newer plugin still runs. So are keys
+    /// with a dot: the host keeps a value as `plugin.<id>.<key>` and gives a
+    /// plugin only the names without one, which would otherwise include
+    /// those of a plugin whose ID starts with its own.
+    pub fn settings(&self) -> Vec<Setting> {
+        self.settings
+            .iter()
+            .filter_map(|s| serde_json::from_value::<Setting>(s.clone()).ok())
+            .filter(|s| {
+                !s.key.trim().is_empty() && !s.key.contains('.') && !s.title.trim().is_empty()
+            })
+            .filter(
+                |s| !matches!(&s.kind, SettingKind::Choice { options, .. } if options.is_empty()),
+            )
+            .collect()
+    }
+}
+
+/// Reads an optional member, and treats one it cannot read as missing.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+/// An option of a plugin, from the `settings` of its manifest:
+///
+/// ```json
+/// {"key": "transcriptionContext", "type": "text", "multiline": true, "maxLength": 8000,
+///  "title": "Transcription Context", "description": "Optional background for GPT Transcribe."}
+/// {"key": "noVerbatim", "type": "switch", "default": true, "title": "Clean transcript"}
+/// {"key": "mode", "type": "choice", "default": "verbatim", "title": "Mode",
+///  "options": [{"value": "verbatim", "title": "Verbatim"}, {"value": "smart", "title": "Smart"}]}
+/// ```
+///
+/// The texts are English; the host translates them when its catalog has them.
+/// The host saves only what the user changes; until then the plugin uses its
+/// own default, which should be the `default` of the manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setting {
+    /// The name of the value in [`PluginSettings::values`].
+    pub key: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(flatten)]
+    pub kind: SettingKind,
+}
+
+/// What a [`Setting`] holds, by its `type`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SettingKind {
+    /// A text, sent as a string. Blank when the user entered nothing.
+    #[serde(rename_all = "camelCase")]
+    Text {
+        /// Several lines, such as a description of the recordings.
+        #[serde(default)]
+        multiline: bool,
+        /// The most characters the plugin takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_length: Option<usize>,
+    },
+    /// On or off, sent as a boolean.
+    Switch {
+        /// The state the host shows before the user changes it.
+        #[serde(default)]
+        default: bool,
+    },
+    /// One of several values, sent as the chosen option's `value`.
+    Choice {
+        options: Vec<SettingOption>,
+        /// The value the host shows before the user picks one; the first
+        /// option when it names none or one that is not there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default: Option<String>,
+    },
+}
+
+/// One option of a [`SettingKind::Choice`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingOption {
+    pub value: String,
+    /// The English name to show; the value itself, untranslated, when there
+    /// is none, as for numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[cfg(test)]
@@ -518,6 +750,41 @@ mod tests {
         assert!(read_frame(&mut unknown.as_slice()).is_err());
         let torn_pcm = [0, 0, 0, 4, KIND_PCM, 1, 2, 3];
         assert!(read_frame(&mut torn_pcm.as_slice()).is_err());
+    }
+
+    #[test]
+    fn manifests_say_whether_they_take_dictionary_terms() {
+        let manifest = |terms: Value| -> Manifest {
+            serde_json::from_value(json!({
+                "id": "com.typewhisper.groq", "name": "Groq", "version": "0.2.0",
+                "protocolVersion": 1, "minHostVersion": "0.1.0", "executable": "bin/x",
+                "categories": ["transcription"], "locality": "cloud", "architectures": ["x64"],
+                "dictionaryTerms": terms
+            }))
+            .unwrap()
+        };
+        let on = Map::from_iter([("sendDictionaryTerms".to_owned(), json!(true))]);
+        let off = Map::new();
+        let supported = manifest(json!({"support": "supported", "maxChars": 500}));
+        assert_eq!(supported.terms_limit(&off, 600), Some(500));
+        assert_eq!(supported.terms_limit(&off, 300), Some(300));
+        let setting = manifest(json!({"support": "setting", "setting": "sendDictionaryTerms"}));
+        assert_eq!(setting.terms_limit(&off, 600), None);
+        assert_eq!(setting.terms_limit(&on, 600), Some(600));
+        assert_eq!(
+            manifest(json!({"support": "boosting"})).terms_limit(&on, 600),
+            None
+        );
+        let broken = manifest(json!("yes"));
+        assert_eq!(broken.dictionary_terms, None);
+        assert_eq!(broken.terms_limit(&on, 600), None);
+        let text = serde_json::to_value(&broken).unwrap();
+        assert!(text.get("dictionaryTerms").is_none());
+        let text = serde_json::to_value(&setting).unwrap();
+        assert_eq!(
+            text["dictionaryTerms"],
+            json!({"support": "setting", "setting": "sendDictionaryTerms"})
+        );
     }
 
     #[test]
@@ -678,6 +945,34 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_segments_and_leaves_out_broken_ones() {
+        let answer = json!({"text": "Hi. Bye.", "segments": [
+            {"text": " Hi. ", "start": 0.0, "end": 0.8},
+            {"text": "   ", "start": 0.8, "end": 1.0},
+            {"text": "late", "start": 2.0, "end": 1.0},
+            {"text": "odd", "start": "1.0", "end": 2.0},
+            {"text": "Bye.", "start": 1.2, "end": 2.0}
+        ]});
+        assert_eq!(
+            Segment::list_from(&answer),
+            vec![
+                Segment {
+                    text: "Hi.".into(),
+                    start: 0.0,
+                    end: 0.8
+                },
+                Segment {
+                    text: "Bye.".into(),
+                    start: 1.2,
+                    end: 2.0
+                },
+            ]
+        );
+        assert!(Segment::list_from(&json!({"text": "Hi."})).is_empty());
+        assert!(Segment::list_from(&json!({"segments": "none"})).is_empty());
+    }
+
+    #[test]
     fn parses_manifest() {
         let manifest: Manifest = serde_json::from_value(json!({
             "id": "com.typewhisper.parakeet", "name": "NVIDIA Parakeet", "version": "0.1.0",
@@ -686,5 +981,80 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(manifest.protocol_version, PROTOCOL_VERSION);
+        assert!(manifest.settings().is_empty());
+    }
+
+    #[test]
+    fn reads_the_settings_it_knows_and_skips_the_others() {
+        let manifest: Manifest = serde_json::from_value(json!({
+            "id": "com.typewhisper.openai", "name": "OpenAI", "version": "0.1.0",
+            "protocolVersion": 1, "minHostVersion": "0.1.0", "executable": "bin/tw-plugin-openai",
+            "categories": ["transcription"], "locality": "cloud", "architectures": ["arm64"],
+            "settings": [
+                {"key": "transcriptionContext", "type": "text", "multiline": true,
+                 "maxLength": 8000, "title": "Transcription Context",
+                 "description": "Background for GPT Transcribe."},
+                {"key": "region", "type": "region-picker", "title": "Region"},
+                {"key": "name", "type": "text", "title": " "},
+                {"key": "decoder.context", "type": "text", "title": "Context"},
+                {"key": "nickname", "type": "text", "title": "Nickname"},
+                {"key": "clean", "type": "switch", "default": true, "title": "Clean"},
+                {"key": "speakers", "type": "choice", "default": "1", "title": "Speakers",
+                 "options": [{"value": "0", "title": "Automatic"}, {"value": "1"}]},
+                {"key": "empty", "type": "choice", "title": "Nothing to choose", "options": []},
+                "not a setting"
+            ]
+        }))
+        .unwrap();
+        let settings = manifest.settings();
+        assert_eq!(
+            settings,
+            [
+                Setting {
+                    key: "transcriptionContext".into(),
+                    title: "Transcription Context".into(),
+                    description: Some("Background for GPT Transcribe.".into()),
+                    kind: SettingKind::Text {
+                        multiline: true,
+                        max_length: Some(8000)
+                    },
+                },
+                Setting {
+                    key: "nickname".into(),
+                    title: "Nickname".into(),
+                    description: None,
+                    kind: SettingKind::Text {
+                        multiline: false,
+                        max_length: None
+                    },
+                },
+                Setting {
+                    key: "clean".into(),
+                    title: "Clean".into(),
+                    description: None,
+                    kind: SettingKind::Switch { default: true },
+                },
+                Setting {
+                    key: "speakers".into(),
+                    title: "Speakers".into(),
+                    description: None,
+                    kind: SettingKind::Choice {
+                        options: vec![
+                            SettingOption {
+                                value: "0".into(),
+                                title: Some("Automatic".into())
+                            },
+                            SettingOption {
+                                value: "1".into(),
+                                title: None
+                            },
+                        ],
+                        default: Some("1".into())
+                    },
+                },
+            ]
+        );
+        // The manifest keeps what it does not know, as it was written.
+        assert_eq!(manifest.settings.len(), 9);
     }
 }

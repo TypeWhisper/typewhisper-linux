@@ -91,13 +91,21 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let mut index = start;
     let mut consumed = false;
     let mut last_was_plain_small_number = false;
+    // Where the count before a "hundert" starts, and the group before it.
+    let mut count: Option<(usize, i64)> = None;
+    // Where the words after the last scale word start.
+    let mut after_scale = None;
+    // Whether the last word was a unit with no tens before it, as "drei" in
+    // "hundert drei und zwanzig".
+    let mut unit_before_und = false;
 
     while index < words.len() {
         let word = words[index].as_str();
 
+        // The macOS app joins "und" only to a number below ten and writes
+        // "103 und 20" here.
         if word == "und"
-            && current > 0
-            && current < 10
+            && unit_before_und
             && index + 1 < words.len()
             && let Some(ten) = tens_value(&words[index + 1])
         {
@@ -105,14 +113,26 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             index += 2;
             consumed = true;
             last_was_plain_small_number = false;
+            unit_before_und = false;
             continue;
         }
 
         if word == "hundert" {
-            current = current.max(1).saturating_mul(100);
+            let Some(group) = scales.times_hundred(current) else {
+                // "zweihundert drei hundert": the count belongs to this
+                // hundert, so the number ends before it.
+                if let Some((start, before)) = count {
+                    index = start;
+                    current = before;
+                }
+                break;
+            };
+            current = group;
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            unit_before_und = false;
+            count = None;
             continue;
         }
 
@@ -125,12 +145,21 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             }
             let scale = if word == "tausend" { 1_000 } else { 1_000_000 };
             if !scales.push(current, scale, true) {
+                // "tausend zwei tausend": the group after the last scale
+                // counts this one, so the number ends before that group.
+                if let Some(after_scale) = after_scale {
+                    current = 0;
+                    index = after_scale;
+                }
                 break;
             }
             current = 0;
             index += 1;
+            after_scale = Some(index);
             consumed = true;
             last_was_plain_small_number = false;
+            unit_before_und = false;
+            count = None;
             continue;
         }
 
@@ -138,13 +167,25 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         let Some(value) = parse_compound(word, allows_article_one) else {
             break;
         };
-        if last_was_plain_small_number && value < 10 {
+        // A zero is a number of its own: "null zwanzig" is two numbers, and
+        // "tausend null" ends before the zero. The macOS app writes 20 and
+        // 1000.
+        if value == 0 {
+            if !consumed {
+                index += 1;
+                consumed = true;
+            }
             break;
         }
+        if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
+            break;
+        }
+        count = (value < 100).then_some((index, current));
         current = current.saturating_add(value);
         index += 1;
         consumed = true;
         last_was_plain_small_number = value < 10 && !allows_article_one;
+        unit_before_und = value < 10 && current % 100 < 10;
     }
 
     consumed.then_some((scales.value(current), index))
