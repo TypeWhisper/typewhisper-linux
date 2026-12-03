@@ -1151,8 +1151,14 @@ fn log_unsaved(saved: Result<(), String>) {
 fn schedule(app: &Rc<App>, next: impl FnOnce(&mut Licenses, SystemTime)) -> Result<(), String> {
     let (changed, unsaved) = {
         let mut license = app.license.borrow_mut();
+        let license = &mut *license;
         let was = license.licenses.retirements_due;
-        next(&mut license.licenses, SystemTime::now());
+        plan(
+            &mut license.licenses,
+            &license.held,
+            next,
+            SystemTime::now(),
+        );
         (was != license.licenses.retirements_due, license.due_unsaved)
     };
     if changed {
@@ -1162,6 +1168,21 @@ fn schedule(app: &Rc<App>, next: impl FnOnce(&mut Licenses, SystemTime)) -> Resu
         try_save(app)?;
     }
     Ok(())
+}
+
+/// Sets when the next pass is due with `next`. While activations wait in
+/// memory, a pass stays due, a day ahead at the latest, as when they were
+/// held.
+fn plan(
+    licenses: &mut Licenses,
+    held: &Retirements,
+    next: impl FnOnce(&mut Licenses, SystemTime),
+    now: SystemTime,
+) {
+    next(licenses, now);
+    if !held.is_empty() && licenses.retirements_due.is_none() {
+        licenses.retirements_added(now);
+    }
 }
 
 /// Sets the timer for the next pass over the activations to end, so that it
@@ -1706,7 +1727,12 @@ mod tests {
 
         fn schedule(&self, next: impl FnOnce(&mut Licenses, SystemTime)) -> Result<(), String> {
             let mut licenses = self.licenses.borrow_mut();
-            next(&mut licenses, SystemTime::UNIX_EPOCH);
+            plan(
+                &mut licenses,
+                &self.held.borrow(),
+                next,
+                SystemTime::UNIX_EPOCH,
+            );
             let due = if licenses.retirements_due.is_some() {
                 "due"
             } else {
@@ -1768,10 +1794,12 @@ mod tests {
         }
 
         fn hold(&self, held: Retirements) {
-            if !held.is_empty() {
-                self.steps.borrow_mut().push(format!("hold {}", held.len()));
-                self.held.borrow_mut().merge(held);
+            if held.is_empty() {
+                return;
             }
+            self.steps.borrow_mut().push(format!("hold {}", held.len()));
+            self.held.borrow_mut().merge(held);
+            let _ = self.schedule(Licenses::retirements_added);
         }
 
         fn take_held(&self) -> Retirements {
@@ -1955,6 +1983,39 @@ mod tests {
         ready(keep_or_hold(&saved, list(&["a1"])));
         assert!(saved.listed().is_empty());
         assert_eq!(saved.held(), ["a1"]);
+    }
+
+    #[test]
+    fn keeps_a_pass_due_while_activations_wait_in_memory() {
+        // The list is emptied, but one waits in memory.
+        let saved = Saved {
+            list: RefCell::new(list(&["a1"])),
+            held: RefCell::new(list(&["h1"])),
+            ..Saved::default()
+        };
+        ready(withdraw(&saved, &["a1".to_owned()]));
+        assert!(saved.listed().is_empty());
+        assert_eq!(saved.licenses.borrow().retirements_due, a_day_later());
+
+        // The keyring keeps an empty list, and what it did not take waits
+        // in memory.
+        let saved = Saved {
+            fails: Cell::new(true),
+            ..Saved::default()
+        };
+        ready(keep_or_hold(&saved, list(&["a1"])));
+        assert_eq!(
+            steps(&saved),
+            [
+                "schedule due",
+                "store 1",
+                "schedule none",
+                "hold 1",
+                "schedule due"
+            ]
+        );
+        assert_eq!(saved.held(), ["a1"]);
+        assert_eq!(saved.licenses.borrow().retirements_due, a_day_later());
     }
 
     #[test]
