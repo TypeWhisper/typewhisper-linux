@@ -23,11 +23,13 @@ pub enum Offer {
     Restart,
     /// Why this installation cannot have the plugin.
     Unavailable(Unavailable),
+    /// Why the managed settings do not let the user install it.
+    Refused(String),
 }
 
 impl Offer {
     pub fn is_available(&self) -> bool {
-        !matches!(self, Offer::Unavailable(_))
+        !matches!(self, Offer::Unavailable(_) | Offer::Refused(_))
     }
 }
 
@@ -282,6 +284,7 @@ mod tests {
                     Offer::Download { size } => format!("download {size}"),
                     Offer::Restart => "restart".into(),
                     Offer::Unavailable(reason) => format!("{reason:?}"),
+                    Offer::Refused(reason) => reason.clone(),
                 };
                 format!("{}: {offer}", row.entry.name)
             })

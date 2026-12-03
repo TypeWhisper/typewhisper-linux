@@ -304,9 +304,14 @@ impl DictationPage {
         self.model_picker.set_visible(models.len() > 1);
     }
 
-    pub fn set_pickers_sensitive(&self, sensitive: bool) {
-        self.engine_picker.set_sensitive(sensitive);
-        self.model_picker.set_sensitive(sensitive);
+    /// `locked` while the managed settings enforce the engine and model:
+    /// the pickers then stay as they are and say so.
+    pub fn set_pickers_sensitive(&self, sensitive: bool, locked: bool) {
+        self.engine_picker.set_sensitive(sensitive && !locked);
+        self.model_picker.set_sensitive(sensitive && !locked);
+        let subtitle = locked.then(crate::managed::managed_text);
+        self.engine_picker
+            .set_subtitle(subtitle.as_deref().unwrap_or_default());
     }
 
     /// Shows the model in use. `button` is what the model button offers;
