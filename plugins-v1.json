@@ -43,6 +43,49 @@
           }
         }
       }
+    },
+    {
+      "id": "com.typewhisper.openai-compatible",
+      "name": "OpenAI Compatible",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Speech recognition and language models from OpenAI-compatible servers",
+      "descriptions": {
+        "de": "Spracherkennung und Sprachmodelle von OpenAI-kompatiblen Servern",
+        "es": "Reconocimiento de voz y modelos de lenguaje de servidores compatibles con OpenAI",
+        "ja": "OpenAI互換サーバーによる音声認識と言語モデル",
+        "zh-Hans": "来自 OpenAI 兼容服务器的语音识别和语言模型"
+      },
+      "categories": [
+        "transcription",
+        "llm"
+      ],
+      "locality": "configurable",
+      "detailsURL": "https://www.typewhisper.com/addons/openai-compatible/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.1.0/com.typewhisper.openai-compatible-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "3d8f7d7b7353826ef26a04ac71e74cf6b6055755c3e7ba61cebf42c1737c2eac",
+            "size": 1906642
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.1.0/com.typewhisper.openai-compatible-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "f1266d26790fdec3a9f8c93e92b4d5207cb70bb70f125c9cff0848c0ac62f692",
+            "size": 1898673
+          }
+        }
+      }
     }
   ]
 }
