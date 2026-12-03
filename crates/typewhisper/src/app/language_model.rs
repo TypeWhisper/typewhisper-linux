@@ -19,6 +19,7 @@ use tw_plugin_host::{InstalledPlugin, PluginError, PluginProcess};
 use tw_plugin_protocol::{
     LLM_PROCESS, LlmProvider, LlmRequest, Manifest, PluginSettings, Temperature, error_kind,
 };
+use tw_workflows::ModelChoice;
 
 use super::{App, secret_store};
 
@@ -479,19 +480,14 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
             None => keyring.unwrap_or_else(|| tr(NO_PROVIDER)),
         });
     };
-    // The default language model's own model and effort count only for it.
-    let (model, effort) = match (chosen, default) {
-        (None, Some(default))
-            if find(&providers, &default.provider_id)
-                .is_some_and(|p| std::ptr::eq(p, provider)) =>
-        {
-            (
-                request.model.or(default.model_id),
-                request.effort.or(default.effort_id),
-            )
-        }
-        _ => (request.model, request.effort),
-    };
+    let (model, effort) = model_and_effort(
+        &providers,
+        provider,
+        chosen,
+        default,
+        request.model,
+        request.effort,
+    );
     let Some(plugin) = plugins(app)
         .into_iter()
         .find(|p| p.manifest.id == provider.plugin_id)
@@ -547,6 +543,27 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
             }
         }
         Err(error) => Err(explain(&error, &name, &plugin.manifest)),
+    }
+}
+
+/// The model and effort a request sends: the workflow's, else, for the
+/// default language model, the default's own, also when it names the
+/// provider by its plugin's ID as Windows saves it. They count only for it.
+fn model_and_effort(
+    providers: &[Provider],
+    provider: &Provider,
+    chosen: Option<&str>,
+    default: Option<ModelChoice>,
+    model: Option<String>,
+    effort: Option<String>,
+) -> (Option<String>, Option<String>) {
+    match (chosen, default) {
+        (None, Some(default))
+            if find(providers, &default.provider_id).is_some_and(|p| std::ptr::eq(p, provider)) =>
+        {
+            (model.or(default.model_id), effort.or(default.effort_id))
+        }
+        _ => (model, effort),
     }
 }
 
@@ -804,6 +821,59 @@ pub(super) mod tests {
             Some(Keys::new())
         );
         assert_eq!(keys_to_give(&mut last, GROQ, None), Some(Keys::new()));
+    }
+
+    #[test]
+    fn takes_the_default_models_model_and_effort_also_by_the_plugin_id() {
+        let providers = [
+            of_plugin("Claude", "com.typewhisper.claude"),
+            of_plugin("Groq", "com.typewhisper.groq"),
+        ];
+        let (claude, groq) = (&providers[0], &providers[1]);
+        let default = |provider: &str| {
+            Some(ModelChoice {
+                id: "default".into(),
+                provider_id: provider.into(),
+                model_id: Some("claude-haiku-4-5".into()),
+                effort_id: Some("low".into()),
+            })
+        };
+        let own = |model: &str, effort: &str| (Some(model.to_owned()), Some(effort.to_owned()));
+        // Windows saves the default by the plugin's ID, macOS by the provider's.
+        for id in ["com.typewhisper.claude", "Claude"] {
+            assert_eq!(
+                model_and_effort(&providers, claude, None, default(id), None, None),
+                own("claude-haiku-4-5", "low")
+            );
+        }
+        // The workflow's own model counts first; the default fills in.
+        assert_eq!(
+            model_and_effort(
+                &providers,
+                claude,
+                None,
+                default("com.typewhisper.claude"),
+                Some("claude-opus-4-8".into()),
+                None
+            ),
+            own("claude-opus-4-8", "low")
+        );
+        // Not for another provider, nor for a workflow that chose one.
+        assert_eq!(
+            model_and_effort(&providers, groq, None, default("Gone"), None, None),
+            (None, None)
+        );
+        assert_eq!(
+            model_and_effort(
+                &providers,
+                claude,
+                Some("com.typewhisper.claude"),
+                default("Claude"),
+                None,
+                None
+            ),
+            (None, None)
+        );
     }
 
     #[test]
