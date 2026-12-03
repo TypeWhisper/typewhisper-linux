@@ -392,6 +392,19 @@ pub fn write_frame(output: &mut impl Write, frame: &Frame) -> io::Result<()> {
     output.flush()
 }
 
+/// The owner of the app's license keys in the keyring. The keyring keeps
+/// secrets by plugin ID, and removing a plugin with its data removes every
+/// secret of its ID, so no plugin may take this one, see [`reserved_id`].
+pub const LICENSE_OWNER: &str = "com.typewhisper.license";
+
+/// Whether the app keeps `id` for itself, so that no plugin may have it: the
+/// owner of the license keys and every ID below it, in any case.
+pub fn reserved_id(id: &str) -> bool {
+    let id = id.trim().to_ascii_lowercase();
+    id.strip_prefix(LICENSE_OWNER)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
 /// `manifest.json` at the root of every plugin package.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -834,5 +847,15 @@ mod tests {
         );
         // The manifest keeps what it does not know, as it was written.
         assert_eq!(manifest.settings.len(), 9);
+    }
+
+    #[test]
+    fn keeps_the_owner_of_the_license_keys_from_plugins() {
+        assert!(reserved_id(LICENSE_OWNER));
+        assert!(reserved_id(" Com.TypeWhisper.License "));
+        assert!(reserved_id("com.typewhisper.license.keys"));
+        assert!(!reserved_id("com.typewhisper.licenses"));
+        assert!(!reserved_id("com.typewhisper.groq"));
+        assert!(!reserved_id("com.typewhisper"));
     }
 }

@@ -2619,6 +2619,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-licensing"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ureq 3.5.2",
+]
+
+[[package]]
 name = "tw-openai-compatible"
 version = "0.1.0"
 dependencies = [
@@ -2650,6 +2659,7 @@ dependencies = [
  "oo7",
  "serde",
  "serde_json",
+ "tw-plugin-protocol",
  "wl-clipboard-rs",
 ]
 
@@ -2853,6 +2863,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tw-formats",
+ "tw-licensing",
  "tw-openai-compatible",
  "tw-platform",
  "tw-plugin-catalog",

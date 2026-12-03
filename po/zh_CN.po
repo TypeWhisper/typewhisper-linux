@@ -104,7 +104,7 @@ msgid_plural "{failed} failed"
 msgstr[0] "{failed} 个失败"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
@@ -506,6 +506,200 @@ msgstr "{plugin} 已安装。"
 msgid "Open"
 msgstr "打开"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr "无法读取密钥环：{error}"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license is active."
+msgstr "许可证有效。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer knows this activation, so the license was removed from this device."
+msgstr "Polar 已不再识别此激活，因此已从此设备移除许可证。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "The license could not be saved in the keyring: {error}"
+msgstr "无法将许可证保存到密钥环：{error}"
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Commercial License"
+msgstr "商业许可证"
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Supporter"
+msgstr "支持者"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate {license}?"
+msgstr "要停用{license}吗？"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This releases this device's activation, so the key can be used on another device. Your subscription or purchase is not cancelled."
+msgstr "这会释放此设备的激活，以便在其他设备上使用该密钥。你的订阅或购买不会被取消。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Keep Active"
+msgstr "保持启用"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate"
+msgstr "停用"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license was deactivated on this device."
+msgstr "已在此设备上停用许可证。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer grants this license. Renew it in Polar's customer portal or enter another key."
+msgstr "Polar 已不再授予此许可证。请在 Polar 的客户门户中续订，或输入其他密钥。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This key is valid, but not for a TypeWhisper license."
+msgstr "此密钥有效，但不是 TypeWhisper 许可证的密钥。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "TypeWhisper could not check this license with the licensing service for too long. Connect to the internet and select Refresh Status to use it again."
+msgstr "TypeWhisper 已太久无法通过许可服务检查此许可证。请连接互联网并选择“刷新状态”以重新使用。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "An activation that TypeWhisper still has to end could not be saved in the keyring. TypeWhisper tries again while it is running. Until then, the activation may take up one of the key's devices; you can also release it in Polar's customer portal."
+msgstr "TypeWhisper 仍需结束的一个激活无法保存到密钥环。TypeWhisper 运行期间会再次尝试。在此之前，该激活可能会占用此密钥的一个设备名额；你也可以在 Polar 的客户门户中释放它。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar does not know this key. Check it against your purchase email."
+msgstr "Polar 无法识别此密钥。请对照你的购买邮件进行核对。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar cannot activate this key: it is revoked or expired, or it is active on as many devices as its plan allows. Deactivate it on another device first."
+msgstr "Polar 无法激活此密钥：它已被撤销或已过期，或已在其方案允许的最大设备数上激活。请先在其他设备上停用它。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This version of TypeWhisper can no longer reach the licensing service. Update TypeWhisper to activate or check licenses."
+msgstr "此版本的 TypeWhisper 已无法连接许可服务。请更新 TypeWhisper 以激活或检查许可证。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service could not be reached. Check your internet connection and try again."
+msgstr "无法连接许可服务。请检查你的互联网连接后重试。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service answered with an error. Try again later."
+msgstr "许可服务返回了错误。请稍后重试。"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "{license} activated on this device."
+msgstr "已在此设备上激活{license}。"
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier} activated. Thank you for supporting TypeWhisper!"
+msgstr "已激活支持者 {tier}。感谢你支持 TypeWhisper！"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual"
+msgstr "个人版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team"
+msgstr "团队版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise"
+msgstr "企业版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual License"
+msgstr "个人版许可证"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team License"
+msgstr "团队版许可证"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise License"
+msgstr "企业版许可证"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Bronze"
+msgstr "铜牌"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Silver"
+msgstr "银牌"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Gold"
+msgstr "金牌"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Up to {count} devices"
+msgstr "最多 {count} 台设备"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Checked {date}"
+msgstr "检查于 {date}"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work on up to {count} devices, with non-GPL terms, invoices and support."
+msgstr "已获得在最多 {count} 台设备上用于工作的许可，包括非 GPL 条款、发票和支持。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work, with non-GPL terms, invoices and support."
+msgstr "已获得用于工作的许可，包括非 GPL 条款、发票和支持。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "A lifetime license: it does not expire."
+msgstr "终身版许可证：永不过期。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "License Expired"
+msgstr "许可证已过期"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Open source under GPLv3"
+msgstr "基于 GPLv3 开源"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Dictation stays free and open source. Using TypeWhisper for work with non-GPL terms, invoices and support takes a commercial license, which also unlocks Premium."
+msgstr "听写功能仍然免费且开源。若要在工作中以非 GPL 条款使用 TypeWhisper 并获得发票和支持，需要商业许可证，它也会解锁高级版。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Active"
+msgstr "已启用"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Expired"
+msgstr "已过期"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Lifetime"
+msgstr "终身版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Subscription"
+msgstr "订阅"
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier}"
+msgstr "支持者 {tier}"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter status alone does not unlock Premium features."
+msgstr "仅有支持者身份不会解锁高级版功能。"
+
+#. Leave {device} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Activated on this device as “{device}”."
+msgstr "已在此设备上以“{device}”激活。"
+
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
 msgstr "麦克风已断开连接"
@@ -844,11 +1038,6 @@ msgstr "服务器"
 #: crates/typewhisper/src/app.rs
 msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
 msgstr "提供 OpenAI API 的服务器，例如 LM Studio、Ollama、vLLM 或云服务。每个配置文件都有自己的 URL、API 密钥和模型。"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
-msgstr "无法读取密钥环：{error}"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
@@ -3235,6 +3424,26 @@ msgid "Delete History"
 msgstr "删除历史记录"
 
 #: crates/typewhisper/src/pages/home.rs
+msgid "See Licensing"
+msgstr "查看许可说明"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "See licensing on the website"
+msgstr "在网站上查看许可说明"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Not Now"
+msgstr "暂不"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Need commercial license terms?"
+msgstr "需要商业许可证条款？"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Pricing, lifetime options, procurement, and support are clearer on the website."
+msgstr "定价、终身版选项、采购和支持信息在网站上更清楚。"
+
+#: crates/typewhisper/src/pages/home.rs
 msgid "View all statistics"
 msgstr "查看全部统计数据"
 
@@ -3291,6 +3500,51 @@ msgstr "正在等待身份验证…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "{percent}%"
 msgstr "{percent}%"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Refresh Status"
+msgstr "刷新状态"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Deactivate on This Device…"
+msgstr "在此设备上停用…"
+
+#. Leave {suffix} as it is.
+#: crates/typewhisper/src/pages/license.rs
+msgid "Key ending in {suffix}"
+msgstr "以 {suffix} 结尾的密钥"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "License Key"
+msgstr "许可证密钥"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Activate"
+msgstr "启用"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Enter a commercial or supporter key from your purchase email. TypeWhisper detects which kind it is."
+msgstr "输入购买邮件中的商业密钥或支持者密钥。TypeWhisper 会识别其类型。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "See Plans"
+msgstr "查看方案"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Prices, lifetime licenses and what each plan includes, on the TypeWhisper website."
+msgstr "在 TypeWhisper 网站上查看价格、终身版许可证以及各方案包含的内容。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Manage Purchases"
+msgstr "管理购买项目"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Subscriptions, invoices and your keys, in Polar's customer portal."
+msgstr "在 Polar 的客户门户中管理订阅、发票和你的密钥。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Plans and Purchases"
+msgstr "方案和购买"
 
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Input Device"
@@ -3586,6 +3840,70 @@ msgstr "不会作为引擎提供。"
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"
 msgstr "不兼容"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Sync Dictionary & Snippets"
+msgstr "同步词典和文本片段"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Keeps your personal terms and text snippets available across your devices."
+msgstr "让你的个人术语和文本片段可在不同设备上使用。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Learn from Corrections"
+msgstr "从修正中学习"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Remembers confident edits after insertion and improves future text."
+msgstr "记住插入后的明确修改，并改进今后的文本。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Speaker Detection"
+msgstr "说话人检测"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "See who said what in recordings and transcribed files."
+msgstr "查看录音和已转写文件中谁说了什么。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Meeting Automation"
+msgstr "会议自动化"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Reminds you before a scheduled meeting or starts recording automatically when you join."
+msgstr "在预定会议前提醒你，或在你加入时自动开始录音。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium access"
+msgstr "高级版访问权限"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Manage License…"
+msgstr "管理许可证…"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features"
+msgstr "高级版功能"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features come to Linux one at a time. An active commercial license unlocks each one as it arrives."
+msgstr "高级版功能将逐一登陆 Linux。有效的商业许可证会在每项功能推出时将其解锁。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Coming later"
+msgstr "即将推出"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Not unlocked"
+msgstr "尚未解锁"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Supporter active · Premium not unlocked"
+msgstr "支持者状态已激活 · 高级版尚未解锁"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Commercial license active"
+msgstr "商业许可证已激活"
 
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"

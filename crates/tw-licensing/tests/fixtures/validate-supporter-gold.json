@@ -1,0 +1,36 @@
+{
+  "id": "3a9e1f7c-5d2b-4e8a-b6c4-0f1d2e3a4b02",
+  "created_at": "2026-11-20T08:00:00Z",
+  "modified_at": "2026-12-03T09:41:07Z",
+  "organization_id": "96de503c-3c8b-4d08-9ded-c7f6e20fdde4",
+  "customer_id": "c0ffee00-0000-4000-8000-000000000003",
+  "customer": {
+    "id": "c0ffee00-0000-4000-8000-000000000003",
+    "email": "customer@example.com",
+    "name": "Test Customer"
+  },
+  "member_id": null,
+  "member": null,
+  "benefit_id": "0c695b7a-2f3a-4797-81c7-1410dbb76cc2",
+  "key": "TYPEWHISPER-TEST-0000-1A2B",
+  "display_key": "****-1A2B",
+  "status": "granted",
+  "limit_activations": null,
+  "usage": 0,
+  "limit_usage": null,
+  "validations": 1,
+  "last_validated_at": "2026-12-03T09:41:07Z",
+  "expires_at": null,
+  "activation": {
+    "id": "7d5f3c2a-1b4e-4c8d-9f0a-2e6b8c4d1a01",
+    "license_key_id": "3a9e1f7c-5d2b-4e8a-b6c4-0f1d2e3a4b02",
+    "label": "fedora (ada)",
+    "meta": {
+      "platform": "linux",
+      "app_version": "0.1.0",
+      "distribution": "native"
+    },
+    "created_at": "2026-12-03T09:41:07.123456Z",
+    "modified_at": null
+  }
+}
