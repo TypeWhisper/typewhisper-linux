@@ -783,6 +783,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             // The wizard shows the language too.
             app.refresh_hero();
             text_processing::refresh(&app);
+            workflow_editor::language_changed(&app);
         }
     ));
     spoken_language.connect_task(glib::clone!(
@@ -792,6 +793,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             save_choice(&app, settings::SELECTED_TASK, task.stored());
             // A translation takes the English punctuation rules.
             text_processing::refresh(&app);
+            // A workflow's test names English for a translation.
+            workflow_editor::language_changed(&app);
         }
     ));
     let saved = app.settings.borrow().strings(settings::TERMINAL_APPS);
@@ -1868,6 +1871,8 @@ impl App {
         self.refresh_picker_sensitivity();
         self.refresh_hero();
         text_processing::refresh(self);
+        // The model in use decides which languages the text may be in.
+        workflow_editor::language_changed(self);
     }
 
     /// Shows on a plugin's page and in the sidebar whether it is on.
@@ -2360,6 +2365,7 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
     // The wizard shows the language too.
     app.refresh_hero();
     text_processing::refresh(app);
+    workflow_editor::language_changed(app);
 }
 
 /// Starts a dictation from the menu, or stops the one that records. A

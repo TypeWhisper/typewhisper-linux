@@ -28,6 +28,34 @@ const EXAMPLE: &str = n_(
     "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks",
 );
 
+/// What a test's result was made with.
+struct Tested {
+    sample: String,
+    draft: Workflow,
+    /// The language models' generation, for the settings of the plugins
+    /// and the managed settings.
+    generation: u64,
+    /// The dictation language, which the prompt names.
+    language: Option<String>,
+}
+
+impl Tested {
+    /// Whether a result made with this still holds for what the editor
+    /// shows now.
+    fn holds_for(
+        &self,
+        sample: &str,
+        draft: &Workflow,
+        generation: u64,
+        language: Option<&str>,
+    ) -> bool {
+        self.sample == sample
+            && self.draft == *draft
+            && self.generation == generation
+            && self.language.as_deref() == language
+    }
+}
+
 pub(super) struct Editor {
     app: Weak<App>,
     dialog: adw::Dialog,
@@ -78,9 +106,9 @@ pub(super) struct Editor {
     /// Set once the editor closed: as on macOS, a test that runs then is
     /// no longer wanted.
     closed: Cell<bool>,
-    /// The sample, the workflow and the language models' generation the
-    /// result shown was made with; the result goes once one changes.
-    tested: RefCell<Option<(String, Workflow, u64)>>,
+    /// What the result shown was made with; the result goes once it
+    /// changes.
+    tested: RefCell<Option<Tested>>,
     _apps: RefCell<Option<(Rc<TerminalApps>, Rc<TerminalApps>)>>,
 }
 
@@ -233,6 +261,20 @@ pub(super) fn open(app: &Rc<App>, workflow: Workflow, is_new: bool) {
     let editor = Editor::new(app, workflow, is_new);
     *app.workflow_editor.borrow_mut() = Some(Rc::clone(&editor));
     editor.dialog.present(Some(&app.ui.window.window));
+}
+
+/// The dictation language in use may have changed: the open editor hides
+/// a test result made with another one and shows the prompt anew.
+pub(super) fn language_changed(app: &App) {
+    let editor = app.workflow_editor.borrow().clone();
+    if let Some(editor) = editor {
+        editor.refresh();
+    }
+}
+
+/// The dictation language a test names in its prompt, as a dictation would.
+fn dictation_language(app: &App) -> Option<String> {
+    app.transcription_options().text_languages.language
 }
 
 /// The language models changed: the open editor lists them anew.
@@ -1091,13 +1133,13 @@ impl Editor {
         }
     }
 
-    /// The prompt the draft sends for a test, or why it sends none.
-    fn test_prompt(&self, app: &App, draft: &Workflow) -> Result<String, String> {
-        let language = app.transcription_options().text_languages.language;
+    /// The prompt the draft sends for a test in the dictation language
+    /// `language`, or why it sends none.
+    fn test_prompt(&self, draft: &Workflow, language: Option<&str>) -> Result<String, String> {
         let format = wf::resolved_output_format(draft.output.format.as_deref(), None, false);
         let context = PromptContext {
             detected_language: None,
-            configured_language: workflows::configured_language(draft, language.as_deref()),
+            configured_language: workflows::configured_language(draft, language),
             output_format: format.as_deref(),
             vocabulary: &[],
         };
@@ -1139,15 +1181,13 @@ impl Editor {
 
         let sample = text_of(&self.sample);
         // A result belongs to the sample and the settings it was made with,
-        // also those of the plugins and the managed settings.
+        // also those of the plugins and the managed settings, and to the
+        // dictation language its prompt names.
         let generation = language_model::generation(&app);
-        let current = self
-            .tested
-            .borrow()
-            .as_ref()
-            .is_some_and(|(tested, made_with, at)| {
-                *tested == sample && *made_with == draft && *at == generation
-            });
+        let language = dictation_language(&app);
+        let current = self.tested.borrow().as_ref().is_some_and(|tested| {
+            tested.holds_for(&sample, &draft, generation, language.as_deref())
+        });
         if !current {
             self.tested.take();
             self.result.set_visible(false);
@@ -1167,23 +1207,15 @@ impl Editor {
         self.prompt_box.set_visible(showing);
         if showing {
             self.prompt
-                .set_label(&match self.test_prompt(&app, &draft) {
+                .set_label(&match self.test_prompt(&draft, language.as_deref()) {
                     Ok(prompt) | Err(prompt) => prompt,
                 });
         }
     }
 
-    /// Shows the result of a test with `sample` and `draft` that began at
-    /// the language models' `generation`, until one of them changes.
-    fn show_result(
-        &self,
-        success: bool,
-        text: &str,
-        sample: String,
-        draft: Workflow,
-        generation: u64,
-    ) {
-        *self.tested.borrow_mut() = Some((sample, draft, generation));
+    /// Shows the result of a test made with `tested`, until that changes.
+    fn show_result(&self, success: bool, text: &str, tested: Tested) {
+        *self.tested.borrow_mut() = Some(tested);
         let (icon, tone) = if success {
             ("object-select-symbolic", "success")
         } else {
@@ -1207,11 +1239,18 @@ impl Editor {
             return;
         }
         let generation = language_model::generation(&app);
+        let language = dictation_language(&app);
         let draft = self.draft();
-        let prompt = match self.test_prompt(&app, &draft) {
+        let prompt = match self.test_prompt(&draft, language.as_deref()) {
             Ok(prompt) => prompt,
             Err(error) => {
-                self.show_result(false, &error, sample, draft, generation);
+                let tested = Tested {
+                    sample,
+                    draft,
+                    generation,
+                    language,
+                };
+                self.show_result(false, &error, tested);
                 return;
             }
         };
@@ -1230,15 +1269,19 @@ impl Editor {
         }
         self.testing.set(false);
         self.running.set_visible(false);
-        // The sample or the settings may have changed meanwhile: then the
-        // refresh hides the result.
-        match answer {
-            Ok(text) => {
-                let result = draft.finished_result(&text);
-                self.show_result(true, &result, sample, draft, generation);
-            }
-            Err(error) => self.show_result(false, &error, sample, draft, generation),
-        }
+        // The sample, the settings or the language may have changed
+        // meanwhile: then the refresh hides the result.
+        let (success, text) = match answer {
+            Ok(text) => (true, draft.finished_result(&text)),
+            Err(error) => (false, error),
+        };
+        let tested = Tested {
+            sample,
+            draft,
+            generation,
+            language,
+        };
+        self.show_result(success, &text, tested);
         self.refresh();
     }
 
@@ -1358,6 +1401,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_test_result_goes_once_the_dictation_language_changes() {
+        let draft = Workflow::new(
+            "A".to_owned(),
+            "Cleaned Text".to_owned(),
+            Template::CleanedText,
+            Trigger::apps(Vec::new()),
+            "2026-12-04T09:00:00.000Z",
+        );
+        let tested = Tested {
+            sample: "Hello".to_owned(),
+            draft: draft.clone(),
+            generation: 3,
+            language: Some("de".to_owned()),
+        };
+        assert!(tested.holds_for("Hello", &draft, 3, Some("de")));
+        // Another language from the status menu: the prompt names it.
+        assert!(!tested.holds_for("Hello", &draft, 3, Some("fr")));
+        assert!(!tested.holds_for("Hello", &draft, 3, None));
+        assert!(!tested.holds_for("Hello!", &draft, 3, Some("de")));
+        assert!(!tested.holds_for("Hello", &draft, 4, Some("de")));
+    }
 
     #[test]
     fn a_manual_trigger_brings_no_apps_into_automatic() {
