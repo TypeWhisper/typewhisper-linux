@@ -75,6 +75,9 @@ pub(super) struct Editor {
     /// count.
     filling: Cell<bool>,
     testing: Cell<bool>,
+    /// The sample and the workflow the result shown was made with; the
+    /// result goes once either changes.
+    tested: RefCell<Option<(String, Workflow)>>,
     _apps: RefCell<Option<(Rc<TerminalApps>, Rc<TerminalApps>)>>,
 }
 
@@ -629,6 +632,7 @@ impl Editor {
             formats,
             filling: Cell::new(false),
             testing: Cell::new(false),
+            tested: RefCell::default(),
             _apps: RefCell::default(),
         });
 
@@ -1141,6 +1145,16 @@ impl Editor {
         self.review.set_label(&self.review_text(&draft));
 
         let sample = text_of(&self.sample);
+        // A result belongs to the sample and the settings it was made with.
+        let current = self
+            .tested
+            .borrow()
+            .as_ref()
+            .is_some_and(|(tested, made_with)| *tested == sample && *made_with == draft);
+        if !current {
+            self.tested.take();
+            self.result.set_visible(false);
+        }
         let words =
             wf::short_dictation_words(app.settings.borrow().integer(wf::SHORT_DICTATION_WORDS));
         self.short_note
@@ -1162,7 +1176,10 @@ impl Editor {
         }
     }
 
-    fn show_result(&self, success: bool, text: &str) {
+    /// Shows the result of a test with `sample` and `draft`, until either
+    /// changes.
+    fn show_result(&self, success: bool, text: &str, sample: String, draft: Workflow) {
+        *self.tested.borrow_mut() = Some((sample, draft));
         let (icon, tone) = if success {
             ("object-select-symbolic", "success")
         } else {
@@ -1189,7 +1206,7 @@ impl Editor {
         let prompt = match self.test_prompt(&app, &draft) {
             Ok(prompt) => prompt,
             Err(error) => {
-                self.show_result(false, &error);
+                self.show_result(false, &error, sample, draft);
                 return;
             }
         };
@@ -1201,9 +1218,14 @@ impl Editor {
             language_model::process(&app, workflows::request(&draft, prompt, sample.trim())).await;
         self.testing.set(false);
         self.running.set_visible(false);
+        // The sample or the settings may have changed meanwhile: then the
+        // refresh hides the result.
         match answer {
-            Ok(text) => self.show_result(true, &draft.finished_result(&text)),
-            Err(error) => self.show_result(false, &error),
+            Ok(text) => {
+                let result = draft.finished_result(&text);
+                self.show_result(true, &result, sample, draft);
+            }
+            Err(error) => self.show_result(false, &error, sample, draft),
         }
         self.refresh();
     }
