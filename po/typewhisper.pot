@@ -107,7 +107,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr ""
 
@@ -1065,7 +1065,7 @@ msgstr ""
 msgid "Play"
 msgstr ""
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
 msgid "Transcription"
 msgstr ""
 
@@ -1399,7 +1399,7 @@ msgstr ""
 msgid "Amharic"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr ""
 
@@ -1455,19 +1455,19 @@ msgstr ""
 msgid "Danish"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr ""
 
@@ -1491,7 +1491,7 @@ msgstr ""
 msgid "Faroese"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr ""
 
@@ -1543,11 +1543,11 @@ msgstr ""
 msgid "Icelandic"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr ""
 
@@ -1571,7 +1571,7 @@ msgstr ""
 msgid "Kannada"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr ""
 
@@ -1639,7 +1639,7 @@ msgstr ""
 msgid "Nepali"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr ""
 
@@ -1659,7 +1659,7 @@ msgstr ""
 msgid "Punjabi"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr ""
 
@@ -1667,7 +1667,7 @@ msgstr ""
 msgid "Pashto"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr ""
 
@@ -1771,7 +1771,7 @@ msgstr ""
 msgid "Uzbek"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr ""
 
@@ -1791,7 +1791,7 @@ msgstr ""
 msgid "Cantonese"
 msgstr ""
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr ""
 
@@ -2006,11 +2006,35 @@ msgid "Cancellation behavior"
 msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Strategy"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Spoken Punctuation"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Clear Usage Statistics"
 msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Usage Statistics"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Set a spoken language to configure punctuation behavior."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Select a transcription engine to configure punctuation behavior."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No punctuation profile is available for the current selection."
 msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
@@ -2027,6 +2051,76 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs plugins/elevenlabs/manifest.json
+msgid "Automatic"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Fallback"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use the engine output unchanged."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Prefer native punctuation and only fix visible spoken commands."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Always apply spoken punctuation fallback rules."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Unverified"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Suggested default"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: native works"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: fallback needed"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation"
+msgstr ""
+
+#. Leave {selection} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use these phrases with {selection} in any text field. If the native output already matches the expected result, keep Native. Otherwise use Fallback for this combination."
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No guided phrases are available for this language yet."
+msgstr ""
+
+#. Leave {text} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Expected: {text}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep Automatic"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use Fallback"
+msgstr ""
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native Works"
 msgstr ""
 
 #: crates/typewhisper/src/pages/advanced.rs
@@ -2246,11 +2340,43 @@ msgid "When enabled, TypeWhisper uses target-app rules and available cursor cont
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
+msgid "Normalize spoken numbers to digits"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "10 and above"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "100 and above"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Convert numbers to digits"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Smaller numbers stay as spoken words. Decimals and digit sequences still convert to digits. Existing digits stay unchanged."
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
 msgid "Strip final period from standalone values"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep punctuation in short phrases"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep model punctuation in one- or two-word phrases. When off, remove greeting commas and ending punctuation from these phrases."
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
@@ -4135,6 +4261,30 @@ msgstr ""
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr ""
 
+#: plugins/assemblyai/manifest.json
+msgid "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026."
+msgstr ""
+
+#: plugins/assemblyai/manifest.json
+msgid "Sync ($0.30/h)"
+msgstr ""
+
+#: plugins/assemblyai/manifest.json
+msgid "Dictation ($0.62/h)"
+msgstr ""
+
+#: plugins/assemblyai/manifest.json
+msgid "Async ($0.21/h)"
+msgstr ""
+
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr ""
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr ""
+
 #: plugins/elevenlabs/manifest.json
 msgid "Clean transcript"
 msgstr ""
@@ -4160,15 +4310,27 @@ msgid "Expected speakers in the recording."
 msgstr ""
 
 #: plugins/elevenlabs/manifest.json
-msgid "Automatic"
-msgstr ""
-
-#: plugins/elevenlabs/manifest.json
 msgid "Dictionary terms"
 msgstr ""
 
 #: plugins/elevenlabs/manifest.json
 msgid "Use the dictionary terms to improve recognition."
+msgstr ""
+
+#: plugins/gemini/manifest.json
+msgid "Transcription mode"
+msgstr ""
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text."
+msgstr ""
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim"
+msgstr ""
+
+#: plugins/gemini/manifest.json
+msgid "Smart"
 msgstr ""
 
 #: plugins/openai/manifest.json
@@ -4177,6 +4339,22 @@ msgstr ""
 
 #: plugins/openai/manifest.json
 msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
+msgstr ""
+
+#: plugins/speechmatics/manifest.json
+msgid "Region"
+msgstr ""
+
+#: plugins/speechmatics/manifest.json
+msgid "Where Speechmatics processes your recordings."
+msgstr ""
+
+#: plugins/speechmatics/manifest.json
+msgid "Europe"
+msgstr ""
+
+#: plugins/speechmatics/manifest.json
+msgid "United States"
 msgstr ""
 
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
@@ -4207,8 +4385,28 @@ msgstr ""
 msgid "Local speech recognition for 99 languages"
 msgstr ""
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.AssemblyAI.metainfo.xml.in
+msgid "Cloud speech recognition with AssemblyAI"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr ""
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
 msgid "Cloud speech recognition with ElevenLabs"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
+msgid "Cloud speech recognition with Gemini"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
+msgid "Cloud speech recognition with Gladia"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
@@ -4225,6 +4423,14 @@ msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr ""
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
+msgid "Cloud speech recognition with Speechmatics"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in

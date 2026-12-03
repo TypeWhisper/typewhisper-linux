@@ -189,15 +189,52 @@
       }
     },
     {
+      "id": "com.typewhisper.openrouter",
+      "name": "OpenRouter",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with OpenRouter",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit OpenRouter"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/openrouter/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.OpenRouter",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openrouter-v0.1.0/com.typewhisper.openrouter-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "99843e6e7e1f5e4477bd4c2b14bbfa2b6fd127893581df24590d035aeeeaa928",
+            "size": 3528113
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openrouter-v0.1.0/com.typewhisper.openrouter-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "dc1cf82b2d49a10b243b39821cc3daad16dc38ad135d3f00c041734fae931f55",
+            "size": 3377046
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-openrouter",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
       "id": "com.typewhisper.deepgram",
       "name": "Deepgram",
       "version": "0.1.0",
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Fast cloud transcription with live streaming. Requires an API key.",
+      "description": "Cloud speech recognition with Deepgram",
       "descriptions": {
-        "de": "Schnelle Cloud-Transkription mit Live-Streaming. Erfordert einen API-Key."
+        "de": "Cloud-Spracherkennung mit Deepgram"
       },
       "categories": ["transcription"],
       "locality": "cloud",
@@ -221,6 +258,117 @@
       },
       "package": {
         "name": "typewhisper-plugin-deepgram",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.assemblyai",
+      "name": "AssemblyAI",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with AssemblyAI",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit AssemblyAI"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/assemblyai/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.AssemblyAI",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-assemblyai-v0.1.0/com.typewhisper.assemblyai-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "143a06d9084d5d3068478337d89dabd4680f7923934d6f288f39d2229a874a2f",
+            "size": 3410130
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-assemblyai-v0.1.0/com.typewhisper.assemblyai-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "1bbc046a0057d871d9302a235a6b9b2927a1f65fa1e25df762a87cdb216cc950",
+            "size": 3310130
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-assemblyai",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.gladia",
+      "name": "Gladia",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Gladia",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Gladia"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/gladia/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Gladia",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gladia-v0.1.0/com.typewhisper.gladia-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "c28ec686ef0f1ff4ab232dc510ffb384a7a8aa516a075672d6ca9463861c8db3",
+            "size": 3406078
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gladia-v0.1.0/com.typewhisper.gladia-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "cbc5bcce39dee1676b079e1123ef77789692d459dcb850b840162a1de3563ce2",
+            "size": 3306078
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-gladia",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.speechmatics",
+      "name": "Speechmatics",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Speechmatics",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Speechmatics"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/speechmatics/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Speechmatics",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-speechmatics-v0.1.0/com.typewhisper.speechmatics-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "a065776f40c16e5fd1946870ff311aaef91925bd50dced125c6129a6807accf4",
+            "size": 3412156
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-speechmatics-v0.1.0/com.typewhisper.speechmatics-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "4ac015f6c297caf40b9121353a3c5cd1e639fec373e7120e9a56dd0f75c025df",
+            "size": 3312156
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-speechmatics",
         "formats": ["deb", "rpm", "aur"]
       }
     },
@@ -374,17 +522,54 @@
       }
     },
     {
+      "id": "com.typewhisper.cohere",
+      "name": "Cohere",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Cohere",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Cohere"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/cohere/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Cohere",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-cohere-v0.1.0/com.typewhisper.cohere-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "a20d6a7ce46155670e4576303757b34a29d5ca58180ad593d02e26b3b0d7b716",
+            "size": 3406078
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-cohere-v0.1.0/com.typewhisper.cohere-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "8c5d813f9fcf893ca8cbaf038f358321b0ff802dfa4a360d977fbbcd48df38d2",
+            "size": 3306078
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-cohere",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
       "id": "com.typewhisper.gemini",
       "name": "Gemini",
       "version": "0.1.0",
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Google Gemini for transcription and workflows. Requires an API key.",
+      "description": "Cloud speech recognition with Gemini",
       "descriptions": {
-        "de": "Google Gemini für Transkription und Workflows. Erfordert einen API-Key."
+        "de": "Cloud-Spracherkennung mit Gemini"
       },
-      "categories": ["transcription", "llm"],
+      "categories": ["transcription"],
       "locality": "cloud",
       "iconURL": "https://www.typewhisper.com/brand-logos/gemini/logo.svg",
       "detailsURL": "https://www.typewhisper.com/addons/gemini/",

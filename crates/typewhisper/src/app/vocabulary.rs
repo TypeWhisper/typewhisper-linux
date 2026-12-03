@@ -1,5 +1,5 @@
 //! The dictionary and the snippets: their pages, the terms that go to the
-//! engine, and what they change in the text of each dictation.
+//! engine, and what they change in the text of each dictation and file.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,6 +16,7 @@ use tw_plugin_protocol::TermsSupport;
 use super::{App, engines};
 use crate::dictionary::{self, Dictionary};
 use crate::pages::dictionary::{Engine, Support};
+use crate::postprocessing;
 use crate::snippets::Snippets;
 
 /// The user's dictionary and snippets, which the pages change and each
@@ -118,36 +119,60 @@ pub fn terms_prompt(app: &App) -> Option<String> {
     app.vocabulary.dictionary.borrow().terms_prompt(limit)
 }
 
-/// The text of a dictation once the snippets and then the corrections have
-/// changed it, as on macOS. The clipboard is read only for a snippet that
-/// puts it in.
-pub async fn process(app: &Rc<App>, text: &str) -> String {
-    let Ok(now) = glib::DateTime::now_local() else {
-        return text.to_owned();
-    };
-    let clipboard = if app.vocabulary.snippets.borrow().need_clipboard(text, &now) {
-        read_clipboard(app).await.unwrap_or_default()
-    } else {
-        String::new()
-    };
-    let (text, expanded) = app
-        .vocabulary
-        .snippets
-        .borrow_mut()
-        .apply(text, &now, &clipboard);
-    let (text, corrected) = app
+/// The snippets and the corrections for `postprocessing`, which also
+/// save the counts the macOS app keeps for later statistics.
+pub struct Steps<'a>(pub &'a Rc<App>);
+
+impl postprocessing::Vocabulary for Steps<'_> {
+    /// The clipboard is read only for a snippet that puts it in.
+    async fn snippets(&mut self, text: &str) -> String {
+        let app = self.0;
+        let Ok(now) = glib::DateTime::now_local() else {
+            return text.to_owned();
+        };
+        let clipboard = if app.vocabulary.snippets.borrow().need_clipboard(text, &now) {
+            read_clipboard(app).await.unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let (text, expanded) = app
+            .vocabulary
+            .snippets
+            .borrow_mut()
+            .apply(text, &now, &clipboard);
+        if expanded && let Err(error) = app.vocabulary.snippets.borrow().save() {
+            eprintln!("typewhisper: the snippets cannot be saved: {error}");
+        }
+        text
+    }
+
+    fn corrections(&mut self, text: &str) -> String {
+        let app = self.0;
+        let (text, corrected) = app
+            .vocabulary
+            .dictionary
+            .borrow_mut()
+            .apply_corrections(text);
+        save_counts(app, corrected);
+        text
+    }
+}
+
+/// Applies the dictionary corrections to each of `texts`, such as a file's
+/// transcript and its segments, and counts each correction once.
+pub fn correct(app: &App, texts: &mut [String]) {
+    let corrected = app
         .vocabulary
         .dictionary
         .borrow_mut()
-        .apply_corrections(&text);
-    // The counts are the macOS app's, kept for later statistics.
-    if expanded && let Err(error) = app.vocabulary.snippets.borrow().save() {
-        eprintln!("typewhisper: the snippets cannot be saved: {error}");
-    }
+        .apply_corrections_to_all(texts);
+    save_counts(app, corrected);
+}
+
+fn save_counts(app: &App, corrected: bool) {
     if corrected && let Err(error) = app.vocabulary.dictionary.borrow().save() {
         eprintln!("typewhisper: the dictionary cannot be saved: {error}");
     }
-    text
 }
 
 /// The clipboard's text: through the desktop where the app may use it,

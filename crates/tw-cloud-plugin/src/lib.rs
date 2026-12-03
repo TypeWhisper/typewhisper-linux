@@ -538,8 +538,17 @@ pub mod testing {
     pub fn fake_service(
         answers: Vec<(&'static str, String)>,
     ) -> (String, mpsc::Receiver<Received>) {
+        fake_service_with(|_| answers)
+    }
+
+    /// [`fake_service`] with answers that may name the server's own address,
+    /// such as a link to an upload.
+    pub fn fake_service_with(
+        answers: impl FnOnce(&str) -> Vec<(&'static str, String)>,
+    ) -> (String, mpsc::Receiver<Received>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let answers = answers(&url);
         let (sent, received) = mpsc::channel();
         std::thread::spawn(move || {
             for (status, body) in answers {

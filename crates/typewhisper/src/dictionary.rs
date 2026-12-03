@@ -15,6 +15,7 @@
 //! or a damaged one has been moved aside, nothing is saved to it. Nor is
 //! anything saved while the app's data folder cannot be had.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io;
@@ -613,26 +614,56 @@ impl Dictionary {
     /// is skipped, as the macOS app skips a regular expression that runs
     /// out of time.
     pub fn apply_corrections(&mut self, text: &str) -> (String, bool) {
-        let limit = TEXT_MAX_BYTES.max(text.len());
-        let mut result = text.to_owned();
+        let mut texts = [text.to_owned()];
+        let counted = self.apply_corrections_to_all(&mut texts);
+        let [text] = texts;
+        (text, counted)
+    }
+
+    /// Applies the enabled corrections to each of `texts`, as the macOS app
+    /// corrects a file's transcript and its segments: a correction counts
+    /// once if it changed any of them, and one that would make any of them
+    /// longer than [`TEXT_MAX_BYTES`] is skipped for all, so that they stay
+    /// alike. Returns whether a count changed.
+    pub fn apply_corrections_to_all(&mut self, texts: &mut [String]) -> bool {
+        let limits: Vec<usize> = texts
+            .iter()
+            .map(|text| TEXT_MAX_BYTES.max(text.len()))
+            .collect();
         let mut counted = false;
         for prepared in &self.prepared {
-            let Some(after) = prepared.apply(&result, limit) else {
+            // The texts it changes; the others are not copied.
+            let applied: Option<Vec<Option<String>>> = texts
+                .iter()
+                .zip(&limits)
+                .map(|(text, limit)| {
+                    prepared.apply(text, *limit).map(|after| match after {
+                        Cow::Owned(after) if after != *text => Some(after),
+                        _ => None,
+                    })
+                })
+                .collect();
+            let Some(applied) = applied else {
                 eprintln!(
-                    "typewhisper: a correction would make the text longer than {limit} bytes; \
-                     it is skipped"
+                    "typewhisper: a correction would make the text longer than {} bytes; \
+                     it is skipped",
+                    limits.iter().max().copied().unwrap_or(TEXT_MAX_BYTES)
                 );
                 continue;
             };
-            if after != result {
+            if applied.iter().any(Option::is_some) {
                 if let Some(entry) = self.entries.get_mut(prepared.index) {
                     entry.usage_count += 1;
                     counted = true;
                 }
-                result = after;
+                for (text, after) in texts.iter_mut().zip(applied) {
+                    if let Some(after) = after {
+                        *text = after;
+                    }
+                }
             }
         }
-        (result, counted)
+        counted
     }
 
     /// The whole dictionary in the macOS app's export format.
@@ -1028,8 +1059,29 @@ impl Prepared {
     }
 
     /// The text with this correction applied, or `None` when that would
-    /// be longer than `limit` bytes.
-    fn apply(&self, text: &str, limit: usize) -> Option<String> {
+    /// be longer than `limit` bytes. A text it cannot match is not copied.
+    fn apply<'t>(&self, text: &'t str, limit: usize) -> Option<Cow<'t, str>> {
+        if !self.may_match(text) {
+            return Some(Cow::Borrowed(text));
+        }
+        self.replace(text, limit).map(Cow::Owned)
+    }
+
+    /// Whether `text` holds a match of the original. A quick search, so
+    /// that a long file's segments are not copied for each correction.
+    fn may_match(&self, text: &str) -> bool {
+        match &self.matcher {
+            Matcher::Regex(regex) => regex.is_match(text),
+            // Only whitespace can equal an original that is only whitespace.
+            Matcher::Literal {
+                policy: Policy::Exact,
+                ..
+            } => text.trim().is_empty(),
+            Matcher::Literal { search, .. } => search.is_match(text),
+        }
+    }
+
+    fn replace(&self, text: &str, limit: usize) -> Option<String> {
         match &self.matcher {
             Matcher::Regex(regex) => {
                 // As `replace_all` with `NoExpand`, within the limit.
@@ -1445,6 +1497,56 @@ mod tests {
         assert!(counted);
         let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
         assert_eq!(counts, [0, 1]);
+    }
+
+    #[test]
+    fn a_transcript_and_its_segments_count_a_correction_once() {
+        let mut dictionary = Dictionary::with_entries(vec![
+            correction("teh", "the"),
+            correction("recieve", "receive"),
+        ]);
+        let mut texts = [
+            "teh cat. teh dog.".to_owned(),
+            "teh cat.".to_owned(),
+            "teh dog.".to_owned(),
+        ];
+        assert!(dictionary.apply_corrections_to_all(&mut texts));
+        assert_eq!(texts, ["the cat. the dog.", "the cat.", "the dog."]);
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 0]);
+
+        // One that would make one of them too long changes none of them,
+        // also where it misses some.
+        let mut dictionary = Dictionary::with_entries(vec![regex("z", &"x".repeat(10_000))]);
+        let mut texts = ["z".repeat(1000), "z".to_owned(), "y".to_owned()];
+        assert!(!dictionary.apply_corrections_to_all(&mut texts));
+        assert_eq!(texts, ["z".repeat(1000), "z".to_owned(), "y".to_owned()]);
+    }
+
+    #[test]
+    fn corrections_leave_the_segments_they_miss_alone() {
+        let mut dictionary = Dictionary::with_entries(vec![
+            correction("teh", "the"),
+            regex(r"\bcolour\b", "color"),
+            correction("...", "…"),
+            correction("  ", " "),
+        ]);
+        let mut texts = [
+            "teh colour...".to_owned(),
+            "no match here".to_owned(),
+            "colour".to_owned(),
+            "  ".to_owned(),
+        ];
+        assert!(dictionary.apply_corrections_to_all(&mut texts));
+        assert_eq!(texts, ["the color…", "no match here", "color", " "]);
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 1, 1, 1]);
+        // None of them matches: nothing changes and nothing counts.
+        let mut texts = ["nothing to correct".to_owned()];
+        assert!(!dictionary.apply_corrections_to_all(&mut texts));
+        assert_eq!(texts, ["nothing to correct"]);
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 1, 1, 1]);
     }
 
     /// What `save` says while the file at `path` could not be read. A save

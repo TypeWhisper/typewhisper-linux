@@ -11,6 +11,7 @@ mod managed;
 mod microphone;
 mod packages;
 mod preroll;
+mod text_processing;
 mod usage;
 mod vocabulary;
 
@@ -54,7 +55,7 @@ use crate::hotkeys::{
 };
 use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
-use crate::languages::{self, LanguageSelection, Task};
+use crate::languages::{self, LanguageSelection, Task, TextLanguages};
 use crate::launch::{self, Destination};
 use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
@@ -75,6 +76,7 @@ use crate::pages::statistics::StatisticsPage;
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
 use crate::plugin_settings;
+use crate::postprocessing;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
 use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
@@ -281,6 +283,8 @@ struct App {
     hotkeys: RefCell<Hotkeys>,
     /// "Change…" waits for the desktop's settings to open.
     configuring: Cell<bool>,
+    /// The punctuation test on Advanced is open.
+    testing_punctuation: Cell<bool>,
     /// What the user does with the tray icon, for `handle_tray`.
     tray_events: async_channel::Sender<tray::Event>,
     /// The recovery recordings, and the file of the recording that runs.
@@ -319,7 +323,7 @@ struct Recording {
     /// Who transcribes it, for the texts that explain a failure.
     source: Source,
     /// The language and task as they were when it began.
-    options: TranscriptionOptions,
+    asked: Asked,
     /// Its dictation's number.
     run: u64,
     /// The output settings as they were when it began.
@@ -334,6 +338,13 @@ struct Recording {
     began: Instant,
     /// The app it is for and who transcribes it, for History.
     origin: usage::Origin,
+}
+
+/// What a dictation asks of the engine, and the languages of the text it
+/// gives, for the steps after the engine.
+struct Asked {
+    options: TranscriptionOptions,
+    text_languages: TextLanguages,
 }
 
 /// What a dictation's recording gave.
@@ -519,6 +530,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         status_menu: RefCell::default(),
         hotkeys: RefCell::new(hotkeys),
         configuring: Cell::new(false),
+        testing_punctuation: Cell::new(false),
         tray_events,
         recovery: RefCell::new(Store::new(recovery)),
         microphone: RefCell::default(),
@@ -606,6 +618,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         }
     ));
     app.refresh_escape_note();
+    text_processing::start(&app);
     for access in app.access_rows() {
         access.button.connect_clicked(glib::clone!(
             #[strong]
@@ -712,12 +725,17 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         move |selection| {
             save_choice(&app, settings::SELECTED_LANGUAGE, &selection.stored());
             app.refresh_status_menu();
+            text_processing::refresh(&app);
         }
     ));
     spoken_language.connect_task(glib::clone!(
         #[weak]
         app,
-        move |task| save_choice(&app, settings::SELECTED_TASK, task.stored())
+        move |task| {
+            save_choice(&app, settings::SELECTED_TASK, task.stored());
+            // A translation takes the English punctuation rules.
+            text_processing::refresh(&app);
+        }
     ));
     let saved = app.settings.borrow().strings(settings::TERMINAL_APPS);
     let terminal_apps = TerminalApps::new(
@@ -1574,15 +1592,28 @@ impl App {
         self.current_model().map(|model| model.languages)
     }
 
+    /// Whether the next dictation is translated into English: the task asks
+    /// for it and the model in use can, as `languages::options` decides.
+    fn translates(&self) -> bool {
+        self.task() == Task::Translate
+            && self
+                .spoken_languages()
+                .is_some_and(|support| support.supports_translation)
+    }
+
     /// What the next dictation asks of the engine: the spoken language and the
-    /// task, as far as the model in use takes them.
-    fn transcription_options(&self) -> TranscriptionOptions {
-        let mut options = match self.spoken_languages() {
-            Some(support) => languages::options(&self.language_selection(), self.task(), &support),
-            None => TranscriptionOptions::default(),
-        };
+    /// task, as far as the model in use takes them, and the dictionary terms.
+    /// The text keeps the selected languages also where the engine takes
+    /// none.
+    fn transcription_options(&self) -> Asked {
+        let support = self.spoken_languages().unwrap_or_default();
+        let selection = self.language_selection();
+        let mut options = languages::options(&selection, self.task(), &support);
         options.prompt = vocabulary::terms_prompt(self);
-        options
+        Asked {
+            text_languages: languages::text_languages(&selection, &support, &options),
+            options,
+        }
     }
 
     /// Opens the page of the engine in use, where its API key or its server
@@ -1744,6 +1775,7 @@ impl App {
         self.refresh_plugin_pages();
         self.refresh_picker_sensitivity();
         self.refresh_hero();
+        text_processing::refresh(self);
     }
 
     /// Shows on a plugin's page and in the sidebar whether it is on.
@@ -2218,6 +2250,7 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
         .spoken_language
         .show(&selection, app.task());
     app.refresh_status_menu();
+    text_processing::refresh(app);
 }
 
 /// Starts a dictation from the menu, or stops the one that records. A
@@ -4197,7 +4230,7 @@ fn start_recording(app: &Rc<App>) {
             state.recorder = Some(Recording {
                 recorder,
                 source: app.source(),
-                options: app.transcription_options(),
+                asked: app.transcription_options(),
                 run,
                 output,
                 target,
@@ -4349,7 +4382,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
     let Recording {
         recorder,
         source,
-        options,
+        asked,
         run,
         output,
         target,
@@ -4357,7 +4390,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         origin,
         ..
     } = recording;
-    let chosen_language = options.language.clone();
+    let chosen_language = asked.options.language.clone();
     // As on macOS, the setting counts as it is when the recording stops.
     let aggressive = app
         .settings
@@ -4387,16 +4420,16 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         // How long it was, and the recording itself while History keeps
         // recordings.
         let mut recorded = None;
-        let (transcribed, plugin_id) = match heard {
+        let (transcribed, plugin_id, processing) = match heard {
             Ok(Ok(samples)) => {
                 let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
                 let audio = usage::keeps_audio(&app).then(|| samples.clone());
                 recorded = Some((seconds, audio));
                 let shown = Some((run, began));
-                transcribe_dictation(&app, samples, source, options, shown, loading).await
+                transcribe_dictation(&app, samples, source, asked, shown, loading).await
             }
-            Ok(Err(heard)) => (Ok(heard), None),
-            Err(error) => (Err(error), None),
+            Ok(Err(heard)) => (Ok(heard), None, None),
+            Err(error) => (Err(error), None, None),
         };
         // A cancel already ended the dictation, also for the setup, but a
         // plugin that died in the dropped transcription is still replaced.
@@ -4415,13 +4448,18 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
-        // Snippets and corrections first: a correction that removes every
-        // word leaves no speech, and the recording is kept as failed.
-        let transcribed = with_vocabulary(transcribed, |text| {
-            let app = Rc::clone(&app);
-            async move { vocabulary::process(&app, &text).await }
-        })
-        .await;
+        // The snippets and corrections first: a correction that removes
+        // every word leaves no speech, and the recording is kept as failed.
+        let transcribed = match processing {
+            Some(processing) => {
+                let app = &app;
+                processed(transcribed, |text, language| async move {
+                    processing.vocabulary(app, &text, language.as_deref()).await
+                })
+                .await
+            }
+            None => transcribed,
+        };
         // The recording has ended, so its file is complete.
         let no_speech = tr("No speech detected");
         let lost = tr("The speech model stopped unexpectedly.");
@@ -4524,19 +4562,21 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
     });
 }
 
-/// A dictation's text after `process`, the snippets and corrections. Text
-/// the engine left empty does not go through them.
-async fn with_vocabulary<F, Fut>(
+/// A dictation's text after `process`, which gets the text and the language
+/// the engine reported. Text that the engine or the rules left empty does
+/// not go through it.
+async fn processed<F, Fut>(
     transcribed: Result<Heard, CallError>,
     process: F,
 ) -> Result<Heard, CallError>
 where
-    F: FnOnce(String) -> Fut,
+    F: FnOnce(String, Option<String>) -> Fut,
     Fut: std::future::Future<Output = String>,
 {
     match transcribed {
         Ok(Heard::Text(text, language)) if !text.is_empty() => {
-            Ok(Heard::Text(process(text).await, language))
+            let text = process(text, language.clone()).await;
+            Ok(Heard::Text(text, language))
         }
         other => other,
     }
@@ -4587,38 +4627,112 @@ impl Heard {
     }
 }
 
-/// Transcribes a dictation's samples, once the plugin has its model; `shown_for`
-/// and `shown` are as for `plugin_for_dictation`. Also returns the ID of the
-/// plugin they went to.
+/// Transcribes a dictation's samples, once the plugin has its model, and
+/// applies the rules to the text; `shown_for` and `shown` are as for
+/// `plugin_for_dictation`. Also returns the ID of the plugin they went to,
+/// and the steps for the text once the model is ready.
 async fn transcribe_dictation(
     app: &Rc<App>,
     samples: Vec<f32>,
     source: Source,
-    options: TranscriptionOptions,
+    asked: Asked,
     shown_for: Option<(u64, Instant)>,
     shown: bool,
-) -> (Result<Heard, CallError>, Option<u64>) {
+) -> (Result<Heard, CallError>, Option<u64>, Option<Processing>) {
     let (plugin, id) = match plugin_for_dictation(app, shown_for, shown).await {
         Ok(found) => found,
-        Err(error) => return (Err(error), None),
+        Err(error) => return (Err(error), None, None),
     };
+    let Asked {
+        options,
+        text_languages,
+    } = asked;
     // The managed settings may have changed while the user spoke.
     if let Some(refused) = dictation_refusal(app) {
-        return (Err(refused), Some(id));
+        return (Err(refused), Some(id), None);
     }
-    let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
-        let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-        let result = process
-            .transcribe_with(&samples, &options)
-            .map_err(|e| CallError::from_plugin(e, &source))?;
-        Ok(Heard::Text(
-            result["text"].as_str().unwrap_or_default().to_owned(),
-            result["language"].as_str().map(str::to_owned),
-        ))
+    // The text runs through the steps with the settings and the engine of
+    // the moment the model is ready.
+    let processing = Processing {
+        options: text_processing::options(app),
+        engine_id: app.engine().map(|e| e.manifest.id),
+        model_id: app.current_model().map(|m| m.id),
+        text_languages,
+        translate: options.translate,
+    };
+    let transcribed = gio::spawn_blocking(move || {
+        let heard = heard_with_rules(&plugin, &samples, &options, &source, &processing);
+        (heard, processing)
     })
-    .await
-    .unwrap_or(Err(CallError::Lost));
-    (transcribed, Some(id))
+    .await;
+    match transcribed {
+        Ok((heard, processing)) => (heard, Some(id), Some(processing)),
+        Err(_) => (Err(CallError::Lost), Some(id), None),
+    }
+}
+
+/// What the engine made of a dictation's samples, with the rules applied
+/// to its text, off the main thread. The plugin is free again while the
+/// rules run, so a panic in them does not poison its lock.
+fn heard_with_rules(
+    plugin: &Plugin,
+    samples: &[f32],
+    options: &TranscriptionOptions,
+    source: &Source,
+    processing: &Processing,
+) -> Result<Heard, CallError> {
+    let result = plugin
+        .lock()
+        .map_err(|_| CallError::Lost)?
+        .transcribe_with(samples, options)
+        .map_err(|e| CallError::from_plugin(e, source))?;
+    let text = result["text"].as_str().unwrap_or_default();
+    let language = result["language"].as_str();
+    // Text the engine left empty gets no steps.
+    let text = if text.is_empty() {
+        String::new()
+    } else {
+        processing.rules(text, language)
+    };
+    Ok(Heard::Text(text, language.map(str::to_owned)))
+}
+
+/// What a dictation's text goes through after the engine, as it was when
+/// the model was ready.
+struct Processing {
+    options: postprocessing::Options,
+    engine_id: Option<String>,
+    model_id: Option<String>,
+    text_languages: TextLanguages,
+    translate: bool,
+}
+
+impl Processing {
+    /// Where the text comes from; `detected` is the language the engine
+    /// reported.
+    fn source<'a>(&'a self, detected: Option<&'a str>) -> postprocessing::Source<'a> {
+        postprocessing::Source {
+            engine_id: self.engine_id.as_deref(),
+            model_id: self.model_id.as_deref(),
+            language: self.text_languages.language.as_deref(),
+            language_hints: &self.text_languages.candidates,
+            detected_language: detected,
+            translate: self.translate,
+        }
+    }
+
+    /// The text after `postprocessing::apply_rules`, which runs where the
+    /// engine answers.
+    fn rules(&self, text: &str, detected: Option<&str>) -> String {
+        postprocessing::apply_rules(text, &self.source(detected), &self.options)
+    }
+
+    /// The text after `postprocessing::apply_vocabulary`, the snippets and
+    /// the corrections, which need the main thread.
+    async fn vocabulary(&self, app: &Rc<App>, text: &str, detected: Option<&str>) -> String {
+        let source = self.source(detected);
+        postprocessing::apply_vocabulary(text, &source, &mut vocabulary::Steps(app)).await
+    }
 }
 
 /// Why the managed settings no longer let a dictation's audio go to the
@@ -4850,7 +4964,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         return;
     };
     let source = app.source();
-    let options = app.transcription_options();
+    let Asked {
+        options,
+        text_languages,
+    } = app.transcription_options();
     let effects = app.setup.borrow_mut().begin_dictation();
     {
         let mut state = app.state.borrow_mut();
@@ -4862,7 +4979,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     glib::spawn_future_local(async move {
         // An unloaded model loads again first.
         let plugin = plugin_for_dictation(&app, None, false).await;
+        let processing = text_processing::options(&app);
         let file = path.clone();
+        let translate = options.translate;
+        let languages = text_languages.clone();
         let samples = gio::spawn_blocking(move || {
             recovery::read_samples(&file).map_err(|e| {
                 CallError::Failed(tr_with(
@@ -4881,16 +5001,26 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             dictation_refusal(&app).map_or(Ok((plugin, samples)), Err)
         });
         let transcribed = match ready {
-            Ok((plugin, samples)) => gio::spawn_blocking(move || -> Result<String, CallError> {
-                let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-                let result = process
+            Ok((plugin, samples)) => gio::spawn_blocking(move || -> Result<_, CallError> {
+                let result = plugin
+                    .lock()
+                    .map_err(|_| CallError::Lost)?
                     .transcribe_with(&samples, &options)
                     .map_err(|e| CallError::from_plugin(e, &source))?;
-                Ok(result["text"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned())
+                // As on macOS, numbers, dates and times as in every
+                // transcription. Of the other steps for dictations, only the
+                // snippets and corrections follow, and the times they wrote.
+                let detected = result["language"].as_str();
+                let origin = postprocessing::Source {
+                    language: languages.language.as_deref(),
+                    language_hints: &languages.candidates,
+                    detected_language: detected,
+                    translate: options.translate,
+                    ..postprocessing::Source::default()
+                };
+                let text = result["text"].as_str().unwrap_or_default();
+                let text = postprocessing::normalize_transcription(text, &origin, &processing);
+                Ok((text.trim().to_owned(), detected.map(str::to_owned)))
             })
             .await
             .unwrap_or(Err(CallError::Lost)),
@@ -4899,8 +5029,18 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         // Snippets and corrections first: a correction that removes every
         // word leaves no speech, and the recording stays for another try.
         let transcribed = match transcribed {
-            Ok(text) if !text.is_empty() => Ok(vocabulary::process(&app, &text).await),
-            other => other,
+            Ok((text, detected)) if !text.is_empty() => {
+                let origin = postprocessing::Source {
+                    language: text_languages.language.as_deref(),
+                    language_hints: &text_languages.candidates,
+                    detected_language: detected.as_deref(),
+                    translate,
+                    ..postprocessing::Source::default()
+                };
+                let steps = &mut vocabulary::Steps(&app);
+                Ok(postprocessing::apply_vocabulary(&text, &origin, steps).await)
+            }
+            other => other.map(|(text, _)| text),
         };
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
@@ -5018,17 +5158,19 @@ mod tests {
     #[test]
     fn a_dictation_that_corrections_empty_is_kept_as_failed() {
         let context = glib::MainContext::new();
-        let corrected = |transcribed| {
-            context.block_on(with_vocabulary(transcribed, |_| async { " ".to_owned() }))
-        };
+        let corrected =
+            |transcribed| context.block_on(processed(transcribed, |_, _| async { " ".to_owned() }));
         let emptied = corrected(Ok(Heard::Text("um".to_owned(), None)));
         assert!(matches!(
             recording_end(&emptied, "none", "key", "lost"),
             End::Empty("none")
         ));
-        let kept = context.block_on(with_vocabulary(
+        let kept = context.block_on(processed(
             Ok(Heard::Text("hello".to_owned(), Some("en".to_owned()))),
-            |text| async move { text.to_uppercase() },
+            |text, language| async move {
+                assert_eq!(language.as_deref(), Some("en"));
+                text.to_uppercase()
+            },
         ));
         assert!(matches!(
             &kept,
@@ -5038,7 +5180,7 @@ mod tests {
             recording_end(&kept, "none", "key", "lost"),
             End::Transcribed
         ));
-        // Empty text and failures do not go through the snippets.
+        // Empty text and failures do not go through the steps.
         let empty = corrected(Ok(Heard::Text(String::new(), None)));
         assert!(matches!(&empty, Ok(Heard::Text(text, _)) if text.is_empty()));
         assert!(matches!(

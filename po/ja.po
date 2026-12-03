@@ -104,7 +104,7 @@ msgid_plural "{failed} failed"
 msgstr[0] "{failed}件失敗"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
@@ -1062,7 +1062,7 @@ msgstr "書き出す…"
 msgid "Play"
 msgstr "再生"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
 msgid "Transcription"
 msgstr "文字起こし"
 
@@ -1396,7 +1396,7 @@ msgstr "アフリカーンス語"
 msgid "Amharic"
 msgstr "アムハラ語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr "アラビア語"
 
@@ -1452,19 +1452,19 @@ msgstr "ウェールズ語"
 msgid "Danish"
 msgstr "デンマーク語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr "ドイツ語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr "ギリシャ語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr "英語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr "スペイン語"
 
@@ -1488,7 +1488,7 @@ msgstr "フィンランド語"
 msgid "Faroese"
 msgstr "フェロー語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr "フランス語"
 
@@ -1540,11 +1540,11 @@ msgstr "インドネシア語"
 msgid "Icelandic"
 msgstr "アイスランド語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr "イタリア語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr "日本語"
 
@@ -1568,7 +1568,7 @@ msgstr "クメール語"
 msgid "Kannada"
 msgstr "カンナダ語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr "韓国語"
 
@@ -1636,7 +1636,7 @@ msgstr "ミャンマー語"
 msgid "Nepali"
 msgstr "ネパール語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr "オランダ語"
 
@@ -1656,7 +1656,7 @@ msgstr "オック語"
 msgid "Punjabi"
 msgstr "パンジャブ語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr "ポーランド語"
 
@@ -1664,7 +1664,7 @@ msgstr "ポーランド語"
 msgid "Pashto"
 msgstr "パシュトゥー語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr "ポルトガル語"
 
@@ -1768,7 +1768,7 @@ msgstr "ウルドゥー語"
 msgid "Uzbek"
 msgstr "ウズベク語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr "ベトナム語"
 
@@ -1788,7 +1788,7 @@ msgstr "ヨルバ語"
 msgid "Cantonese"
 msgstr "広東語"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr "中国語"
 
@@ -2003,12 +2003,36 @@ msgid "Cancellation behavior"
 msgstr "キャンセル方法"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Strategy"
+msgstr "処理方法"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation…"
+msgstr "読み上げ句読点をテスト…"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Spoken Punctuation"
+msgstr "読み上げ句読点"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Clear Usage Statistics"
 msgstr "利用統計を消去"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Usage Statistics"
 msgstr "利用統計"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Set a spoken language to configure punctuation behavior."
+msgstr "句読点の動作を設定するには、話す言語を設定してください。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Select a transcription engine to configure punctuation behavior."
+msgstr "句読点の動作を設定するには、文字起こしエンジンを選択してください。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No punctuation profile is available for the current selection."
+msgstr "現在の選択に利用できる句読点プロファイルはありません。"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
@@ -2025,6 +2049,76 @@ msgstr "デスクトップが Esc でのキャンセルにキーを割り当て�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "デスクトップのキーボード設定で別のショートカットが Esc を使っています。そこで Esc を解除すると Esc でキャンセルできます。「キャンセル」のホットキーでは引き続きキャンセルできます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native"
+msgstr "ネイティブ"
+
+#: crates/typewhisper/src/pages/advanced.rs plugins/elevenlabs/manifest.json
+msgid "Automatic"
+msgstr "自動"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Fallback"
+msgstr "フォールバック"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use the engine output unchanged."
+msgstr "エンジンの出力を変更せずに使用します。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Prefer native punctuation and only fix visible spoken commands."
+msgstr "エンジン側の句読点処理を優先し、明らかに残った読み上げコマンドだけを修正します。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Always apply spoken punctuation fallback rules."
+msgstr "読み上げ句読点のフォールバック規則を常に適用します。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Unverified"
+msgstr "未確認"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Suggested default"
+msgstr "推奨デフォルト"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: native works"
+msgstr "確認済み: ネイティブで動作"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: fallback needed"
+msgstr "確認済み: フォールバックが必要"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation"
+msgstr "読み上げ句読点のテスト"
+
+#. Leave {selection} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use these phrases with {selection} in any text field. If the native output already matches the expected result, keep Native. Otherwise use Fallback for this combination."
+msgstr "任意のテキスト入力欄で {selection} を使って、以下のフレーズを試してください。ネイティブ出力が期待結果と一致する場合は「ネイティブ」のままにします。一致しない場合は、この組み合わせで「フォールバック」を使用します。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No guided phrases are available for this language yet."
+msgstr "この言語で使えるガイド付きフレーズはまだありません。"
+
+#. Leave {text} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Expected: {text}"
+msgstr "期待結果: {text}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep Automatic"
+msgstr "自動のまま"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use Fallback"
+msgstr "フォールバックを使用"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native Works"
+msgstr "ネイティブで動作"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Managed Settings"
@@ -2243,12 +2337,44 @@ msgid "When enabled, TypeWhisper uses target-app rules and available cursor cont
 msgstr "有効にすると、TypeWhisper は対象アプリのルールと利用可能なカーソルの文脈を使って、よりスマートに挿入します。"
 
 #: crates/typewhisper/src/pages/dictation.rs
+msgid "Normalize spoken numbers to digits"
+msgstr "話し言葉の数字を数値に変換"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr "常に"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "10 and above"
+msgstr "10以上"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "100 and above"
+msgstr "100以上"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Convert numbers to digits"
+msgstr "数字に変換する範囲"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Smaller numbers stay as spoken words. Decimals and digit sequences still convert to digits. Existing digits stay unchanged."
+msgstr "小さい数は元の表記を保持します。小数と数字の並びは引き続き数字に変換します。既存の数字は変更しません。"
+
+#: crates/typewhisper/src/pages/dictation.rs
 msgid "Strip final period from standalone values"
 msgstr "単独の値の末尾のピリオドを削除"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
 msgstr "音声入力したメールアドレス、URL、数値、バージョン番号を単独で挿入するとき、モデルが付けたピリオドを削除し、フォーム欄でそのまま使えるようにします。略語、日付、文はそのままにします。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep punctuation in short phrases"
+msgstr "短いフレーズの句読点を保持"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep model punctuation in one- or two-word phrases. When off, remove greeting commas and ending punctuation from these phrases."
+msgstr "1〜2 語のフレーズでモデルの句読点を保持します。オフの場合、これらのフレーズから挨拶のカンマと末尾の句読点を取り除きます。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Output Formatting"
@@ -4132,6 +4258,30 @@ msgstr "ソースコード"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "{license} でライセンスされています。TypeWhisper は sherpa-onnx による int8 の ONNX 変換版を使用します。"
 
+#: plugins/assemblyai/manifest.json
+msgid "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026."
+msgstr "Sync は停止した直後にテキストを返します。Dictation はさらにフィラーを取り除き、句読点と大文字・小文字を修正します。Async は最も安価ですが、数秒かかります。Universal-2、20 分を超える口述や辞書の用語が 100 個を超える口述、失敗したリクエストには Async を使います。2026 年 11 月時点の AssemblyAI の定価です。"
+
+#: plugins/assemblyai/manifest.json
+msgid "Sync ($0.30/h)"
+msgstr "Sync（$0.30/時間）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Dictation ($0.62/h)"
+msgstr "Dictation（$0.62/時間）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Async ($0.21/h)"
+msgstr "Async（$0.21/時間）"
+
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr "既定の言語"
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr "Cohere Transcribe は話されている言語を判別できません。言語を選んでいないディクテーションにはこの言語を使います。"
+
 #: plugins/elevenlabs/manifest.json
 msgid "Clean transcript"
 msgstr "クリーンな文字起こし"
@@ -4157,16 +4307,28 @@ msgid "Expected speakers in the recording."
 msgstr "録音に含まれると想定される話者の数。"
 
 #: plugins/elevenlabs/manifest.json
-msgid "Automatic"
-msgstr "自動"
-
-#: plugins/elevenlabs/manifest.json
 msgid "Dictionary terms"
 msgstr "辞書の用語"
 
 #: plugins/elevenlabs/manifest.json
 msgid "Use the dictionary terms to improve recognition."
 msgstr "辞書の用語を使って認識精度を高めます。"
+
+#: plugins/gemini/manifest.json
+msgid "Transcription mode"
+msgstr "文字起こしモード"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text."
+msgstr "逐語モードは、フィラー、繰り返し、言い直しをそのまま残します。スマートモードはテキストを整理し、読みやすく整えます。"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim"
+msgstr "逐語"
+
+#: plugins/gemini/manifest.json
+msgid "Smart"
+msgstr "スマート"
 
 #: plugins/openai/manifest.json
 msgid "Transcription Context"
@@ -4175,6 +4337,22 @@ msgstr "文字起こしコンテキスト"
 #: plugins/openai/manifest.json
 msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
 msgstr "GPT Transcribe 用：録音のトピック、状況、またはその他のコンテキスト。言語ヒントと辞書用語は自動的に追加されます。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Region"
+msgstr "リージョン"
+
+#: plugins/speechmatics/manifest.json
+msgid "Where Speechmatics processes your recordings."
+msgstr "Speechmatics が録音を処理する場所です。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Europe"
+msgstr "ヨーロッパ"
+
+#: plugins/speechmatics/manifest.json
+msgid "United States"
+msgstr "米国"
 
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
@@ -4204,9 +4382,29 @@ msgstr "ヨーロッパの 25 言語に対応したローカル音声認識"
 msgid "Local speech recognition for 99 languages"
 msgstr "99 言語に対応したローカル音声認識"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.AssemblyAI.metainfo.xml.in
+msgid "Cloud speech recognition with AssemblyAI"
+msgstr "AssemblyAI によるクラウド音声認識"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
+msgstr "Cohere によるクラウド音声認識"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr "Deepgram によるクラウド音声認識"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
 msgid "Cloud speech recognition with ElevenLabs"
 msgstr "ElevenLabs によるクラウド音声認識"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
+msgid "Cloud speech recognition with Gemini"
+msgstr "Gemini によるクラウド音声認識"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
+msgid "Cloud speech recognition with Gladia"
+msgstr "Gladia によるクラウド音声認識"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
@@ -4223,6 +4421,14 @@ msgstr "OpenAI によるクラウド音声認識"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "OpenAI互換サーバーによる音声認識と言語モデル"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr "OpenRouter によるクラウド音声認識"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
+msgid "Cloud speech recognition with Speechmatics"
+msgstr "Speechmatics によるクラウド音声認識"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
 msgid "Cloud speech recognition with xAI"
