@@ -467,6 +467,11 @@ struct Stored {
 }
 
 /// The workflows in the order the user gave them.
+/// Why a workflow cannot be added: an entry this version cannot read has
+/// the highest sort order there is, so no workflow can come after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SortOrderFull;
+
 #[derive(Clone, Debug, Default)]
 pub struct Workflows {
     workflows: Vec<Workflow>,
@@ -543,16 +548,15 @@ impl Workflows {
     }
 
     /// Applies `edit` and keeps the result only when `write` stores it, so
-    /// that a change that could not be saved leaves the workflows as they
-    /// were.
+    /// that a change that could not be made or saved leaves the workflows
+    /// as they were.
     pub fn change<E>(
         &mut self,
-        edit: impl FnOnce(&mut Self),
+        edit: impl FnOnce(&mut Self) -> Result<(), E>,
         write: impl FnOnce(&Self) -> Result<(), E>,
     ) -> Result<(), E> {
         let before = self.clone();
-        edit(self);
-        let written = write(self);
+        let written = edit(self).and_then(|()| write(self));
         if written.is_err() {
             *self = before;
         }
@@ -565,12 +569,16 @@ impl Workflows {
 
     /// Adds `workflow` after the others, also those this version cannot
     /// read, as macOS adds one after the highest sort order of all. When
-    /// that is the highest there is, they are numbered again first.
-    pub fn add(&mut self, mut workflow: Workflow) {
+    /// that is the highest there is, the workflows are numbered again first
+    /// and the new one comes after them and the unreadable entries. An
+    /// unreadable entry at the highest sort order there is keeps it, as it
+    /// is written back unchanged, so then nothing is added.
+    pub fn add(&mut self, mut workflow: Workflow) -> Result<(), SortOrderFull> {
         let unreadable = self
             .unreadable
             .iter()
-            .filter_map(|entry| entry.get("sortOrder").and_then(Value::as_i64));
+            .filter_map(|entry| entry.get("sortOrder").and_then(Value::as_i64))
+            .max();
         let last = self
             .workflows
             .iter()
@@ -581,12 +589,18 @@ impl Workflows {
             None => 0,
             Some(Some(next)) => next,
             Some(None) => {
+                let after_unreadable = match unreadable {
+                    Some(i64::MAX) => return Err(SortOrderFull),
+                    Some(order) => order + 1,
+                    None => 0,
+                };
                 self.renumber(&workflow.updated_at);
-                self.workflows.len() as i64
+                (self.workflows.len() as i64).max(after_unreadable)
             }
         };
         self.workflows.push(workflow);
         self.sort();
+        Ok(())
     }
 
     /// Puts `workflow` in place of the one with its ID, keeping that one's

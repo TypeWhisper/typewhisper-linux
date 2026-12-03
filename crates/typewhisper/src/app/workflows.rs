@@ -77,18 +77,24 @@ fn not_saved(error: &str) -> String {
 }
 
 /// Changes the workflows with `edit` and saves them. A change that cannot
-/// be saved is taken back, and the error says why.
-fn try_change(app: &App, edit: impl FnOnce(&mut Workflows)) -> Result<(), String> {
+/// be made or saved is taken back, and the error says why.
+fn try_change(
+    app: &App,
+    edit: impl FnOnce(&mut Workflows) -> Result<(), String>,
+) -> Result<(), String> {
     let file = app.workflows_file.borrow();
-    app.workflows
-        .borrow_mut()
-        .change(edit, |workflows| file.write(&workflows.to_json()))
-        .map_err(|error| not_saved(&error.to_string()))
+    app.workflows.borrow_mut().change(edit, |workflows| {
+        file.write(&workflows.to_json())
+            .map_err(|error| not_saved(&error.to_string()))
+    })
 }
 
 /// Changes the workflows with `edit`, saves and shows them. A change that
-/// cannot be saved is taken back, and the error says why.
-pub(super) fn change(app: &Rc<App>, edit: impl FnOnce(&mut Workflows)) -> Result<(), String> {
+/// cannot be made or saved is taken back, and the error says why.
+pub(super) fn change(
+    app: &Rc<App>,
+    edit: impl FnOnce(&mut Workflows) -> Result<(), String>,
+) -> Result<(), String> {
     let result = try_change(app, edit);
     refresh(app);
     result
@@ -302,6 +308,7 @@ fn handle(app: &Rc<App>, request: Request) {
             // switch is done.
             if let Err(error) = try_change(app, |list| {
                 list.set_enabled(&id, enabled, &now());
+                Ok(())
             }) {
                 app.notice(&error);
                 glib::idle_add_local_once(glib::clone!(
@@ -314,6 +321,7 @@ fn handle(app: &Rc<App>, request: Request) {
         Request::Move(id, offset) => {
             if let Err(error) = change(app, |list| {
                 list.move_by(&id, offset, &now());
+                Ok(())
             }) {
                 app.notice(&error);
             }
@@ -359,6 +367,7 @@ pub(super) async fn confirm_delete(
     }
     change(app, |list| {
         list.remove(id);
+        Ok(())
     })
     .map(|()| true)
 }

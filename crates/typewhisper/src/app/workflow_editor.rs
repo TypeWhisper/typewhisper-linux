@@ -1282,9 +1282,14 @@ impl Editor {
         // A workflow that could not be saved leaves the list as it was, so
         // that saving again adds it once and discarding drops it.
         let saved = workflows::change(&app, |list| {
-            if self.is_new || !list.replace(draft.clone()) {
-                list.add(draft);
+            if !self.is_new && list.replace(draft.clone()) {
+                return Ok(());
             }
+            list.add(draft).map_err(|wf::SortOrderFull| {
+                tr(
+                    "The workflow cannot be added after the workflows from a newer version of TypeWhisper. Reorder the workflows in that version, then try again.",
+                )
+            })
         });
         match saved {
             Ok(()) => self.dialog.force_close(),

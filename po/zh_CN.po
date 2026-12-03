@@ -989,6 +989,10 @@ msgstr "隐藏提示词"
 msgid "Result"
 msgstr "结果"
 
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The workflow cannot be added after the workflows from a newer version of TypeWhisper. Reorder the workflows in that version, then try again."
+msgstr "无法将此工作流添加到更新版本的 TypeWhisper 的工作流之后。请先在该版本中重新排列工作流，然后重试。"
+
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard Changes?"
 msgstr "放弃更改？"
