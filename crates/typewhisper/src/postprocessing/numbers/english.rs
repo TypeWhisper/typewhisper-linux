@@ -67,21 +67,87 @@ fn is_sequence_zero(word: &str) -> bool {
 /// "one two three" stays split.
 const MIN_DIGIT_SEQUENCE_LENGTH: usize = 4;
 
-/// Unit ordinals 1 to 9, only as the tail of a compound such as "twenty
-/// eighth", where the numeric context is unambiguous.
-fn ordinal_unit_value(word: &str) -> Option<i64> {
+/// The cardinal of an ordinal word, for the tail of a compound such as
+/// "twenty eighth", "one hundred twentieth" or "two hundredth", which reads
+/// as its cardinal with the ordinal word as a cardinal.
+fn ordinal_cardinal(word: &str) -> Option<&'static str> {
     Some(match word {
-        "first" => 1,
-        "second" => 2,
-        "third" => 3,
-        "fourth" => 4,
-        "fifth" => 5,
-        "sixth" => 6,
-        "seventh" => 7,
-        "eighth" => 8,
-        "ninth" => 9,
+        "first" => "one",
+        "second" => "two",
+        "third" => "three",
+        "fourth" => "four",
+        "fifth" => "five",
+        "sixth" => "six",
+        "seventh" => "seven",
+        "eighth" => "eight",
+        "ninth" => "nine",
+        "tenth" => "ten",
+        "eleventh" => "eleven",
+        "twelfth" => "twelve",
+        "thirteenth" => "thirteen",
+        "fourteenth" => "fourteen",
+        "fifteenth" => "fifteen",
+        "sixteenth" => "sixteen",
+        "seventeenth" => "seventeen",
+        "eighteenth" => "eighteen",
+        "nineteenth" => "nineteen",
+        "twentieth" => "twenty",
+        "thirtieth" => "thirty",
+        "fortieth" => "forty",
+        "fiftieth" => "fifty",
+        "sixtieth" => "sixty",
+        "seventieth" => "seventy",
+        "eightieth" => "eighty",
+        "ninetieth" => "ninety",
+        "hundredth" => "hundred",
+        "thousandth" => "thousand",
+        "millionth" => "million",
         _ => return None,
     })
+}
+
+/// Ordinals that multiply the count before them, as in "two hundredth".
+fn is_multiplying_ordinal(word: &str) -> bool {
+    matches!(word, "hundredth" | "thousandth" | "millionth")
+}
+
+/// What follows a cardinal that ends where an ordinal word comes next.
+enum CompoundOrdinal {
+    /// The cardinal and the ordinal word are one ordinal, ending before the
+    /// word at the index.
+    Ordinal(i64, usize),
+    /// They stay words up to the index: "twenty two hundredth" is no
+    /// cardinal this parser reads, and "two 100th" would change its value.
+    /// With "one" before it, "one hundredth" may also be a fraction.
+    Unchanged(usize),
+}
+
+/// The cardinal in `words[start..cardinal_end]` with the ordinal word after
+/// it, or after an "and", as one ordinal.
+fn parse_compound_ordinal(
+    words: &[String],
+    start: usize,
+    cardinal_end: usize,
+) -> Option<CompoundOrdinal> {
+    let ordinal_index =
+        cardinal_end + usize::from(words.get(cardinal_end).is_some_and(|word| word == "and"));
+    let ordinal = words.get(ordinal_index)?;
+    let cardinal = ordinal_cardinal(ordinal)?;
+    let mut spoken = words[start..ordinal_index].to_vec();
+    spoken.push(cardinal.to_owned());
+    let multiplying = is_multiplying_ordinal(ordinal) && ordinal_index == cardinal_end;
+    match parse_integer(&spoken, 0) {
+        Some((value, next)) if next == spoken.len() => {
+            if multiplying && spoken[..spoken.len() - 1] == ["one"] {
+                Some(CompoundOrdinal::Unchanged(ordinal_index + 1))
+            } else {
+                Some(CompoundOrdinal::Ordinal(value, ordinal_index + 1))
+            }
+        }
+        _ if multiplying => Some(CompoundOrdinal::Unchanged(ordinal_index + 1)),
+        // "ten first" is 10 and an ordinary "first", not 11th.
+        _ => None,
+    }
 }
 
 /// Ordinals safe to convert on their own. Bare "first", "second" and "third"
@@ -141,16 +207,17 @@ pub(super) fn parse(words: &[String]) -> Option<ParsedWords> {
     }
 
     if let Some((value, next)) = parse_integer(words, index) {
-        index = next;
-
-        // "twenty" + "eighth" -> 28th, "thirty" + "first" -> 31st.
-        if value > 0
-            && value % 10 == 0
-            && index < words.len()
-            && let Some(unit) = ordinal_unit_value(&words[index])
-        {
-            return Some(make_result(value + unit, true, negative, index + 1));
+        // "twenty eighth" -> 28th, "one hundred twentieth" -> 120th, "two
+        // hundredth" -> 200th. The macOS app joins only the unit ordinals and
+        // writes "100 20th" and "two 100th" for the others.
+        match parse_compound_ordinal(words, index, next) {
+            Some(CompoundOrdinal::Ordinal(ordinal, end)) => {
+                return Some(make_result(ordinal, true, negative, end));
+            }
+            Some(CompoundOrdinal::Unchanged(end)) => return Some(ParsedWords::unchanged(end)),
+            None => {}
         }
+        index = next;
 
         let mut replacement = value.to_string();
         let mut kind = Kind::Number;

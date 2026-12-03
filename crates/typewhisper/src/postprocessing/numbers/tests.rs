@@ -372,6 +372,26 @@ fn dutch_article_one_is_preserved_outside_clear_number_constructs() {
     assert_eq!(n("een komma vijf seconden", "nl"), "1,5 seconden");
 }
 
+// Linux addition: "en" joins a number only after "honderd" or a scale, and
+// in a unit before the tens. The macOS app reads "tien en elf" as 21.
+#[test]
+fn dutch_en_joins_only_hundreds_scales_and_tens() {
+    for (spoken, expected) in [
+        ("tien en elf", "10 en 11"),
+        ("tien en een hond", "10 en een hond"),
+        ("twintig en twaalf", "20 en 12"),
+        ("duizend tien en een", "1010 en een"),
+        ("honderd en een", "101"),
+        ("tweehonderd en twaalf", "212"),
+        ("duizend en een nacht", "1001 nacht"),
+        ("een en twintig", "21"),
+        ("drie en twintig", "23"),
+    ] {
+        assert_eq!(n(spoken, "nl"), expected, "{spoken}");
+    }
+    assert_eq!(at("tien en elf", "nl", 10), "10 en 11");
+}
+
 #[test]
 fn polish_numbers_normalize_to_digits() {
     for (spoken, expected) in [
@@ -716,4 +736,63 @@ fn leading_one_with_a_decimal_part_is_a_number() {
     ] {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
+}
+
+// Linux addition: a scale word after digits keeps the expression it starts,
+// as the speech model wrote its count already. The macOS app writes "20
+// 1000 euros".
+#[test]
+fn scale_words_after_digits_stay_words() {
+    for (spoken, language, expected) in [
+        ("20 mil euros", "es", "20 mil euros"),
+        ("20 mil quinientos euros", "es", "20 mil quinientos euros"),
+        ("20 mille euros", "fr", "20 mille euros"),
+        ("20 tausend Euro", "de", "20 tausend Euro"),
+        ("1,5 Million Menschen", "de", "1,5 Million Menschen"),
+        ("20 duizend euro", "nl", "20 duizend euro"),
+        ("20-tausend", "de", "20-tausend"),
+        // After other words, or as the count's own words, they still convert.
+        ("20 y mil euros", "es", "20 y 1000 euros"),
+        ("veinte mil euros", "es", "20000 euros"),
+        ("mil euros", "es", "1000 euros"),
+        ("20 zwanzig", "de", "20 20"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+    assert_eq!(at("20 mil euros", "es", 10), "20 mil euros");
+}
+
+// Linux addition: a compound ordinal is read as a whole. The macOS app joins
+// only the unit ordinals and writes "100 20th" and "two 100th".
+#[test]
+fn english_compound_ordinals_are_read_as_a_whole() {
+    for (spoken, expected) in [
+        ("one hundred twentieth anniversary", "120th anniversary"),
+        ("two hundredth anniversary", "200th anniversary"),
+        ("one hundred tenth", "110th"),
+        ("one hundred and twentieth", "120th"),
+        ("two hundred and first", "201st"),
+        ("nineteen hundredth", "1900th"),
+        ("two thousandth visitor", "2000th visitor"),
+        ("one hundred thousandth", "100000th"),
+        ("three millionth", "3000000th"),
+        ("minus two hundredth", "-200th"),
+        // No ordinal this parser reads: the words stay.
+        ("twenty two hundredth", "twenty two hundredth"),
+        // "One hundredth" may be a fraction.
+        ("one hundredth of a second", "one hundredth of a second"),
+        // The ordinal does not continue the number before it.
+        (
+            "the top ten first-round picks",
+            "the top 10 first-round picks",
+        ),
+        ("five twentieth", "5 20th"),
+        ("two hundredths", "2 hundredths"),
+    ] {
+        assert_eq!(n(spoken, "en"), expected, "{spoken}");
+    }
+    assert_eq!(
+        at("two hundredth anniversary", "en", 10),
+        "200th anniversary"
+    );
 }

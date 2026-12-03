@@ -85,8 +85,9 @@ pub fn normalize(
         } else if let Some(word) = words.of_token[index]
             && let Some(parsed) = parse_number(word, &words, &tokens, &code, parser)
         {
-            let preserved = parsed.end_index == index + 1
-                && preserved_standalone_words.contains(&tokens[index].text.to_lowercase());
+            let preserved = (parsed.end_index == index + 1
+                && preserved_standalone_words.contains(&tokens[index].text.to_lowercase()))
+                || is_scale_after_digits(index, word, &words, &tokens, &code, parser);
             if !preserved && parsed.words.should_normalize(minimum_value) {
                 result.push_str(&parsed.words.value);
             } else {
@@ -117,6 +118,9 @@ enum Kind {
     Number,
     Decimal,
     DigitSequence,
+    /// Words that stay as they are, read as a whole so that no part of them
+    /// becomes digits on its own.
+    Unchanged,
 }
 
 impl ParsedWords {
@@ -132,7 +136,14 @@ impl ParsedWords {
         Self::new(value, consumed_words, Kind::Number)
     }
 
+    fn unchanged(consumed_words: usize) -> Self {
+        Self::new(String::new(), consumed_words, Kind::Unchanged)
+    }
+
     fn should_normalize(&self, minimum_value: u64) -> bool {
+        if self.kind == Kind::Unchanged {
+            return false;
+        }
         if minimum_value == 0 || self.kind != Kind::Number {
             return true;
         }
@@ -306,30 +317,21 @@ fn parse_number(
     let index = words.tokens[word];
     let run = word..words.run_ends[word];
 
-    let parsed = match parser {
-        Some(parser) => (parser.parse)(&words.normalized[run.clone()]),
-        None => {
-            let texts = &words.texts[run.clone()];
-            if code == "zh" || code == "ja" {
-                if is_han_lexical_number_word(index, texts[0], tokens) {
-                    return None;
-                }
-                if index > 1
-                    && tokens[index - 1].kind == TokenKind::Other
-                    && tokens[index - 1].text == "."
-                    && tokens[index - 2].kind == TokenKind::Digit
-                    && should_preserve_han_run_after_period(texts[0])
-                {
-                    return None;
-                }
-            }
-            match code {
-                "zh" => han::parse(texts, true),
-                "ja" => han::parse(texts, false),
-                _ => None,
-            }
+    if parser.is_none() && (code == "zh" || code == "ja") {
+        let text = words.texts[word];
+        if is_han_lexical_number_word(index, text, tokens) {
+            return None;
         }
-    }?;
+        if index > 1
+            && tokens[index - 1].kind == TokenKind::Other
+            && tokens[index - 1].text == "."
+            && tokens[index - 2].kind == TokenKind::Digit
+            && should_preserve_han_run_after_period(text)
+        {
+            return None;
+        }
+    }
+    let parsed = parse_words(words, run.clone(), code, parser)?;
 
     if parsed.consumed_words == 0 || parsed.consumed_words > run.len() {
         return None;
@@ -339,6 +341,55 @@ fn parse_number(
         words: parsed,
         end_index: final_token + 1,
     })
+}
+
+/// What the parser of `code` makes of the words in `range`.
+fn parse_words(
+    words: &Words,
+    range: std::ops::Range<usize>,
+    code: &str,
+    parser: Option<LatinParser>,
+) -> Option<ParsedWords> {
+    match parser {
+        Some(parser) => (parser.parse)(&words.normalized[range]),
+        None => match code {
+            "zh" => han::parse(&words.texts[range], true),
+            "ja" => han::parse(&words.texts[range], false),
+            _ => None,
+        },
+    }
+}
+
+/// A scale word right after digits, as in "20 mil euros" or "20 tausend":
+/// the speech model wrote its count as digits, so the word on its own is no
+/// number, and the expression it starts stays as it is. The macOS app writes
+/// "20 1000 euros".
+fn is_scale_after_digits(
+    index: usize,
+    word: usize,
+    words: &Words,
+    tokens: &[Token],
+    code: &str,
+    parser: Option<LatinParser>,
+) -> bool {
+    let before = match index.checked_sub(1).map(|previous| &tokens[previous]) {
+        Some(previous) if is_word_connector(&previous.text) => {
+            index.checked_sub(2).map(|previous| &tokens[previous])
+        }
+        previous => previous,
+    };
+    before.is_some_and(|token| token.kind == TokenKind::Digit)
+        && parse_words(words, word..word + 1, code, parser)
+            .is_some_and(|alone| is_scale_value(&alone))
+}
+
+/// A whole number that is a power of ten from 100 on, as a scale word on its
+/// own gives.
+fn is_scale_value(parsed: &ParsedWords) -> bool {
+    parsed.kind == Kind::Number
+        && parsed.value.len() >= 3
+        && parsed.value.starts_with('1')
+        && parsed.value[1..].bytes().all(|digit| digit == b'0')
 }
 
 fn tokenize(text: &str) -> Vec<Token> {

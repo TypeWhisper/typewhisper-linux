@@ -237,13 +237,22 @@ fn compound_suffix_value(suffix: &str) -> Option<i64> {
     parse_compound(suffix, true)
 }
 
+/// "en" and a value up to twelve after "honderd" or a scale, as in "honderd
+/// en een" or "duizend en twaalf". After other numbers "en" is the
+/// conjunction, so "tien en elf" stays two numbers. The macOS app reads it
+/// after any number: 21 there.
 fn parse_optional_and_remainder(
     words: &[String],
     start: usize,
     current: i64,
     total: i64,
 ) -> Option<(i64, usize)> {
-    if !(current > 0 || total > 0) || start + 1 >= words.len() {
+    let after_hundreds_or_scale = if current == 0 {
+        total > 0
+    } else {
+        current % 100 == 0
+    };
+    if !after_hundreds_or_scale || start + 1 >= words.len() {
         return None;
     }
     parse_segment(words, start + 1, true).filter(|(value, _)| *value <= 12)
