@@ -102,6 +102,9 @@ const NOTHING_TO_PASTE_FEEDBACK: Duration = Duration::from_millis(2500);
 /// How often recovery recordings past their time are removed while the app
 /// runs; it also does so at the start, at each recording and on Recovery.
 const RECOVERY_CLEANUP: Duration = Duration::from_secs(60 * 60);
+/// How long quitting waits for a recording to stop; its tail takes a second
+/// at most.
+const QUIT_RECORDER_WAIT: Duration = Duration::from_secs(2);
 /// How long a model that loads again for a dictation may take before the
 /// indicator says so, as on macOS: a warm model loads in well under a second.
 const MODEL_LOADING_REVEAL: Duration = Duration::from_millis(750);
@@ -664,9 +667,14 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         move |application| {
             // A recording that runs stops, so that its recovery file gets
             // what the recorder still holds and is closed. The next start
-            // keeps it as after a crash.
+            // keeps it as after a crash. A recording thread that hangs gets
+            // only so long.
             let recording = app.state.borrow_mut().recorder.take();
-            drop(recording);
+            if let Some(Recording { recorder, .. }) = recording
+                && recorder.stop_within(QUIT_RECORDER_WAIT).is_none()
+            {
+                eprintln!("typewhisper: the recording did not stop in time; quitting anyway");
+            }
             feedback::quit(&app);
             if app.state.borrow().kwin_script
                 && let Some(connection) = application.dbus_connection()
