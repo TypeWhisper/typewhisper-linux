@@ -94,10 +94,8 @@ impl DictionaryPage {
             .upcast_ref::<gtk::Widget>()
             .update_property(&[gtk::accessible::Property::Label(&tr("Dictionary filter"))]);
         let add_term = gtk::Button::with_label(&tr("Add Term"));
-        let add_correction = gtk::Button::builder()
-            .label(tr("Add Correction"))
-            .css_classes(["suggested-action"])
-            .build();
+        let add_correction = gtk::Button::with_label(&tr("Add Correction"));
+        add_correction.add_css_class("suggested-action");
         let menu = gio::Menu::new();
         menu.append(Some(&tr("Export…")), Some("dictionary.export"));
         menu.append(Some(&tr("Import…")), Some("dictionary.import"));
@@ -135,19 +133,16 @@ impl DictionaryPage {
             .spacing(12)
             .halign(gtk::Align::Center)
             .build();
-        let empty_term = gtk::Button::builder()
-            .label(tr("Add Term"))
-            .css_classes(["pill"])
-            .build();
-        let empty_correction = gtk::Button::builder()
-            .label(tr("Add Correction"))
-            .css_classes(["pill", "suggested-action"])
-            .build();
+        let empty_term = gtk::Button::with_label(&tr("Add Term"));
+        empty_term.add_css_class("pill");
+        let empty_correction = gtk::Button::with_label(&tr("Add Correction"));
+        empty_correction.add_css_class("pill");
+        empty_correction.add_css_class("suggested-action");
         let empty_import = gtk::Button::builder()
             .label(tr("Import…"))
-            .css_classes(["pill"])
             .action_name("dictionary.import")
             .build();
+        empty_import.add_css_class("pill");
         empty_actions.append(&empty_term);
         empty_actions.append(&empty_correction);
         empty_actions.append(&empty_import);
@@ -619,10 +614,8 @@ impl Editor {
         group.add(&error);
         let content = editor_content(&[&group]);
         let cancel = gtk::Button::with_label(&tr("Cancel"));
-        let save = gtk::Button::builder()
-            .label(tr("Save"))
-            .css_classes(["suggested-action"])
-            .build();
+        let save = gtk::Button::with_label(&tr("Save"));
+        save.add_css_class("suggested-action");
         let header = adw::HeaderBar::builder()
             .show_start_title_buttons(false)
             .show_end_title_buttons(false)

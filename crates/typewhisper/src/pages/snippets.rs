@@ -31,9 +31,9 @@ impl SnippetsPage {
     pub fn new(store: Rc<RefCell<Snippets>>) -> Rc<Self> {
         let add = gtk::Button::builder()
             .label(tr("Add Snippet"))
-            .css_classes(["suggested-action"])
             .valign(gtk::Align::Center)
             .build();
+        add.add_css_class("suggested-action");
         let menu = gio::Menu::new();
         menu.append(Some(&tr("Export…")), Some("snippets.export"));
         menu.append(Some(&tr("Import…")), Some("snippets.import"));
@@ -55,15 +55,14 @@ impl SnippetsPage {
         let list = adw::PreferencesGroup::new();
         controls.set_visible(false);
 
-        let empty_add = gtk::Button::builder()
-            .label(tr("Add Snippet"))
-            .css_classes(["pill", "suggested-action"])
-            .build();
+        let empty_add = gtk::Button::with_label(&tr("Add Snippet"));
+        empty_add.add_css_class("pill");
+        empty_add.add_css_class("suggested-action");
         let empty_import = gtk::Button::builder()
             .label(tr("Import…"))
-            .css_classes(["pill"])
             .action_name("snippets.import")
             .build();
+        empty_import.add_css_class("pill");
         let empty_actions = gtk::Box::builder()
             .spacing(12)
             .halign(gtk::Align::Center)
@@ -376,8 +375,8 @@ impl Editor {
                 .label(placeholder)
                 .valign(gtk::Align::Center)
                 .tooltip_text(tr("Click to insert"))
-                .css_classes(["monospace"])
                 .build();
+            insert.add_css_class("monospace");
             row.add_suffix(&insert);
             row.set_activatable_widget(Some(&insert));
             name_for_screen_readers(
@@ -401,10 +400,8 @@ impl Editor {
         trigger_group.add(&error);
         let content = editor_content(&[&trigger_group, &replacement_group, &placeholders]);
         let cancel = gtk::Button::with_label(&tr("Cancel"));
-        let save = gtk::Button::builder()
-            .label(tr("Save"))
-            .css_classes(["suggested-action"])
-            .build();
+        let save = gtk::Button::with_label(&tr("Save"));
+        save.add_css_class("suggested-action");
         let header = adw::HeaderBar::builder()
             .show_start_title_buttons(false)
             .show_end_title_buttons(false)
