@@ -144,7 +144,12 @@ pub fn parse_transcript(body: &str) -> Result<Transcript, Failure> {
         no_speech_probability: transcript.no_speech_probability(),
         segments: transcript.timed_segments(),
         text: transcript.text,
-        language: transcript.language,
+        // OpenAI's Whisper names the language, such as "german"; the app
+        // reads codes.
+        language: transcript
+            .language
+            .as_deref()
+            .map(|l| openai::language_code(l).to_owned()),
         duration_seconds: transcript.duration,
     })
 }
@@ -214,5 +219,23 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn reports_the_detected_language_as_a_code() {
+        let language = |body| parse_transcript(body).unwrap().language;
+        assert_eq!(
+            language(r#"{"text":"Hallo","language":"german"}"#).as_deref(),
+            Some("de")
+        );
+        // GPT Transcribe and other servers send codes.
+        assert_eq!(
+            language(r#"{"text":"Hallo","languages":[{"code":"de"}]}"#).as_deref(),
+            Some("de")
+        );
+        assert_eq!(
+            language(r#"{"text":"Hallo","language":"de-CH"}"#).as_deref(),
+            Some("de-CH")
+        );
     }
 }

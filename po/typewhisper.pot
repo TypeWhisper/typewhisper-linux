@@ -67,6 +67,28 @@ msgstr ""
 msgid "Shift"
 msgstr ""
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Indicator preview"
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
+msgid "Ready"
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Polish Dictation"
+msgstr ""
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
 msgstr ""
@@ -204,11 +226,6 @@ msgstr ""
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
-msgstr ""
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
 msgstr ""
 
 #: crates/typewhisper/src/app/feedback.rs
@@ -905,7 +922,7 @@ msgstr ""
 msgid "{model} (English)"
 msgstr ""
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
 msgid "Never"
 msgstr ""
 
@@ -1025,7 +1042,7 @@ msgstr ""
 msgid "Engine"
 msgstr ""
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
 msgid "Model"
 msgstr ""
 
@@ -1033,7 +1050,7 @@ msgstr ""
 msgid "Words"
 msgstr ""
 
-#: crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs
 msgid "App"
 msgstr ""
 
@@ -1218,6 +1235,90 @@ msgstr ""
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Standard"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Compact"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Minimal"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A pill with the status, the time and the waveform."
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A slimmer pill with the same content."
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only the status and the right side, in a small capsule."
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Active Screen"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Primary Screen"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Recording Indicator"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Timer"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Waveform"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Workflow"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Always visible"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only during activity"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Left"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Center"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Right"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Left"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Center"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Right"
 msgstr ""
 
 #: crates/typewhisper/src/kglobalaccel.rs
@@ -1780,6 +1881,138 @@ msgstr ""
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr ""
 
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Immediately"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "0.5 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1 second"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1.5 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "2 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "3 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "5 seconds"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Style"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Visibility"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Result Preview Duration"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "How long the indicator shows that the text was inserted."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Indicator"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "While this page is open, the indicator shows a preview."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Display"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Left Side"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Right Side"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Swap Left and Right"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Reset Layout"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Layout"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show indicator in screen recordings and screen shares"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Turn this off to hide the indicator from supported capture apps while keeping it visible on your display."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Screen Recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Also shows between dictations."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows while a dictation runs."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows only errors and text copied to the clipboard."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Where you work, picked when the indicator appears."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The screen the desktop names as primary."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Minimal shows only the right side."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The GNOME Shell extension needs an update"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Until then, the indicator keeps its old look and ignores these settings."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "No indicator on this desktop"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Position"
+msgstr ""
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr ""
@@ -1790,10 +2023,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
-msgstr ""
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Ready"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictation.rs
@@ -3538,10 +3767,6 @@ msgstr ""
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"
-msgstr ""
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
 msgstr ""
 
 #: crates/typewhisper/src/sounds.rs

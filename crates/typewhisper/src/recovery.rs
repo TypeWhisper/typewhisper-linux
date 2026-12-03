@@ -7,9 +7,10 @@
 //! The files are 16 kHz mono PCM16 WAV, as on macOS. A recording that failed
 //! keeps its reason in the file's INFO comment, so that one file holds all
 //! of it. Unlike on macOS, the file that was being recorded when the app
-//! ended unexpectedly is recovered at the next start: its header gets its
-//! length from the size of the file. Only the user can read the folder and
-//! its files.
+//! ended is recovered at the next start: its header gets its length from
+//! the size of the file. That holds for a crash and for Quit or a signal
+//! during the recording, which stop the recorder first so that the file has
+//! all of it. Only the user can read the folder and its files.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};

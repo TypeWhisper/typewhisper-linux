@@ -67,6 +67,28 @@ msgstr "Ctrl"
 msgid "Shift"
 msgstr "Mayús"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "No se pudo guardar el ajuste: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr "No se pudo ocultar el indicador en las grabaciones de pantalla y al compartir pantalla: {error}"
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Indicator preview"
+msgstr "Vista previa del indicador"
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
+msgid "Ready"
+msgstr "Listo"
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Polish Dictation"
+msgstr "Pulir dictado"
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
 msgstr "La dirección del catálogo debe empezar por https:// o file://."
@@ -205,11 +227,6 @@ msgstr "Reinicia TypeWhisper cuando termine el dictado."
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
 msgstr "No se pudo reiniciar TypeWhisper: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "No se pudo guardar el ajuste: {error}"
 
 #: crates/typewhisper/src/app/feedback.rs
 msgid "Sound files"
@@ -905,7 +922,7 @@ msgstr "Quitar clave de API"
 msgid "{model} (English)"
 msgstr "{model} (inglés)"
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
 msgid "Never"
 msgstr "Nunca"
 
@@ -1025,7 +1042,7 @@ msgstr "Idioma"
 msgid "Engine"
 msgstr "Motor"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
 msgid "Model"
 msgstr "Modelo"
 
@@ -1033,7 +1050,7 @@ msgstr "Modelo"
 msgid "Words"
 msgstr "Palabras"
 
-#: crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs
 msgid "App"
 msgstr "App"
 
@@ -1219,6 +1236,90 @@ msgstr "Presiona Esc otra vez para cancelar la grabación"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Press Esc again to cancel transcription"
 msgstr "Presiona Esc otra vez para cancelar la transcripción"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Standard"
+msgstr "Estándar"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Compact"
+msgstr "Compacto"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Minimal"
+msgstr "Mínimo"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A pill with the status, the time and the waveform."
+msgstr "Una cápsula con el estado, el tiempo y la forma de onda."
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A slimmer pill with the same content."
+msgstr "Una cápsula más estrecha con el mismo contenido."
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only the status and the right side, in a small capsule."
+msgstr "Solo el estado y el lado derecho, en una cápsula pequeña."
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Active Screen"
+msgstr "Pantalla activa"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Primary Screen"
+msgstr "Pantalla principal"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Recording Indicator"
+msgstr "Indicador de grabación"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Timer"
+msgstr "Temporizador"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Waveform"
+msgstr "Forma de onda"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Workflow"
+msgstr "Flujo de trabajo"
+
+#: crates/typewhisper/src/indicator.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "Ninguno"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Always visible"
+msgstr "Siempre visible"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only during activity"
+msgstr "Solo durante la actividad"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Left"
+msgstr "Arriba a la izquierda"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Center"
+msgstr "Arriba en el centro"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Right"
+msgstr "Arriba a la derecha"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Left"
+msgstr "Abajo a la izquierda"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Center"
+msgstr "Abajo en el centro"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Right"
+msgstr "Abajo a la derecha"
 
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
@@ -1780,6 +1881,138 @@ msgstr "El escritorio no asignó ninguna tecla para cancelar con Esc. Asigna una
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "Otro atajo de los ajustes de teclado del escritorio usa Esc. Libera Esc allí para cancelar con ella; el atajo Cancelar sigue cancelando."
 
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Immediately"
+msgstr "Inmediatamente"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "0.5 seconds"
+msgstr "0,5 segundos"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1 second"
+msgstr "1 segundo"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1.5 seconds"
+msgstr "1,5 segundos"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "2 seconds"
+msgstr "2 segundos"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "3 seconds"
+msgstr "3 segundos"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "5 seconds"
+msgstr "5 segundos"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Style"
+msgstr "Estilo"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Visibility"
+msgstr "Visibilidad"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Result Preview Duration"
+msgstr "Duración de la vista previa del resultado"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "How long the indicator shows that the text was inserted."
+msgstr "Cuánto tiempo muestra el indicador que el texto se insertó."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Indicator"
+msgstr "Indicador"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "While this page is open, the indicator shows a preview."
+msgstr "Mientras esta página está abierta, el indicador muestra una vista previa."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Display"
+msgstr "Pantalla"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Left Side"
+msgstr "Lado izquierdo"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Right Side"
+msgstr "Lado derecho"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Swap Left and Right"
+msgstr "Intercambiar izquierda y derecha"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Reset Layout"
+msgstr "Restablecer diseño"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Layout"
+msgstr "Diseño"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show indicator in screen recordings and screen shares"
+msgstr "Mostrar el indicador en grabaciones de pantalla y al compartir pantalla"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Turn this off to hide the indicator from supported capture apps while keeping it visible on your display."
+msgstr "Desactiva esta opción para ocultar el indicador en las apps de captura compatibles y seguir viéndolo en tu pantalla."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Screen Recording"
+msgstr "Grabación de pantalla"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Also shows between dictations."
+msgstr "También aparece entre dictados."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows while a dictation runs."
+msgstr "Aparece mientras se realiza un dictado."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows only errors and text copied to the clipboard."
+msgstr "Solo muestra errores y texto copiado al portapapeles."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Where you work, picked when the indicator appears."
+msgstr "Donde trabajas, elegida cuando aparece el indicador."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The screen the desktop names as primary."
+msgstr "La pantalla que el escritorio considera principal."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Minimal shows only the right side."
+msgstr "Mínimo solo muestra el lado derecho."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The GNOME Shell extension needs an update"
+msgstr "La extensión de GNOME Shell necesita una actualización"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Until then, the indicator keeps its old look and ignores these settings."
+msgstr "Hasta entonces, el indicador conserva su aspecto anterior e ignora estos ajustes."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "No indicator on this desktop"
+msgstr "No hay indicador en este escritorio"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
+msgstr "En GNOME, la extensión de GNOME Shell de TypeWhisper muestra el indicador."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Position"
+msgstr "Posición"
+
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
 msgstr "Motor predeterminado"
@@ -1791,10 +2024,6 @@ msgstr "Descargar"
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Loading"
 msgstr "Cargando"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Ready"
-msgstr "Listo"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Stop recording after silence"
@@ -3539,10 +3768,6 @@ msgstr "Grabación iniciada"
 #: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"
 msgstr "Transcripción correcta"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
-msgstr "Ninguno"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Recording Start"

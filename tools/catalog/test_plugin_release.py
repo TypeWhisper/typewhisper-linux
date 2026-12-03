@@ -50,7 +50,8 @@ def fake_build(root, slug):
 
 class Names(unittest.TestCase):
     def test_a_tag_names_a_plugin_and_its_version(self):
-        result = run("info", "--tag", "plugin-openai-compatible-v0.1.0")
+        version = plugin_release.Plugin("openai-compatible").version
+        result = run("info", "--tag", f"plugin-openai-compatible-v{version}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("id=com.typewhisper.openai-compatible\n", result.stdout)
         self.assertIn("addon_manifest=packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.json\n",
