@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the .deb and .rpm packages of the four plugins. Runs in a
+# Builds the .deb and .rpm packages of the plugins. Runs in a
 # manylinux_2_28 container (AlmaLinux 8 with glibc 2.28 and GCC 14), which
 # `packaging/native/build.sh plugins` starts.
 #

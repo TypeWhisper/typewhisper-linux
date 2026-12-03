@@ -79,18 +79,19 @@ for file in /usr/share/applications/com.typewhisper.TypeWhisper.desktop \
   test -f "$file" || { echo "$file is missing" >&2; exit 1; }
 done
 
-count=0
+found=()
 for folder in /usr/lib/typewhisper/plugins/*/; do
   python3 /src/tools/ci/plugin_smoke.py "$folder"
   for build in "$folder"libexec/*; do
     python3 /src/tools/ci/plugin_smoke.py "$folder" "$build"
   done
-  count=$((count + 1))
+  found+=("$(basename "$folder")")
 done
-# Every package but the app's is a plugin.
-plugins=$((${#packages[@]} - 1))
-if [ "$count" != "$plugins" ]; then
-  echo "Expected $plugins plugins in /usr/lib/typewhisper/plugins, found $count" >&2
+# The plugins that container/plugins.sh packages, in the order the folders list.
+expected=(com.typewhisper.cerebras com.typewhisper.claude com.typewhisper.groq
+  com.typewhisper.openai-compatible com.typewhisper.parakeet com.typewhisper.whisper-cpp)
+if [ "${found[*]}" != "${expected[*]}" ]; then
+  echo "Expected the plugins ${expected[*]} in /usr/lib/typewhisper/plugins, found ${found[*]}" >&2
   exit 1
 fi
 
