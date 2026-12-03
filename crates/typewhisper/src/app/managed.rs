@@ -27,6 +27,9 @@ pub(super) struct Managed {
     /// The next search for engines takes the enforced or the user's engine
     /// anew, as the managed settings changed what may run.
     pub reselect: bool,
+    /// The next search for engines also starts the engine that runs again,
+    /// as the managed settings changed the model it must use.
+    pub restart: bool,
     monitor: Option<gio::FileMonitor>,
 }
 
@@ -39,6 +42,7 @@ impl Managed {
             snapshot,
             read_at: glib::DateTime::now_local().ok(),
             reselect: false,
+            restart: false,
             monitor: None,
         }
     }
@@ -97,12 +101,18 @@ pub(super) fn refresh(app: &Rc<App>) {
     let changed = {
         let mut managed = app.managed.borrow_mut();
         let snapshot = policy::load().retaining(&managed.snapshot);
+        // "Last checked" says when the values in use were read, as on macOS,
+        // so an unchanged file leaves it.
         if snapshot == managed.snapshot {
             false
         } else {
             let restrictions = Restrictions::new(&snapshot);
-            if restrictions != managed.restrictions {
+            // Only a change of what may run moves the engine.
+            if restrictions.engines_differ(&managed.restrictions) {
                 managed.reselect = true;
+            }
+            if restrictions.pairs_differ(&managed.restrictions) {
+                managed.restart = true;
             }
             managed.restrictions = restrictions;
             managed.snapshot = snapshot;
@@ -113,7 +123,11 @@ pub(super) fn refresh(app: &Rc<App>) {
     if !changed {
         return;
     }
-    if app.managed.borrow().reselect {
+    let engines = {
+        let managed = app.managed.borrow();
+        managed.reselect || managed.restart
+    };
+    if engines {
         app.request(Request::FindEngines);
     }
     apply(app);

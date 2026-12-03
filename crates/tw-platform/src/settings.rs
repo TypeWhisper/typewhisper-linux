@@ -128,11 +128,15 @@ pub const SELECTED_INPUT_DEVICE_UID: &str = "selectedInputDeviceUID";
 /// `ja`, `zh-Hans` or `es`. Missing means the system's language. It applies
 /// from the next start.
 pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
-/// Whether the Background portal starts the Flatpak at login, as it last
-/// answered. A Flatpak cannot see the autostart file on the host, so this is
-/// what General shows; outside Flatpak, the file itself tells. The macOS key,
-/// where it holds the user's choice.
+/// The user's own choice for Launch at Login, from the switch on General.
+/// The macOS key. Earlier versions of the Flatpak kept the portal's last
+/// answer here, see [`LAUNCH_AT_LOGIN_PORTAL_STATE`].
 pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
+/// Whether the Background portal starts the Flatpak at login, as it last
+/// answered, also to a change the managed settings made. A Flatpak cannot
+/// see the autostart file on the host, so this is what General shows;
+/// outside Flatpak, the file itself tells. Linux only.
+pub const LAUNCH_AT_LOGIN_PORTAL_STATE: &str = "launchAtLoginPortalState";
 /// Whether TypeWhisper started at login before the managed settings
 /// enforced Launch at Login, to restore once they no longer do. The macOS key.
 pub const MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE: &str = "managedLaunchAtLoginRetainedState";
@@ -140,6 +144,10 @@ pub const MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE: &str = "managedLaunchAtLoginRe
 /// happens once. The macOS key.
 pub const MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED: &str =
     "managedLaunchAtLoginRecommendationApplied";
+/// The managed settings' recommended engine and model were applied and
+/// saved as the user's choice, which happens once. The macOS key.
+pub const MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED: &str =
+    "managedTranscriptionRecommendationApplied";
 /// The macOS setup assistant finished. Linux has none, so only settings
 /// brought from a Mac have it.
 pub const SETUP_WIZARD_COMPLETED: &str = "setupWizardCompleted";

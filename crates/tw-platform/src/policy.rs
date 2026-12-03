@@ -16,8 +16,14 @@
 //! reported. Findings name keys, never values.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs::{File, Metadata};
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
+use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value as Json};
 
 /// Where administrators put the file.
@@ -26,14 +32,17 @@ pub const PATH: &str = "/etc/typewhisper/policy.json";
 /// `/etc` with the app (`flatpak override --system --filesystem=host-etc:ro`).
 /// Flatpak shares no single folder in `/etc`.
 pub const FLATPAK_PATH: &str = "/run/host/etc/typewhisper/policy.json";
+/// The file that exists only inside a Flatpak sandbox. Unlike `FLATPAK_ID`,
+/// which anyone may set, a user cannot make it outside one.
+const FLATPAK_INFO: &str = "/.flatpak-info";
 
 /// The file this installation reads.
 pub fn path() -> PathBuf {
-    PathBuf::from(if crate::autostart::sandboxed() {
-        FLATPAK_PATH
-    } else {
-        PATH
-    })
+    path_for(Path::new(FLATPAK_INFO).exists())
+}
+
+fn path_for(in_flatpak: bool) -> PathBuf {
+    PathBuf::from(if in_flatpak { FLATPAK_PATH } else { PATH })
 }
 
 /// The object that holds recommendations instead of enforced values.
@@ -264,8 +273,9 @@ impl Issue {
     }
 }
 
-/// The managed settings at one point in time.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The managed settings at one point in time. Its `Debug` hides the values
+/// of sensitive keys, see [`Definition::sensitive`].
+#[derive(Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub status: Status,
     /// Valid enforced values by key.
@@ -287,6 +297,33 @@ impl Default for Snapshot {
             invalid_enforced: BTreeSet::new(),
             issues: Vec::new(),
         }
+    }
+}
+
+impl fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Snapshot")
+            .field("status", &self.status)
+            .field("enforced", &Redacted(&self.enforced))
+            .field("recommended", &Redacted(&self.recommended))
+            .field("invalid_enforced", &self.invalid_enforced)
+            .field("issues", &self.issues)
+            .finish()
+    }
+}
+
+/// Values by key, with those of sensitive keys left out.
+struct Redacted<'a>(&'a BTreeMap<String, Value>);
+
+impl fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hidden: &dyn fmt::Debug = &"<redacted>";
+        f.debug_map()
+            .entries(self.0.iter().map(|(name, value)| {
+                let sensitive = definition(name).is_some_and(|d| d.sensitive);
+                (name, if sensitive { hidden } else { value as _ })
+            }))
+            .finish()
     }
 }
 
@@ -324,30 +361,73 @@ impl Snapshot {
     }
 }
 
-/// What a read of the file found.
-#[derive(Debug, PartialEq)]
+/// What a read of the file found. Its `Debug` names the keys of an object,
+/// not their values.
+#[derive(PartialEq)]
 pub enum Reading {
     Missing,
     /// Why it could not be read, without its content.
     Unreadable(String),
-    /// The user can change the file or its folder, so it is no
+    /// The user can change the file or a folder on its path, so it is no
     /// administrator's.
     UserWritable,
-    Object(Map<String, Json>),
+    /// The object, and the keys set in it more than once, as `Key` or
+    /// `Recommended.Key`. JSON keeps the last value of each.
+    Object(Map<String, Json>, Vec<String>),
 }
 
-/// Reads the file.
+impl fmt::Debug for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reading::Missing => f.write_str("Missing"),
+            Reading::Unreadable(error) => f.debug_tuple("Unreadable").field(error).finish(),
+            Reading::UserWritable => f.write_str("UserWritable"),
+            Reading::Object(object, repeated) => f
+                .debug_struct("Object")
+                .field("keys", &object.keys().collect::<Vec<_>>())
+                .field("repeated", repeated)
+                .finish(),
+        }
+    }
+}
+
+/// Reads the file. It is opened once, and its rights and its content both
+/// come from what was opened, so a file put in its place meanwhile is not
+/// read.
 pub fn read(path: &Path) -> Reading {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    let mut file = match File::open(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Reading::Missing,
         Err(error) => return Reading::Unreadable(error.kind().to_string()),
     };
-    if user_can_change(path) {
-        return Reading::UserWritable;
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) => return Reading::Unreadable(error.kind().to_string()),
+    };
+    if !metadata.is_file() {
+        return Reading::Unreadable("the policy is not a regular file".to_owned());
     }
-    match serde_json::from_str::<Json>(&text) {
-        Ok(Json::Object(object)) => Reading::Object(object),
+    match user_can_change(path, &metadata, &User::current()) {
+        Ok(false) => {}
+        Ok(true) => return Reading::UserWritable,
+        Err(error) => return Reading::Unreadable(error),
+    }
+    let mut bytes = Vec::new();
+    if let Err(error) = file.read_to_end(&mut bytes) {
+        return Reading::Unreadable(error.kind().to_string());
+    }
+    parse(&bytes)
+}
+
+/// The object in the file. A UTF-8 byte order mark, which some editors
+/// write, is skipped.
+fn parse(bytes: &[u8]) -> Reading {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    match serde_json::from_slice::<Checked>(bytes) {
+        Ok(Checked {
+            value: Json::Object(object),
+            repeated,
+        }) => Reading::Object(object, repeated),
         Ok(_) => Reading::Unreadable("the file is not a JSON object".to_owned()),
         Err(error) => Reading::Unreadable(format!(
             "invalid JSON at line {}, column {}",
@@ -357,34 +437,195 @@ pub fn read(path: &Path) -> Reading {
     }
 }
 
+/// A JSON value, with the keys set more than once in its objects.
+struct Checked {
+    value: Json,
+    repeated: Vec<String>,
+}
+
+impl Checked {
+    fn plain<E>(value: Json) -> Result<Self, E> {
+        Ok(Self {
+            value,
+            repeated: Vec::new(),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Checked {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(CheckedVisitor)
+    }
+}
+
+struct CheckedVisitor;
+
+impl<'de> Visitor<'de> for CheckedVisitor {
+    type Value = Checked;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Checked, E> {
+        Checked::plain(Json::Bool(value))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Checked, E> {
+        Checked::plain(Json::from(value))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Checked, E> {
+        Checked::plain(Json::from(value))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Checked, E> {
+        Checked::plain(Json::from(value))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Checked, E> {
+        Checked::plain(Json::from(value))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Checked, E> {
+        Checked::plain(Json::String(value))
+    }
+
+    fn visit_unit<E>(self) -> Result<Checked, E> {
+        Checked::plain(Json::Null)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Checked, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element::<Checked>()? {
+            items.push(item.value);
+        }
+        Checked::plain(Json::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Checked, A::Error> {
+        let mut object = Map::new();
+        let mut repeated = Vec::new();
+        while let Some(key) = map.next_key::<String>()? {
+            let inner: Checked = map.next_value()?;
+            repeated.extend(inner.repeated.iter().map(|name| format!("{key}.{name}")));
+            if object.insert(key.clone(), inner.value).is_some() && !repeated.contains(&key) {
+                repeated.push(key);
+            }
+        }
+        Ok(Checked {
+            value: Json::Object(object),
+            repeated,
+        })
+    }
+}
+
 /// Reads and validates the file this installation uses.
 pub fn load() -> Snapshot {
     validate(read(&path()))
 }
 
-/// Whether the user who runs the app may write the file or replace it. Only
-/// the rights count, not the owner: Flatpak shows the host's files as owned
-/// by nobody. root may write anywhere, and an app run as root has no user to
-/// keep the settings from.
-fn user_can_change(path: &Path) -> bool {
-    // SAFETY: geteuid has no preconditions.
-    if unsafe { libc::geteuid() } == 0 {
-        return false;
+/// Who runs the app, for the rights on the file.
+struct User {
+    uid: u32,
+    /// The effective group and the supplementary ones.
+    groups: Vec<u32>,
+}
+
+impl User {
+    fn current() -> Self {
+        // SAFETY: geteuid and getegid have no preconditions.
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        let mut groups = vec![gid];
+        // SAFETY: a size of 0 asks only for the number of groups.
+        let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
+        if let Ok(size) = usize::try_from(count)
+            && size > 0
+        {
+            let mut list: Vec<libc::gid_t> = vec![0; size];
+            // SAFETY: the list has room for `count` groups.
+            let count = unsafe { libc::getgroups(count, list.as_mut_ptr()) };
+            list.truncate(usize::try_from(count).unwrap_or(0));
+            groups.extend(list);
+        }
+        // In Flatpak, the host's groups that the sandbox does not map show as
+        // the overflow group, and so do the host's files of such groups, so
+        // that match says nothing.
+        let overflow = std::fs::read_to_string("/proc/sys/kernel/overflowgid")
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(65534);
+        groups.retain(|&group| group != overflow);
+        Self { uid, groups }
     }
-    let writable = |path: &Path| {
-        use std::os::unix::ffi::OsStrExt;
-        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        // SAFETY: the path is a valid C string for the call.
-        unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::W_OK, libc::AT_EACCESS) == 0 }
+
+    fn may_change(&self, metadata: &Metadata) -> bool {
+        self.may_change_rights(
+            metadata.uid(),
+            metadata.gid(),
+            metadata.permissions().mode(),
+            metadata.is_dir(),
+        )
+    }
+
+    /// Whether the user may change a file or folder with these rights: its
+    /// owner may change the rights, and others may write as the rights let
+    /// them. Writing to a folder lets them replace its entries, except where
+    /// the sticky bit is set, as on `/tmp`, which keeps others' entries.
+    fn may_change_rights(&self, owner: u32, group: u32, mode: u32, folder: bool) -> bool {
+        if owner == self.uid {
+            return true;
+        }
+        let writable = mode & 0o002 != 0 || (mode & 0o020 != 0 && self.groups.contains(&group));
+        writable && !(folder && mode & 0o1000 != 0)
+    }
+}
+
+/// Whether the kernel lets the user write here, access control lists
+/// included. Flatpak shows the host's files read-only, so inside it this is
+/// never so, and the rights decide.
+fn kernel_writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
     };
-    writable(path) || path.parent().is_some_and(writable)
+    // SAFETY: the path is a valid C string for the call.
+    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::W_OK, libc::AT_EACCESS) == 0 }
+}
+
+/// Whether the user who runs the app may change the file that was opened
+/// or put another in its place: the file or a folder on its path is the
+/// user's, or the user may write to it. Both the path as given and the one
+/// its links lead to count. root may write anywhere, and an app run as root
+/// has no user to keep the settings from. An error means the path no longer
+/// leads to the file that was opened.
+fn user_can_change(path: &Path, file: &Metadata, user: &User) -> Result<bool, String> {
+    if user.uid == 0 {
+        return Ok(false);
+    }
+    if user.may_change(file) || kernel_writable(path) {
+        return Ok(true);
+    }
+    let real = std::fs::canonicalize(path).map_err(|error| error.kind().to_string())?;
+    let same = std::fs::metadata(&real)
+        .is_ok_and(|found| found.dev() == file.dev() && found.ino() == file.ino());
+    if !same {
+        return Err("the file changed while it was read".to_owned());
+    }
+    let folders = path.ancestors().skip(1).chain(real.ancestors().skip(1));
+    for folder in folders.filter(|folder| !folder.as_os_str().is_empty()) {
+        let metadata = std::fs::metadata(folder).map_err(|error| error.kind().to_string())?;
+        let sticky = metadata.permissions().mode() & 0o1000 != 0;
+        if user.may_change(&metadata) || (!sticky && kernel_writable(folder)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Turns a read into a snapshot.
 pub fn validate(reading: Reading) -> Snapshot {
-    let object = match reading {
+    let (object, repeated) = match reading {
         Reading::Missing => return Snapshot::default(),
         Reading::Unreadable(error) => {
             return Snapshot {
@@ -406,9 +647,20 @@ pub fn validate(reading: Reading) -> Snapshot {
                 ..Snapshot::default()
             };
         }
-        Reading::Object(object) => object,
+        Reading::Object(object, repeated) => (object, repeated),
     };
-    let mut issues = Vec::new();
+    // JSON keeps the last of the values; the administrator may have meant
+    // another.
+    let mut issues: Vec<Issue> = repeated
+        .iter()
+        .filter(|name| !name.split('.').any(is_metadata))
+        .map(|name| {
+            Issue::new(
+                Some(name),
+                format!("{name} is set more than once; only its last value is read."),
+            )
+        })
+        .collect();
     let mut root: Map<String, Json> = object
         .into_iter()
         .filter(|(name, _)| !is_metadata(name))
@@ -614,7 +866,7 @@ mod tests {
         let Json::Object(object) = value else {
             panic!("not an object");
         };
-        validate(Reading::Object(object))
+        validate(Reading::Object(object, Vec::new()))
     }
 
     fn messages(snapshot: &Snapshot) -> Vec<&str> {
@@ -790,21 +1042,147 @@ mod tests {
         assert!(readable.enforced.is_empty());
     }
 
+    /// A folder of its own for a test.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tw-policy-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn as_root() -> bool {
+        // SAFETY: geteuid has no preconditions.
+        unsafe { libc::geteuid() == 0 }
+    }
+
     #[test]
     fn reads_the_file() {
-        let dir = std::env::temp_dir().join(format!("tw-policy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = folder("read");
         let path = dir.join("policy.json");
         assert_eq!(read(&path), Reading::Missing);
         std::fs::write(&path, "{\"AllowModelDownloads\": false,}").unwrap();
         // The user owns the file in the test, unless the tests run as root.
         let reading = read(&path);
-        if unsafe { libc::geteuid() } == 0 {
+        if as_root() {
             assert!(matches!(reading, Reading::Unreadable(_)), "{reading:?}");
         } else {
             assert_eq!(reading, Reading::UserWritable);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_user_owns_counts_as_changeable_even_when_read_only() {
+        if as_root() {
+            return;
+        }
+        let dir = folder("owned");
+        let path = dir.join("policy.json");
+        std::fs::write(&path, "{\"AllowModelDownloads\": false}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // The owner may make it writable again, also in a read-only folder.
+        let read_only = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        read_only(&dir, 0o555);
+        assert_eq!(read(&path), Reading::UserWritable);
+        // A link leads to the same file.
+        let link = folder("link").join("policy.json");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(read(&link), Reading::UserWritable);
+        read_only(&dir, 0o755);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(link.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_rights_that_let_a_user_change_a_file_or_folder() {
+        let user = User {
+            uid: 1000,
+            groups: vec![1000, 10],
+        };
+        let changes =
+            |owner, group, mode, folder| user.may_change_rights(owner, group, mode, folder);
+        // root's file, readable by all: no.
+        assert!(!changes(0, 0, 0o644, false));
+        assert!(!changes(0, 0, 0o755, true));
+        // The user's own, whatever its rights.
+        assert!(changes(1000, 0, 0o444, false));
+        assert!(changes(1000, 0, 0o555, true));
+        // Writable by everyone, or by a group of the user's.
+        assert!(changes(0, 0, 0o646, false));
+        assert!(changes(0, 10, 0o664, false));
+        assert!(!changes(0, 20, 0o664, false));
+        assert!(changes(0, 10, 0o775, true));
+        // A folder with the sticky bit keeps root's entries.
+        assert!(!changes(0, 0, 0o1777, true));
+        assert!(changes(0, 0, 0o1777, false));
+    }
+
+    #[test]
+    fn only_the_sandbox_itself_makes_the_flatpak_path() {
+        assert_eq!(path_for(false), Path::new(PATH));
+        assert_eq!(path_for(true), Path::new(FLATPAK_PATH));
+        if Path::new(FLATPAK_INFO).exists() {
+            return;
+        }
+        // Anyone may set FLATPAK_ID for the native app; it changes nothing.
+        // SAFETY: no other test reads or writes the variable.
+        unsafe { std::env::set_var("FLATPAK_ID", "com.typewhisper.TypeWhisper") };
+        let path = path();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("FLATPAK_ID") };
+        assert_eq!(path, Path::new(PATH));
+    }
+
+    #[test]
+    fn skips_a_byte_order_mark_and_reports_keys_set_twice() {
+        let text = "\u{feff}{\"AllowPluginDownloads\": true, \"_c\": 1, \"_c\": 2, \"AllowPluginDownloads\": false, \"Recommended\": {\"LaunchAtLogin\": true, \"LaunchAtLogin\": false}}";
+        let reading = parse(text.as_bytes());
+        let Reading::Object(_, repeated) = &reading else {
+            panic!("{reading:?}");
+        };
+        assert_eq!(
+            repeated,
+            &["_c", "AllowPluginDownloads", "Recommended.LaunchAtLogin"]
+        );
+        let s = validate(reading);
+        // The last value counts.
+        assert_eq!(
+            s.enforced(ALLOW_PLUGIN_DOWNLOADS),
+            Some(&Value::Boolean(false))
+        );
+        assert_eq!(s.recommended(LAUNCH_AT_LOGIN), Some(&Value::Boolean(false)));
+        assert_eq!(
+            messages(&s),
+            [
+                "AllowPluginDownloads is set more than once; only its last value is read.",
+                "Recommended.LaunchAtLogin is set more than once; only its last value is read."
+            ]
+        );
+        assert_eq!(
+            parse(b"[1]"),
+            Reading::Unreadable("the file is not a JSON object".to_owned())
+        );
+        assert!(matches!(parse(b"\xEF\xBB"), Reading::Unreadable(_)));
+    }
+
+    #[test]
+    fn debug_output_hides_the_license_key() {
+        let s =
+            snapshot(json!({"ManagedLicenseKey": "TW-SECRET-1234", "AllowPluginDownloads": false}));
+        assert_eq!(
+            s.enforced(MANAGED_LICENSE_KEY),
+            Some(&Value::Text("TW-SECRET-1234".to_owned()))
+        );
+        let shown = format!("{s:?}");
+        assert!(!shown.contains("TW-SECRET-1234"), "{shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+        assert!(shown.contains("Boolean(false)"), "{shown}");
+        let reading = parse(br#"{"ManagedLicenseKey": "TW-SECRET-1234"}"#);
+        let shown = format!("{reading:?}");
+        assert!(!shown.contains("TW-SECRET-1234"), "{shown}");
+        assert!(shown.contains("ManagedLicenseKey"), "{shown}");
     }
 
     #[test]

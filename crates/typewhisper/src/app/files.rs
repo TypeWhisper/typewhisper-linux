@@ -293,6 +293,10 @@ fn transcribe_all(app: &Rc<App>) {
     let Some(model) = app.current_model() else {
         return;
     };
+    if let Some(refusal) = app.audio_refusal(&engine) {
+        app.toast(&refusal.text());
+        return;
+    }
     let generation = app.files.borrow_mut().begin();
     let run = Run {
         source: app.source(),
@@ -382,6 +386,14 @@ async fn run_batch(app: Rc<App>, run: Run) {
             break;
         }
 
+        // The managed settings may have changed since the batch began. They
+        // apply where audio goes to the engine, so no file is sent after.
+        if let Some(refusal) = app.audio_refusal(&run.engine) {
+            let text = refusal.text();
+            fail(&app, id, &text);
+            app.files.borrow_mut().queue.fail_waiting(&text);
+            break;
+        }
         set_current(&app, id, State::Transcribing);
         let began = Instant::now();
         let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);

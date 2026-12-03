@@ -6,6 +6,8 @@
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::policy::{self, Definition, OnLinux, Snapshot, Status, Value};
 
+use crate::engine_setup::ModelInfo;
+
 /// What a locked control says.
 pub fn managed_text() -> String {
     tr("Managed by your organization.")
@@ -78,12 +80,29 @@ impl Pair {
         self.provider.eq_ignore_ascii_case(id)
     }
 
-    /// Whether the engine's model with this ID is the one the pair names.
-    /// A model whose ID adds `-int8` is the same model, quantized: Parakeet
-    /// is `parakeet-tdt-0.6b-v3-int8` here and `parakeet-tdt-0.6b-v3` on
-    /// macOS, so one policy names it on both.
+    /// Whether the engine's model with this ID is the one the pair names,
+    /// in any letter case, as on macOS and Windows. A model whose ID adds
+    /// `-int8` is the same model, quantized: Parakeet is
+    /// `parakeet-tdt-0.6b-v3-int8` here and `parakeet-tdt-0.6b-v3` on macOS,
+    /// so one policy names it on both.
     pub fn names_model(&self, id: &str) -> bool {
-        id == self.model || id.strip_suffix("-int8") == Some(self.model.as_str())
+        const QUANTIZED: &str = "-int8";
+        let without = id
+            .len()
+            .checked_sub(QUANTIZED.len())
+            .and_then(|at| Some((id.get(..at)?, id.get(at..)?)))
+            .filter(|(_, suffix)| suffix.eq_ignore_ascii_case(QUANTIZED))
+            .map(|(model, _)| model);
+        id.eq_ignore_ascii_case(&self.model)
+            || without.is_some_and(|model| model.eq_ignore_ascii_case(&self.model))
+    }
+
+    /// The model the pair names among the `models` of the engine `engine`.
+    pub fn pick<'a>(&self, engine: &str, models: &'a [ModelInfo]) -> Option<&'a ModelInfo> {
+        if !self.names_engine(engine) {
+            return None;
+        }
+        models.iter().find(|m| self.names_model(&m.id))
     }
 }
 
@@ -164,6 +183,38 @@ impl Restrictions {
         self.blocked.contains(&key)
     }
 
+    /// Whether these restrictions offer, enforce or recommend other engines
+    /// than `other` does. The download keys alone change none.
+    pub fn engines_differ(&self, other: &Self) -> bool {
+        let engines = |r: &Self| Self {
+            allows_plugin_downloads: true,
+            allows_model_downloads: true,
+            blocked: r
+                .blocked
+                .iter()
+                .copied()
+                .filter(|key| {
+                    ![
+                        policy::ALLOW_PLUGIN_DOWNLOADS,
+                        policy::ALLOW_MODEL_DOWNLOADS,
+                    ]
+                    .contains(key)
+                })
+                .collect(),
+            ..r.clone()
+        };
+        engines(self) != engines(other)
+    }
+
+    /// Whether the engine and model these restrictions enforce or
+    /// recommend differ from those of `other`, so the engine that runs has
+    /// to list and pick its models again.
+    pub fn pairs_differ(&self, other: &Self) -> bool {
+        self.enforced() != other.enforced()
+            || self.locks_engine() != other.locks_engine()
+            || self.recommended != other.recommended
+    }
+
     /// The engine and model enforced for every dictation.
     pub fn enforced(&self) -> Option<&Pair> {
         self.enforced.as_ref().filter(|_| !self.pair_blocked)
@@ -172,6 +223,29 @@ impl Restrictions {
     /// The engine and model of a user who has not chosen one.
     pub fn recommended(&self) -> Option<&Pair> {
         self.recommended.as_ref()
+    }
+
+    /// The recommended engine and model while they wait to be applied: as
+    /// on macOS, once, for a user who has not chosen an engine
+    /// (`engine_chosen`), and not next to an enforced pair. They apply with
+    /// their model downloaded, see [`Self::recommended_model`].
+    pub fn waiting_recommendation(&self, engine_chosen: bool, applied: bool) -> Option<&Pair> {
+        self.recommended()
+            .filter(|_| !self.locks_engine() && !engine_chosen && !applied)
+    }
+
+    /// The model of the waiting recommendation among the `models` of the
+    /// engine `engine`, once it is downloaded.
+    pub fn recommended_model<'a>(
+        &self,
+        engine: &str,
+        models: &'a [ModelInfo],
+        engine_chosen: bool,
+        applied: bool,
+    ) -> Option<&'a ModelInfo> {
+        self.waiting_recommendation(engine_chosen, applied)?
+            .pick(engine, models)
+            .filter(|m| m.installed)
     }
 
     /// Whether the engine and model are the policy's, so the pickers are
@@ -238,6 +312,15 @@ impl Restrictions {
             return Some(Refusal::Managed);
         }
         self.transcription(id, locality)
+    }
+
+    /// Why audio may not go to this engine now: its plugin, the lists, the
+    /// cloud key and the enforced pair. As on macOS, this is checked where
+    /// audio is sent, so a change applies to a dictation or a batch of files
+    /// that already runs.
+    pub fn audio(&self, id: &str, locality: &str, categories: &[String]) -> Option<Refusal> {
+        self.plugin(id, locality, categories)
+            .or_else(|| self.engine(id, locality))
     }
 
     /// Why the enforced pair cannot be used, from what is installed: each
@@ -504,7 +587,7 @@ mod tests {
         let Json::Object(object) = value else {
             panic!("not an object");
         };
-        validate(Reading::Object(object))
+        validate(Reading::Object(object, Vec::new()))
     }
 
     fn restrictions(value: Json) -> Restrictions {
@@ -561,6 +644,45 @@ mod tests {
         assert_eq!(
             r.plugin("com.typewhisper.openai-compatible", "configurable", &both),
             Some(Refusal::CloudAudio)
+        );
+    }
+
+    #[test]
+    fn audio_is_refused_where_it_is_sent() {
+        let transcription = strings(&["transcription"]);
+        let open = Restrictions::default();
+        assert_eq!(
+            open.audio("com.typewhisper.groq", "cloud", &transcription),
+            None
+        );
+        let local = restrictions(json!({"AllowCloudTranscription": false}));
+        assert_eq!(
+            local.audio("com.typewhisper.groq", "cloud", &transcription),
+            Some(Refusal::CloudAudio)
+        );
+        assert_eq!(
+            local.audio("com.typewhisper.parakeet", "local", &transcription),
+            None
+        );
+        // Another enforced engine, a plugin outside the list, a file that
+        // cannot be read.
+        let enforced = restrictions(json!({
+            "TranscriptionProviderId": "com.typewhisper.parakeet",
+            "TranscriptionModelId": "parakeet-tdt-0.6b-v3",
+        }));
+        assert_eq!(
+            enforced.audio("com.typewhisper.groq", "cloud", &transcription),
+            Some(Refusal::Managed)
+        );
+        let listed = restrictions(json!({"AllowedPlugins": ["com.typewhisper.parakeet"]}));
+        assert_eq!(
+            listed.audio("com.typewhisper.whisper-cpp", "local", &transcription),
+            Some(Refusal::Plugin)
+        );
+        let unreadable = Restrictions::new(&validate(Reading::Unreadable("x".to_owned())));
+        assert_eq!(
+            unreadable.audio("com.typewhisper.parakeet", "local", &transcription),
+            Some(Refusal::Blocked)
         );
     }
 
@@ -651,6 +773,18 @@ mod tests {
         assert!(pair.names_model("parakeet-tdt-0.6b-v3-int8"));
         assert!(pair.names_model("parakeet-tdt-0.6b-v3"));
         assert!(!pair.names_model("parakeet-tdt-0.6b-v2-int8"));
+        // Letter case does not count, also in the suffix.
+        assert!(pair.names_model("Parakeet-TDT-0.6b-v3-INT8"));
+        assert!(pair.names_model("PARAKEET-TDT-0.6B-V3"));
+        assert!(!pair.names_model("-int8"));
+        assert!(!pair.names_model("int8"));
+        assert!(
+            Pair {
+                provider: "com.typewhisper.whisper-cpp".to_owned(),
+                model: "Large-V3-Turbo".to_owned(),
+            }
+            .names_model("large-v3-turbo")
+        );
         assert_eq!(
             r.model_problem("com.typewhisper.parakeet", ["parakeet-tdt-0.6b-v3-int8"]),
             None
@@ -704,6 +838,35 @@ mod tests {
     }
 
     #[test]
+    fn only_engine_keys_change_the_engines() {
+        let base = restrictions(json!({"AllowPluginDownloads": true}));
+        let downloads =
+            restrictions(json!({"AllowPluginDownloads": false, "AllowModelDownloads": "x"}));
+        assert!(!base.engines_differ(&downloads));
+        assert!(!base.pairs_differ(&downloads));
+        let cloud = restrictions(json!({"AllowCloudTranscription": false}));
+        assert!(base.engines_differ(&cloud));
+        assert!(!base.pairs_differ(&cloud));
+        let pair = |model: &str| {
+            restrictions(json!({
+                "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
+                "TranscriptionModelId": model,
+            }))
+        };
+        assert!(base.engines_differ(&pair("tiny")));
+        assert!(pair("tiny").pairs_differ(&pair("small")));
+        assert!(pair("tiny").pairs_differ(&base));
+        assert!(!pair("tiny").pairs_differ(&pair("tiny")));
+        let recommended = restrictions(json!({"Recommended": {
+            "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
+            "TranscriptionModelId": "base",
+        }}));
+        assert!(base.pairs_differ(&recommended));
+        let half = restrictions(json!({"TranscriptionProviderId": "com.typewhisper.groq"}));
+        assert!(base.pairs_differ(&half));
+    }
+
+    #[test]
     fn a_recommended_pair_locks_nothing() {
         let r = restrictions(json!({"Recommended": {
             "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
@@ -718,6 +881,56 @@ mod tests {
                 model: "base".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn a_recommended_pair_applies_once_with_its_model_downloaded() {
+        let pair = json!({
+            "TranscriptionProviderId": "com.typewhisper.groq",
+            "TranscriptionModelId": "whisper-large-v3",
+        });
+        let r = restrictions(json!({"Recommended": pair}));
+        let groq = "com.typewhisper.groq";
+        let model = |id: &str, installed| ModelInfo {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            english_only: false,
+            recommended: false,
+            size_bytes: 1,
+            installed,
+            languages: tw_plugin_protocol::SpokenLanguages::default(),
+        };
+        let models = [
+            model("whisper-large-v3-turbo", true),
+            model("Whisper-Large-V3", true),
+        ];
+        let picked = |r: &Restrictions, chosen, applied| {
+            r.recommended_model(groq, &models, chosen, applied)
+                .map(|m| m.id.as_str())
+        };
+        assert_eq!(picked(&r, false, false), Some("Whisper-Large-V3"));
+        assert!(r.waiting_recommendation(false, false).is_some());
+        // A user who chose Groq keeps their model, even with none saved.
+        assert_eq!(picked(&r, true, false), None);
+        assert_eq!(r.waiting_recommendation(true, false), None);
+        // It applies once.
+        assert_eq!(picked(&r, false, true), None);
+        assert_eq!(r.waiting_recommendation(false, true), None);
+        // It waits for its model to be downloaded, and names one engine.
+        let missing = [model("whisper-large-v3", false)];
+        assert_eq!(r.recommended_model(groq, &missing, false, false), None);
+        assert_eq!(
+            r.recommended_model("com.typewhisper.openai", &models, false, false),
+            None
+        );
+        // An enforced pair leaves no room for it.
+        let enforced = restrictions(json!({
+            "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
+            "TranscriptionModelId": "base",
+            "Recommended": pair,
+        }));
+        assert_eq!(enforced.waiting_recommendation(false, false), None);
+        assert_eq!(picked(&enforced, false, false), None);
     }
 
     fn state(current: bool) -> LaunchState {

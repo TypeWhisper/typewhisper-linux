@@ -15,8 +15,12 @@ sudo install -d -m 755 /etc/typewhisper
 sudo install -m 644 policy.json /etc/typewhisper/policy.json
 ```
 
-A file that the user running TypeWhisper may change is ignored, and the app
-reports it.
+A file that the user running TypeWhisper could change is ignored, and the
+app reports it. That is the case when the user owns the file or a folder on
+its path, even without write access, as an owner can change the rights, or
+may write to one of them. A folder with the sticky bit, such as `/tmp`, only
+counts when the user owns it. Links are followed, and the folders on both
+paths count.
 
 ### Flatpak
 
@@ -29,6 +33,13 @@ sudo flatpak override --system --filesystem=host-etc:ro com.typewhisper.TypeWhis
 ```
 
 The app then reads the same file as `/run/host/etc/typewhisper/policy.json`.
+
+A user can undo this for their own account with
+`flatpak override --user --nofilesystem=host-etc com.typewhisper.TypeWhisper`,
+and the Flatpak then runs without the managed settings. In the Flatpak they
+are defaults that users keep unless they work around them. To enforce them,
+install the native package, deb or rpm, and do not let users install the
+Flatpak.
 
 ## Format
 
@@ -57,6 +68,8 @@ user can change.
   both enforced or both recommended.
 - An invalid value blocks what its key controls until it is fixed. A file
   that is not a JSON object blocks everything the keys control.
+- A key set twice keeps its last value, as in JSON, and is reported. A UTF-8
+  byte order mark at the start of the file is skipped.
 
 TypeWhisper reads the file at the start, when it changes, every 30 seconds,
 when its window becomes active, and on Refresh in Advanced › Managed
@@ -81,9 +94,28 @@ Engines and plugins are named by plugin ID: `com.typewhisper.parakeet`,
 An entry of the form `<plugin ID>:<provider ID>`, which names one provider of
 a plugin on macOS, allows nothing on Linux.
 
-A model is named by the ID its engine gives it. Parakeet's model is
-`parakeet-tdt-0.6b-v3-int8` on Linux; the macOS ID `parakeet-tdt-0.6b-v3`
-names it too. For OpenAI Compatible, the model is the ID of a server profile.
+A model is named by the ID its engine gives it, in any letter case.
+Parakeet's model is `parakeet-tdt-0.6b-v3-int8` on Linux; the macOS ID
+`parakeet-tdt-0.6b-v3` names it too. For OpenAI Compatible, the model is the
+ID of a server profile.
+
+The restrictions apply where audio leaves for the engine: a dictation or a
+batch on File Transcription that runs when a key changes sends nothing more
+to an engine the key refuses.
+
+A recommended engine and model apply once, for a user who has not chosen an
+engine, as soon as the model is downloaded and the engine is set up, for
+example with its API key. They are then saved as the user's choice.
+
+`AllowedPlugins`, `AllowCloudTranscription` and `AllowCloudTextProcessing`
+judge a plugin by its manifest: its ID, whether it runs on the computer
+(`locality`) and what it does. TypeWhisper also loads plugins from folders
+the user can write to, the user's data folder
+(`~/.local/share/typewhisper/plugins`) and the folders in
+`TYPEWHISPER_PLUGIN_PATH`. A user can put a plugin there whose manifest
+claims another ID or says that it runs locally. The keys keep users from
+using the plugins TypeWhisper offers against the policy; they do not stop a
+user who writes or changes a plugin.
 
 These keys are accepted, and Managed Settings says that they have no effect
 yet, as TypeWhisper for Linux does not have the features they control:

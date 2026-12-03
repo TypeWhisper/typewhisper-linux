@@ -347,6 +347,10 @@ pub struct Found {
     /// Take `saved` even when another engine runs and stays on, as when the
     /// managed settings start or stop enforcing an engine.
     pub reselect: bool,
+    /// Start the chosen engine again even when its files stayed, so it
+    /// lists and picks its models anew, as when the managed settings
+    /// enforce another model of the engine that runs or stop enforcing one.
+    pub restart: bool,
     /// Why no engine is offered when the managed settings refuse them all,
     /// in place of the hint to switch one on.
     pub no_engine: Option<String>,
@@ -624,6 +628,11 @@ impl<P: Clone> EngineSetup<P> {
 
     pub fn models(&self) -> &[ModelInfo] {
         &self.models
+    }
+
+    /// The engine of the plugin that runs, which a dictation uses.
+    pub fn running_engine(&self) -> Option<&InstalledPlugin> {
+        self.engines.get(self.plugin.as_ref()?.engine)
     }
 
     pub fn model_index(&self) -> Option<usize> {
@@ -1147,22 +1156,24 @@ impl<P: Clone> EngineSetup<P> {
         self.saved = found.saved;
         self.no_engine = found.no_engine;
         let mut stopped = false;
+        // A restart treats the plugin that runs as one whose files changed.
+        let restart = again && found.restart;
         match plugin {
-            Some(Some(index)) => {
+            Some(Some(index)) if !restart => {
                 if let Some(plugin) = self.plugin.as_mut() {
                     plugin.engine = index;
                 }
             }
-            Some(None) => {
+            Some(_) => {
                 self.stop_plugin(effects);
                 stopped = true;
             }
             None => {}
         }
         match models {
-            Some(Some(index)) => self.models_engine = Some(index),
+            Some(Some(index)) if !restart => self.models_engine = Some(index),
             // The new plugin lists its models anew.
-            Some(None) => {
+            Some(_) => {
                 self.models.clear();
                 self.models_engine = None;
                 self.model_index = None;
@@ -1189,7 +1200,7 @@ impl<P: Clone> EngineSetup<P> {
             // Another engine, or new files of the same one: a failure or an
             // unloaded model of the old one holds no longer.
             let changed = now != chosen || (now.is_some() && self.engine != chosen_same);
-            if changed || stopped {
+            if changed || stopped || restart {
                 self.want.asked += 1;
                 self.want.restarts += 1;
             }
@@ -3078,6 +3089,7 @@ mod tests {
             saved: Some(WHISPER.into()),
             disabled: vec![PARAKEET.into(), GROQ.into(), SERVER.into()],
             reselect: true,
+            restart: true,
             no_engine: None,
         })));
         assert_eq!(log, ["stop 1".to_owned(), format!("start {WHISPER}")]);
@@ -3094,6 +3106,7 @@ mod tests {
             saved: Some(PARAKEET.into()),
             disabled: vec![],
             reselect: true,
+            restart: true,
             no_engine: None,
         })));
         assert_eq!(log, ["stop 2".to_owned(), format!("start {PARAKEET}")]);
@@ -3107,6 +3120,71 @@ mod tests {
         let log = search_again(&mut test, WHISPER, |_| {});
         assert!(log.is_empty(), "{log:?}");
         assert_eq!(test.setup.engine_id(), Some(PARAKEET));
+    }
+
+    #[test]
+    fn a_policy_for_another_model_of_the_engine_that_runs_starts_it_again() {
+        // Whisper runs `tiny`, and the managed settings now enforce `small`.
+        let mut test = Test::whisper();
+        let engines = || {
+            vec![
+                plugin(PARAKEET, "local"),
+                plugin(GROQ, "cloud"),
+                plugin(SERVER, "configurable"),
+                plugin(WHISPER, "local"),
+            ]
+        };
+        let enforced = || Found {
+            engines: engines(),
+            saved: Some(WHISPER.into()),
+            disabled: vec![PARAKEET.into(), GROQ.into(), SERVER.into()],
+            reselect: true,
+            restart: true,
+            no_engine: None,
+        };
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        let log = test.finish(Outcome::Found(Ok(enforced())));
+        assert_eq!(log, ["stop 1".to_owned(), format!("start {WHISPER}")]);
+        // The plugin lists only the enforced model now and picks it.
+        assert!(test.setup.models().is_empty());
+        assert_eq!(
+            test.started(vec![model("small", true)], false, "small"),
+            ["load small in 2"]
+        );
+        // A failure under the old policy holds no longer once it changes.
+        let failed = Outcome::Loaded(Err(CallError::Failed("bad file".into())));
+        assert!(test.finish(failed).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Failed("bad file".into()));
+        // Without the policy, the user's model comes back from the full list.
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        let log = test.finish(Outcome::Found(Ok(Found {
+            engines: engines(),
+            saved: Some(WHISPER.into()),
+            disabled: vec![],
+            reselect: true,
+            restart: true,
+            no_engine: None,
+        })));
+        assert_eq!(log, ["stop 2".to_owned(), format!("start {WHISPER}")]);
+        let models = vec![
+            model("tiny", true),
+            model("small", true),
+            model("base", false),
+        ];
+        assert_eq!(test.started(models, false, "tiny"), ["load tiny in 3"]);
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(test.setup.models().len(), 3);
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        // A change of other managed settings keeps the plugin that runs.
+        assert_eq!(test.ask(Request::FindEngines), ["find"]);
+        let log = test.finish(Outcome::Found(Ok(Found {
+            engines: engines(),
+            saved: Some(WHISPER.into()),
+            reselect: true,
+            ..Default::default()
+        })));
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(*test.setup.state(), ModelState::Ready);
     }
 
     #[test]
