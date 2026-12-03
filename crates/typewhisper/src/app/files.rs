@@ -423,7 +423,9 @@ async fn run_batch(app: Rc<App>, run: Run) {
         set_current(&app, id, State::Transcribing);
         let began = Instant::now();
         let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
-        let options = run.options.clone();
+        // Checked with the audio: the dictionary terms stay on the computer
+        // where the managed settings keep text there now.
+        let options = app.sendable_options(Some(&run.engine), run.options.clone());
         let source = run.source.clone();
         let text_languages = run.text_languages.clone();
         let processing = run.processing.clone();

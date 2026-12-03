@@ -1661,7 +1661,8 @@ impl App {
     }
 
     /// What the next dictation asks of the engine: the spoken language and the
-    /// task, as far as the model in use takes them, and the dictionary terms.
+    /// task, as far as the model in use takes them, and the dictionary terms,
+    /// which [`Self::sendable_options`] may leave out where the audio goes.
     /// The text keeps the selected languages also where the engine takes
     /// none.
     fn transcription_options(&self) -> Asked {
@@ -1892,6 +1893,21 @@ impl App {
             &manifest.categories,
             model,
         )
+    }
+
+    /// `options` as they may go with audio to `engine` now, see
+    /// [`crate::managed::Restrictions::sendable_options`]: the dictionary
+    /// terms stay on the computer where the managed settings keep text
+    /// there. Every transcription calls this right before its audio goes
+    /// out, with the engine that gets it, as macOS checks in its
+    /// `transcribe`. An engine that is not known counts as not local.
+    fn sendable_options(
+        &self,
+        engine: Option<&InstalledPlugin>,
+        options: TranscriptionOptions,
+    ) -> TranscriptionOptions {
+        let locality = engine.map_or("", |engine| engine.manifest.locality.as_str());
+        self.restrictions().sendable_options(locality, options)
     }
 
     /// Shows on each plugin's page, and in the sidebar, what the managed
@@ -4775,9 +4791,10 @@ async fn transcribe_dictation(
         text_languages,
     } = asked;
     // The managed settings may have changed while the user spoke.
-    if let Some(refused) = dictation_refusal(app) {
-        return (Err(refused), Some(id), None);
-    }
+    let options = match dictation_options(app, options) {
+        Ok(options) => options,
+        Err(refused) => return (Err(refused), Some(id), None),
+    };
     // The text runs through the steps with the settings and the engine of
     // the moment the model is ready.
     let processing = Processing {
@@ -4862,17 +4879,26 @@ impl Processing {
     }
 }
 
-/// Why the managed settings no longer let a dictation's audio go to the
-/// engine that runs and the model it has loaded, checked right before it is
-/// sent.
-fn dictation_refusal(app: &App) -> Option<CallError> {
-    let (engine, model) = {
+/// What the managed settings let a dictation send to the engine that runs
+/// and the model it has loaded, checked right before it is sent: an error
+/// where they no longer let its audio go there, else `options` as
+/// [`App::sendable_options`] leaves them.
+fn dictation_options(
+    app: &App,
+    options: TranscriptionOptions,
+) -> Result<TranscriptionOptions, CallError> {
+    let running = {
         let setup = app.setup.borrow();
-        let (engine, model) = setup.running()?;
-        (engine.clone(), model.map(str::to_owned))
+        setup
+            .running()
+            .map(|(engine, model)| (engine.clone(), model.map(str::to_owned)))
     };
-    app.audio_refusal(&engine, model.as_deref())
-        .map(|refusal| CallError::Failed(refusal.text()))
+    if let Some((engine, model)) = &running
+        && let Some(refusal) = app.audio_refusal(engine, model.as_deref())
+    {
+        return Err(CallError::Failed(refusal.text()));
+    }
+    Ok(app.sendable_options(running.as_ref().map(|(engine, _)| engine), options))
 }
 
 /// The plugin for the dictation that runs, and its ID, once the model the
@@ -5125,14 +5151,15 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         // before the audio goes to the engine, once it is read.
         let ready = samples.and_then(|samples| {
             let (plugin, _) = plugin?;
-            dictation_refusal(&app).map_or(Ok((plugin, samples)), Err)
+            let options = dictation_options(&app, options)?;
+            Ok((plugin, samples, options))
         });
         let transcribed = match ready {
-            Ok((plugin, samples)) => gio::spawn_blocking(move || -> Result<_, CallError> {
+            Ok((plugin, audio, options)) => gio::spawn_blocking(move || -> Result<_, CallError> {
                 let result = plugin
                     .lock()
                     .map_err(|_| CallError::Lost)?
-                    .transcribe_with(&samples, &options)
+                    .transcribe_with(&audio, &options)
                     .map_err(|e| CallError::from_plugin(e, &source))?;
                 // As on macOS, numbers, dates and times as in every
                 // transcription. Of the other steps for dictations, only the

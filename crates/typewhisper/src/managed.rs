@@ -7,6 +7,7 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_platform::policy::{self, Definition, OnLinux, Snapshot, Status, Value};
 use tw_platform::settings::{self, Settings};
 use tw_plugin_host::InstalledPlugin;
+use tw_plugin_protocol::TranscriptionOptions;
 
 use crate::engine_setup::{EngineSetup, ModelInfo, ModelState};
 
@@ -412,6 +413,23 @@ impl Restrictions {
             })
     }
 
+    /// `options` as they may go with audio to an engine of this locality:
+    /// without the dictionary terms where the cloud key for text keeps text
+    /// on the computer and the engine does not run on it. The terms are
+    /// text, so `AllowCloudTextProcessing` decides, not
+    /// `AllowCloudTranscription`. As `allowsPromptText` on macOS, which
+    /// leaves out the prompt and the term hints.
+    pub fn sendable_options(
+        &self,
+        locality: &str,
+        mut options: TranscriptionOptions,
+    ) -> TranscriptionOptions {
+        if self.cloud_text(locality).is_some() {
+            options.prompt = None;
+        }
+        options
+    }
+
     /// Why the enforced pair cannot be used, from what is installed: each
     /// engine's ID, locality and whether the user has its plugin on. The
     /// model is checked once the engine lists its models, see
@@ -778,6 +796,41 @@ mod tests {
             unreadable.audio("com.typewhisper.parakeet", "local", &transcription, None),
             Some(Refusal::Blocked)
         );
+    }
+
+    #[test]
+    fn dictionary_terms_stay_on_the_computer_without_cloud_text() {
+        let asked = TranscriptionOptions {
+            language: Some("de".to_owned()),
+            translate: true,
+            prompt: Some("TypeWhisper, Parakeet".to_owned()),
+            ..TranscriptionOptions::default()
+        };
+        let sent = |r: &Restrictions, locality: &str| r.sendable_options(locality, asked.clone());
+        let without_terms = TranscriptionOptions {
+            prompt: None,
+            ..asked.clone()
+        };
+        let open = Restrictions::default();
+        for locality in ["local", "cloud", "configurable", ""] {
+            assert_eq!(sent(&open, locality), asked, "{locality}");
+        }
+        let text = restrictions(json!({"AllowCloudTextProcessing": false}));
+        assert_eq!(sent(&text, "local"), asked);
+        // As on macOS, only `local` counts as on the computer. The audio
+        // still goes, with the language and the task.
+        for locality in ["cloud", "configurable", ""] {
+            assert_eq!(sent(&text, locality), without_terms, "{locality}");
+        }
+        assert_eq!(text.engine("com.typewhisper.groq", "cloud"), None);
+        // Only the cloud key for text decides.
+        let audio = restrictions(json!({"AllowCloudTranscription": false}));
+        assert_eq!(sent(&audio, "cloud"), asked);
+        // A value that cannot be read keeps them until it can, also locally.
+        let broken = restrictions(json!({"AllowCloudTextProcessing": "no"}));
+        assert_eq!(sent(&broken, "local"), without_terms);
+        let unreadable = Restrictions::new(&validate(Reading::Unreadable("x".to_owned())));
+        assert_eq!(sent(&unreadable, "local"), without_terms);
     }
 
     #[test]
