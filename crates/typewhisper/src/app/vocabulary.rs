@@ -1,5 +1,5 @@
 //! The dictionary and the snippets: their pages, the terms that go to the
-//! engine, and what they change in the text of each dictation.
+//! engine, and what they change in the text of each dictation and file.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -153,10 +153,25 @@ impl postprocessing::Vocabulary for Steps<'_> {
             .dictionary
             .borrow_mut()
             .apply_corrections(text);
-        if corrected && let Err(error) = app.vocabulary.dictionary.borrow().save() {
-            eprintln!("typewhisper: the dictionary cannot be saved: {error}");
-        }
+        save_counts(app, corrected);
         text
+    }
+}
+
+/// Applies the dictionary corrections to each of `texts`, such as a file's
+/// transcript and its segments, and counts each correction once.
+pub fn correct(app: &App, texts: &mut [String]) {
+    let corrected = app
+        .vocabulary
+        .dictionary
+        .borrow_mut()
+        .apply_corrections_to_all(texts);
+    save_counts(app, corrected);
+}
+
+fn save_counts(app: &App, corrected: bool) {
+    if corrected && let Err(error) = app.vocabulary.dictionary.borrow().save() {
+        eprintln!("typewhisper: the dictionary cannot be saved: {error}");
     }
 }
 

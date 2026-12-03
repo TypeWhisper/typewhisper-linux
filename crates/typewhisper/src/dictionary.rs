@@ -613,26 +613,52 @@ impl Dictionary {
     /// is skipped, as the macOS app skips a regular expression that runs
     /// out of time.
     pub fn apply_corrections(&mut self, text: &str) -> (String, bool) {
-        let limit = TEXT_MAX_BYTES.max(text.len());
-        let mut result = text.to_owned();
+        let mut texts = [text.to_owned()];
+        let counted = self.apply_corrections_to_all(&mut texts);
+        let [text] = texts;
+        (text, counted)
+    }
+
+    /// Applies the enabled corrections to each of `texts`, as the macOS app
+    /// corrects a file's transcript and its segments: a correction counts
+    /// once if it changed any of them, and one that would make any of them
+    /// longer than [`TEXT_MAX_BYTES`] is skipped for all, so that they stay
+    /// alike. Returns whether a count changed.
+    pub fn apply_corrections_to_all(&mut self, texts: &mut [String]) -> bool {
+        let limits: Vec<usize> = texts
+            .iter()
+            .map(|text| TEXT_MAX_BYTES.max(text.len()))
+            .collect();
         let mut counted = false;
         for prepared in &self.prepared {
-            let Some(after) = prepared.apply(&result, limit) else {
+            let applied: Option<Vec<String>> = texts
+                .iter()
+                .zip(&limits)
+                .map(|(text, limit)| prepared.apply(text, *limit))
+                .collect();
+            let Some(applied) = applied else {
                 eprintln!(
-                    "typewhisper: a correction would make the text longer than {limit} bytes; \
-                     it is skipped"
+                    "typewhisper: a correction would make the text longer than {} bytes; \
+                     it is skipped",
+                    limits.iter().max().copied().unwrap_or(TEXT_MAX_BYTES)
                 );
                 continue;
             };
-            if after != result {
+            if applied
+                .iter()
+                .zip(texts.iter())
+                .any(|(after, text)| after != text)
+            {
                 if let Some(entry) = self.entries.get_mut(prepared.index) {
                     entry.usage_count += 1;
                     counted = true;
                 }
-                result = after;
+                for (text, after) in texts.iter_mut().zip(applied) {
+                    *text = after;
+                }
             }
         }
-        (result, counted)
+        counted
     }
 
     /// The whole dictionary in the macOS app's export format.
@@ -1445,6 +1471,29 @@ mod tests {
         assert!(counted);
         let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
         assert_eq!(counts, [0, 1]);
+    }
+
+    #[test]
+    fn a_transcript_and_its_segments_count_a_correction_once() {
+        let mut dictionary = Dictionary::with_entries(vec![
+            correction("teh", "the"),
+            correction("recieve", "receive"),
+        ]);
+        let mut texts = [
+            "teh cat. teh dog.".to_owned(),
+            "teh cat.".to_owned(),
+            "teh dog.".to_owned(),
+        ];
+        assert!(dictionary.apply_corrections_to_all(&mut texts));
+        assert_eq!(texts, ["the cat. the dog.", "the cat.", "the dog."]);
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 0]);
+
+        // One that would make one of them too long changes none of them.
+        let mut dictionary = Dictionary::with_entries(vec![regex("z", &"x".repeat(10_000))]);
+        let mut texts = ["z".repeat(1000), "z".to_owned()];
+        assert!(!dictionary.apply_corrections_to_all(&mut texts));
+        assert_eq!(texts, ["z".repeat(1000), "z".to_owned()]);
     }
 
     /// What `save` says while the file at `path` could not be read. A save

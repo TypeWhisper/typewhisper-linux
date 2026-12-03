@@ -24,12 +24,14 @@ use tw_plugin_host::{InstalledPlugin, PluginProcess, Stopper};
 use tw_plugin_protocol::Segment;
 
 use super::{
-    App, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
-    load_model, save_choice,
+    App, Asked, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
+    load_model, save_choice, text_processing, vocabulary,
 };
 use crate::engine_setup::ModelInfo;
 use crate::file_queue::{Finished, Item, Queue, State};
+use crate::languages::TextLanguages;
 use crate::pages::file_transcription::{Request, View};
+use crate::postprocessing;
 use crate::transcript_export::{self, Format, Transcript};
 use crate::{sandbox, window};
 
@@ -294,9 +296,15 @@ fn transcribe_all(app: &Rc<App>) {
         return;
     };
     let generation = app.files.borrow_mut().begin();
+    let Asked {
+        options,
+        text_languages,
+    } = app.transcription_options();
     let run = Run {
         source: app.source(),
-        options: app.transcription_options().options,
+        options,
+        text_languages,
+        processing: text_processing::options(app),
         engine_name: engine_name(Some(&engine)),
         engine,
         model,
@@ -311,6 +319,9 @@ struct Run {
     model: ModelInfo,
     source: Source,
     options: tw_plugin_protocol::TranscriptionOptions,
+    /// The languages of the text, for its numbers, dates and times.
+    text_languages: TextLanguages,
+    processing: postprocessing::Options,
     engine_name: String,
     generation: u64,
 }
@@ -387,11 +398,19 @@ async fn run_batch(app: Rc<App>, run: Run) {
         let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
         let options = run.options.clone();
         let source = run.source.clone();
-        let answer = gio::spawn_blocking(move || -> Result<Value, CallError> {
+        let text_languages = run.text_languages.clone();
+        let processing = run.processing.clone();
+        let answer = gio::spawn_blocking(move || -> Result<Answer, CallError> {
             let mut process = started.lock().map_err(|_| CallError::Lost)?;
-            process
+            let answer = process
                 .transcribe_with(&samples, &options)
-                .map_err(|e| CallError::from_plugin(e, &source))
+                .map_err(|e| CallError::from_plugin(e, &source))?;
+            Ok(Answer::normalized(
+                &answer,
+                &options,
+                &text_languages,
+                &processing,
+            ))
         })
         .await
         .unwrap_or(Err(CallError::Lost));
@@ -399,18 +418,12 @@ async fn run_batch(app: Rc<App>, run: Run) {
             break;
         }
         match answer {
-            Ok(answer) => {
+            Ok(mut answer) => {
+                answer.correct(&app);
                 let finished = Finished {
-                    text: answer["text"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned(),
-                    segments: Segment::list_from(&answer),
-                    language: answer["language"]
-                        .as_str()
-                        .filter(|l| !l.is_empty())
-                        .map(str::to_owned),
+                    text: answer.text,
+                    segments: answer.segments,
+                    language: answer.language,
                     duration,
                     processing: began.elapsed().as_secs_f64(),
                     engine: run.engine_name.clone(),
@@ -450,6 +463,71 @@ async fn run_batch(app: Rc<App>, run: Run) {
     }
     drop(files);
     refresh(&app);
+}
+
+/// A file's transcript and its segments.
+struct Answer {
+    text: String,
+    segments: Vec<Segment>,
+    language: Option<String>,
+}
+
+impl Answer {
+    /// The engine's answer with numbers, dates and times written as in
+    /// every transcription, in the text and in each segment, as on macOS.
+    fn normalized(
+        answer: &Value,
+        options: &tw_plugin_protocol::TranscriptionOptions,
+        text_languages: &TextLanguages,
+        processing: &postprocessing::Options,
+    ) -> Self {
+        let language = answer["language"]
+            .as_str()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned);
+        let source = postprocessing::Source {
+            language: text_languages.language.as_deref(),
+            language_hints: &text_languages.candidates,
+            detected_language: language.as_deref(),
+            translate: options.translate,
+            ..postprocessing::Source::default()
+        };
+        let normalize =
+            |text: &str| postprocessing::normalize_transcription(text, &source, processing);
+        let text = normalize(answer["text"].as_str().unwrap_or_default())
+            .trim()
+            .to_owned();
+        let segments = Segment::list_from(answer)
+            .into_iter()
+            .map(|segment| Segment {
+                text: normalize(&segment.text),
+                ..segment
+            })
+            .collect();
+        Self {
+            text,
+            segments,
+            language,
+        }
+    }
+
+    /// Applies the dictionary corrections to the text and its segments, as
+    /// on macOS. Snippets are for dictations only.
+    fn correct(&mut self, app: &App) {
+        let mut texts: Vec<String> = std::iter::once(std::mem::take(&mut self.text))
+            .chain(
+                self.segments
+                    .iter_mut()
+                    .map(|s| std::mem::take(&mut s.text)),
+            )
+            .collect();
+        vocabulary::correct(app, &mut texts);
+        let mut texts = texts.into_iter();
+        self.text = texts.next().unwrap_or_default();
+        for (segment, text) in self.segments.iter_mut().zip(texts) {
+            segment.text = text;
+        }
+    }
 }
 
 fn set_current(app: &App, id: u64, state: State) {
