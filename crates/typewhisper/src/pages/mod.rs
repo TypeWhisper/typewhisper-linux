@@ -118,9 +118,9 @@ pub fn granted(text: &str) -> gtk::Box {
     let pill = gtk::Box::builder()
         .spacing(6)
         .valign(gtk::Align::Center)
-        .css_classes(["success"])
         .visible(false)
         .build();
+    pill.add_css_class("success");
     pill.append(&gtk::Image::from_icon_name("object-select-symbolic"));
     pill.append(&gtk::Label::new(Some(text)));
     pill

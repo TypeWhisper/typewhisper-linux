@@ -94,12 +94,13 @@ fn format_menu(action: &str) -> gio::Menu {
 }
 
 fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
-    gtk::Button::builder()
+    let button = gtk::Button::builder()
         .icon_name(icon)
         .tooltip_text(tooltip)
         .valign(gtk::Align::Center)
-        .css_classes(["flat"])
-        .build()
+        .build();
+    button.add_css_class("flat");
+    button
 }
 
 impl FileTranscriptionPage {
@@ -125,13 +126,14 @@ impl FileTranscriptionPage {
         let choose = gtk::Button::builder()
             .label(tr("Choose Files…"))
             .halign(gtk::Align::Center)
-            .css_classes(["pill", "suggested-action"])
             .build();
+        choose.add_css_class("pill");
+        choose.add_css_class("suggested-action");
         let drop_zone = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
-            .css_classes(["card"])
             .build();
+        drop_zone.add_css_class("card");
         let inner = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
@@ -218,14 +220,14 @@ impl FileTranscriptionPage {
         let transcribe = gtk::Button::builder()
             .label(tr("Transcribe All"))
             .valign(gtk::Align::Center)
-            .css_classes(["suggested-action"])
             .build();
+        transcribe.add_css_class("suggested-action");
         let stop = gtk::Button::builder()
             .label(tr("Stop"))
             .valign(gtk::Align::Center)
-            .css_classes(["destructive-action"])
             .visible(false)
             .build();
+        stop.add_css_class("destructive-action");
         let clear = icon_button("user-trash-symbolic", &tr("Clear All"));
         clear.update_property(&[gtk::accessible::Property::Label(&tr("Clear All"))]);
         let controls = gtk::Box::builder()
@@ -462,8 +464,8 @@ impl FileTranscriptionPage {
             .tooltip_text(tr("Export Transcript"))
             .menu_model(&format_menu("file.export"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        export.add_css_class("flat");
         export.update_property(&[gtk::accessible::Property::Label(&tr_with(
             "Export the transcript of {file}",
             &[("file", &item.name)],

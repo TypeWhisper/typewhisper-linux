@@ -988,7 +988,8 @@ fn show_command(app: &Rc<App>, heading: &str, command: &str, body: &str) {
         .margin_start(10)
         .margin_end(10)
         .build();
-    let frame = gtk::Box::builder().css_classes(["card"]).build();
+    let frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    frame.add_css_class("card");
     frame.append(&text);
     let dialog = adw::AlertDialog::builder()
         .heading(heading)

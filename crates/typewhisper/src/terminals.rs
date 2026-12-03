@@ -205,9 +205,9 @@ impl TerminalApps {
             .build();
         let add = gtk::Button::builder()
             .halign(gtk::Align::Center)
-            .css_classes(["pill"])
             .visible(false)
             .build();
+        add.add_css_class("pill");
         let placeholder = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
@@ -254,10 +254,8 @@ impl TerminalApps {
             }
         ));
 
-        let done = gtk::Button::builder()
-            .label(tr("Done"))
-            .css_classes(["suggested-action"])
-            .build();
+        let done = gtk::Button::with_label(&tr("Done"));
+        done.add_css_class("suggested-action");
         let header = adw::HeaderBar::builder()
             .show_start_title_buttons(false)
             .show_end_title_buttons(false)
