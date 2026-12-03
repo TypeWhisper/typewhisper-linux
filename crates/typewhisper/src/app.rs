@@ -2433,6 +2433,8 @@ fn discard_dictation(app: &Rc<App>) -> bool {
         state.interpreter.reset();
         state.recorder.take()
     };
+    // A workflow's request that waits for its plugin sends no text.
+    language_model::cancelled(app);
     // As on macOS, a cancelled dictation leaves no recovery recording. The
     // recorder may still finish into the removed file.
     app.finish_recovery(End::Cancelled);

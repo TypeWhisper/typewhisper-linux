@@ -659,12 +659,19 @@ pub(super) async fn process(
             previewed,
         };
     }
-    let wanted = || app.state.borrow().runs.is_current(run);
+    let wanted: language_model::Wanted = {
+        let app = Rc::downgrade(app);
+        Rc::new(move || {
+            app.upgrade()
+                .is_some_and(|app| app.state.borrow().runs.is_current(run))
+        })
+    };
     if !wanted() {
         return unchanged(text);
     }
     app.show_step(&tr("Processing…"));
-    match language_model::process(app, request(&workflow, prompt, &corrected), wanted).await {
+    let request = request(&workflow, prompt, &corrected);
+    match language_model::process(app, request, Rc::clone(&wanted)).await {
         Ok(result) => Processed {
             text: workflow.finished_result(&result),
             failed: false,

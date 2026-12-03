@@ -75,6 +75,9 @@ pub(super) struct Editor {
     /// count.
     filling: Cell<bool>,
     testing: Cell<bool>,
+    /// Set once the editor closed: as on macOS, a test that runs then is
+    /// no longer wanted.
+    closed: Cell<bool>,
     /// The sample, the workflow and the language models' generation the
     /// result shown was made with; the result goes once one changes.
     tested: RefCell<Option<(String, Workflow, u64)>>,
@@ -632,6 +635,7 @@ impl Editor {
             formats,
             filling: Cell::new(false),
             testing: Cell::new(false),
+            closed: Cell::new(false),
             tested: RefCell::default(),
             _apps: RefCell::default(),
         });
@@ -762,7 +766,12 @@ impl Editor {
             #[weak]
             app,
             move |_| {
-                app.workflow_editor.borrow_mut().take();
+                let editor = app.workflow_editor.borrow_mut().take();
+                if let Some(editor) = editor {
+                    editor.closed.set(true);
+                }
+                // A test that waits for its plugin sends no sample.
+                language_model::cancelled(&app);
             }
         ));
 
@@ -1224,7 +1233,14 @@ impl Editor {
         self.result.set_visible(false);
         self.refresh();
         let request = workflows::request(&draft, prompt, sample.trim());
-        let answer = language_model::process(&app, request, || true).await;
+        let wanted: language_model::Wanted = {
+            let editor = Rc::downgrade(&self);
+            Rc::new(move || editor.upgrade().is_some_and(|editor| !editor.closed.get()))
+        };
+        let answer = language_model::process(&app, request, wanted).await;
+        if self.closed.get() {
+            return;
+        }
         self.testing.set(false);
         self.running.set_visible(false);
         // The sample or the settings may have changed meanwhile: then the
