@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use gtk::gio;
@@ -58,6 +58,10 @@ struct Started {
 
 type Slot = Arc<Mutex<Option<Started>>>;
 
+/// Why a request's text may no longer go out, once a change refused its
+/// plugin while the request waited for it. `None` while the text may go.
+type Refused = Arc<Mutex<Option<String>>>;
+
 #[derive(Default)]
 pub(super) struct LanguageModels {
     /// The providers as the plugins last listed them, or `None` before the
@@ -71,6 +75,8 @@ pub(super) struct LanguageModels {
     /// Counts the changes, so that an answer to an older list does not
     /// overwrite a newer one.
     generation: u64,
+    /// The text requests that wait for their plugin, by plugin ID.
+    sending: Vec<(String, Weak<Mutex<Option<String>>>)>,
 }
 
 /// A workflow's request.
@@ -128,7 +134,34 @@ pub(super) fn changed(app: &Rc<App>) {
         gone.into_values().collect()
     };
     stop(gone);
+    // Text that waits for its plugin does not go out once the plugin may no
+    // longer get it, such as after the managed settings changed.
+    let mut sending = std::mem::take(&mut app.language_models.borrow_mut().sending);
+    refuse_waiting(&mut sending, |id| plugin_for_text(app, id).err());
+    app.language_models.borrow_mut().sending = sending;
     super::workflows::providers_changed(app);
+}
+
+/// Says in each waiting request whose plugin `refusal` names a reason for
+/// why its text may not go out, and forgets the requests that are done.
+fn refuse_waiting(
+    sending: &mut Vec<(String, Weak<Mutex<Option<String>>>)>,
+    refusal: impl Fn(&str) -> Option<String>,
+) {
+    sending.retain(|(id, request)| {
+        let Some(request) = request.upgrade() else {
+            return false;
+        };
+        if let Some(why) = refusal(id) {
+            *request.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
+        }
+        true
+    });
+}
+
+/// Whether a request's text may still go out: no change refused it.
+fn may_send(refused: Option<&Refused>) -> bool {
+    refused.is_none_or(|refused| refused.lock().is_ok_and(|why| why.is_none()))
 }
 
 /// Ends plugin processes off the main thread, which waits for a request
@@ -379,11 +412,14 @@ fn slot(app: &App, plugin_id: &str) -> Slot {
 
 /// Gives the plugin its `settings` and, with `call`, sends it a request off
 /// the main thread. Returns the answer to the settings and to the request.
+/// A request that `refused` stops by the time the plugin is free is not
+/// sent, and its answer is `null`.
 async fn run(
     app: &App,
     plugin: &InstalledPlugin,
     settings: PluginSettings,
     call: Option<(&'static str, Value, Duration)>,
+    refused: Option<Refused>,
 ) -> Result<(Value, Value), PluginError> {
     let slot = slot(app, &plugin.manifest.id);
     let installed = plugin.clone();
@@ -409,10 +445,12 @@ async fn run(
                 &started.initialized,
             );
             let answer = match call {
-                Some((method, params, limit)) => {
+                // Right before the text goes out: while this waited for the
+                // plugin, a change may have refused it.
+                Some((method, params, limit)) if may_send(refused.as_ref()) => {
                     process.call_with_limit(method, params, limit, &mut |_, _| {})?
                 }
-                None => Value::Null,
+                _ => Value::Null,
             };
             Ok((configured, answer))
         })();
@@ -433,7 +471,7 @@ async fn run(
 /// before, so that listing the providers never asks to unlock the keyring.
 async fn configure(app: &App, plugin: &InstalledPlugin) -> Result<Value, PluginError> {
     let settings = plugin_settings(app, plugin, false).await;
-    run(app, plugin, settings, None)
+    run(app, plugin, settings, None, None)
         .await
         .map(|(configured, _)| configured)
 }
@@ -501,15 +539,36 @@ pub(super) async fn process(
     // Right before the text is sent, as for audio: while the keyring opened,
     // the dictation may have been cancelled, the plugin may have been turned
     // off, removed or updated, and the managed settings may have changed.
-    // Nothing runs between these checks and the start of `run`, which takes
-    // the plugin's process.
     if !wanted() {
         return Err(NOT_WANTED.to_owned());
     }
     let plugin = plugin_for_text(app, &plugin.manifest.id)?;
     let generation = app.language_models.borrow().generation;
+    // `run` may still wait for the plugin, such as while it lists its
+    // providers. A change meanwhile that refuses the plugin keeps the text
+    // here.
+    let refused = Refused::default();
+    app.language_models
+        .borrow_mut()
+        .sending
+        .push((plugin.manifest.id.clone(), Arc::downgrade(&refused)));
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
-    match run(app, &plugin, settings, Some(call)).await {
+    let result = run(
+        app,
+        &plugin,
+        settings,
+        Some(call),
+        Some(Arc::clone(&refused)),
+    )
+    .await;
+    if let Some(why) = refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        return Err(why);
+    }
+    match result {
         Ok((configured, answer)) => {
             remember(app, &plugin, &configured, generation);
             let text = answer["text"]
@@ -712,6 +771,29 @@ mod tests {
             may_get_text(enabled(), "refused", refused).map(|p| p.manifest.id),
             Err(Refusal::CloudText.text())
         );
+    }
+
+    #[test]
+    fn waiting_text_stays_here_once_its_plugin_is_refused() {
+        let allowed = Refused::default();
+        let refused = Refused::default();
+        let done = Refused::default();
+        let mut sending = vec![
+            ("on".to_owned(), Arc::downgrade(&allowed)),
+            ("off".to_owned(), Arc::downgrade(&refused)),
+            ("on".to_owned(), Arc::downgrade(&done)),
+        ];
+        drop(done);
+        refuse_waiting(&mut sending, |id| {
+            (id == "off").then(|| "Refused.".to_owned())
+        });
+        assert!(may_send(Some(&allowed)));
+        assert!(!may_send(Some(&refused)));
+        assert_eq!(refused.lock().unwrap().as_deref(), Some("Refused."));
+        // Requests that are done are forgotten.
+        assert_eq!(sending.len(), 2);
+        // Listing the providers sends no text.
+        assert!(may_send(None));
     }
 
     #[test]
