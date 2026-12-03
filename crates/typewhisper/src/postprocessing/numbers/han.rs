@@ -60,8 +60,17 @@ pub(super) fn parse(words: &[&str], spoken_tail: bool) -> Option<ParsedWords> {
     // before 万.
     let mut so_far: Option<String> = None;
     let mut longest = None;
+    // Whether the text so far ends in a sign or a decimal marker that the
+    // next word completes, as 負 in `負 二十` or 点 in `二十 点 五`.
+    let mut incomplete = false;
     for &word in numerals.iter().take_while(|word| is_han_number_word(word)) {
-        if let Some(so_far) = &so_far
+        if incomplete {
+            // Only digits follow a decimal marker.
+            if text.ends_with(is_decimal_marker) && !word.chars().all(|c| digit_value(c).is_some())
+            {
+                break;
+            }
+        } else if let Some(so_far) = &so_far
             && !continues(so_far, word, spoken_tail)
         {
             break;
@@ -70,8 +79,13 @@ pub(super) fn parse(words: &[&str], spoken_tail: bool) -> Option<ParsedWords> {
         consumed += 1;
         // Words added later cannot mend text that is no number.
         let Some(value) = parse_number_text(&text, spoken_tail) else {
+            incomplete = is_incomplete(&text, spoken_tail);
+            if incomplete {
+                continue;
+            }
             break;
         };
+        incomplete = false;
         if contains_number_marker(&text) {
             let kind = if value.contains('.') {
                 Kind::Decimal
@@ -110,6 +124,17 @@ fn continues(so_far: &str, word: &str, spoken_tail: bool) -> bool {
         .collect();
     parse_integer(&integer, spoken_tail)
         .is_some_and(|value| before > 0 && value > 0 && value < super::lowest_place(before))
+}
+
+/// A sign on its own, or a whole number with a decimal marker after it: a
+/// number once the next word follows. The macOS app joins all the words of
+/// a run and reads `二十 点 五` as 20.5 too.
+fn is_incomplete(text: &str, spoken_tail: bool) -> bool {
+    let unsigned = text.strip_prefix(is_negative_marker).unwrap_or(text);
+    unsigned.is_empty()
+        || text.strip_suffix(is_decimal_marker).is_some_and(|integer| {
+            parse_number_text(integer, spoken_tail).is_some_and(|value| !value.contains('.'))
+        })
 }
 
 fn parse_number_text(text: &str, spoken_tail: bool) -> Option<String> {
@@ -161,6 +186,7 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
     let mut number: i64 = 0;
     let mut last_unit: Option<i64> = None;
     let mut last_large_unit: Option<i64> = None;
+    let mut largest_large_unit = 0;
     // The last of 十, 百 and 千 since the last large unit.
     let mut section_unit: Option<i64> = None;
     let mut last_unit_had_explicit_zero = false;
@@ -229,8 +255,13 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
         }
 
         if let Some(large_unit) = large_unit_value(character) {
-            // As 一万两万.
-            if last_large_unit == Some(large_unit) {
+            // A large unit no smaller than the last one that does not
+            // compose with all before it starts a second number, as in
+            // 一万两万 or 一億二萬三億. The macOS app multiplies the second
+            // one into the total there.
+            if last_large_unit.is_some_and(|last| large_unit >= last)
+                && large_unit <= largest_large_unit
+            {
                 return None;
             }
             section_unit = None;
@@ -253,6 +284,7 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
             number = 0;
             last_unit = Some(large_unit);
             last_large_unit = Some(large_unit);
+            largest_large_unit = largest_large_unit.max(large_unit);
             last_unit_had_explicit_zero = false;
             last_character_was_digit = false;
             trailing_digits = 0;

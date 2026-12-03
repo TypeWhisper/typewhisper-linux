@@ -23,6 +23,8 @@ use super::language_code;
 
 const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "nl", "pl", "zh", "ja"];
 
+/// Words that follow 十分 ("very") and start like a counter, as 钟 in 十分钟情.
+const HAN_WORDS_AFTER_LEXICAL: &[&str] = &["钟情", "钟爱", "鐘情", "鐘愛"];
 /// Han words that start with a number character but are no number, such as
 /// 万一 ("in case").
 const HAN_LEXICAL_NUMBER_WORDS: &[&str] = &[
@@ -49,7 +51,7 @@ const HAN_COUNTERS: &[&str] = &[
     "课", "課", "题", "題", "道", "场", "場", "届", "屆", "期", "层", "層", "楼", "樓", "階",
     // Times.
     "次", "回", "遍", "趟", "倍", "岁", "歲", "歳", "才", "年", "月", "日", "号", "號", "天", "周",
-    "週", "星期", "世纪", "世紀", "小时", "小時", "时", "時", "分", "秒",
+    "週", "星期", "世纪", "世紀", "小时", "小時", "时", "時", "分", "分钟", "分鐘", "秒",
     // Money and measures.
     "元", "円", "块", "塊", "角", "美元", "欧元", "歐元", "英镑", "英鎊", "港币", "港幣", "米",
     "公里", "公尺", "厘米", "公分", "毫米", "公斤", "斤", "克", "吨", "噸", "升", "毫升", "度",
@@ -609,8 +611,11 @@ fn is_part_of_han_word(tokens: &[Token], start: usize, end: usize) -> bool {
         .take(4)
         .collect();
     if HAN_WORDS_WITH_COUNTERS.iter().any(|word| {
-        word.strip_prefix(numeral.as_str())
-            .is_some_and(|rest| !rest.is_empty() && following.starts_with(rest))
+        word.strip_prefix(numeral.as_str()).is_some_and(|rest| {
+            !rest.is_empty()
+                && following.starts_with(rest)
+                && !starts_longer_counter(&following, rest)
+        })
     }) {
         return true;
     }
@@ -630,6 +635,17 @@ fn is_part_of_han_word(tokens: &[Token], start: usize, end: usize) -> bool {
                 .is_some_and(is_han)
         }
     }
+}
+
+/// Whether a counter that is longer than `rest`, the end of a word such as
+/// 十分, starts `following`: 十分钟 is ten minutes. In 十分钟情 ("deeply in
+/// love") the 钟 belongs to the next word.
+fn starts_longer_counter(following: &str, rest: &str) -> bool {
+    HAN_COUNTERS.iter().any(|counter| {
+        counter.len() > rest.len() && counter.starts_with(rest) && following.starts_with(counter)
+    }) && !HAN_WORDS_AFTER_LEXICAL
+        .iter()
+        .any(|word| following[rest.len()..].starts_with(word))
 }
 
 /// Whether `following` starts with a range word and the number after it.

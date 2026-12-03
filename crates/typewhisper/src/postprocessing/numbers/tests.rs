@@ -849,6 +849,7 @@ fn han_numerals_inside_words_stay() {
         ("五十嵐さんと八百屋に行った", "ja"),
         ("千歳空港", "ja"),
         ("这个问题十分重要", "zh"),
+        ("他对她十分钟情", "zh"),
         ("你千万别忘了", "zh"),
         ("我们去荡秋千", "zh"),
         ("百分之", "zh"),
@@ -868,7 +869,7 @@ fn han_numbers_before_counters_kana_and_punctuation_convert() {
         ("百人以上", "ja", "100人以上"),
         ("一万人", "ja", "10000人"),
         ("十。", "ja", "10。"),
-        ("十分钟", "zh", "十分钟"),
+        ("十分钟", "zh", "10分钟"),
         ("二十分钟", "zh", "20分钟"),
         ("一百多个人", "zh", "100多个人"),
         ("百分之五十", "zh", "百分之50"),
@@ -1066,4 +1067,53 @@ fn dutch_een_with_accents_is_the_numeral() {
     assert_eq!(n("eenentwintig", "nl"), "21");
     assert_eq!(n("één komma vijf", "nl"), "1,5");
     assert_eq!(at("Ik heb er één", "nl", 10), "Ik heb er één");
+}
+
+// Linux addition: a counter longer than the end of a word such as 十分 makes
+// the numeral a number at the default threshold.
+#[test]
+fn han_minutes_after_a_lexical_word_convert() {
+    for (spoken, expected) in [
+        ("十分钟", "10分钟"),
+        ("十二分钟后", "12分钟后"),
+        ("十分鐘", "10分鐘"),
+        ("十个", "10个"),
+        // The words themselves stay.
+        ("这个问题十分重要", "这个问题十分重要"),
+        ("他对她十分钟情", "他对她十分钟情"),
+        ("用百度搜索", "用百度搜索"),
+    ] {
+        assert_eq!(at(spoken, "zh", 10), expected, "{spoken}");
+    }
+}
+
+// Linux addition: a sign or a decimal marker on its own joins the words
+// around it, as the macOS app joins all words of a run.
+#[test]
+fn han_signs_and_decimal_markers_between_spaces_join_the_number() {
+    for (spoken, language, expected) in [
+        ("二十 点 五", "zh", "20.5"),
+        ("二十点 五", "zh", "20.5"),
+        ("負 二十", "zh", "-20"),
+        ("负 二十 点 五", "zh", "-20.5"),
+        // A decimal marker takes only digits after it.
+        ("二十 点 三十", "zh", "20 点 30"),
+        ("三点", "zh", "三点"),
+        ("负责", "zh", "负责"),
+        ("二十 三十", "zh", "20 30"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: a large unit that does not compose with all before it
+// starts a second number, so the word stays as said. The macOS app
+// multiplies the total by it.
+#[test]
+fn han_large_units_repeat_only_inside_a_larger_one() {
+    assert_eq!(n("一億二萬三億", "zh"), "一億二萬三億");
+    assert_eq!(n("一万两万", "zh"), "一万两万");
+    assert_eq!(n("一萬億二萬", "zh"), "1000000020000");
+    assert_eq!(n("一萬億", "zh"), "1000000000000");
+    assert_eq!(n("一億二萬", "zh"), "100020000");
 }
