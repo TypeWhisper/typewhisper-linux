@@ -115,8 +115,8 @@ impl Engine for OpenRouter {
     }
 }
 
-/// The JSON for one request. The models of OpenAI, Groq and Together answer
-/// with segments, as the macOS and Windows plugins ask them to.
+/// The JSON for one request. Whisper answers with segments, as the macOS and
+/// Windows plugins ask OpenAI, Groq and Together for them.
 fn request_body(model: &str, wav: &[u8], language: Option<&str>) -> Vec<u8> {
     let mut body = json!({
         "model": model,
@@ -125,8 +125,7 @@ fn request_body(model: &str, wav: &[u8], language: Option<&str>) -> Vec<u8> {
             "format": "wav"
         }
     });
-    let provider = model.split('/').next().unwrap_or_default();
-    if matches!(provider, "openai" | "groq" | "together") {
+    if answers_with_segments(model) {
         body["response_format"] = json!("verbose_json");
         body["timestamp_granularities"] = json!(["segment"]);
     }
@@ -134,6 +133,16 @@ fn request_body(model: &str, wav: &[u8], language: Option<&str>) -> Vec<u8> {
         body["language"] = json!(language);
     }
     serde_json::to_vec(&body).expect("JSON of strings")
+}
+
+/// Whether the model takes `verbose_json`: the Whisper models of OpenAI, Groq
+/// and Together. The macOS and Windows plugins ask every model of these
+/// providers for it, but OpenRouter refuses it for GPT-4o Transcribe and GPT-4o
+/// Mini Transcribe with status 400, as for Chirp 3.
+fn answers_with_segments(model: &str) -> bool {
+    model.split_once('/').is_some_and(|(provider, name)| {
+        matches!(provider, "openai" | "groq" | "together") && name.starts_with("whisper")
+    })
 }
 
 /// Reads OpenRouter's answer, which may report a provider's failure with
@@ -266,6 +275,28 @@ mod tests {
             .decode(body["input_audio"]["data"].as_str().unwrap())
             .unwrap();
         assert_eq!(wav.len(), 44 + 32000);
+    }
+
+    #[test]
+    fn asks_gpt_4o_models_for_plain_json() {
+        for model in ["openai/gpt-4o-transcribe", "openai/gpt-4o-mini-transcribe"] {
+            let (url, received) = fake_service(vec![ok(json!({"text": "Hello."}))]);
+            let mut plugin = plugin(&url, model);
+            let reply = dictate(
+                &mut plugin,
+                json!({"requestId": "dictation", "language": "en"}),
+                &[0.1; 16000],
+            );
+            assert_eq!(reply["result"]["text"], "Hello.");
+            let body = sent(&received.recv().unwrap());
+            assert_eq!(body["model"], model);
+            assert!(body.get("response_format").is_none());
+            assert!(body.get("timestamp_granularities").is_none());
+            assert_eq!(body["language"], "en");
+        }
+        assert!(answers_with_segments("openai/whisper-1"));
+        assert!(answers_with_segments("groq/whisper-large-v3"));
+        assert!(!answers_with_segments("google/chirp-3"));
     }
 
     #[test]
