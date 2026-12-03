@@ -19,11 +19,12 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use tw_openai_compatible::{
-    DEFAULT_PROFILE_ID, PLUGIN_ID, Profile, Profiles, SELECTED_PROFILE, secret_name,
+    DEFAULT_PROFILE_ID, PLUGIN_ID, Profile, Profiles, ReasoningEffort, SELECTED_PROFILE, TextApi,
+    secret_name,
 };
 use tw_plugin_protocol::{
-    CAPABILITY_SETTINGS, Frame, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE, read_frame,
-    write_frame,
+    CAPABILITY_LLM, CAPABILITY_SETTINGS, Frame, LLM_PROCESS, LlmChoice, LlmProvider,
+    PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE, Temperature, read_frame, write_frame,
 };
 
 use crate::batch::Options;
@@ -112,9 +113,62 @@ impl Plugin {
             .collect()
     }
 
+    /// The profiles as language model providers, one for each, with the
+    /// profile's ID as on macOS. A profile without a server URL is listed
+    /// but not ready. Its models are those the server listed, or else the
+    /// LLM model entered; efforts come only with the Responses API.
+    fn llm_providers(&self) -> Vec<LlmProvider> {
+        self.profiles()
+            .iter()
+            .map(|profile| {
+                let llm_model = profile.selected_llm_model_id.trim();
+                let mut models: Vec<LlmChoice> = profile
+                    .fetched_models
+                    .iter()
+                    .map(|m| LlmChoice {
+                        id: m.id.clone(),
+                        name: m.id.clone(),
+                    })
+                    .collect();
+                if models.is_empty() && !llm_model.is_empty() {
+                    models.push(LlmChoice {
+                        id: llm_model.to_owned(),
+                        name: llm_model.to_owned(),
+                    });
+                }
+                let responses = profile.text_api() == TextApi::Responses;
+                let efforts = if responses {
+                    llm::REQUEST_EFFORTS
+                        .iter()
+                        .map(|effort| LlmChoice {
+                            id: effort.as_str().to_owned(),
+                            name: effort_name(*effort).to_owned(),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let effort = profile.reasoning_effort();
+                LlmProvider {
+                    id: profile.id.clone(),
+                    name: profile.display_name().to_owned(),
+                    models,
+                    default_model: (!llm_model.is_empty()).then(|| llm_model.to_owned()),
+                    efforts,
+                    default_effort: (responses && effort != ReasoningEffort::ProviderDefault)
+                        .then(|| effort.as_str().to_owned()),
+                    temperature: true,
+                    ready: !profile.base_url.is_empty(),
+                    timeout_seconds: Some(profile.text_timeout_seconds()),
+                }
+            })
+            .collect()
+    }
+
     /// The profile and key a request uses: the editor's unsaved `profile` and
-    /// `apiKey`, or the saved profile `profileId`, or the selected one. An
-    /// editor without a new key uses the saved one, as on Windows.
+    /// `apiKey`, or the saved profile `profileId` (a language model request's
+    /// `providerId`), or the selected one. An editor without a new key uses
+    /// the saved one, as on Windows.
     fn server(&self, params: &Value) -> Result<(Profile, Option<String>), Value> {
         let saved_key = |id: &str| self.settings.secret(&secret_name(id)).map(str::to_owned);
         if params["profile"].is_object() {
@@ -131,6 +185,7 @@ impl Plugin {
         }
         let id = params["profileId"]
             .as_str()
+            .or_else(|| params["providerId"].as_str())
             .unwrap_or(&self.selected)
             .to_owned();
         let profile = self
@@ -154,10 +209,11 @@ impl Plugin {
                 Ok(json!({
                     "protocolVersion": PROTOCOL_VERSION,
                     "pluginId": PLUGIN_ID,
-                    "capabilities": ["transcription", "llm", CAPABILITY_SETTINGS],
+                    "capabilities": ["transcription", CAPABILITY_LLM, CAPABILITY_SETTINGS],
                     "supportedLanguages": tw_openai_transcription::WHISPER_LANGUAGES,
                     "supportsTranslation": true,
-                    "models": []
+                    "models": [],
+                    "llmProviders": []
                 }))
             }
             SETTINGS_UPDATE => {
@@ -187,7 +243,11 @@ impl Plugin {
                     .profiles()
                     .get(&self.selected)
                     .is_some_and(Profile::can_transcribe);
-                Ok(json!({"configured": configured, "models": self.models()}))
+                Ok(json!({
+                    "configured": configured,
+                    "models": self.models(),
+                    "llmProviders": self.llm_providers()
+                }))
             }
             // A server holds the models; there is nothing to load or download.
             "models.download" => Ok(json!({"installed": true})),
@@ -276,8 +336,12 @@ impl Plugin {
                 let catalog = models::fetch(&profile, key.as_deref()).map_err(|f| f.to_error())?;
                 Ok(json!({"models": catalog.models, "keyWithheld": catalog.key_withheld}))
             }
-            "llm.process" => {
+            LLM_PROCESS => {
                 let (profile, key) = self.server(params)?;
+                let temperature =
+                    serde_json::from_value::<Temperature>(params["temperature"].clone()).ok();
+                let profile =
+                    llm::with_request_settings(&profile, temperature, params["effort"].as_str());
                 let text = llm::process(
                     &profile,
                     key.as_deref(),
@@ -306,6 +370,19 @@ impl Plugin {
             }
             None => {}
         }
+    }
+}
+
+/// The English name of an effort, as the macOS plugin shows it; the host
+/// shows its own translation for the efforts it knows.
+fn effort_name(effort: ReasoningEffort) -> &'static str {
+    match effort {
+        ReasoningEffort::ProviderDefault => "Provider Default",
+        ReasoningEffort::Low => "Low",
+        ReasoningEffort::Medium => "Medium",
+        ReasoningEffort::High => "High",
+        ReasoningEffort::XHigh => "X High",
+        ReasoningEffort::Max => "Max",
     }
 }
 
@@ -508,6 +585,84 @@ mod tests {
         assert_eq!(plugin.server(&typed).unwrap().1.as_deref(), Some("typed"));
         let unknown = plugin.server(&json!({"profileId": "gone"})).unwrap_err();
         assert_eq!(unknown["data"]["kind"], "notConfigured");
+    }
+
+    #[test]
+    fn offers_each_profile_as_a_language_model_provider() {
+        let mut plugin = plugin();
+        let info = plugin
+            .handle("initialize", &json!({"protocolVersion": PROTOCOL_VERSION}))
+            .unwrap();
+        assert!(
+            info["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(CAPABILITY_LLM))
+        );
+        let settings = json!({"values": {"profiles": [
+            {"id": "openai-compatible", "name": "LM Studio", "baseURL": "http://localhost:1234/v1",
+             "selectedLLMModelId": "gemma", "chatRequestTimeoutSeconds": 60},
+            {"id": "openai-compatible-b", "name": "Cloud", "baseURL": "https://api.example.com",
+             "fetchedModels": [{"id": "gpt-a"}, {"id": "gpt-b"}],
+             "llmAPIModeRaw": "responses", "reasoningEffortRaw": "high"},
+            {"id": "openai-compatible-c", "name": "Empty"}
+        ]}});
+        let answer = plugin.handle(SETTINGS_UPDATE, &settings).unwrap();
+        let providers = LlmProvider::list(&answer);
+        assert_eq!(providers.len(), 3);
+        let local = &providers[0];
+        assert_eq!(
+            (local.id.as_str(), local.name.as_str()),
+            ("openai-compatible", "LM Studio")
+        );
+        assert_eq!(local.models.len(), 1);
+        assert_eq!(local.default_model.as_deref(), Some("gemma"));
+        assert!(local.efforts.is_empty() && local.default_effort.is_none());
+        assert!(local.ready && local.temperature);
+        assert_eq!(local.timeout_seconds, Some(60));
+        let cloud = &providers[1];
+        assert_eq!(cloud.models.len(), 2);
+        assert_eq!(cloud.default_model, None);
+        let efforts: Vec<&str> = cloud.efforts.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(cloud.default_effort.as_deref(), Some("high"));
+        assert!(!providers[2].ready);
+
+        // A language model request names its provider like a profile.
+        let (profile, _) = plugin
+            .server(&json!({"providerId": "openai-compatible-b"}))
+            .unwrap();
+        assert_eq!(profile.name, "Cloud");
+    }
+
+    #[test]
+    fn applies_a_requests_temperature_and_effort() {
+        let profile: Profile = serde_json::from_value(json!({
+            "id": "p", "baseURL": "https://api.example.com", "llmAPIModeRaw": "responses",
+            "reasoningEffortRaw": "low", "llmTemperatureModeRaw": "custom", "llmTemperatureValue": 0.3
+        }))
+        .unwrap();
+        let unchanged = llm::with_request_settings(&profile, None, None);
+        assert_eq!(unchanged.reasoning_effort(), ReasoningEffort::Low);
+        let custom = llm::with_request_settings(
+            &profile,
+            Some(Temperature::Custom { value: 9.0 }),
+            Some("max"),
+        );
+        assert_eq!(custom.reasoning_effort(), ReasoningEffort::Max);
+        assert_eq!(custom.llm_temperature_value, 2.0);
+        let default = llm::with_request_settings(
+            &profile,
+            Some(Temperature::ProviderDefault),
+            Some("extreme"),
+        );
+        assert_eq!(default.temperature(), None);
+        assert_eq!(default.reasoning_effort(), ReasoningEffort::Low);
+        // Chat Completions takes no effort.
+        let mut chat = profile.clone();
+        chat.llm_api_mode_raw = "chatCompletions".into();
+        let chat = llm::with_request_settings(&chat, None, Some("high"));
+        assert_eq!(chat.reasoning_effort(), ReasoningEffort::Low);
     }
 
     #[test]

@@ -43,6 +43,20 @@
 //! translates. A plugin without these members gets `"language": null` and
 //! nothing else, as before they existed.
 //!
+//! # Language models
+//!
+//! A plugin that processes text with a language model lists [`CAPABILITY_LLM`]
+//! among its `capabilities`. Its answers to `initialize` and
+//! [`SETTINGS_UPDATE`] carry `llmProviders`, the [`LlmProvider`]s it offers
+//! with its settings of the moment, such as one for each server profile.
+//! Their IDs are those of the macOS plugins, so that workflows name the same
+//! provider on every platform.
+//!
+//! [`LLM_PROCESS`] takes an [`LlmRequest`] and answers `{"text": "…"}`. A
+//! request without `temperature` or `effort` uses the provider's own setting.
+//! Plugins from before these members took a `profileId` and a `model`, which
+//! still work.
+//!
 //! # Errors
 //!
 //! A plugin may put [`ErrorData`] in the `data` member of a JSON-RPC error, so
@@ -100,6 +114,143 @@ impl std::fmt::Debug for PluginSettings {
             .field("secrets", &self.secrets.keys().collect::<Vec<_>>())
             .finish()
     }
+}
+
+/// The capability of a plugin that offers language models, see [`LlmProvider`].
+pub const CAPABILITY_LLM: &str = "llm";
+
+/// Request from host to plugin; its params are an [`LlmRequest`].
+pub const LLM_PROCESS: &str = "llm.process";
+
+/// A language model service a plugin offers, from `llmProviders` in its
+/// answers. Members of the wrong type count as missing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmProvider {
+    /// Stable across versions and platforms, such as `openai-compatible`.
+    pub id: String,
+    /// The name the user knows it by, such as a server profile's name.
+    pub name: String,
+    /// The models to choose from; may be empty when the provider picks one.
+    #[serde(default)]
+    pub models: Vec<LlmChoice>,
+    /// The model a request without one uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    /// The efforts the provider takes, such as `low` and `high`; empty when
+    /// it takes none.
+    #[serde(default)]
+    pub efforts: Vec<LlmChoice>,
+    /// The effort a request without one uses, if the provider sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    /// Takes a `temperature`.
+    #[serde(default)]
+    pub temperature: bool,
+    /// Set up for requests, such as a profile with a server URL.
+    #[serde(default)]
+    pub ready: bool,
+    /// How long a request may take, which the host waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u32>,
+}
+
+/// A model or an effort of an [`LlmProvider`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmChoice {
+    pub id: String,
+    pub name: String,
+}
+
+impl LlmProvider {
+    /// The `llmProviders` of a plugin's answer. Entries without an ID are
+    /// left out, so that one mistake does not hide the others.
+    pub fn list(answer: &Value) -> Vec<LlmProvider> {
+        answer["llmProviders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Self::from_json)
+            .collect()
+    }
+
+    fn from_json(entry: &Value) -> Option<Self> {
+        let text = |name: &str| {
+            entry[name]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let id = text("id")?;
+        let choices = |name: &str| -> Vec<LlmChoice> {
+            entry[name]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|choice| {
+                    let id = choice["id"].as_str()?.trim();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let name = choice["name"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or(id);
+                    Some(LlmChoice {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                    })
+                })
+                .collect()
+        };
+        Some(Self {
+            name: text("name").unwrap_or_else(|| id.clone()),
+            models: choices("models"),
+            default_model: text("defaultModel"),
+            efforts: choices("efforts"),
+            default_effort: text("defaultEffort"),
+            temperature: entry["temperature"].as_bool().unwrap_or(false),
+            ready: entry["ready"].as_bool().unwrap_or(false),
+            timeout_seconds: entry["timeoutSeconds"]
+                .as_u64()
+                .and_then(|s| u32::try_from(s).ok()),
+            id,
+        })
+    }
+}
+
+/// The temperature of a language model request, as the macOS SDK's
+/// `PluginLLMTemperatureDirective` without its "inherit", which is a request
+/// without one.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum Temperature {
+    /// The service's own temperature.
+    ProviderDefault,
+    Custom {
+        value: f64,
+    },
+}
+
+/// Params of [`LLM_PROCESS`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmRequest {
+    /// An [`LlmProvider`]'s ID.
+    pub provider_id: String,
+    /// The model, or `None` for the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub system_prompt: String,
+    pub user_text: String,
+    /// `None` keeps the provider's setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<Temperature>,
+    /// `None` keeps the provider's effort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// What a transcription plugin, or one of its models, does with spoken
@@ -453,6 +604,76 @@ mod tests {
             serde_json::from_value(json!({"requestId": "dictation", "language": "de"})).unwrap();
         assert_eq!(old.language.as_deref(), Some("de"));
         assert!(old.language_hints.is_empty() && !old.translate);
+    }
+
+    #[test]
+    fn reads_language_model_providers_and_skips_broken_ones() {
+        let answer = json!({"llmProviders": [
+            {"id": "openai-compatible", "name": "LM Studio",
+             "models": [{"id": "gemma", "name": "Gemma"}, {"id": "qwen"}, {"name": "no id"}],
+             "defaultModel": "gemma", "efforts": [{"id": "low", "name": "Low"}],
+             "defaultEffort": "low", "temperature": true, "ready": true, "timeoutSeconds": 300},
+            {"name": "without ID"},
+            {"id": "bare", "models": "none", "ready": "yes"}
+        ]});
+        let providers = LlmProvider::list(&answer);
+        assert_eq!(providers.len(), 2);
+        let first = &providers[0];
+        assert_eq!(first.name, "LM Studio");
+        assert_eq!(
+            first.models,
+            [
+                LlmChoice {
+                    id: "gemma".into(),
+                    name: "Gemma".into()
+                },
+                LlmChoice {
+                    id: "qwen".into(),
+                    name: "qwen".into()
+                }
+            ]
+        );
+        assert_eq!(first.default_effort.as_deref(), Some("low"));
+        assert!(first.temperature && first.ready);
+        assert_eq!(first.timeout_seconds, Some(300));
+        let bare = &providers[1];
+        assert_eq!(bare.name, "bare");
+        assert!(bare.models.is_empty() && !bare.ready && !bare.temperature);
+        // What a plugin writes reads back the same.
+        let written = json!({"llmProviders": [serde_json::to_value(first).unwrap()]});
+        assert_eq!(LlmProvider::list(&written), std::slice::from_ref(first));
+        assert!(LlmProvider::list(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn writes_language_model_requests_without_unset_members() {
+        let plain = LlmRequest {
+            provider_id: "openai-compatible".into(),
+            system_prompt: "Fix it.".into(),
+            user_text: "hello".into(),
+            ..LlmRequest::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            json!({"providerId": "openai-compatible", "systemPrompt": "Fix it.", "userText": "hello"})
+        );
+        let all = LlmRequest {
+            model: Some("gemma".into()),
+            temperature: Some(Temperature::Custom { value: 0.7 }),
+            effort: Some("high".into()),
+            ..plain.clone()
+        };
+        let written = serde_json::to_value(&all).unwrap();
+        assert_eq!(
+            written["temperature"],
+            json!({"mode": "custom", "value": 0.7})
+        );
+        assert_eq!(written["effort"], "high");
+        assert_eq!(serde_json::from_value::<LlmRequest>(written).unwrap(), all);
+        assert_eq!(
+            serde_json::to_value(Temperature::ProviderDefault).unwrap(),
+            json!({"mode": "providerDefault"})
+        );
     }
 
     #[test]
