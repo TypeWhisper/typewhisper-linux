@@ -397,6 +397,10 @@ msgid "TypeWhisper could not check this license with the licensing service for t
 msgstr ""
 
 #: crates/typewhisper/src/app/license.rs
+msgid "An activation that TypeWhisper still has to end could not be saved in the keyring. TypeWhisper tries again while it is running. Until then, the activation may take up one of the key's devices; you can also release it in Polar's customer portal."
+msgstr ""
+
+#: crates/typewhisper/src/app/license.rs
 msgid "Polar does not know this key. Check it against your purchase email."
 msgstr ""
 
