@@ -677,6 +677,21 @@ impl Recorder {
         self.finish()
     }
 
+    /// Stops like [`Recorder::stop`], but waits at most `limit` for the
+    /// recording thread, as when the app quits: a thread that hangs must not
+    /// keep it from quitting. `None` once the limit passed.
+    pub fn stop_within(mut self, limit: Duration) -> Option<Result<Recorded, String>> {
+        let done = self.done.take()?;
+        self.capture.stop_take();
+        match done.recv_timeout(limit) {
+            Ok(recorded) => Some(recorded),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Some(Err(tr("The recorder stopped unexpectedly.")))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+        }
+    }
+
     fn finish(&mut self) -> Result<Recorded, String> {
         let Some(done) = self.done.take() else {
             return Err(tr("The recorder stopped unexpectedly."));
@@ -1053,6 +1068,39 @@ mod tests {
         capture.stop_take();
         assert!(!capture.keep_reading(Instant::now() + TAIL_LIMIT));
         assert_eq!(done.recv().unwrap().unwrap().samples.len(), CHUNK_SAMPLES);
+    }
+
+    #[test]
+    fn a_stop_before_quitting_does_not_wait_for_a_thread_that_hangs() {
+        // No thread reads the stream, as after its thread hung or died with
+        // the recording in hand.
+        let (take, done, meter) =
+            Take::new(Vec::new(), SharedGain::default(), Box::new(|_: &[f32]| {}));
+        let capture = Capture::new(0, Holder::Take(Box::new(take)), false);
+        let recorder = Recorder {
+            capture: Arc::clone(&capture),
+            meter,
+            done: Some(done),
+        };
+        let asked = Instant::now();
+        assert!(recorder.stop_within(Duration::from_millis(50)).is_none());
+        assert!(asked.elapsed() < Duration::from_secs(5));
+        // A thread that hands the recording over in time.
+        let (take, done, meter) =
+            Take::new(Vec::new(), SharedGain::default(), Box::new(|_: &[f32]| {}));
+        let capture = Capture::new(0, Holder::Take(Box::new(take)), false);
+        let recorder = Recorder {
+            capture: Arc::clone(&capture),
+            meter,
+            done: Some(done),
+        };
+        let thread = std::thread::spawn(move || {
+            while capture.keep_reading(Instant::now() + TAIL_LIMIT) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        assert!(recorder.stop_within(Duration::from_secs(5)).is_some());
+        thread.join().unwrap();
     }
 
     #[test]

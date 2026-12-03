@@ -1,0 +1,14 @@
+[package]
+name = "tw-plugin-elevenlabs"
+description = "ElevenLabs cloud transcription plugin for TypeWhisper, with the Scribe v3, Scribe v2 and Scribe v2 Medical models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tw-cloud-plugin.workspace = true
+tw-openai-transcription.workspace = true
+serde_json.workspace = true

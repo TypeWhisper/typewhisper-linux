@@ -20,6 +20,9 @@
 //! `CancelKeyPressed`. An extension names what it can do with `Features` when it
 //! sees the app; one without `cancel-key` leaves Esc alone. `Warning` shows a
 //! text in the indicator, such as the one after the first of two Esc presses.
+//! An extension with `indicator-layout` draws the indicator as the user set it
+//! on Appearance, from `IndicatorLayout`, knows the state `ready` for an
+//! indicator that always shows, and shows `Notice` in a card beside it.
 //! Each addition keeps protocol version 1: an older extension ignores the new
 //! signals and never calls the new methods.
 
@@ -37,6 +40,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const EXTENSION_NAME: &str = "com.typewhisper.TypeWhisper.ShellExtension";
 /// The extension's feature for taking Esc while a dictation runs.
 const CANCEL_KEY: &str = "cancel-key";
+/// The extension's feature for the indicator's layout, the state `ready` and
+/// the notice card.
+const INDICATOR_LAYOUT: &str = "indicator-layout";
 
 const XML: &str = r#"<node>
   <interface name="com.typewhisper.TypeWhisper.Shell">
@@ -96,6 +102,16 @@ const XML: &str = r#"<node>
     <signal name="Warning">
       <arg type="u" name="version"/>
       <arg type="s" name="text"/>
+    </signal>
+    <signal name="IndicatorLayout">
+      <arg type="u" name="version"/>
+      <arg type="s" name="layout"/>
+    </signal>
+    <signal name="Notice">
+      <arg type="u" name="version"/>
+      <arg type="s" name="title"/>
+      <arg type="s" name="text"/>
+      <arg type="u" name="milliseconds"/>
     </signal>
   </interface>
 </node>"#;
@@ -163,9 +179,18 @@ impl Extension {
     }
 
     fn takes_cancel_key(&self) -> bool {
+        self.has(CANCEL_KEY)
+    }
+
+    fn takes_indicator_layout(&self) -> bool {
+        self.has(INDICATOR_LAYOUT)
+    }
+
+    /// The owner named `feature` among its features.
+    fn has(&self, feature: &str) -> bool {
         match (&self.owner, &self.features) {
             (Some(owner), Some((sender, features))) => {
-                owner == sender && features.iter().any(|f| f == CANCEL_KEY)
+                owner == sender && features.iter().any(|f| f == feature)
             }
             _ => false,
         }
@@ -187,6 +212,8 @@ pub struct ShellBridge {
     /// Esc is wanted now, for an extension that comes along.
     cancel_key: Rc<Cell<bool>>,
     cancel_pressed: Rc<RefCell<Option<Handler>>>,
+    /// The indicator's layout as JSON, for an extension that comes along.
+    layout: Rc<RefCell<String>>,
 }
 
 impl ShellBridge {
@@ -207,70 +234,79 @@ impl ShellBridge {
         let known = Rc::clone(&extension);
         let changed = Rc::clone(&extension_changed);
         let pressed = Rc::clone(&cancel_pressed);
+        let layout = Rc::new(RefCell::new(String::new()));
+        let current_layout = Rc::clone(&layout);
         let registration = connection
             .register_object(PATH, &interface)
-            .method_call(move |_, sender, _, _, method, params, invocation| {
-                match method {
-                    "Features" => {
-                        let named = params
-                            .get::<(u32, Vec<String>)>()
-                            .filter(|(version, _)| *version == PROTOCOL_VERSION);
-                        invocation.return_value(None);
-                        if let (Some((_, features)), Some(sender)) = (named, sender) {
-                            known.borrow_mut().features = Some((sender.to_owned(), features));
-                            if let Some(handler) = changed.borrow().as_ref() {
+            .method_call(
+                move |connection, sender, _, _, method, params, invocation| {
+                    match method {
+                        "Features" => {
+                            let named = params
+                                .get::<(u32, Vec<String>)>()
+                                .filter(|(version, _)| *version == PROTOCOL_VERSION);
+                            invocation.return_value(None);
+                            if let (Some((_, features)), Some(sender)) = (named, sender) {
+                                known.borrow_mut().features = Some((sender.to_owned(), features));
+                                // It listens by now, and its indicator starts
+                                // with the default layout.
+                                if known.borrow().takes_indicator_layout() {
+                                    emit_layout(&connection, &current_layout.borrow());
+                                }
+                                if let Some(handler) = changed.borrow().as_ref() {
+                                    handler();
+                                }
+                            }
+                            return;
+                        }
+                        "CancelKeyPressed" => {
+                            let from_extension = sender.is_some()
+                                && known.borrow().owner.as_deref() == sender
+                                && params.get::<(u32,)>() == Some((PROTOCOL_VERSION,));
+                            invocation.return_value(None);
+                            if from_extension && let Some(handler) = pressed.borrow().as_ref() {
                                 handler();
                             }
+                            return;
                         }
-                        return;
-                    }
-                    "CancelKeyPressed" => {
-                        let from_extension = sender.is_some()
-                            && known.borrow().owner.as_deref() == sender
-                            && params.get::<(u32,)>() == Some((PROTOCOL_VERSION,));
-                        invocation.return_value(None);
-                        if from_extension && let Some(handler) = pressed.borrow().as_ref() {
-                            handler();
-                        }
-                        return;
-                    }
-                    "GetMenu" => {
-                        if params.get::<(u32,)>() == Some((PROTOCOL_VERSION,)) {
-                            let menu = current_menu.borrow().clone();
-                            invocation.return_value(Some(&(menu,).to_variant()));
-                        } else {
-                            invocation.return_error(
-                                gio::DBusError::NotSupported,
-                                "unsupported protocol version",
-                            );
-                        }
-                        return;
-                    }
-                    "ActivateMenuItem" => {
-                        let item = params
-                            .get::<(u32, String, HashMap<String, glib::Variant>)>()
-                            .filter(|(version, _, _)| *version == PROTOCOL_VERSION);
-                        // Answered first: the entry may open a window or quit.
-                        invocation.return_value(None);
-                        if let Some((_, id, platform_data)) = item {
-                            let token = platform_data
-                                .get("activation-token")
-                                .and_then(|token| token.get::<String>())
-                                .filter(|token| !token.is_empty());
-                            if let Some(handler) = chosen.borrow().as_ref() {
-                                handler(&id, token);
+                        "GetMenu" => {
+                            if params.get::<(u32,)>() == Some((PROTOCOL_VERSION,)) {
+                                let menu = current_menu.borrow().clone();
+                                invocation.return_value(Some(&(menu,).to_variant()));
+                            } else {
+                                invocation.return_error(
+                                    gio::DBusError::NotSupported,
+                                    "unsupported protocol version",
+                                );
                             }
+                            return;
                         }
-                        return;
+                        "ActivateMenuItem" => {
+                            let item = params
+                                .get::<(u32, String, HashMap<String, glib::Variant>)>()
+                                .filter(|(version, _, _)| *version == PROTOCOL_VERSION);
+                            // Answered first: the entry may open a window or quit.
+                            invocation.return_value(None);
+                            if let Some((_, id, platform_data)) = item {
+                                let token = platform_data
+                                    .get("activation-token")
+                                    .and_then(|token| token.get::<String>())
+                                    .filter(|token| !token.is_empty());
+                                if let Some(handler) = chosen.borrow().as_ref() {
+                                    handler(&id, token);
+                                }
+                            }
+                            return;
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
-                let from_kwin = sender.is_some() && sender == script_sender.borrow().as_deref();
-                if let Some(report) = focus_report(method, &params, from_kwin) {
-                    *target.borrow_mut() = report;
-                }
-                invocation.return_value(None);
-            })
+                    let from_kwin = sender.is_some() && sender == script_sender.borrow().as_deref();
+                    if let Some(report) = focus_report(method, &params, from_kwin) {
+                        *target.borrow_mut() = report;
+                    }
+                    invocation.return_value(None);
+                },
+            )
             .build()?;
         Ok(Self {
             connection,
@@ -283,6 +319,7 @@ impl ShellBridge {
             extension_changed,
             cancel_key: Rc::default(),
             cancel_pressed,
+            layout,
         })
     }
 
@@ -311,6 +348,7 @@ impl ShellBridge {
         *self.extension_changed.borrow_mut() = Some(Box::new(changed));
         let menu = Rc::clone(&self.menu);
         let cancel_key = Rc::clone(&self.cancel_key);
+        let layout = Rc::clone(&self.layout);
         let appeared = Rc::clone(&self.extension);
         let vanished = Rc::clone(&self.extension);
         let focused = Rc::clone(&self.focused);
@@ -325,6 +363,10 @@ impl ShellBridge {
                 emit_menu(&connection, &menu.borrow());
                 if cancel_key.get() {
                     emit_cancel_key(&connection, true);
+                }
+                // It may have named its features before the app saw it own the name.
+                if appeared.borrow().takes_indicator_layout() {
+                    emit_layout(&connection, &layout.borrow());
                 }
                 if let Some(handler) = changed.borrow().as_ref() {
                     handler();
@@ -375,6 +417,36 @@ impl ShellBridge {
         *self.cancel_pressed.borrow_mut() = Some(Box::new(pressed));
     }
 
+    /// The extension draws the indicator as the user set it on Appearance.
+    pub fn takes_indicator_layout(&self) -> bool {
+        self.extension.borrow().takes_indicator_layout()
+    }
+
+    /// Hands the extension the indicator's layout and the details its
+    /// content names, as [`crate::indicator::protocol_json`] gives them.
+    pub fn set_indicator_layout(&self, layout: String) {
+        if *self.layout.borrow() == layout {
+            return;
+        }
+        if self.takes_indicator_layout() {
+            emit_layout(&self.connection, &layout);
+        }
+        *self.layout.borrow_mut() = layout;
+    }
+
+    /// Shows `text` under `title` in the notice card for `duration`; empty
+    /// text hides it.
+    pub fn show_notice(&self, title: &str, text: &str, duration: std::time::Duration) {
+        let milliseconds = u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
+        let _ = self.connection.emit_signal(
+            None,
+            PATH,
+            INTERFACE,
+            "Notice",
+            Some(&(PROTOCOL_VERSION, title, text, milliseconds).to_variant()),
+        );
+    }
+
     /// Shows `text` in the indicator in place of the waveform or the step,
     /// until the state changes; empty text removes it.
     pub fn set_warning(&self, text: &str) {
@@ -407,10 +479,12 @@ impl ShellBridge {
         );
     }
 
-    /// `state` is `idle`, `recording`, `processing`, `inserting`, `copied`,
-    /// `error` or `cancelled`. `text` names the state in words; for `copied`,
-    /// `error` and `cancelled` the indicator shows it. A new state ends a warning. An
-    /// extension that does not know a state shows `text` until `idle` follows.
+    /// `state` is `idle`, `ready`, `recording`, `processing`, `inserting`,
+    /// `copied`, `error` or `cancelled`; `ready` only for an extension that
+    /// [takes the layout](Self::takes_indicator_layout). `text` names the
+    /// state in words; for `copied`, `error` and `cancelled` the indicator
+    /// shows it. A new state ends a warning. An extension that does not know
+    /// a state shows `text` until `idle` follows.
     pub fn set_state(&self, state: &str, text: &str) {
         let _ = self.connection.emit_signal(
             None,
@@ -445,6 +519,19 @@ fn emit_cancel_key(connection: &gio::DBusConnection, taken: bool) {
         INTERFACE,
         "CancelKey",
         Some(&(PROTOCOL_VERSION, taken).to_variant()),
+    );
+}
+
+fn emit_layout(connection: &gio::DBusConnection, layout: &str) {
+    if layout.is_empty() {
+        return;
+    }
+    let _ = connection.emit_signal(
+        None,
+        PATH,
+        INTERFACE,
+        "IndicatorLayout",
+        Some(&(PROTOCOL_VERSION, layout).to_variant()),
     );
 }
 
@@ -486,6 +573,21 @@ mod tests {
         // A former owner named them, not the one that runs now.
         assert!(!extension(Some(":1.7"), features(":1.5")).shows_menu());
         assert!(!extension(None, features(":1.5")).shows_menu());
+    }
+
+    #[test]
+    fn only_an_extension_that_names_the_feature_takes_the_layout() {
+        let extension = |features: &[&str]| Extension {
+            owner: Some(":1.5".to_owned()),
+            features: Some((
+                ":1.5".to_owned(),
+                features.iter().map(|f| (*f).to_owned()).collect(),
+            )),
+        };
+        assert!(extension(&[CANCEL_KEY, INDICATOR_LAYOUT]).takes_indicator_layout());
+        // An extension from before Appearance draws the indicator as it always did.
+        assert!(!extension(&[CANCEL_KEY]).takes_indicator_layout());
+        assert!(extension(&[CANCEL_KEY]).takes_cancel_key());
     }
 
     #[test]

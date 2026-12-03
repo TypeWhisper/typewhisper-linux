@@ -1,12 +1,21 @@
-//! Advanced, as on macOS: the Recording group, with when a local model is
-//! unloaded, how short or quiet recordings are judged, and what Esc does
-//! while a dictation runs; the local API server; and the command line tool.
+//! Advanced, as on macOS: Managed Settings while an administrator manages
+//! any; Support Diagnostics, with the error log, the support report and, as
+//! on Windows, the diagnostic log; the Recording group: when a local model
+//! is unloaded, how short or quiet recordings are judged, and what Esc does
+//! while a dictation runs; then Spoken Punctuation and clearing the usage
+//! statistics; the local API server; and the command line tool.
+
+use std::cell::RefCell;
 
 use adw::prelude::*;
 use tw_platform::i18n::{tr, tr_with};
 
+use crate::diagnostics::log::RETENTION_CHOICES;
 use crate::engine_setup::AutoUnload;
 use crate::hotkeys::CancellationBehavior;
+use crate::managed::Row;
+use crate::postprocessing::punctuation::Scenario;
+use crate::postprocessing::punctuation::profiles::{Strategy, Verification};
 
 /// Why Esc cannot cancel, if it cannot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,13 +29,49 @@ pub enum EscapeNote {
     Taken,
 }
 
+/// What Spoken Punctuation lacks to offer a strategy, as on macOS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PunctuationMissing {
+    /// A single spoken language: the engine detects it, or picks among
+    /// several.
+    Language,
+    Engine,
+    /// A profile, while the engine is not running.
+    Profile,
+}
+
+/// What Spoken Punctuation shows for the engine, model and language in use.
+pub struct PunctuationView<'a> {
+    /// Such as "Whisper • Base • German".
+    pub summary: &'a str,
+    pub strategy: Strategy,
+    pub verification: Verification,
+}
+
 pub struct AdvancedPage {
     pub page: adw::PreferencesPage,
+    pub managed: ManagedGroup,
     /// "Auto-unload model", with the choices in the order of
     /// `AutoUnload::ALL`.
     pub auto_unload: adw::ComboRow,
     pub quiet_clips: adw::SwitchRow,
     pub cancellation: adw::ComboRow,
+    pub error_log: gtk::Button,
+    pub export_report: gtk::Button,
+    pub keep_log: adw::SwitchRow,
+    /// "Keep entries for", with the days of `RETENTION_CHOICES`.
+    pub retention: adw::ComboRow,
+    log_row: adw::ActionRow,
+    pub export_log: gtk::Button,
+    pub delete_log: gtk::Button,
+    punctuation: adw::PreferencesGroup,
+    /// "Strategy", with the choices in the order of `Strategy::ALL`.
+    pub punctuation_strategy: adw::ComboRow,
+    punctuation_status: adw::ActionRow,
+    /// Opens the phrases to test the engine with.
+    pub punctuation_test: gtk::Button,
+    /// "Clear Usage Statistics", which asks first.
+    pub clear_statistics: adw::ButtonRow,
     pub api_enabled: adw::SwitchRow,
     pub api_token_required: adw::SwitchRow,
     /// Warns while the server runs without a token.
@@ -72,6 +117,86 @@ impl AdvancedPage {
         recording.add(&auto_unload);
         recording.add(&quiet_clips);
         recording.add(&cancellation);
+
+        let error_log = super::button(&tr("Show"));
+        let error_log_row = super::row(
+            &tr("Error Log"),
+            &tr("Errors TypeWhisper recorded, such as failed dictations."),
+            "dialog-warning-symbolic",
+        );
+        error_log_row.add_suffix(&error_log);
+        let export_report = super::button(&tr("Export…"));
+        let report_row = super::row(
+            &tr("Export Diagnostics"),
+            &tr(
+                "Creates a JSON support report with app, system, desktop, permission, plugin, settings and audio device diagnostics. It contains no API keys, dictated text or audio. Microphone names may contain personal names.",
+            ),
+            "document-save-symbolic",
+        );
+        report_row.add_suffix(&export_report);
+        let keep_log = super::switch_row(
+            &tr("Keep diagnostic log"),
+            &tr(
+                "Records dictation steps, timings, settings choices such as the engine, and error types on this device. It never contains dictated text, clipboard contents, window titles, file names or error messages, and it is never sent automatically. Turning the log off deletes it.",
+            ),
+            "text-x-generic-symbolic",
+        );
+        let days: Vec<String> = RETENTION_CHOICES.iter().map(|d| days_title(*d)).collect();
+        let days: Vec<&str> = days.iter().map(String::as_str).collect();
+        let retention = adw::ComboRow::builder()
+            .title(tr("Keep entries for"))
+            .subtitle(tr("Older entries are deleted automatically."))
+            .model(&gtk::StringList::new(&days))
+            .build();
+        retention.add_prefix(&gtk::Image::from_icon_name(
+            "preferences-system-time-symbolic",
+        ));
+        let export_log = super::button(&tr("Export…"));
+        let delete_log = super::button(&tr("Delete"));
+        let log_row = super::row(
+            &tr("Diagnostic Log"),
+            &tr("Export the log and attach it when you contact support."),
+            "document-send-symbolic",
+        );
+        log_row.add_suffix(&export_log);
+        log_row.add_suffix(&delete_log);
+        let support = adw::PreferencesGroup::builder()
+            .title(tr("Support Diagnostics"))
+            .build();
+        support.add(&error_log_row);
+        support.add(&report_row);
+        support.add(&keep_log);
+        support.add(&retention);
+        support.add(&log_row);
+
+        let titles: Vec<String> = Strategy::ALL.iter().map(|s| strategy_title(*s)).collect();
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let punctuation_strategy = adw::ComboRow::builder()
+            .title(tr("Strategy"))
+            .model(&gtk::StringList::new(&titles))
+            .build();
+        super::show_whole_choices(&punctuation_strategy);
+        let punctuation_test = gtk::Button::builder()
+            .label(tr("Test Spoken Punctuation…"))
+            .valign(gtk::Align::Center)
+            .build();
+        let punctuation_status = adw::ActionRow::new();
+        punctuation_status.add_suffix(&punctuation_test);
+        let punctuation = adw::PreferencesGroup::builder()
+            .title(tr("Spoken Punctuation"))
+            .build();
+        punctuation.add(&punctuation_strategy);
+        punctuation.add(&punctuation_status);
+        let managed = ManagedGroup::new();
+        let clear_statistics = adw::ButtonRow::builder()
+            .title(tr("Clear Usage Statistics"))
+            .build();
+        clear_statistics.add_css_class("destructive-action");
+        let statistics = adw::PreferencesGroup::builder()
+            .title(tr("Usage Statistics"))
+            .build();
+        statistics.add(&clear_statistics);
+
         let api_enabled = adw::SwitchRow::builder()
             .title(tr("Enable API Server"))
             .subtitle(tr(
@@ -113,15 +238,32 @@ impl AdvancedPage {
             .title(tr("Usage Examples"))
             .build();
         let page = adw::PreferencesPage::new();
+        page.add(&managed.group);
+        page.add(&support);
         page.add(&recording);
+        page.add(&punctuation);
+        page.add(&statistics);
         page.add(&api);
         page.add(&cli);
         page.add(&examples);
         let page = Self {
             page,
+            managed,
             auto_unload,
             quiet_clips,
             cancellation,
+            error_log,
+            export_report,
+            keep_log,
+            retention,
+            log_row,
+            export_log,
+            delete_log,
+            punctuation,
+            punctuation_strategy,
+            punctuation_status,
+            punctuation_test,
+            clear_statistics,
             api_enabled,
             api_token_required,
             api_open,
@@ -131,7 +273,52 @@ impl AdvancedPage {
             examples,
         };
         page.show_escape(EscapeNote::None);
+        page.show_punctuation(Err(PunctuationMissing::Language));
         page
+    }
+
+    /// Shows the strategy for the engine, model and language in use, or why
+    /// there is none.
+    pub fn show_punctuation(&self, view: Result<PunctuationView, PunctuationMissing>) {
+        let view = match view {
+            Ok(view) => view,
+            Err(note) => {
+                self.punctuation.set_description(Some(&match note {
+                    PunctuationMissing::Language => {
+                        tr("Set a spoken language to configure punctuation behavior.")
+                    }
+                    PunctuationMissing::Engine => {
+                        tr("Select a transcription engine to configure punctuation behavior.")
+                    }
+                    PunctuationMissing::Profile => {
+                        tr("No punctuation profile is available for the current selection.")
+                    }
+                }));
+                self.punctuation_strategy.set_visible(false);
+                self.punctuation_status.set_visible(false);
+                return;
+            }
+        };
+        self.punctuation.set_description(Some(view.summary));
+        let index = Strategy::ALL
+            .iter()
+            .position(|s| *s == view.strategy)
+            .unwrap_or_default();
+        self.punctuation_strategy.set_selected(index as u32);
+        self.punctuation_strategy
+            .set_subtitle(&strategy_description(view.strategy));
+        self.punctuation_status
+            .set_title(&verification_text(view.verification));
+        self.punctuation_strategy.set_visible(true);
+        self.punctuation_status.set_visible(true);
+    }
+
+    /// The strategy the user picked.
+    pub fn punctuation_strategy(&self) -> Strategy {
+        Strategy::ALL
+            .get(self.punctuation_strategy.selected() as usize)
+            .copied()
+            .unwrap_or(Strategy::Automatic)
     }
 
     pub fn show_auto_unload(&self, choice: AutoUnload) {
@@ -164,6 +351,27 @@ impl AdvancedPage {
             .get(self.cancellation.selected() as usize)
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Shows whether the diagnostic log is kept, and for how long; the
+    /// retention and the log's buttons only while it is.
+    pub fn show_diagnostic_log(&self, enabled: bool, retention_days: u32) {
+        self.keep_log.set_active(enabled);
+        let index = RETENTION_CHOICES
+            .iter()
+            .position(|d| *d == retention_days)
+            .unwrap_or_default();
+        self.retention.set_selected(index as u32);
+        self.retention.set_visible(enabled);
+        self.log_row.set_visible(enabled);
+    }
+
+    /// The retention the user picked, in days.
+    pub fn retention_days(&self) -> u32 {
+        RETENTION_CHOICES
+            .get(self.retention.selected() as usize)
+            .copied()
+            .unwrap_or(crate::diagnostics::log::DEFAULT_RETENTION_DAYS)
     }
 
     /// Explains the choices and, where Esc cannot cancel, says why first.
@@ -290,4 +498,180 @@ fn example(label: &str, command: &str) -> (adw::ActionRow, gtk::Button) {
     ))]);
     row.add_suffix(&button);
     (row, button)
+}
+
+pub fn strategy_title(strategy: Strategy) -> String {
+    match strategy {
+        Strategy::NativeOnly => tr("Native"),
+        Strategy::Automatic => tr("Automatic"),
+        Strategy::FallbackOnly => tr("Fallback"),
+    }
+}
+
+fn strategy_description(strategy: Strategy) -> String {
+    match strategy {
+        Strategy::NativeOnly => tr("Use the engine output unchanged."),
+        Strategy::Automatic => {
+            tr("Prefer native punctuation and only fix visible spoken commands.")
+        }
+        Strategy::FallbackOnly => tr("Always apply spoken punctuation fallback rules."),
+    }
+}
+
+fn verification_text(verification: Verification) -> String {
+    match verification {
+        Verification::Unknown => tr("Unverified"),
+        Verification::VendorHint => tr("Suggested default"),
+        Verification::UserVerifiedGood => tr("Verified: native works"),
+        Verification::UserVerifiedBad => tr("Verified: fallback needed"),
+    }
+}
+
+/// The answers of the punctuation test: Keep Automatic, Use Fallback and
+/// Native Works.
+pub const TEST_KEEP: &str = "keep";
+pub const TEST_FALLBACK: &str = "fallback";
+pub const TEST_NATIVE: &str = "native";
+
+/// Phrases to dictate with the engine in use, and what each should give, as
+/// the macOS sheet. `summary` names the engine, model and language.
+pub fn punctuation_test(summary: &str, scenarios: &[Scenario]) -> adw::AlertDialog {
+    // Wide, so that the phrases fit on one line.
+    let dialog = adw::AlertDialog::builder()
+        .prefer_wide_layout(true)
+        .heading(tr("Test Spoken Punctuation"))
+        .body(tr_with(
+            "Use these phrases with {selection} in any text field. If the native output already \
+             matches the expected result, keep Native. Otherwise use Fallback for this \
+             combination.",
+            &[("selection", summary)],
+        ))
+        .build();
+    if scenarios.is_empty() {
+        let none = gtk::Label::builder()
+            .label(tr("No guided phrases are available for this language yet."))
+            .wrap(true)
+            .css_classes(["dim-label"])
+            .build();
+        dialog.set_extra_child(Some(&none));
+    } else {
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        for scenario in scenarios {
+            let row = adw::ActionRow::builder()
+                .title(&scenario.spoken)
+                .subtitle(tr_with("Expected: {text}", &[("text", &scenario.expected)]))
+                .title_selectable(true)
+                .use_markup(false)
+                .build();
+            list.append(&row);
+        }
+        dialog.set_extra_child(Some(&list));
+    }
+    dialog.add_responses(&[
+        (TEST_KEEP, &tr("Keep Automatic")),
+        (TEST_FALLBACK, &tr("Use Fallback")),
+        (TEST_NATIVE, &tr("Native Works")),
+    ]);
+    dialog.set_response_appearance(TEST_NATIVE, adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some(TEST_NATIVE));
+    dialog.set_close_response(TEST_KEEP);
+    dialog
+}
+
+/// Managed Settings: the values an administrator set, what is wrong with
+/// them, and when they were read. Read-only, as on macOS.
+pub struct ManagedGroup {
+    group: adw::PreferencesGroup,
+    /// The rows of the values and problems shown now.
+    rows: RefCell<Vec<adw::ActionRow>>,
+    checked: adw::ActionRow,
+    pub refresh: gtk::Button,
+}
+
+impl ManagedGroup {
+    fn new() -> Self {
+        let group = adw::PreferencesGroup::builder()
+            .title(tr("Managed Settings"))
+            .visible(false)
+            .build();
+        let refresh = gtk::Button::builder()
+            .label(tr("Refresh"))
+            .valign(gtk::Align::Center)
+            .build();
+        let checked = adw::ActionRow::builder()
+            .subtitle(tr(
+                "TypeWhisper checks again every 30 seconds and when it becomes active.",
+            ))
+            .use_markup(false)
+            .build();
+        checked.add_suffix(&refresh);
+        group.add(&checked);
+        Self {
+            group,
+            rows: RefCell::default(),
+            checked,
+            refresh,
+        }
+    }
+
+    /// Shows the values with their scope, each in a row that a screen
+    /// reader reads as one line, such as "AllowCloudTranscription, Enforced ·
+    /// Off", then each problem in a row of its own.
+    pub fn show(
+        &self,
+        visible: bool,
+        summary: &str,
+        rows: &[Row],
+        problems: &[String],
+        checked: Option<&str>,
+    ) {
+        self.group.set_visible(visible);
+        self.group.set_description(Some(summary));
+        for row in self.rows.take() {
+            self.group.remove(&row);
+        }
+        self.group.remove(&self.checked);
+        let mut shown = Vec::new();
+        for row in rows {
+            let line = adw::ActionRow::builder()
+                .title(row.name)
+                .subtitle(format!("{} · {}", row.scope, row.value))
+                .use_markup(false)
+                .subtitle_selectable(true)
+                .build();
+            if row.invalid {
+                line.add_css_class("tw-failed");
+            }
+            shown.push(line);
+        }
+        for problem in problems {
+            let line = adw::ActionRow::builder()
+                .title(problem.as_str())
+                .title_lines(0)
+                .title_selectable(true)
+                .use_markup(false)
+                .build();
+            line.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+            shown.push(line);
+        }
+        for line in &shown {
+            self.group.add(line);
+        }
+        self.checked.set_title(checked.unwrap_or_default());
+        self.group.add(&self.checked);
+        *self.rows.borrow_mut() = shown;
+    }
+}
+
+fn days_title(days: u32) -> String {
+    match days {
+        1 => tr("1 day"),
+        3 => tr("3 days"),
+        7 => tr("7 days"),
+        14 => tr("14 days"),
+        _ => tr("30 days"),
+    }
 }

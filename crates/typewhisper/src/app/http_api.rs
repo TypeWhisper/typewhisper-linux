@@ -147,7 +147,7 @@ pub(super) fn start(app: &Rc<App>) {
                 .map(|a| a.token.clone());
             if let Some(token) = token.filter(|t| !t.is_empty()) {
                 button.clipboard().set_text(&token);
-                app.toast(&tr("Copied to clipboard"));
+                app.notice(&tr("Copied to clipboard"));
             }
         }
     ));
@@ -158,7 +158,7 @@ pub(super) fn start(app: &Rc<App>) {
             app,
             move |button| {
                 button.clipboard().set_text(&text);
-                app.toast(&tr("Copied to clipboard"));
+                app.notice(&tr("Copied to clipboard"));
             }
         ));
     }
@@ -1198,7 +1198,7 @@ fn dictation_stop(app: &Rc<App>) -> Response {
             id
         }
     };
-    stop_recording(Rc::clone(app));
+    stop_recording(Rc::clone(app), false);
     Response::json(200, &json!({"id": id, "status": "stopped"}))
 }
 

@@ -1,19 +1,27 @@
 //! The app: the settings window, the hotkeys, and the flow from recording to
 //! transcription to insertion.
 
+mod appearance;
 mod discover;
 mod feedback;
+mod files;
 mod general;
 mod http_api;
 mod installer;
+mod managed;
 mod microphone;
 mod packages;
 mod preroll;
+mod setup;
+mod support;
+mod text_processing;
+mod usage;
+mod vocabulary;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -36,11 +44,14 @@ use tw_plugin_host::{Host, InstalledPlugin, PluginError, PluginProcess, discover
 use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, error_kind};
 
 use crate::APP_ID;
+use crate::announce::{self, Urgency};
 use crate::cloud::{self, ApiKeyGroup};
+use crate::diagnostics::error_log::Category;
 use crate::engine_setup::{
     AutoUnload, CallError, Configured, Effect, Ending, EngineSetup, ForDictation, Found, Idle,
-    Input, ModelInfo, ModelState, Outcome, Request, Started, Step,
+    Input, ModelAction, ModelInfo, ModelState, Outcome, Request, Started, Step,
 };
+use crate::error_log_window::ErrorLogWindow;
 use crate::formatting;
 use crate::hotkeys::{
     self, Action as Hotkey, CancelTarget, CancellationBehavior, EscapeConfirmation, EscapeGrab,
@@ -49,22 +60,33 @@ use crate::hotkeys::{
 };
 use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
-use crate::languages::{self, LanguageSelection, Task};
+use crate::languages::{self, LanguageSelection, Task, TextLanguages};
+use crate::launch::{self, Destination};
 use crate::output::{self, Delivery, Preferences, ReviewReason, Target};
 use crate::overlay::Overlay;
 use crate::pages::advanced::{AdvancedPage, EscapeNote};
+use crate::pages::appearance::AppearancePage;
 use crate::pages::dictation::DictationPage;
+use crate::pages::dictionary::DictionaryPage;
 use crate::pages::discover::DiscoverPage;
+use crate::pages::engine::EngineGroup;
+use crate::pages::file_transcription::FileTranscriptionPage;
 use crate::pages::general::GeneralPage;
+use crate::pages::history::HistoryPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
+use crate::pages::snippets::SnippetsPage;
+use crate::pages::statistics::StatisticsPage;
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
+use crate::plugin_settings;
+use crate::postprocessing;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
 use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
+use crate::setup_wizard::SetupWizard;
 use crate::shell_bridge::{FocusedApp, ShellBridge};
 use crate::silence::{self, Detector};
 use crate::sounds::Event as SoundEvent;
@@ -84,8 +106,6 @@ const CLOUD_MODEL_SUMMARY: &str = n_("Runs in the cloud with your API key.");
 const SERVER_SUMMARY: &str = n_("Runs on a server of your choice.");
 /// The macOS plugins' setting for the model a cloud engine uses.
 const SELECTED_PLUGIN_MODEL: &str = "selectedModel";
-/// How long the indicator keeps the result of a dictation on screen.
-const INSERTED_FEEDBACK: Duration = Duration::from_millis(900);
 /// Long enough to read "Copied to clipboard".
 const COPIED_FEEDBACK: Duration = Duration::from_secs(2);
 const ERROR_FEEDBACK: Duration = Duration::from_secs(3);
@@ -101,6 +121,9 @@ const NOTHING_TO_PASTE_FEEDBACK: Duration = Duration::from_millis(2500);
 /// How often recovery recordings past their time are removed while the app
 /// runs; it also does so at the start, at each recording and on Recovery.
 const RECOVERY_CLEANUP: Duration = Duration::from_secs(60 * 60);
+/// How long quitting waits for a recording to stop; its tail takes a second
+/// at most.
+const QUIT_RECORDER_WAIT: Duration = Duration::from_secs(2);
 /// How long a model that loads again for a dictation may take before the
 /// indicator says so, as on macOS: a warm model loads in well under a second.
 const MODEL_LOADING_REVEAL: Duration = Duration::from_millis(750);
@@ -117,6 +140,9 @@ thread_local! {
     /// Set by `--background` until the first activation, which then opens
     /// no window.
     static IN_BACKGROUND: Cell<bool> = const { Cell::new(false) };
+    /// Set at a first start until the first activation, which then opens
+    /// the setup wizard instead of the settings.
+    static SETUP_DUE: RefCell<Option<Weak<App>>> = const { RefCell::new(None) };
 }
 
 /// The window and the pages whose content the app keeps up to date.
@@ -124,11 +150,19 @@ struct Ui {
     window: Rc<SettingsWindow>,
     home: HomePage,
     general: GeneralPage,
+    appearance: AppearancePage,
     dictation: DictationPage,
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
+    files: FileTranscriptionPage,
+    history: HistoryPage,
+    statistics: Rc<StatisticsPage>,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
+    dictionary: Rc<DictionaryPage>,
+    snippets: Rc<SnippetsPage>,
+    setup: SetupWizard,
+    error_log: ErrorLogWindow,
 }
 
 /// Transcription plugins that can run here, NVIDIA Parakeet first as the
@@ -208,6 +242,11 @@ struct State {
     bridge: Option<ShellBridge>,
     /// The indicator on desktops with a layer shell; GNOME has the extension.
     overlay: Option<Overlay>,
+    /// The last announcement for screen readers, which is not said twice.
+    announcements: announce::Recent,
+    /// What the closed settings window is about to say, see
+    /// [`announce::BURST`].
+    announcement_burst: announce::Burst,
     terminal_apps: Option<Rc<TerminalApps>>,
     /// The profiles of the OpenAI-compatible engine, when its plugin is installed.
     server_profiles: Option<Rc<ServerProfiles>>,
@@ -231,6 +270,8 @@ struct State {
     recovering: Option<PathBuf>,
     /// Why the last try of a recovery recording failed, by recording.
     recovery_errors: HashMap<PathBuf, String>,
+    /// The Flatpak's requests to turn Launch at Login on or off.
+    launch_requests: general::PortalRequests,
 }
 
 struct App {
@@ -254,6 +295,8 @@ struct App {
     hotkeys: RefCell<Hotkeys>,
     /// "Change…" waits for the desktop's settings to open.
     configuring: Cell<bool>,
+    /// The punctuation test on Advanced is open.
+    testing_punctuation: Cell<bool>,
     /// What the user does with the tray icon, for `handle_tray`.
     tray_events: async_channel::Sender<tray::Event>,
     /// The recovery recordings, and the file of the recording that runs.
@@ -273,6 +316,20 @@ struct App {
     installer: RefCell<installer::Installer>,
     /// The local HTTP API for the command line tool and other local tools.
     http_api: RefCell<http_api::HttpApi>,
+    /// The dictionary and the snippets.
+    vocabulary: vocabulary::Vocabulary,
+    /// The indicator as the user set it on Appearance.
+    appearance: RefCell<appearance::Appearance>,
+    /// The files on File Transcription and the batch that transcribes them.
+    files: RefCell<files::Files>,
+    /// The settings an administrator manages, and what they allow.
+    managed: RefCell<managed::Managed>,
+    /// History and the usage statistics.
+    usage: usage::Usage,
+    /// The setup wizard's state.
+    wizard: RefCell<setup::Wizard>,
+    /// The Error Log and the diagnostic log.
+    support: RefCell<support::Support>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -284,7 +341,7 @@ struct Recording {
     /// Who transcribes it, for the texts that explain a failure.
     source: Source,
     /// The language and task as they were when it began.
-    options: TranscriptionOptions,
+    asked: Asked,
     /// Its dictation's number.
     run: u64,
     /// The output settings as they were when it began.
@@ -297,6 +354,15 @@ struct Recording {
     microphone: Option<String>,
     /// When it began, which is when an unloaded model began to load again.
     began: Instant,
+    /// The app it is for and who transcribes it, for History.
+    origin: usage::Origin,
+}
+
+/// What a dictation asks of the engine, and the languages of the text it
+/// gives, for the steps after the engine.
+struct Asked {
+    options: TranscriptionOptions,
+    text_languages: TextLanguages,
 }
 
 /// What a dictation's recording gave.
@@ -305,7 +371,8 @@ enum Heard {
     TooShort,
     /// No speech in it, so it did not go to the engine, as on macOS.
     Silent,
-    Text(String),
+    /// The text, and the language the engine found, if it says.
+    Text(String, Option<String>),
 }
 
 /// How a dictation's text left the app.
@@ -317,11 +384,42 @@ enum Delivered {
 
 /// With `--background`, as the autostart file starts it, the app starts
 /// without opening its window. When it runs already, that start leaves it as
-/// it is; any other start opens its window.
+/// it is; any other start opens its window, on the page that `--page`,
+/// `--history`, `--setup` or `--files` asks for, or on File Transcription
+/// with the files given. A page or files come first, so that a start with
+/// `--background` and files opens the window as well.
 pub fn handle_local_options(
     application: &adw::Application,
     options: &glib::VariantDict,
 ) -> std::ops::ControlFlow<glib::ExitCode> {
+    let paths = match launch::files(options) {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("typewhisper: the files given could not be read: {error}");
+            return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+        }
+    };
+    match launch::destination(options, FILES_OPTION, !paths.is_empty()) {
+        Err(message) => {
+            eprintln!("typewhisper: {message}");
+            return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+        }
+        Ok(Some(Destination::Files)) if !paths.is_empty() => {
+            let paths: Vec<gio::File> = paths.iter().map(gio::File::for_commandline_arg).collect();
+            return in_app(application, |application| application.open(&paths, ""));
+        }
+        Ok(Some(Destination::Files)) => {
+            return in_app(application, |application| {
+                application.activate_action(files::OPEN_PAGE, None)
+            });
+        }
+        Ok(Some(Destination::Page(page))) => {
+            return in_app(application, |application| {
+                application.activate_action(launch::SHOW_PAGE, Some(&page.to_variant()))
+            });
+        }
+        Ok(None) => {}
+    }
     let option = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
     if !options.contains(option) {
         return std::ops::ControlFlow::Continue(());
@@ -338,6 +436,38 @@ pub fn handle_local_options(
     std::ops::ControlFlow::Continue(())
 }
 
+/// `--files` opens File Transcription, as on Windows.
+pub const FILES_OPTION: &str = "files";
+
+/// Does `request` in the app that runs, or in this one, which then goes on.
+/// Files given are among the options, so GLib leaves opening them to the
+/// app.
+fn in_app(
+    application: &adw::Application,
+    request: impl FnOnce(&adw::Application),
+) -> std::ops::ControlFlow<glib::ExitCode> {
+    if let Err(error) = application.register(gio::Cancellable::NONE) {
+        eprintln!("typewhisper: {error}");
+        return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+    }
+    request(application);
+    if application.is_remote() {
+        return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+    }
+    std::ops::ControlFlow::Continue(())
+}
+
+/// Files given to the app, from the command line or the file manager, go
+/// to File Transcription, which opens. The app that runs gets them.
+pub fn open(application: &adw::Application, files: &[gio::File], _hint: &str) {
+    let paths: Vec<String> = files
+        .iter()
+        .filter_map(|file| file.path())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    application.activate_action(files::ADD_FILES, Some(&paths.to_variant()));
+}
+
 /// Builds the app. After a restart it opens `restart_page`.
 pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     // The shortcut keeps working after the window is closed.
@@ -350,6 +480,10 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     ));
     application.add_action(&quit);
     application.set_accels_for_action("app.quit", &["<Control>q"]);
+    // The window's own close button is no Tab stop, so the keyboard closes
+    // it as in other GNOME and KDE apps; the app keeps running.
+    application.set_accels_for_action("window.close", &["<Control>w"]);
+    crate::signals::quit_on_signals(application);
 
     // libadwaita has no style for a key that is named in running text, nor
     // for a row's subtitle that warns.
@@ -364,9 +498,17 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
          background-color: color-mix(in srgb, currentColor 10%, transparent); } \
          .tw-badge-accent { color: var(--accent-color); \
          background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent); } \
+         .tw-badge-warning { color: var(--warning-color); \
+         background-color: color-mix(in srgb, var(--warning-bg-color) 22%, transparent); } \
          .tw-count { font-size: smaller; font-weight: bold; min-width: 12px; padding: 1px 5px; \
          border-radius: 999px; background-color: var(--accent-bg-color); \
-         color: var(--accent-fg-color); }",
+         color: var(--accent-fg-color); } \
+         .tw-step { min-width: 28px; min-height: 28px; border-radius: 999px; font-weight: bold; \
+         background-color: color-mix(in srgb, currentColor 10%, transparent); } \
+         .tw-step-active { background-color: var(--accent-bg-color); \
+         color: var(--accent-fg-color); } \
+         .tw-stat { padding: 12px; } \
+         .tw-heat { background-color: var(--accent-bg-color); border-radius: 3px; }",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -378,20 +520,24 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
 
     // Before anything is read or written there.
     tw_platform::make_app_files_private();
-    let ui = build_ui(application);
+    let vocabulary = vocabulary::Vocabulary::load();
+    let ui = build_ui(application, &vocabulary);
     let bridge = application
         .dbus_connection()
         .and_then(|c| ShellBridge::register(c).ok());
     let (setup_inputs, inputs) = async_channel::unbounded();
     let (tray_events, tray_inputs) = async_channel::unbounded();
+    // Before any setting is used, as the managed settings take precedence.
+    let managed = managed::Managed::load();
     let settings = Settings::load();
+    let wizard = setup::Wizard::new(&settings, restart_page, IN_BACKGROUND.get());
+    let support = support::Support::new(&settings);
     let hotkeys = Hotkeys::new(
         load_hotkeys(),
         settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
     );
-    let recovery = tw_platform::data_dir()
-        .map(|dir| dir.join(recovery::DIRECTORY))
-        .unwrap_or_else(|_| PathBuf::from(recovery::DIRECTORY));
+    let data_dir = tw_platform::data_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let recovery = data_dir.join(recovery::DIRECTORY);
     let app = Rc::new(App {
         ui,
         plugin_pages: RefCell::default(),
@@ -409,6 +555,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         status_menu: RefCell::default(),
         hotkeys: RefCell::new(hotkeys),
         configuring: Cell::new(false),
+        testing_punctuation: Cell::new(false),
         tray_events,
         recovery: RefCell::new(Store::new(recovery)),
         microphone: RefCell::default(),
@@ -419,9 +566,20 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
         http_api: RefCell::default(),
+        vocabulary,
+        appearance: RefCell::new(appearance::Appearance::new()),
+        files: RefCell::default(),
+        managed: RefCell::new(managed),
+        usage: usage::Usage::new(&data_dir),
+        wizard: RefCell::new(wizard),
+        support: RefCell::new(support),
     });
+    support::start(&app, application);
+    setup::start(&app, application);
+    vocabulary::start(&app);
     installer::start(&app);
     start_recovery(&app);
+    usage::start(&app);
     app.refresh_model();
     app.refresh_typing_row();
     app.refresh_hotkeys();
@@ -461,7 +619,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
                 .borrow_mut()
                 .set_integer(settings::MODEL_AUTO_UNLOAD_SECONDS, choice.value());
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -490,6 +648,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         }
     ));
     app.refresh_escape_note();
+    text_processing::start(&app);
     for access in app.access_rows() {
         access.button.connect_clicked(glib::clone!(
             #[strong]
@@ -499,34 +658,40 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             }
         ));
     }
-    let dictation = &app.ui.dictation;
-    dictation.model_button.connect_clicked(glib::clone!(
-        #[weak]
-        app,
-        move |_| {
-            let request = app.setup.borrow().press_button();
-            if let Some(request) = request {
-                app.request(request);
+    for engine in app.engine_groups() {
+        engine.model_button.connect_clicked(glib::clone!(
+            #[weak]
+            app,
+            move |_| {
+                let request = app.setup.borrow().press_button();
+                if let Some(request) = request {
+                    app.request(request);
+                }
             }
-        }
-    ));
-    dictation.set_up_button.connect_clicked(glib::clone!(
-        #[weak]
-        app,
-        move |_| app.open_engine_page()
-    ));
-    dictation
-        .engine_picker
-        .connect_selected_notify(glib::clone!(
+        ));
+        engine.engine_picker.connect_selected_notify(glib::clone!(
             #[weak]
             app,
             move |picker| choose_engine(&app, picker.selected())
         ));
-    dictation.model_picker.connect_selected_notify(glib::clone!(
-        #[weak]
-        app,
-        move |picker| choose_model(&app, picker.selected())
-    ));
+        engine.model_picker.connect_selected_notify(glib::clone!(
+            #[weak]
+            app,
+            move |picker| choose_model(&app, picker.selected())
+        ));
+    }
+    // Dictation's "Set Up" opens the engine's page; the wizard's brings the
+    // window to the front too, see `setup::start`.
+    app.ui
+        .dictation
+        .engine
+        .set_up_button
+        .connect_clicked(glib::clone!(
+            #[weak]
+            app,
+            move |_| app.open_engine_page()
+        ));
+    let dictation = &app.ui.dictation;
     app.ui.window.connect_shown(glib::clone!(
         #[weak]
         app,
@@ -545,6 +710,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             }
             if page == window::DISCOVER_PLUGINS {
                 discover::shown(&app);
+            }
+            if page == window::DICTIONARY {
+                vocabulary::shown(&app);
             }
         }
     ));
@@ -577,7 +745,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             let mode = app.ui.dictation.output_mode();
             let saved = Preferences::save_mode(&mut app.settings.borrow_mut(), mode);
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -592,13 +760,19 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         app,
         move |selection| {
             save_choice(&app, settings::SELECTED_LANGUAGE, &selection.stored());
-            app.refresh_status_menu();
+            // The wizard shows the language too.
+            app.refresh_hero();
+            text_processing::refresh(&app);
         }
     ));
     spoken_language.connect_task(glib::clone!(
         #[weak]
         app,
-        move |task| save_choice(&app, settings::SELECTED_TASK, task.stored())
+        move |task| {
+            save_choice(&app, settings::SELECTED_TASK, task.stored());
+            // A translation takes the English punctuation rules.
+            text_processing::refresh(&app);
+        }
     ));
     let saved = app.settings.borrow().strings(settings::TERMINAL_APPS);
     let terminal_apps = TerminalApps::new(
@@ -613,7 +787,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
                     .borrow_mut()
                     .set_strings(settings::TERMINAL_APPS, app_ids);
                 if let Err(error) = saved {
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "The setting could not be saved: {error}",
                         &[("error", &error.to_string())],
                     ));
@@ -629,6 +803,16 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         #[weak]
         app,
         move |application| {
+            // A recording that runs stops, so that its recovery file gets
+            // what the recorder still holds and is closed. The next start
+            // keeps it as after a crash. A recording thread that hangs gets
+            // only so long.
+            let recording = app.state.borrow_mut().recorder.take();
+            if let Some(Recording { recorder, .. }) = recording
+                && recorder.stop_within(QUIT_RECORDER_WAIT).is_none()
+            {
+                eprintln!("typewhisper: the recording did not stop in time; quitting anyway");
+            }
             feedback::quit(&app);
             http_api::quit(&app);
             if app.state.borrow().kwin_script
@@ -655,8 +839,12 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     let defer_load = app.auto_unload() != AutoUnload::Never;
     app.request(Request::Start { defer_load });
     general::start(&app);
+    appearance::start(&app);
+    files::start(&app);
     discover::start(&app, restart_page);
+    managed::start(&app);
     http_api::start(&app);
+    add_show_page(&app);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
         app.ui.window.show(page);
@@ -667,8 +855,46 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             application.dbus_connection(),
         ));
     }
+    if app.wizard.borrow().due {
+        SETUP_DUE.set(Some(Rc::downgrade(&app)));
+    }
     let bus = application.dbus_connection();
     glib::spawn_future_local(initialize(app, bus));
+}
+
+/// The action that opens the page a start asked for, see `launch`.
+fn add_show_page(app: &Rc<App>) {
+    let Some(application) = app.ui.window.window.application() else {
+        return;
+    };
+    let show = gio::SimpleAction::new(launch::SHOW_PAGE, Some(glib::VariantTy::STRING));
+    show.connect_activate(glib::clone!(
+        #[weak]
+        app,
+        move |_, name| {
+            let name: String = name.and_then(|n| n.get()).unwrap_or_default();
+            show_page(&app, &name);
+        }
+    ));
+    application.add_action(&show);
+}
+
+/// Opens the window on the page `name`. Other programs can ask for it over
+/// the bus as well, so the name is checked again.
+fn show_page(app: &Rc<App>, name: &str) {
+    let Some(page) = launch::resolve(name) else {
+        eprintln!("typewhisper: there is no page {name:?}");
+        return;
+    };
+    if page == launch::SETUP {
+        discover::forget_pending_page(app);
+        setup::open(app, crate::setup_wizard::Step::Welcome);
+    } else if window::plugin_of(&page).is_some() {
+        app.present(None, None);
+        discover::show_plugin_page(app, &page);
+    } else {
+        app.present(Some(&page), None);
+    }
 }
 
 /// Started without the window, the app shows only in the status menu, as on
@@ -731,7 +957,7 @@ fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default:
         move |row| {
             let saved = app.settings.borrow_mut().set_bool(key, row.is_active());
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -742,6 +968,11 @@ fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default:
 
 pub fn activate(application: &adw::Application) {
     if IN_BACKGROUND.replace(false) {
+        return;
+    }
+    // At the first start the wizard opens first, as on macOS.
+    if let Some(app) = SETUP_DUE.take().and_then(|app| app.upgrade()) {
+        setup::resume(&app);
         return;
     }
     // Review windows belong to the app as well; activating it opens the settings.
@@ -756,35 +987,55 @@ pub fn activate(application: &adw::Application) {
 
 /// Builds the pages with content and the window around them; the plugins'
 /// pages follow once the plugins are found.
-fn build_ui(application: &adw::Application) -> Ui {
+fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary) -> Ui {
     let home = HomePage::new();
     let general = GeneralPage::new();
+    let appearance = AppearancePage::new();
     let dictation = DictationPage::new();
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
+    let files = FileTranscriptionPage::new();
+    let history = HistoryPage::new();
+    let statistics = StatisticsPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
+    let dictionary = DictionaryPage::new(Rc::clone(&vocabulary.dictionary));
+    let snippets = SnippetsPage::new(Rc::clone(&vocabulary.snippets));
     let window = SettingsWindow::new(
         application,
         &[
             (window::HOME, home.page.clone().upcast()),
             (window::GENERAL, general.page.clone().upcast()),
+            (window::APPEARANCE, appearance.page.clone().upcast()),
             (window::DICTATION, dictation.page.clone().upcast()),
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
+            (window::FILE_TRANSCRIPTION, files.page.clone().upcast()),
+            (window::HISTORY, history.page.clone().upcast()),
+            (window::STATISTICS, statistics.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
+            (window::DICTIONARY, dictionary.page.clone().upcast()),
+            (window::SNIPPETS, snippets.page.clone().upcast()),
         ],
     );
     Ui {
         window,
         home,
         general,
+        appearance,
         dictation,
         recovery,
         hotkeys,
+        files,
+        history,
+        statistics,
         advanced,
         discover,
+        dictionary,
+        snippets,
+        setup: SetupWizard::new(application),
+        error_log: ErrorLogWindow::new(application),
     }
 }
 
@@ -853,6 +1104,9 @@ impl App {
         }
     }
 
+    /// A toast in the window, for news of work the app does on its own, such
+    /// as a search for plugins or a microphone that comes or goes. It waits
+    /// in the window until the user looks.
     fn toast(&self, text: &str) {
         self.ui.window.toast(text);
     }
@@ -861,27 +1115,58 @@ impl App {
         self.ui.window.toast_long(text);
     }
 
-    /// Dictation always shows the access row, Home while access is missing.
-    fn access_rows(&self) -> [&AccessRow; 2] {
-        [&self.ui.dictation.access, &self.ui.home.access]
+    /// A toast in the window, and the notice card while the window is not
+    /// in front: for what the user did, such as a dictation, a copy, a file
+    /// transcription or the installation of a plugin, and for what failed of
+    /// it. The user may be elsewhere then, as with a hotkey or the status
+    /// menu, or while a download runs.
+    fn notice(&self, text: &str) {
+        self.ui.window.toast(text);
+        appearance::notice(self, text, false);
     }
 
-    /// The hotkeys' notice, on Hotkeys and on Home.
-    fn shortcut_rows(&self) -> [&ShortcutRow; 2] {
-        [&self.ui.hotkeys.notice, &self.ui.home.shortcut]
+    fn notice_long(&self, text: &str) {
+        self.ui.window.toast_long(text);
+        appearance::notice(self, text, true);
     }
 
-    /// Sends a state to the indicator; `idle` hides it. The GNOME Shell
-    /// extension draws it from the bus signal, the overlay on other desktops.
+    /// A notice whose toast has a button that runs `pressed`. The card has
+    /// no buttons, as it takes no clicks; it stays as long as the toast.
+    fn notice_with_button(&self, text: &str, button: &str, pressed: impl Fn() + 'static) {
+        self.ui.window.toast_with_button(text, button, pressed);
+        appearance::notice(self, text, true);
+    }
+
+    /// Dictation always shows the access row, Home while access is missing,
+    /// and the wizard on its permissions step.
+    fn access_rows(&self) -> [&AccessRow; 3] {
+        [
+            &self.ui.dictation.access,
+            &self.ui.home.access,
+            &self.ui.setup.access,
+        ]
+    }
+
+    /// The hotkeys' notice, on Hotkeys, on Home and in the wizard.
+    fn shortcut_rows(&self) -> [&ShortcutRow; 3] {
+        [
+            &self.ui.hotkeys.notice,
+            &self.ui.home.shortcut,
+            &self.ui.setup.shortcut,
+        ]
+    }
+
+    /// The engine and its model, on Dictation and in the wizard.
+    fn engine_groups(&self) -> [&EngineGroup; 2] {
+        [&self.ui.dictation.engine, &self.ui.setup.engine]
+    }
+
+    /// Sends a state to the indicator; `idle` hides it, unless it always
+    /// shows. The GNOME Shell extension draws it from the bus signal, the
+    /// overlay on other desktops, as Appearance sets it.
     fn indicator(&self, state: &str, text: &str) {
-        let mut app_state = self.state.borrow_mut();
-        app_state.indicator_generation += 1;
-        if let Some(bridge) = app_state.bridge.as_ref() {
-            bridge.set_state(state, text);
-        }
-        if let Some(overlay) = app_state.overlay.as_ref() {
-            overlay.set_state(state, text);
-        }
+        self.state.borrow_mut().indicator_generation += 1;
+        appearance::show_state(self, state, text);
     }
 
     /// Sends the input level, from 0 to 1, to the indicator's waveform.
@@ -896,9 +1181,39 @@ impl App {
     }
 
     /// Shows a result in the indicator and hides it after `duration`, unless
-    /// another state has replaced it by then.
+    /// another state has replaced it by then; with no `duration`, the
+    /// indicator hides at once. Screen readers hear it either way.
     fn indicator_feedback(self: &Rc<Self>, state: &str, text: &str, duration: Duration) {
+        self.result_feedback(state, text, None, duration);
+    }
+
+    /// Shows a dictation's result, as [`Self::indicator_feedback`], and
+    /// says how many words of the `transcript` went out.
+    fn dictation_feedback(
+        self: &Rc<Self>,
+        state: &str,
+        text: &str,
+        transcript: &str,
+        duration: Duration,
+    ) {
+        self.result_feedback(state, text, Some(transcript), duration);
+    }
+
+    fn result_feedback(
+        self: &Rc<Self>,
+        state: &str,
+        text: &str,
+        transcript: Option<&str>,
+        duration: Duration,
+    ) {
+        let (message, urgency) = announce::feedback(state, text, transcript);
+        if duration.is_zero() {
+            self.indicator("idle", "");
+            self.announce(&message, urgency);
+            return;
+        }
         self.indicator(state, text);
+        self.announce(&message, urgency);
         let generation = self.state.borrow().indicator_generation;
         let app = Rc::clone(self);
         glib::timeout_add_local_once(duration, move || {
@@ -909,11 +1224,91 @@ impl App {
     }
 
     /// Reports a failed dictation where the user is looking: in the indicator
-    /// and, for when the window is open, as a toast.
-    fn dictation_failed(self: &Rc<Self>, text: &str) {
-        self.toast(text);
-        self.indicator_feedback("error", text, ERROR_FEEDBACK);
+    /// and to screen readers, and as a toast while the window shows. As on
+    /// macOS, the Error Log keeps it.
+    fn dictation_failed(self: &Rc<Self>, text: &str, category: Category) {
+        self.failure_feedback(text, None, category);
+    }
+
+    /// Reports a failure as [`Self::dictation_failed`] does. `transcript` is
+    /// the text of a dictation that went to the review window instead;
+    /// screen readers hear its word count first, as on macOS.
+    fn failure_feedback(self: &Rc<Self>, text: &str, transcript: Option<&str>, category: Category) {
+        support::record_error(self, text, category);
+        support::event(self, "dictation.failed", &[("category", category.value())]);
+        self.show_failure(text, transcript);
+    }
+
+    /// Shows a failure as [`Self::failure_feedback`] does, without keeping
+    /// it in the Error Log: for a dictation that gave nothing.
+    fn show_failure(self: &Rc<Self>, text: &str, transcript: Option<&str>) {
+        self.result_feedback("error", text, transcript, ERROR_FEEDBACK);
+        // After the announcement, as libadwaita says the toast too. The
+        // indicator shows it, so the notice card does not.
+        if self.window_shows() {
+            self.ui.window.toast(text);
+        }
         feedback::play(self, SoundEvent::Error);
+    }
+
+    /// Whether the settings window shows, so that an error can show there as
+    /// a toast too. Screen readers hear the error without it, see
+    /// [`Self::announce`]; libadwaita would say a toast in the closed window
+    /// a second time.
+    fn window_shows(&self) -> bool {
+        self.ui.window.window.is_visible()
+    }
+
+    /// Says `message` to a screen reader, through the indicator while it
+    /// shows, else through a window of the app on screen, such as the
+    /// settings window or a review window, else through the closed settings
+    /// window; see `crate::announce`.
+    fn announce(&self, message: &str, urgency: Urgency) {
+        let indicator = self
+            .state
+            .borrow()
+            .overlay
+            .as_ref()
+            .and_then(Overlay::speaker);
+        let speaker = indicator
+            .or_else(|| {
+                let application = self.ui.window.window.application()?;
+                let shown = application.windows().into_iter().find(|w| w.is_visible());
+                shown.map(Cast::upcast)
+            })
+            .unwrap_or_else(|| self.ui.window.speaker());
+        self.announce_in(&speaker, message, urgency);
+    }
+
+    /// Says `message` through `speaker`, a window that stays on screen or a
+    /// widget in one. Orca drops what a window said once that window hides,
+    /// as the indicator may right after. What a widget says goes out a
+    /// moment later, together with what follows it, see
+    /// [`announce::BURST`].
+    fn announce_in(&self, speaker: &impl IsA<gtk::Widget>, message: &str, urgency: Urgency) {
+        let admitted = self
+            .state
+            .borrow_mut()
+            .announcements
+            .admit(message, Instant::now());
+        let Some(message) = admitted else {
+            return;
+        };
+        if speaker.is::<gtk::Window>() {
+            speaker
+                .upcast_ref::<gtk::Widget>()
+                .announce(&message, urgency.priority());
+            return;
+        }
+        let burst = self.state.borrow().announcement_burst.clone();
+        if burst.add(message, urgency) {
+            let speaker = speaker.clone().upcast::<gtk::Widget>();
+            glib::timeout_add_local_once(announce::BURST, move || {
+                if let Some((message, urgency)) = burst.take() {
+                    speaker.announce(&message, urgency.priority());
+                }
+            });
+        }
     }
 
     /// The window the desktop reports as focused, if it reports one.
@@ -933,23 +1328,6 @@ impl App {
         };
         let added = self.settings.borrow().strings(settings::TERMINAL_APPS);
         terminals::is_terminal(&focused.app_id, &added)
-    }
-
-    /// The app the last text went to, when the GNOME Shell extension or the
-    /// KWin script reports it.
-    fn focused_target(&self) -> String {
-        let focused = self
-            .state
-            .borrow()
-            .bridge
-            .as_ref()
-            .map(|b| b.focused_app())
-            .unwrap_or_default();
-        if focused.title.is_empty() {
-            focused.app_id
-        } else {
-            focused.title
-        }
     }
 
     fn typing_approved(&self) -> bool {
@@ -1023,7 +1401,7 @@ impl App {
                 .borrow_mut()
                 .set_bool(settings::DICTATION_HOTKEYS_PAUSED, paused);
             if let Err(error) = result {
-                self.toast(&tr_with(
+                self.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -1127,6 +1505,7 @@ impl App {
             state.warning_generation
         };
         self.warning(&target.warning());
+        self.announce(&target.warning(), Urgency::Normal);
         let app = Rc::clone(self);
         glib::timeout_add_local_once(hotkeys::CONFIRMATION_WINDOW, move || {
             if app.state.borrow().warning_generation == generation {
@@ -1280,12 +1659,27 @@ impl App {
         self.current_model().map(|model| model.languages)
     }
 
+    /// Whether the next dictation is translated into English: the task asks
+    /// for it and the model in use can, as `languages::options` decides.
+    fn translates(&self) -> bool {
+        self.task() == Task::Translate
+            && self
+                .spoken_languages()
+                .is_some_and(|support| support.supports_translation)
+    }
+
     /// What the next dictation asks of the engine: the spoken language and the
-    /// task, as far as the model in use takes them.
-    fn transcription_options(&self) -> TranscriptionOptions {
-        match self.spoken_languages() {
-            Some(support) => languages::options(&self.language_selection(), self.task(), &support),
-            None => TranscriptionOptions::default(),
+    /// task, as far as the model in use takes them, and the dictionary terms.
+    /// The text keeps the selected languages also where the engine takes
+    /// none.
+    fn transcription_options(&self) -> Asked {
+        let support = self.spoken_languages().unwrap_or_default();
+        let selection = self.language_selection();
+        let mut options = languages::options(&selection, self.task(), &support);
+        options.prompt = vocabulary::terms_prompt(self);
+        Asked {
+            text_languages: languages::text_languages(&selection, &support, &options),
+            options,
         }
     }
 
@@ -1325,12 +1719,14 @@ impl App {
         let models: Vec<String> = setup.models().iter().map(ModelInfo::label).collect();
         let models: Vec<&str> = models.iter().map(String::as_str).collect();
         self.filling_pickers.set(true);
-        self.ui.dictation.show_pickers(
-            &engines,
-            setup.offered_index(),
-            &models,
-            setup.model_index(),
-        );
+        for group in self.engine_groups() {
+            group.show_pickers(
+                &engines,
+                setup.offered_index(),
+                &models,
+                setup.model_index(),
+            );
+        }
         self.filling_pickers.set(false);
     }
 
@@ -1342,7 +1738,11 @@ impl App {
         let state = self.state.borrow();
         let sensitive = self.setup.borrow().settled() && state.phase == Phase::Idle && !state.busy;
         drop(state);
-        self.ui.dictation.set_pickers_sensitive(sensitive);
+        // The engine and model the managed settings enforce stay.
+        let locked = self.restrictions().locks_engine();
+        for group in self.engine_groups() {
+            group.set_pickers_sensitive(sensitive, locked);
+        }
         for page in self.plugin_pages.borrow().iter() {
             page.set_use_sensitive(sensitive);
         }
@@ -1377,10 +1777,22 @@ impl App {
             (None, None) if matches!(model, ModelState::Unavailable(_)) => tr("No Engine"),
             (None, None) => PARAKEET_NAME.to_owned(),
         };
+        // A model the managed settings do not let download has no button, and
+        // the row says why.
+        let refused = self.restrictions().model_downloads().filter(|_| {
+            matches!(model, ModelState::NotDownloaded) || button == Some(ModelAction::Download)
+        });
         let subtitle = match &model {
             ModelState::Searching => tr("Starting…"),
             ModelState::Unavailable(error) | ModelState::Failed(error) => error.clone(),
             ModelState::Lost => tr("The speech model stopped unexpectedly."),
+            ModelState::NotDownloaded if refused.is_some() => format!(
+                "{} {}",
+                tr(MODEL_SUMMARY),
+                refused
+                    .map(crate::managed::Refusal::text)
+                    .unwrap_or_default()
+            ),
             ModelState::NotDownloaded => format!(
                 "{} {}",
                 tr(MODEL_SUMMARY),
@@ -1417,9 +1829,17 @@ impl App {
         };
         let set_up =
             model == ModelState::NeedsKey && engine.as_ref().is_some_and(|e| server || is_cloud(e));
-        self.ui
-            .dictation
-            .show_model(&title, &subtitle, &model, button, set_up);
+        let (subtitle, button) = match refused {
+            Some(refusal) if model != ModelState::NotDownloaded => {
+                (format!("{subtitle} {}", refusal.text()), None)
+            }
+            Some(_) => (subtitle, None),
+            None => (subtitle, button),
+        };
+        for group in self.engine_groups() {
+            group.show_model(&title, &subtitle, &model, button, set_up);
+        }
+        support::model_changed(self, &model);
         self.ui.dictation.spoken_language.show_engine(
             self.spoken_languages().as_ref(),
             &engine_name(engine.as_ref()),
@@ -1427,6 +1847,7 @@ impl App {
         self.refresh_plugin_pages();
         self.refresh_picker_sensitivity();
         self.refresh_hero();
+        text_processing::refresh(self);
     }
 
     /// Shows on a plugin's page and in the sidebar whether it is on.
@@ -1438,6 +1859,66 @@ impl App {
                     .window
                     .dim_plugin(id, page.sidebar_note().as_deref());
             }
+        }
+    }
+
+    /// What the managed settings allow now.
+    fn restrictions(&self) -> crate::managed::Restrictions {
+        self.managed.borrow().restrictions.clone()
+    }
+
+    /// Why the managed settings do not let the plugin with the ID `id` run.
+    fn plugin_refusal(&self, id: &str) -> Option<crate::managed::Refusal> {
+        let plugins = &self.state.borrow().plugins;
+        let manifest = &plugins.iter().find(|p| p.manifest.id == id)?.manifest;
+        self.restrictions()
+            .plugin(id, &manifest.locality, &manifest.categories)
+    }
+
+    /// Why the managed settings do not offer the engine with the ID `id`.
+    fn engine_refusal(&self, id: &str) -> Option<crate::managed::Refusal> {
+        let plugins = &self.state.borrow().plugins;
+        let manifest = &plugins.iter().find(|p| p.manifest.id == id)?.manifest;
+        let restrictions = self.restrictions();
+        restrictions
+            .plugin(id, &manifest.locality, &manifest.categories)
+            .or_else(|| restrictions.engine(id, &manifest.locality))
+    }
+
+    /// Why the managed settings do not let audio go to this engine and its
+    /// `model` now. Checked right before audio is sent, so a dictation or a
+    /// batch that runs follows a change.
+    fn audio_refusal(
+        &self,
+        engine: &InstalledPlugin,
+        model: Option<&str>,
+    ) -> Option<crate::managed::Refusal> {
+        let manifest = &engine.manifest;
+        self.restrictions().audio(
+            &manifest.id,
+            &manifest.locality,
+            &manifest.categories,
+            model,
+        )
+    }
+
+    /// Shows on each plugin's page, and in the sidebar, what the managed
+    /// settings refuse.
+    fn refresh_managed_pages(&self) {
+        let restrictions = self.restrictions();
+        for page in self.plugin_pages.borrow().iter() {
+            let manifest = &page.plugin.manifest;
+            let plugin = restrictions
+                .plugin(&page.id, &manifest.locality, &manifest.categories)
+                .map(|refusal| refusal.text());
+            let engine = restrictions
+                .engine(&page.id, &manifest.locality)
+                .filter(|_| is_transcription(&page.plugin))
+                .map(|refusal| refusal.text());
+            page.show_managed(plugin, engine);
+            self.ui
+                .window
+                .dim_plugin(&page.id, page.sidebar_note().as_deref());
         }
     }
 
@@ -1459,18 +1940,20 @@ impl App {
             .map(str::to_owned)
     }
 
-    fn save_plugin_model(&self, engine: &InstalledPlugin, model: &str) {
+    /// Saves the model in a cloud engine's settings, or says why it could
+    /// not be saved.
+    fn save_plugin_model(&self, engine: &InstalledPlugin, model: &str) -> Result<(), String> {
         let saved = self.settings.borrow_mut().set_plugin_value(
             &engine.manifest.id,
             model_setting(engine),
             json!(model),
         );
-        if let Err(error) = saved {
-            self.toast(&tr_with(
+        saved.map_err(|error| {
+            tr_with(
                 "The setting could not be saved: {error}",
                 &[("error", &error.to_string())],
-            ));
-        }
+            )
+        })
     }
 
     fn set_phase(self: &Rc<Self>, phase: Phase) {
@@ -1619,6 +2102,7 @@ impl App {
             .home
             .show_steps(open && !approved, open && notice.is_step());
         drop((state, setup, hotkeys));
+        setup::refresh(self, &hero);
         self.refresh_status_menu();
     }
 
@@ -1709,11 +2193,13 @@ impl App {
         }
     }
 
-    /// Opens the window, on `page` if given. `token` comes with the click in
-    /// a menu or on the tray icon and lets the window take the focus, which
-    /// Wayland refuses an app in the background otherwise.
+    /// Opens the window, on `page` if given, which takes the place of a
+    /// plugin's page that waits for the plugins. `token` comes with the
+    /// click in a menu or on the tray icon and lets the window take the
+    /// focus, which Wayland refuses an app in the background otherwise.
     fn present(&self, page: Option<&str>, token: Option<String>) {
         if let Some(page) = page {
+            discover::forget_pending_page(self);
             self.ui.window.show(page);
         }
         let window = &self.ui.window.window;
@@ -1759,6 +2245,8 @@ fn show_status_menu(app: &Rc<App>) {
             app.show_tray(!shown);
             app.refresh_escape_note();
             app.refresh_cancel_key();
+            setup::refresh_extension(&app);
+            appearance::extension_changed(&app);
         }
     ));
 }
@@ -1802,7 +2290,13 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
         }
         Action::TogglePause => toggle_pause(app),
         Action::CopyLastTranscription => copy_last_transcription(app),
+        Action::TranscribeFile => {
+            app.present(Some(window::FILE_TRANSCRIPTION), token);
+            files::choose_files(app);
+        }
+        Action::History => usage::open_window(app, None, token),
         Action::Settings => app.present(Some(window::HOME), token),
+        Action::ErrorLog => support::show_error_log(app, token),
         Action::About => {
             app.present(None, token);
             if let Some(application) = app.ui.window.window.application() {
@@ -1830,7 +2324,9 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
         .dictation
         .spoken_language
         .show(&selection, app.task());
-    app.refresh_status_menu();
+    // The wizard shows the language too.
+    app.refresh_hero();
+    text_processing::refresh(app);
 }
 
 /// Starts a dictation from the menu, or stops the one that records. A
@@ -1843,7 +2339,7 @@ fn toggle_dictation(app: &Rc<App>) {
         Phase::Idle => {
             let _ = start_recording(app);
         }
-        Phase::Recording => stop_recording(Rc::clone(app)),
+        Phase::Recording => stop_recording(Rc::clone(app), false),
         Phase::Transcribing => {}
     }
 }
@@ -1902,7 +2398,7 @@ fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
             Some(Command::Start) => {
                 let _ = start_recording(app);
             }
-            Some(Command::Stop) => stop_recording(Rc::clone(app)),
+            Some(Command::Stop) => stop_recording(Rc::clone(app), false),
             None => {}
         }
         return;
@@ -2005,7 +2501,10 @@ fn copy_last_transcription(app: &Rc<App>) {
         return;
     };
     let Some(inserter) = inserter else {
-        app.dictation_failed(&tr("No connection to the desktop portals."));
+        app.dictation_failed(
+            &tr("No connection to the desktop portals."),
+            Category::Insertion,
+        );
         return;
     };
     glib::spawn_future_local(glib::clone!(
@@ -2016,7 +2515,7 @@ fn copy_last_transcription(app: &Rc<App>) {
             // The portal may have asked for access.
             app.refresh_typing_row();
             if let Err(error) = copied {
-                app.dictation_failed(&error.to_string());
+                app.dictation_failed(&error.to_string(), Category::Insertion);
             }
         }
     ));
@@ -2053,8 +2552,12 @@ fn paste_last_transcription(app: &Rc<App>) {
             app.refresh_picker_sensitivity();
             app.refresh_status_menu();
             match inserted {
-                Ok(()) => app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK),
-                Err(error) => app.dictation_failed(&error),
+                Ok(()) => app.indicator_feedback(
+                    "inserting",
+                    &tr("Inserted"),
+                    appearance::result_duration(&app),
+                ),
+                Err(error) => app.dictation_failed(&error, Category::Insertion),
             }
         }
     ));
@@ -2115,6 +2618,11 @@ async fn deliver(
     at_start: Preferences,
     original: Option<glib::JoinHandle<Target>>,
 ) -> Result<Delivered, String> {
+    // The wizard's test field takes the text, without the desktop's paste.
+    if app.ui.setup.takes_trial() {
+        setup::trial(app, text);
+        return Ok(Delivered::Inserted);
+    }
     let current = Preferences::load(&app.settings.borrow());
     match at_start.restricted_by(current).delivery() {
         Delivery::Insert { locked } => {
@@ -2229,10 +2737,7 @@ async fn paste(
     };
     app.refresh_typing_row();
     match inserted {
-        Ok(Paste::Sent) => {
-            app.ui.home.show_last_target(&app.focused_target());
-            Ok(Paste::Sent)
-        }
+        Ok(Paste::Sent) => Ok(Paste::Sent),
         Ok(Paste::Withheld) => Ok(Paste::Withheld),
         Err(error) => Err(error.to_string()),
     }
@@ -2296,6 +2801,8 @@ fn show_plugin_pages(app: &Rc<App>) {
         }
     }
     add_plugin_pages(app);
+    app.refresh_managed_pages();
+    managed::engines_changed(app);
     if let Some(page) = reopen {
         if app.ui.window.has_page(&page) {
             app.ui.window.show(&page);
@@ -2341,20 +2848,20 @@ fn add_plugin_pages(app: &Rc<App>) {
         let id = plugin.manifest.id.clone();
         // A plugin that cannot run here has no settings to show, and its
         // key is not read.
-        let settings = if !plugin.is_compatible() {
-            None
-        } else if is_server_engine(&plugin) {
-            Some(show_server_profiles(app, &plugin))
-        } else if is_cloud(&plugin) {
-            Some(show_api_key_group(app, &plugin))
-        } else {
-            None
-        };
+        let mut settings = Vec::new();
+        if plugin.is_compatible() {
+            if is_server_engine(&plugin) {
+                settings.push(show_server_profiles(app, &plugin));
+            } else if is_cloud(&plugin) {
+                settings.push(show_api_key_group(app, &plugin));
+            }
+            settings.extend(show_plugin_settings(app, &plugin));
+        }
         let page = PluginPage::new(
             &plugin,
             engines.contains(&id),
             &tr(plugin_summary(&plugin)),
-            settings.as_ref(),
+            &settings,
         );
         // The same request as the engine picker's.
         page.connect_use(glib::clone!(
@@ -2436,6 +2943,12 @@ fn add_plugin_pages(app: &Rc<App>) {
 /// The user switched a plugin on or off on its page. Switching off the
 /// engine in use asks first, as dictation changes to another engine.
 fn switch_plugin(app: &Rc<App>, id: &str, enabled: bool) {
+    if let Some(refusal) = app.plugin_refusal(id) {
+        // The switch is locked; this only guards against a late change.
+        app.refresh_managed_pages();
+        app.notice(&refusal.text());
+        return;
+    }
     let in_use = app.engine().is_some_and(|e| e.manifest.id == id);
     if !enabled && in_use {
         // The switch stays on until the user confirms.
@@ -2568,7 +3081,7 @@ fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
         Value::Bool(enabled),
     );
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -2576,9 +3089,14 @@ fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
         return;
     }
     app.show_plugin_enabled(id, enabled);
+    app.refresh_managed_pages();
+    // Advanced says when the enforced engine's plugin is off.
+    managed::engines_changed(app);
+    // An engine the managed settings refuse stays off for the setup.
+    let allowed = app.engine_refusal(id).is_none();
     app.request(Request::SetEngineEnabled {
         engine: id.to_owned(),
-        enabled,
+        enabled: enabled && allowed,
     });
     // Its page is open and shows the key field again.
     if enabled {
@@ -2614,6 +3132,36 @@ fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::Preferenc
     let widget = group.group.clone();
     app.api_keys.borrow_mut().push(group);
     widget
+}
+
+/// The options the plugin lists in its manifest, for its page. A change is
+/// saved right away and reaches the plugin when it runs.
+fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::PreferencesGroup> {
+    let id = plugin.manifest.id.clone();
+    let values = app.settings.borrow().plugin_values(&id);
+    plugin_settings::groups(
+        &plugin.manifest.settings(),
+        &values,
+        glib::clone!(
+            #[weak]
+            app,
+            move |key: &str, value: Value| save_plugin_setting(&app, &id, key, value)
+        ),
+    )
+}
+
+fn save_plugin_setting(app: &App, plugin: &str, key: &str, value: Value) {
+    let saved = app
+        .settings
+        .borrow_mut()
+        .set_plugin_value(plugin, key, value);
+    match saved {
+        Ok(()) => app.request(Request::SettingsChanged(plugin.to_owned())),
+        Err(error) => app.notice(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        )),
+    }
 }
 
 /// The server profiles of the OpenAI-compatible engine, for its page.
@@ -2679,7 +3227,7 @@ fn read_api_key(app: &Rc<App>, engine: &str) {
                             group.read_failed();
                         }
                     }
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "The keyring could not be read: {error}",
                         &[("error", &error.to_string())],
                     ));
@@ -2739,6 +3287,15 @@ async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
                 state.starting = false;
                 state.portal_error = Some(error.to_string());
             }
+            support::record_error(
+                &app,
+                &tr_with(
+                    "No connection to the desktop: {error}",
+                    &[("error", &error.to_string())],
+                ),
+                Category::General,
+            );
+            support::event(&app, "portals.failed", &[]);
             for access in app.access_rows() {
                 access.button.set_sensitive(false);
             }
@@ -2749,6 +3306,7 @@ async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
             return;
         }
     }
+    support::event(&app, "portals.connected", &[]);
     app.refresh_typing_row();
     app.refresh_escape_note();
     let list = app.hotkeys.borrow().startup_list();
@@ -2919,7 +3477,7 @@ fn configure_hotkeys(app: &Rc<App>) {
         app,
         async move {
             if let Err(error) = session.configure(token).await {
-                app.toast(&error.to_string());
+                app.notice(&error.to_string());
             }
             glib::timeout_add_local_once(CONFIGURE_PAUSE, move || {
                 app.configuring.set(false);
@@ -3045,7 +3603,7 @@ async fn approve_typing(app: Rc<App>) {
         access.button.set_sensitive(false);
     }
     if let Err(error) = inserter.approve().await {
-        app.toast(&error.to_string());
+        app.notice(&error.to_string());
     }
     for access in app.access_rows() {
         access.button.set_sensitive(true);
@@ -3098,32 +3656,65 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
             Effect::EnginesFound => show_plugin_pages(app),
             Effect::Pickers => pickers = true,
             Effect::EngineStarting(engine) => app.expect_api_key(&engine),
+            // What the managed settings enforce is not the user's choice, so
+            // the user's comes back once they no longer do. While they lock
+            // the engine, one that takes the place of an engine that is gone
+            // is not saved either.
+            Effect::SaveEngine(_) | Effect::ReplaceEngine(_) | Effect::SaveModel { .. }
+                if app.restrictions().locks_engine() => {}
             Effect::SaveEngine(id) => save_choice(app, settings::SELECTED_ENGINE, &id),
+            Effect::ReplaceEngine(id) => {
+                let keeps = {
+                    let settings = app.settings.borrow();
+                    let saved = settings.string(settings::SELECTED_ENGINE);
+                    keeps_saved_engine(
+                        saved.as_deref(),
+                        app.setup.borrow().engines(),
+                        pending_recommendation(app).is_some(),
+                    )
+                };
+                if !keeps
+                    && let Err(text) =
+                        save_settings(app, vec![(settings::SELECTED_ENGINE, json!(id))])
+                {
+                    app.toast(&text);
+                }
+            }
             Effect::SaveModel {
                 model,
                 plugin_engine,
             } => {
-                save_choice(app, settings::SELECTED_MODEL, &model);
-                if let Some(engine) = plugin_engine {
-                    app.save_plugin_model(&engine, &model);
+                let engine = app.engine().map(|e| e.manifest.id);
+                let values = {
+                    let settings = app.settings.borrow();
+                    let saved = settings.string(settings::SELECTED_ENGINE).is_some();
+                    model_choice(&model, engine.as_deref().filter(|_| !saved))
+                };
+                save_values(app, values);
+                if let Some(engine) = plugin_engine
+                    && let Err(text) = app.save_plugin_model(&engine, &model)
+                {
+                    app.notice(&text);
                 }
             }
             Effect::KeySaved { engine, key } => {
                 app.show_api_key(&engine, key.as_deref());
-                app.toast(&if key.is_some() {
+                app.notice(&if key.is_some() {
                     tr("API key saved.")
                 } else {
                     tr("API key removed.")
                 });
             }
-            Effect::KeyFailed(error) => app.toast(&error),
+            Effect::KeyFailed(error) => app.notice(&error),
         }
     }
     if pickers {
         app.refresh_pickers();
     }
+    apply_ready_recommendation(app);
     app.refresh_model();
     app.refresh_unload(false);
+    files::refresh(app);
     for waiter in app.setup_waiters.take() {
         let _ = waiter.try_send(());
     }
@@ -3148,7 +3739,10 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
             engine,
             plugin,
             model,
-        } => Outcome::Downloaded(download_model(&app, generation, &engine, plugin, model).await),
+        } => Outcome::Downloaded(match app.restrictions().model_downloads() {
+            Some(refusal) => Err(CallError::Failed(refusal.text())),
+            None => download_model(&app, generation, &engine, plugin, model).await,
+        }),
         Step::SaveKey { engine, key } => {
             Outcome::KeySaved(store_api_key(&app, &engine, key.as_deref()).await)
         }
@@ -3198,15 +3792,56 @@ async fn find_engines(app: &App) -> Result<Found, String> {
         return Err(missing_plugin());
     }
     let stored = app.settings.borrow();
+    let restrictions = app.restrictions();
+    let refusal = |e: &InstalledPlugin| {
+        restrictions
+            .plugin(&e.manifest.id, &e.manifest.locality, &e.manifest.categories)
+            .or_else(|| restrictions.engine(&e.manifest.id, &e.manifest.locality))
+    };
     let disabled = engines
         .iter()
+        .filter(|e| !stored.plugin_enabled(&e.manifest.id) || refusal(e).is_some())
         .map(|e| e.manifest.id.clone())
-        .filter(|id| !stored.plugin_enabled(id))
         .collect();
+    let id_of = |pair: &crate::managed::Pair| {
+        engines
+            .iter()
+            .find(|e| pair.names_engine(&e.manifest.id))
+            .map(|e| e.manifest.id.clone())
+    };
+    let saved = if restrictions.locks_engine() {
+        restrictions.enforced().and_then(id_of)
+    } else {
+        // A recommended engine runs while its recommendation waits, and is
+        // saved once that applies.
+        stored
+            .string(settings::SELECTED_ENGINE)
+            .or_else(|| pending_recommendation(app).as_ref().and_then(id_of))
+    };
+    let no_engine = if restrictions.locks_engine() {
+        managed::pair_problem_of(app, &engines).map(|refusal| refusal.text())
+    } else if engines.iter().all(|e| refusal(e).is_some()) {
+        engines
+            .first()
+            .and_then(refusal)
+            .map(|refusal| refusal.text())
+    } else {
+        None
+    };
+    let (reselect, restart) = {
+        let mut managed = app.managed.borrow_mut();
+        (
+            std::mem::take(&mut managed.reselect),
+            std::mem::take(&mut managed.restart),
+        )
+    };
     Ok(Found {
         engines,
-        saved: stored.string(settings::SELECTED_ENGINE),
+        saved,
         disabled,
+        reselect,
+        restart,
+        no_engine,
     })
 }
 
@@ -3224,13 +3859,19 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
     })
     .await
     .unwrap_or_else(|_| Err(tr("The plugin host crashed.")));
-    let (process, models) = started?;
+    let (process, mut models) = started?;
+    if let Err(error) = managed_models(app, &engine, &mut models) {
+        drop(gio::spawn_blocking(move || drop(process)));
+        return Err(error);
+    }
     let takes_settings = process.takes_settings();
     // A cloud engine keeps its model as its macOS plugin does.
-    let saved_model = takes_settings
-        .then(|| app.plugin_model(&engine))
-        .flatten()
-        .or_else(|| app.settings.borrow().string(settings::SELECTED_MODEL));
+    let saved_model = managed_model(app, &engine, &models).or_else(|| {
+        takes_settings
+            .then(|| app.plugin_model(&engine))
+            .flatten()
+            .or_else(|| app.settings.borrow().string(settings::SELECTED_MODEL))
+    });
     Ok(Started {
         plugin: Arc::new(Mutex::new(process)),
         models,
@@ -3239,15 +3880,49 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
     })
 }
 
-/// Saves a setting the user chose; a failure shows as a toast.
+/// Whether the engine that took the place of one that is gone stays
+/// unsaved. The user's `saved` engine stays while it is installed: the
+/// engine that is gone only ran in its place, as the managed settings
+/// refuse it or its plugin is off. As on macOS, an engine that runs while a
+/// recommendation is `waiting` is not saved either, as that would count as
+/// the user's choice.
+fn keeps_saved_engine(saved: Option<&str>, engines: &[InstalledPlugin], waiting: bool) -> bool {
+    let installed = |id: &str| engines.iter().any(|e| e.manifest.id == id);
+    waiting || saved.is_some_and(installed)
+}
+
+/// Saves a setting the user chose; a failure is a notice.
 fn save_choice(app: &App, key: &str, value: &str) {
-    let saved = app.settings.borrow_mut().set_string(key, value);
-    if let Err(error) = saved {
-        app.toast(&tr_with(
+    save_values(app, vec![(key, json!(value))]);
+}
+
+/// Saves settings the user chose together; a failure is a notice.
+fn save_values(app: &App, values: Vec<(&str, Value)>) {
+    if let Err(text) = save_settings(app, values) {
+        app.notice(&text);
+    }
+}
+
+/// Saves settings, or says why they could not be saved.
+fn save_settings(app: &App, values: Vec<(&str, Value)>) -> Result<(), String> {
+    let saved = app.settings.borrow_mut().set_values(values);
+    saved.map_err(|error| {
+        tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
-        ));
+        )
+    })
+}
+
+/// What a model the user chose saves: the model, and its `engine` when no
+/// engine was saved. As on macOS, choosing a model chooses its engine, so a
+/// recommendation, waiting or later, does not replace the model.
+fn model_choice(model: &str, engine: Option<&str>) -> Vec<(&'static str, Value)> {
+    let mut values = vec![(settings::SELECTED_MODEL, json!(model))];
+    if let Some(engine) = engine {
+        values.push((settings::SELECTED_ENGINE, json!(engine)));
     }
+    values
 }
 
 /// Asks for the engine at `index` of the picker. The setup stops the running
@@ -3389,11 +4064,104 @@ async fn configure_plugin(
     )
     .await
     .unwrap_or(Err(CallError::Lost))?;
+    let mut models = models;
+    if let Some(models) = models.as_mut() {
+        managed_models(app, engine, models).map_err(CallError::Failed)?;
+    }
+    let configured = answer["configured"].as_bool().unwrap_or(true);
+    // Without a new list, the model picked when the plugin started.
+    let listed = models.as_deref().or(model.map(std::slice::from_ref));
+    let saved_model = listed
+        .and_then(|models| managed_model(app, engine, models))
+        .or_else(|| app.plugin_model(engine));
     Ok(Configured {
-        configured: answer["configured"].as_bool().unwrap_or(true),
+        configured,
         models,
-        saved_model: app.plugin_model(engine),
+        saved_model,
     })
+}
+
+/// Leaves the enforced model alone in the list of the enforced engine, or
+/// says that the engine does not offer it. An empty list is left as it is,
+/// as the engine lists its models only once it has its settings.
+fn managed_models(
+    app: &App,
+    engine: &InstalledPlugin,
+    models: &mut Vec<ModelInfo>,
+) -> Result<(), String> {
+    let restrictions = app.restrictions();
+    let id = &engine.manifest.id;
+    if let Some(refusal) = restrictions.model_problem(id, models.iter().map(|m| m.id.as_str())) {
+        return Err(refusal.text());
+    }
+    if let Some(pair) = restrictions.enforced().filter(|pair| pair.names_engine(id)) {
+        models.retain(|m| pair.names_model(&m.id));
+    }
+    Ok(())
+}
+
+/// The model the managed settings pick from the engine's list: the
+/// enforced one, or the recommended one while the recommendation waits, see
+/// [`pending_recommendation`]. The recommendation is saved once the model
+/// is loaded, see [`apply_ready_recommendation`].
+fn managed_model(app: &App, engine: &InstalledPlugin, models: &[ModelInfo]) -> Option<String> {
+    let restrictions = app.restrictions();
+    let id = &engine.manifest.id;
+    if let Some(pair) = restrictions.enforced() {
+        return pair.pick(id, models).map(|m| m.id.clone());
+    }
+    let (chosen, applied) = recommendation_state(app);
+    restrictions
+        .recommended_model(id, models, chosen, applied)
+        .map(|m| m.id.clone())
+}
+
+/// Saves the waiting recommendation as the user's choice once the setup has
+/// its engine set up and its model loaded, also a model the user downloaded
+/// meanwhile. The recommendation and the user's choice are checked then,
+/// see [`crate::managed::Restrictions::ready_recommendation`].
+fn apply_ready_recommendation(app: &App) {
+    let ready = {
+        let setup = app.setup.borrow();
+        app.restrictions()
+            .ready_recommendation(&setup, &app.settings.borrow())
+            .map(|(engine, model)| (engine.clone(), model.id.clone(), setup.takes_settings()))
+    };
+    if let Some((engine, model, takes_settings)) = ready {
+        apply_recommendation(app, &engine, &model, takes_settings);
+    }
+}
+
+/// The engine and model the managed settings recommend, while that waits to
+/// be applied: once, for a user who never chose an engine, as on macOS.
+fn pending_recommendation(app: &App) -> Option<crate::managed::Pair> {
+    let (chosen, applied) = recommendation_state(app);
+    app.restrictions()
+        .waiting_recommendation(chosen, applied)
+        .cloned()
+}
+
+/// Whether the user chose an engine, and whether the recommended engine and
+/// model were applied.
+fn recommendation_state(app: &App) -> (bool, bool) {
+    crate::managed::recommendation_state(&app.settings.borrow())
+}
+
+/// Saves the recommended engine and model as the user's choice, and that
+/// the recommendation was applied, so it applies only once, see
+/// [`crate::managed::recommendation_saves`].
+fn apply_recommendation(app: &App, engine: &InstalledPlugin, model: &str, takes_settings: bool) {
+    let values = crate::managed::recommendation_saves(&engine.manifest.id, model);
+    let saved = app.settings.borrow_mut().set_values(values);
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+    if takes_settings && let Err(text) = app.save_plugin_model(engine, model) {
+        app.toast(&text);
+    }
 }
 
 /// The `models` a plugin lists, each with what it does with spoken languages.
@@ -3496,19 +4264,25 @@ async fn download_model(
 /// Starts a dictation. Returns its number, or why it did not start, which
 /// the indicator or a toast has shown.
 fn start_recording(app: &Rc<App>) -> Result<u64, String> {
-    let fail = |text: String| {
-        app.dictation_failed(&text);
+    let fail = |text: String, category: Category| {
+        app.dictation_failed(&text, category);
         Err(text)
     };
     if app.state.borrow().recovering.is_some() {
-        return fail(tr("Still transcribing a recording from Recovery."));
+        return fail(
+            tr("Still transcribing a recording from Recovery."),
+            Category::Recording,
+        );
     }
     if http_api::holds_engine(app) {
-        return fail(tr("Still transcribing for another app."));
+        return fail(
+            tr("Still transcribing for another app."),
+            Category::Transcription,
+        );
     }
     // The app quits as soon as the new one has started.
     if discover::restarting(app) {
-        return fail(tr("TypeWhisper is restarting."));
+        return fail(tr("TypeWhisper is restarting."), Category::General);
     }
     let mut state = app.state.borrow_mut();
     let setup = app.setup.borrow();
@@ -3532,10 +4306,10 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
         if busy {
             // The indicator already shows the running dictation. Error feedback
             // would replace it and hide it before the text is inserted.
-            app.toast(&text);
+            app.notice(&text);
             return Err(text);
         }
-        return fail(text);
+        return fail(text, Category::Transcription);
     }
     // The test does not run while a dictation records.
     microphone::stop_test(app);
@@ -3562,15 +4336,25 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
                 glib::spawn_future_local(async move { current_target(&app).await })
             });
             state.silence_watch = watched.then_some(run);
+            let focused = state
+                .bridge
+                .as_ref()
+                .map(|b| b.focused_app())
+                .unwrap_or_default();
             state.recorder = Some(Recording {
                 recorder,
                 source: app.source(),
-                options: app.transcription_options(),
+                asked: app.transcription_options(),
                 run,
                 output,
                 target,
                 microphone: microphone::recording_device(app),
                 began: Instant::now(),
+                origin: usage::Origin::new(
+                    &focused,
+                    app.engine().as_ref(),
+                    app.current_model().as_ref(),
+                ),
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
@@ -3578,6 +4362,13 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
             let effects = app.setup.borrow_mut().begin_dictation();
             app.set_phase(Phase::Recording);
             app.indicator("recording", &tr("Recording"));
+            app.announce(&announce::recording_started(), Urgency::Normal);
+            let engine = app.engine().map(|e| e.manifest.id);
+            support::event(
+                app,
+                "dictation.recording",
+                &[("engine", engine.as_deref().unwrap_or_default())],
+            );
             feedback::recording_began(app, run);
             apply_setup(app, effects);
             report_levels(app, meter);
@@ -3587,7 +4378,7 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
         Err(error) => {
             drop(state);
             app.recovery.borrow_mut().discard_active();
-            fail(error)
+            fail(error, Category::Recording)
         }
     }
 }
@@ -3674,7 +4465,7 @@ fn silence_phase(app: &Rc<App>, run: u64, phase: silence::Phase) {
     if applies && phase == silence::Phase::EndpointReached {
         // The same stop as a second press: the next press starts anew.
         app.state.borrow_mut().interpreter.reset();
-        stop_recording(Rc::clone(app));
+        stop_recording(Rc::clone(app), true);
         return;
     }
     if toggle {
@@ -3697,7 +4488,8 @@ fn report_levels(app: &Rc<App>, meter: LevelMeter) {
     });
 }
 
-fn stop_recording(app: Rc<App>) {
+/// `after_silence` when the silence stop ended a toggle dictation.
+fn stop_recording(app: Rc<App>, after_silence: bool) {
     let (recording, inserter) = {
         let mut state = app.state.borrow_mut();
         let Some(recording) = state.recorder.take() else {
@@ -3711,13 +4503,15 @@ fn stop_recording(app: Rc<App>) {
     let Recording {
         recorder,
         source,
-        options,
+        asked,
         run,
         output,
         target,
         began,
+        origin,
         ..
     } = recording;
+    let chosen_language = asked.options.language.clone();
     // As on macOS, the setting counts as it is when the recording stops.
     let aggressive = app
         .settings
@@ -3737,6 +4531,7 @@ fn stop_recording(app: Rc<App>) {
             tr("Transcribing…")
         },
     );
+    app.announce(&announce::recording_stopped(after_silence), Urgency::Normal);
     glib::spawn_future_local(async move {
         let heard = Heard::from_recording(recorder, aggressive).await;
         if heard.is_ok() {
@@ -3744,15 +4539,19 @@ fn stop_recording(app: Rc<App>) {
         }
         // As on macOS, right after the recorder stopped.
         feedback::recording_ended(&app, run);
-        let mut seconds = 0.0;
-        let (transcribed, plugin_id) = match heard {
+        // How long it was, and the recording itself while History keeps
+        // recordings.
+        let mut recorded = None;
+        let (transcribed, plugin_id, processing) = match heard {
             Ok(Ok(samples)) => {
-                seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
+                let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
+                let audio = usage::keeps_audio(&app).then(|| samples.clone());
+                recorded = Some((seconds, audio));
                 let shown = Some((run, began));
-                transcribe_dictation(&app, samples, source, options, shown, loading).await
+                transcribe_dictation(&app, samples, source, asked, shown, loading).await
             }
-            Ok(Err(heard)) => (Ok(heard), None),
-            Err(error) => (Err(error), None),
+            Ok(Err(heard)) => (Ok(heard), None, None),
+            Err(error) => (Err(error), None, None),
         };
         // A cancel already ended the dictation, also for the setup, but a
         // plugin that died in the dropped transcription is still replaced.
@@ -3772,27 +4571,53 @@ fn stop_recording(app: Rc<App>) {
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
+        // The snippets and corrections first: a correction that removes
+        // every word leaves no speech, and the recording is kept as failed.
+        let transcribed = match processing {
+            Some(processing) => {
+                let app = &app;
+                processed(transcribed, |text, language| async move {
+                    processing.vocabulary(app, &text, language.as_deref()).await
+                })
+                .await
+            }
+            None => transcribed,
+        };
         // The recording has ended, so its file is complete.
         let no_speech = tr("No speech detected");
         let lost = tr("The speech model stopped unexpectedly.");
         let needs_key = tr("An API key is required for transcription.");
-        let kept = app.finish_recovery(match &transcribed {
-            Ok(Heard::TooShort) => End::TooShort,
-            Ok(Heard::Silent) => End::Silent,
-            Ok(Heard::Text(text)) if text.is_empty() => End::Empty(&no_speech),
-            Ok(Heard::Text(_)) => End::Transcribed,
-            Err(CallError::Failed(error)) => End::Failed(error),
-            Err(CallError::NeedsKey) => End::Failed(&needs_key),
-            Err(CallError::Lost) => End::Failed(&lost),
-        });
+        let kept = app.finish_recovery(recording_end(&transcribed, &no_speech, &needs_key, &lost));
 
         // What the indicator ends on: how the text left, or `Err` with the
-        // reason it did not.
+        // reason it did not. As on macOS, the Error Log keeps errors, but not
+        // a dictation without speech.
+        let seconds = recorded.as_ref().map_or(0.0, |(seconds, _)| *seconds);
+        let mut category = Some(Category::Transcription);
         let outcome = match transcribed {
-            Ok(Heard::TooShort | Heard::Silent) => Err(no_speech),
-            Ok(Heard::Text(text)) if text.is_empty() => Err(no_speech),
-            Ok(Heard::Text(text)) => {
-                app.ui.home.show_last(&text);
+            Ok(Heard::TooShort | Heard::Silent) => {
+                category = None;
+                Err(no_speech)
+            }
+            Ok(Heard::Text(text, _)) if text.trim().is_empty() => {
+                category = None;
+                Err(no_speech)
+            }
+            Ok(Heard::Text(text, detected)) => {
+                category = Some(Category::Insertion);
+                let language =
+                    chosen_language.or_else(|| detected.as_deref().and_then(usage::language_code));
+                let (seconds, audio) = recorded.unwrap_or_default();
+                usage::record_dictation(
+                    &app,
+                    usage::Dictated {
+                        text: text.clone(),
+                        language,
+                        seconds,
+                        audio,
+                        origin,
+                    },
+                );
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
                 deliver(&app, &text, inserter, output, target)
@@ -3828,38 +4653,117 @@ fn stop_recording(app: Rc<App>) {
         ) {
             feedback::play(&app, SoundEvent::TranscriptionSuccess);
         }
+        if let Ok((delivered, _)) = &outcome {
+            let delivery = match delivered {
+                Delivered::Inserted => "inserted",
+                Delivered::Copied => "copied",
+                Delivered::Review(_) => "review",
+            };
+            support::timed(
+                &app,
+                "dictation.finished",
+                began.elapsed(),
+                &[("delivery", delivery)],
+            );
+        }
         match outcome {
-            Ok((Delivered::Inserted, _)) => {
-                app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK);
+            Ok((Delivered::Inserted, text)) => {
+                let duration = appearance::result_duration(&app);
+                app.dictation_feedback("inserting", &tr("Inserted"), &text, duration);
             }
-            Ok((Delivered::Copied, _)) => {
-                app.indicator_feedback("copied", &tr("Copied to clipboard"), COPIED_FEEDBACK);
+            Ok((Delivered::Copied, text)) => {
+                let copied = tr("Copied to clipboard");
+                app.dictation_feedback("copied", &copied, &text, COPIED_FEEDBACK);
             }
             Ok((Delivered::Review(reason), text)) => {
-                // The window may open behind the app in front, so the
-                // indicator says where the text is when it was not pasted.
+                let window =
+                    review::show(app.ui.window.window.application().as_ref(), &text, reason);
                 if reason == ReviewReason::PasteBlocked {
-                    app.dictation_failed(&tr(
-                        "Not inserted. Copy the text from the review window.",
-                    ));
+                    // The window may open behind the app in front, so the
+                    // indicator says where the text is. Without the
+                    // indicator, the window that shows by now says it.
+                    app.failure_feedback(
+                        &tr("Not inserted. Copy the text from the review window."),
+                        Some(&text),
+                        Category::Insertion,
+                    );
                 } else {
+                    // The indicator hides at once, so the window says it.
                     app.indicator("idle", "");
+                    app.announce_in(
+                        &window,
+                        &announce::transcription_complete(&text),
+                        Urgency::Normal,
+                    );
                 }
-                review::show(app.ui.window.window.application().as_ref(), &text, reason);
             }
             // As on macOS, the indicator says below the error where the
             // recording went, and stays longer; the window offers to open it.
             Err(error) if kept.is_some() => {
+                if let Some(category) = category {
+                    support::record_error(&app, &error, category);
+                }
                 let saved = tr("The recording was saved to Dictation Recovery.");
-                app.indicator_feedback("error", &format!("{error}\n{saved}"), RECOVERY_FEEDBACK);
+                let text = format!("{error}\n{saved}");
+                app.indicator_feedback("error", &text, RECOVERY_FEEDBACK);
                 feedback::play(&app, SoundEvent::Error);
-                app.ui
-                    .window
-                    .toast_with_action(&saved, &tr("Open Recovery"), "app.open-recovery");
+                if app.window_shows() {
+                    app.ui.window.toast_with_action(
+                        &saved,
+                        &tr("Open Recovery"),
+                        "app.open-recovery",
+                    );
+                }
             }
-            Err(error) => app.dictation_failed(&error),
+            Err(error) => match category {
+                Some(category) => app.dictation_failed(&error, category),
+                None => {
+                    support::event(&app, "dictation.empty", &[]);
+                    app.show_failure(&error, None);
+                }
+            },
         }
     });
+}
+
+/// A dictation's text after `process`, which gets the text and the language
+/// the engine reported. Text that the engine or the rules left empty does
+/// not go through it.
+async fn processed<F, Fut>(
+    transcribed: Result<Heard, CallError>,
+    process: F,
+) -> Result<Heard, CallError>
+where
+    F: FnOnce(String, Option<String>) -> Fut,
+    Fut: std::future::Future<Output = String>,
+{
+    match transcribed {
+        Ok(Heard::Text(text, language)) if !text.is_empty() => {
+            let text = process(text, language.clone()).await;
+            Ok(Heard::Text(text, language))
+        }
+        other => other,
+    }
+}
+
+/// How a dictation's recording ends for the recovery, judged on its text
+/// after snippets and corrections, as the indicator judges it.
+fn recording_end<'a>(
+    transcribed: &'a Result<Heard, CallError>,
+    no_speech: &'a str,
+    needs_key: &'a str,
+    lost: &'a str,
+) -> End<'a> {
+    match transcribed {
+        Ok(Heard::TooShort) => End::TooShort,
+        Ok(Heard::Silent) => End::Silent,
+        // A correction can leave nothing but spaces.
+        Ok(Heard::Text(text, _)) if text.trim().is_empty() => End::Empty(no_speech),
+        Ok(Heard::Text(..)) => End::Transcribed,
+        Err(CallError::Failed(error)) => End::Failed(error),
+        Err(CallError::NeedsKey) => End::Failed(needs_key),
+        Err(CallError::Lost) => End::Failed(lost),
+    }
 }
 
 impl Heard {
@@ -3887,33 +4791,125 @@ impl Heard {
     }
 }
 
-/// Transcribes a dictation's samples, once the plugin has its model; `shown_for`
-/// and `shown` are as for `plugin_for_dictation`. Also returns the ID of the
-/// plugin they went to.
+/// Transcribes a dictation's samples, once the plugin has its model, and
+/// applies the rules to the text; `shown_for` and `shown` are as for
+/// `plugin_for_dictation`. Also returns the ID of the plugin they went to,
+/// and the steps for the text once the model is ready.
 async fn transcribe_dictation(
     app: &Rc<App>,
     samples: Vec<f32>,
     source: Source,
-    options: TranscriptionOptions,
+    asked: Asked,
     shown_for: Option<(u64, Instant)>,
     shown: bool,
-) -> (Result<Heard, CallError>, Option<u64>) {
+) -> (Result<Heard, CallError>, Option<u64>, Option<Processing>) {
     let (plugin, id) = match plugin_for_dictation(app, shown_for, shown).await {
         Ok(found) => found,
-        Err(error) => return (Err(error), None),
+        Err(error) => return (Err(error), None, None),
     };
-    let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
-        let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-        let result = process
-            .transcribe_with(&samples, &options)
-            .map_err(|e| CallError::from_plugin(e, &source))?;
-        Ok(Heard::Text(
-            result["text"].as_str().unwrap_or_default().to_owned(),
-        ))
+    let Asked {
+        options,
+        text_languages,
+    } = asked;
+    // The managed settings may have changed while the user spoke.
+    if let Some(refused) = dictation_refusal(app) {
+        return (Err(refused), Some(id), None);
+    }
+    // The text runs through the steps with the settings and the engine of
+    // the moment the model is ready.
+    let processing = Processing {
+        options: text_processing::options(app),
+        engine_id: app.engine().map(|e| e.manifest.id),
+        model_id: app.current_model().map(|m| m.id),
+        text_languages,
+        translate: options.translate,
+    };
+    let transcribed = gio::spawn_blocking(move || {
+        let heard = heard_with_rules(&plugin, &samples, &options, &source, &processing);
+        (heard, processing)
     })
-    .await
-    .unwrap_or(Err(CallError::Lost));
-    (transcribed, Some(id))
+    .await;
+    match transcribed {
+        Ok((heard, processing)) => (heard, Some(id), Some(processing)),
+        Err(_) => (Err(CallError::Lost), Some(id), None),
+    }
+}
+
+/// What the engine made of a dictation's samples, with the rules applied
+/// to its text, off the main thread. The plugin is free again while the
+/// rules run, so a panic in them does not poison its lock.
+fn heard_with_rules(
+    plugin: &Plugin,
+    samples: &[f32],
+    options: &TranscriptionOptions,
+    source: &Source,
+    processing: &Processing,
+) -> Result<Heard, CallError> {
+    let result = plugin
+        .lock()
+        .map_err(|_| CallError::Lost)?
+        .transcribe_with(samples, options)
+        .map_err(|e| CallError::from_plugin(e, source))?;
+    let text = result["text"].as_str().unwrap_or_default();
+    let language = result["language"].as_str();
+    // Text the engine left empty gets no steps.
+    let text = if text.is_empty() {
+        String::new()
+    } else {
+        processing.rules(text, language)
+    };
+    Ok(Heard::Text(text, language.map(str::to_owned)))
+}
+
+/// What a dictation's text goes through after the engine, as it was when
+/// the model was ready.
+struct Processing {
+    options: postprocessing::Options,
+    engine_id: Option<String>,
+    model_id: Option<String>,
+    text_languages: TextLanguages,
+    translate: bool,
+}
+
+impl Processing {
+    /// Where the text comes from; `detected` is the language the engine
+    /// reported.
+    fn source<'a>(&'a self, detected: Option<&'a str>) -> postprocessing::Source<'a> {
+        postprocessing::Source {
+            engine_id: self.engine_id.as_deref(),
+            model_id: self.model_id.as_deref(),
+            language: self.text_languages.language.as_deref(),
+            language_hints: &self.text_languages.candidates,
+            detected_language: detected,
+            translate: self.translate,
+        }
+    }
+
+    /// The text after `postprocessing::apply_rules`, which runs where the
+    /// engine answers.
+    fn rules(&self, text: &str, detected: Option<&str>) -> String {
+        postprocessing::apply_rules(text, &self.source(detected), &self.options)
+    }
+
+    /// The text after `postprocessing::apply_vocabulary`, the snippets and
+    /// the corrections, which need the main thread.
+    async fn vocabulary(&self, app: &Rc<App>, text: &str, detected: Option<&str>) -> String {
+        let source = self.source(detected);
+        postprocessing::apply_vocabulary(text, &source, &mut vocabulary::Steps(app)).await
+    }
+}
+
+/// Why the managed settings no longer let a dictation's audio go to the
+/// engine that runs and the model it has loaded, checked right before it is
+/// sent.
+fn dictation_refusal(app: &App) -> Option<CallError> {
+    let (engine, model) = {
+        let setup = app.setup.borrow();
+        let (engine, model) = setup.running()?;
+        (engine.clone(), model.map(str::to_owned))
+    };
+    app.audio_refusal(&engine, model.as_deref())
+        .map(|refusal| CallError::Failed(refusal.text()))
 }
 
 /// The plugin for the dictation that runs, and its ID, once the model the
@@ -4038,7 +5034,7 @@ fn start_recovery(app: &Rc<App>) {
                     previous.value(),
                 );
                 app.ui.recovery.show_retention(previous);
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -4104,7 +5100,7 @@ async fn discard_all_recoveries(app: Rc<App>) {
 fn discard_recoveries(app: &App, paths: &[PathBuf]) {
     let removed = app.recovery.borrow().discard(paths);
     if let Err(error) = removed {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "A recording could not be deleted: {error}",
             &[("error", &error.to_string())],
         ));
@@ -4132,7 +5128,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         return;
     };
     let source = app.source();
-    let options = app.transcription_options();
+    let Asked {
+        options,
+        text_languages,
+    } = app.transcription_options();
     let effects = app.setup.borrow_mut().begin_dictation();
     {
         let mut state = app.state.borrow_mut();
@@ -4144,27 +5143,69 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     glib::spawn_future_local(async move {
         // An unloaded model loads again first.
         let plugin = plugin_for_dictation(&app, None, false).await;
+        let processing = text_processing::options(&app);
         let file = path.clone();
-        let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
-            let samples = recovery::read_samples(&file).map_err(|e| {
+        let translate = options.translate;
+        let languages = text_languages.clone();
+        let samples = gio::spawn_blocking(move || {
+            recovery::read_samples(&file).map_err(|e| {
                 CallError::Failed(tr_with(
                     "The recording could not be read: {error}",
                     &[("error", &e.to_string())],
                 ))
-            })?;
-            let (plugin, _) = plugin?;
-            let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-            let result = process
-                .transcribe_with(&samples, &options)
-                .map_err(|e| CallError::from_plugin(e, &source))?;
-            Ok(result["text"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_owned())
+            })
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        // The managed settings may have changed while the model loaded or
+        // the file was read. As for a dictation, they are checked right
+        // before the audio goes to the engine, once it is read.
+        let ready = samples.and_then(|samples| {
+            let (plugin, _) = plugin?;
+            dictation_refusal(&app).map_or(Ok((plugin, samples)), Err)
+        });
+        let transcribed = match ready {
+            Ok((plugin, samples)) => gio::spawn_blocking(move || -> Result<_, CallError> {
+                let result = plugin
+                    .lock()
+                    .map_err(|_| CallError::Lost)?
+                    .transcribe_with(&samples, &options)
+                    .map_err(|e| CallError::from_plugin(e, &source))?;
+                // As on macOS, numbers, dates and times as in every
+                // transcription. Of the other steps for dictations, only the
+                // snippets and corrections follow, and the times they wrote.
+                let detected = result["language"].as_str();
+                let origin = postprocessing::Source {
+                    language: languages.language.as_deref(),
+                    language_hints: &languages.candidates,
+                    detected_language: detected,
+                    translate: options.translate,
+                    ..postprocessing::Source::default()
+                };
+                let text = result["text"].as_str().unwrap_or_default();
+                let text = postprocessing::normalize_transcription(text, &origin, &processing);
+                Ok((text.trim().to_owned(), detected.map(str::to_owned)))
+            })
+            .await
+            .unwrap_or(Err(CallError::Lost)),
+            Err(error) => Err(error),
+        };
+        // Snippets and corrections first: a correction that removes every
+        // word leaves no speech, and the recording stays for another try.
+        let transcribed = match transcribed {
+            Ok((text, detected)) if !text.is_empty() => {
+                let origin = postprocessing::Source {
+                    language: text_languages.language.as_deref(),
+                    language_hints: &text_languages.candidates,
+                    detected_language: detected.as_deref(),
+                    translate,
+                    ..postprocessing::Source::default()
+                };
+                let steps = &mut vocabulary::Steps(&app);
+                Ok(postprocessing::apply_vocabulary(&text, &origin, steps).await)
+            }
+            other => other.map(|(text, _)| text),
+        };
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
             Err(CallError::Lost) => Ending::Lost,
@@ -4173,7 +5214,7 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         app.state.borrow_mut().recovering = None;
         app.request(Request::DictationEnded(ending));
         let error = match transcribed {
-            Ok(text) if !text.is_empty() => {
+            Ok(text) if !text.trim().is_empty() => {
                 if kind == Kind::Failed {
                     discard_recoveries(&app, std::slice::from_ref(&path));
                 }
@@ -4190,7 +5231,7 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             Err(CallError::Lost) => Some(tr("The speech model stopped unexpectedly.")),
         };
         if let Some(error) = error {
-            app.toast(&error);
+            app.notice(&error);
             app.state.borrow_mut().recovery_errors.insert(path, error);
         }
         app.refresh_recovery();
@@ -4245,7 +5286,7 @@ fn bind_silence_stop(app: &Rc<App>) {
                     .borrow_mut()
                     .set_number(settings::TOGGLE_SILENCE_STOP_DURATION, duration);
                 if let Err(error) = saved {
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "The setting could not be saved: {error}",
                         &[("error", &error.to_string())],
                     ));
@@ -4278,6 +5319,40 @@ impl CallError {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_dictation_that_corrections_empty_is_kept_as_failed() {
+        let context = glib::MainContext::new();
+        let corrected =
+            |transcribed| context.block_on(processed(transcribed, |_, _| async { " ".to_owned() }));
+        let emptied = corrected(Ok(Heard::Text("um".to_owned(), None)));
+        assert!(matches!(
+            recording_end(&emptied, "none", "key", "lost"),
+            End::Empty("none")
+        ));
+        let kept = context.block_on(processed(
+            Ok(Heard::Text("hello".to_owned(), Some("en".to_owned()))),
+            |text, language| async move {
+                assert_eq!(language.as_deref(), Some("en"));
+                text.to_uppercase()
+            },
+        ));
+        assert!(matches!(
+            &kept,
+            Ok(Heard::Text(text, Some(language))) if text == "HELLO" && language == "en"
+        ));
+        assert!(matches!(
+            recording_end(&kept, "none", "key", "lost"),
+            End::Transcribed
+        ));
+        // Empty text and failures do not go through the steps.
+        let empty = corrected(Ok(Heard::Text(String::new(), None)));
+        assert!(matches!(&empty, Ok(Heard::Text(text, _)) if text.is_empty()));
+        assert!(matches!(
+            recording_end(&corrected(Err(CallError::Lost)), "none", "key", "lost"),
+            End::Failed("lost")
+        ));
+    }
+
     fn plugin(id: &str, name: &str, category: &str) -> InstalledPlugin {
         let manifest = json!({
             "id": id, "name": name, "version": "0.1.0", "protocolVersion": 1,
@@ -4290,6 +5365,56 @@ mod tests {
             origin: tw_plugin_host::Origin::Catalog,
             incompatible: None,
         }
+    }
+
+    #[test]
+    fn a_model_choice_chooses_its_engine_once_none_is_saved() {
+        let whisper = "com.typewhisper.whisper-cpp";
+        assert_eq!(
+            model_choice("small", Some(whisper)),
+            [
+                (settings::SELECTED_MODEL, json!("small")),
+                (settings::SELECTED_ENGINE, json!(whisper)),
+            ]
+        );
+        assert_eq!(
+            model_choice("small", None),
+            [(settings::SELECTED_MODEL, json!("small"))]
+        );
+        // Once the engine is saved, a recommendation waits no longer.
+        let snapshot = tw_platform::policy::validate(tw_platform::policy::Reading::Object(
+            json!({"Recommended": {
+                "TranscriptionProviderId": whisper,
+                "TranscriptionModelId": "base",
+            }})
+            .as_object()
+            .unwrap()
+            .clone(),
+            Vec::new(),
+        ));
+        let restrictions = crate::managed::Restrictions::new(&snapshot);
+        assert!(restrictions.waiting_recommendation(false, false).is_some());
+        assert!(restrictions.waiting_recommendation(true, false).is_none());
+    }
+
+    #[test]
+    fn an_engine_that_replaces_a_fallback_keeps_the_saved_one() {
+        let whisper = "com.typewhisper.whisper-cpp";
+        let engines = [
+            plugin(whisper, "Whisper", "transcription"),
+            plugin(PARAKEET, "NVIDIA Parakeet", "transcription"),
+        ];
+        // The saved engine is installed: another one only ran in its place.
+        assert!(keeps_saved_engine(Some(whisper), &engines, false));
+        // The saved engine is gone, or none was saved: the new one is saved.
+        assert!(!keeps_saved_engine(
+            Some("com.example.gone"),
+            &engines,
+            false
+        ));
+        assert!(!keeps_saved_engine(None, &engines, false));
+        // Not while a recommendation waits.
+        assert!(keeps_saved_engine(None, &engines, true));
     }
 
     #[test]

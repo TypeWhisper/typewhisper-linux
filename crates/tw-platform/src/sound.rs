@@ -169,6 +169,7 @@ impl Clip {
 /// A sound that plays. Dropping it lets the sound play to its end.
 pub struct Playback {
     stopped: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
 }
 
 impl Playback {
@@ -176,30 +177,55 @@ impl Playback {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
+
+    /// Whether the sound has ended: played out, stopped or failed.
+    pub fn finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
+    }
 }
 
 /// Plays `clip` on the default output, on a thread of its own. `name` is
 /// what the desktop's sound settings call the stream.
 pub fn play(clip: Arc<Clip>, name: &str) -> Playback {
+    play_within(clip, name, PLAY_TIMEOUT)
+}
+
+/// Plays a recording of any length, such as a dictation's in History, as
+/// [`play`] plays a sound. Unlike a sound from a file, the clip is not cut.
+pub fn play_recording(clip: Arc<Clip>, name: &str) -> Playback {
+    let timeout = PLAY_TIMEOUT + clip.duration();
+    play_within(clip, name, timeout)
+}
+
+fn play_within(clip: Arc<Clip>, name: &str, timeout: Duration) -> Playback {
     let stopped = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stopped);
+    let done = Arc::clone(&finished);
     let name = name.to_owned();
     let spawned = std::thread::Builder::new()
         .name("tw-sound".into())
         .spawn(move || {
-            if let Err(error) = play_now(&clip, &name, &flag) {
+            if let Err(error) = play_now(&clip, &name, &flag, timeout) {
                 eprintln!("typewhisper: playing the sound \"{name}\": {error}");
             }
+            done.store(true, Ordering::Release);
         });
     if let Err(error) = spawned {
         eprintln!("typewhisper: the sound cannot be played: {error}");
+        finished.store(true, Ordering::Release);
     }
-    Playback { stopped }
+    Playback { stopped, finished }
 }
 
-/// Plays the clip to its end or until `stopped`.
-fn play_now(clip: &Clip, name: &str, stopped: &AtomicBool) -> Result<(), String> {
-    let deadline = Instant::now() + PLAY_TIMEOUT;
+/// Plays the clip to its end or until `stopped`, giving up after `timeout`.
+fn play_now(
+    clip: &Clip,
+    name: &str,
+    stopped: &AtomicBool,
+    timeout: Duration,
+) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
     let mut mainloop = Mainloop::new().ok_or("no main loop")?;
     let mut client = Proplist::new().ok_or("no property list")?;
     let _ = client.set_str(properties::APPLICATION_NAME, "TypeWhisper");
