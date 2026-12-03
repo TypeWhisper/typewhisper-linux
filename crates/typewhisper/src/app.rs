@@ -3102,13 +3102,25 @@ fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::Pre
     )
 }
 
-fn save_plugin_setting(app: &App, plugin: &str, key: &str, value: Value) {
+fn save_plugin_setting(app: &Rc<App>, plugin: &str, key: &str, value: Value) {
     let saved = app
         .settings
         .borrow_mut()
         .set_plugin_value(plugin, key, value);
     match saved {
-        Ok(()) => app.request(Request::SettingsChanged(plugin.to_owned())),
+        Ok(()) => {
+            app.request(Request::SettingsChanged(plugin.to_owned()));
+            // Its language models may be ready now, or no longer.
+            let offers_models = app
+                .state
+                .borrow()
+                .plugins
+                .iter()
+                .any(|p| p.manifest.id == plugin && language_model::offers_models(p));
+            if offers_models {
+                language_model::changed(app);
+            }
+        }
         Err(error) => app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
