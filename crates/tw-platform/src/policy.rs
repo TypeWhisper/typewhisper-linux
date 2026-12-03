@@ -18,11 +18,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{File, Metadata};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -769,7 +769,13 @@ impl FileSystem for System {
     type File = File;
 
     fn open(&self, path: &Path) -> io::Result<(File, Entry)> {
-        let file = File::open(path)?;
+        // Without a writer, opening a FIFO would wait for one; this way it
+        // opens at once, and `read` refuses it as no regular file. Reading
+        // a regular file does not change.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)?;
         let metadata = file.metadata()?;
         let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
         // SAFETY: the descriptor is open, and the buffer has room for the
@@ -1729,6 +1735,26 @@ mod tests {
             read(&larger, &Location::native(file), &user),
             Reading::Unreadable("the file is larger than 1 MiB".to_owned())
         );
+    }
+
+    #[test]
+    fn a_fifo_without_a_writer_does_not_block_the_read() {
+        let dir = folder("fifo");
+        let path = dir.join("policy.json");
+        let c_path = c_path(&path).unwrap();
+        // SAFETY: the path is a valid C string for the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o644) }, 0);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let fifo = path.clone();
+        std::thread::spawn(move || sender.send(read_here(&fifo)));
+        let reading = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("opening the FIFO blocked");
+        assert_eq!(
+            reading,
+            Reading::Unreadable("the policy is not a regular file".to_owned())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
