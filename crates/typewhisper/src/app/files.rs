@@ -434,7 +434,7 @@ async fn run_batch(app: Rc<App>, run: Run) {
         }
         match answer {
             Ok(mut answer) => {
-                answer.correct(&app);
+                answer.correct(|texts| vocabulary::correct(&app, texts));
                 let finished = Finished {
                     text: answer.text,
                     segments: answer.segments,
@@ -522,8 +522,9 @@ impl Answer {
     }
 
     /// Applies the dictionary corrections to the text and its segments, as
-    /// on macOS. Snippets are for dictations only.
-    fn correct(&mut self, app: &App) {
+    /// on macOS, through `correct`, which gets the text first and then each
+    /// segment. Snippets are for dictations only.
+    fn correct(&mut self, correct: impl FnOnce(&mut [String])) {
         let mut texts: Vec<String> = std::iter::once(std::mem::take(&mut self.text))
             .chain(
                 self.segments
@@ -531,7 +532,7 @@ impl Answer {
                     .map(|s| std::mem::take(&mut s.text)),
             )
             .collect();
-        vocabulary::correct(app, &mut texts);
+        correct(&mut texts);
         let mut texts = texts.into_iter();
         self.text = texts.next().unwrap_or_default();
         for (segment, text) in self.segments.iter_mut().zip(texts) {
@@ -898,7 +899,70 @@ fn export_failed(app: &App, names: &[String]) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::dictionary::{self, Dictionary, Kind};
+
+    #[test]
+    fn a_files_text_and_segments_are_normalized_and_corrected_alike() {
+        let answer = json!({
+            "text": "  twenty three apples, teh rest  ",
+            "language": "en",
+            "segments": [
+                { "text": " twenty three apples, ", "start": 0.0, "end": 1.5 },
+                // Blank: left out.
+                { "text": " ", "start": 1.5, "end": 1.6 },
+                { "text": "teh rest", "start": 1.6, "end": 2.0 },
+            ],
+        });
+        let processing = postprocessing::Options {
+            numbers: Some(postprocessing::DEFAULT_MINIMUM_NUMBER),
+            keep_short_phrase_punctuation: true,
+            punctuation: Default::default(),
+            native_punctuation: false,
+        };
+        let languages = TextLanguages {
+            language: Some("en".to_owned()),
+            candidates: Vec::new(),
+        };
+        let mut answer = Answer::normalized(
+            &answer,
+            &tw_plugin_protocol::TranscriptionOptions::default(),
+            &languages,
+            &processing,
+        );
+        assert_eq!(answer.text, "23 apples, teh rest");
+        assert_eq!(answer.language.as_deref(), Some("en"));
+
+        let mut dictionary = Dictionary::default();
+        for (original, replacement) in [("teh", "the"), ("pears", "apples")] {
+            dictionary
+                .add(
+                    Kind::Correction,
+                    &dictionary::Draft {
+                        original: original.into(),
+                        replacement: replacement.into(),
+                        ..dictionary::Draft::default()
+                    },
+                )
+                .unwrap();
+        }
+        answer.correct(|texts| {
+            dictionary.apply_corrections_to_all(texts);
+        });
+        assert_eq!(answer.text, "23 apples, the rest");
+        // Each segment keeps its text's place and its times.
+        let segments: Vec<(&str, f64, f64)> = answer
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(segments, [("23 apples,", 0.0, 1.5), ("the rest", 1.6, 2.0)]);
+        // The correction counts once for the text and its segment.
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 0]);
+    }
 
     #[test]
     fn a_batch_stopped_while_its_plugin_starts_goes_no_further() {

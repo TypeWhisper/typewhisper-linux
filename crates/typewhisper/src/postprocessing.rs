@@ -603,11 +603,30 @@ mod tests {
         let text = kept.process("das kostet dreiundzwanzig komma bis feierabend");
         // The correction finds the digits of the number step (100) and the
         // name the snippet (500) put in; the time the snippet wrote gets its
-        // colon at the end (700). A second run would add "Euro" again.
+        // colon at the end (700). Each step ran once, as the list of steps
+        // and the counts show.
         assert_eq!(text, "das kostet 23 Euro, bis 20:45 Uhr, Gruß Marco");
         assert_eq!(kept.ran, ["snippets", "corrections"]);
         assert_eq!(kept.snippets.all()[0].usage_count, 1);
         assert!(kept.dictionary.entries().iter().all(|e| e.usage_count == 1));
+    }
+
+    #[test]
+    fn snippets_and_corrections_see_the_spoken_punctuation() {
+        // The comma is there only once the rules (200) have run.
+        let mut kept = Kept::new(
+            &[("Gruß, Marco", "Viele Grüße")],
+            &[("Hallo, Welt", "Hallo Welt")],
+        );
+        assert_eq!(kept.process("hallo komma welt"), "Hallo Welt");
+        assert_eq!(kept.process("gruß komma marco"), "Viele Grüße");
+    }
+
+    #[test]
+    fn times_that_a_correction_writes_get_their_colon() {
+        // The time pass (700) follows the corrections (600).
+        let mut kept = Kept::new(&[], &[("Standup", "9.30 Uhr")]);
+        assert_eq!(kept.process("Treffen um Standup"), "Treffen um 9:30 Uhr");
     }
 
     #[test]
