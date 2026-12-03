@@ -3235,7 +3235,13 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
                 model,
                 plugin_engine,
             } => {
-                save_choice(app, settings::SELECTED_MODEL, &model);
+                let engine = app.engine().map(|e| e.manifest.id);
+                let values = {
+                    let settings = app.settings.borrow();
+                    let saved = settings.string(settings::SELECTED_ENGINE).is_some();
+                    model_choice(&model, engine.as_deref().filter(|_| !saved))
+                };
+                save_values(app, values);
                 if let Some(engine) = plugin_engine {
                     app.save_plugin_model(&engine, &model);
                 }
@@ -3426,13 +3432,29 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
 
 /// Saves a setting the user chose; a failure shows as a toast.
 fn save_choice(app: &App, key: &str, value: &str) {
-    let saved = app.settings.borrow_mut().set_string(key, value);
+    save_values(app, vec![(key, json!(value))]);
+}
+
+/// Saves settings the user chose together; a failure shows as a toast.
+fn save_values(app: &App, values: Vec<(&str, Value)>) {
+    let saved = app.settings.borrow_mut().set_values(values);
     if let Err(error) = saved {
         app.toast(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
     }
+}
+
+/// What a model the user chose saves: the model, and its `engine` when no
+/// engine was saved. As on macOS, choosing a model chooses its engine, so a
+/// recommendation, waiting or later, does not replace the model.
+fn model_choice(model: &str, engine: Option<&str>) -> Vec<(&'static str, Value)> {
+    let mut values = vec![(settings::SELECTED_MODEL, json!(model))];
+    if let Some(engine) = engine {
+        values.push((settings::SELECTED_ENGINE, json!(engine)));
+    }
+    values
 }
 
 /// Asks for the engine at `index` of the picker. The setup stops the running
@@ -4576,6 +4598,36 @@ mod tests {
             origin: tw_plugin_host::Origin::Catalog,
             incompatible: None,
         }
+    }
+
+    #[test]
+    fn a_model_choice_chooses_its_engine_once_none_is_saved() {
+        let whisper = "com.typewhisper.whisper-cpp";
+        assert_eq!(
+            model_choice("small", Some(whisper)),
+            [
+                (settings::SELECTED_MODEL, json!("small")),
+                (settings::SELECTED_ENGINE, json!(whisper)),
+            ]
+        );
+        assert_eq!(
+            model_choice("small", None),
+            [(settings::SELECTED_MODEL, json!("small"))]
+        );
+        // Once the engine is saved, a recommendation waits no longer.
+        let snapshot = tw_platform::policy::validate(tw_platform::policy::Reading::Object(
+            json!({"Recommended": {
+                "TranscriptionProviderId": whisper,
+                "TranscriptionModelId": "base",
+            }})
+            .as_object()
+            .unwrap()
+            .clone(),
+            Vec::new(),
+        ));
+        let restrictions = crate::managed::Restrictions::new(&snapshot);
+        assert!(restrictions.waiting_recommendation(false, false).is_some());
+        assert!(restrictions.waiting_recommendation(true, false).is_none());
     }
 
     #[test]

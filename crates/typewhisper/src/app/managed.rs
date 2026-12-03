@@ -98,6 +98,7 @@ pub(super) fn start(app: &Rc<App>) {
 
 /// Reads the file again and applies what changed.
 pub(super) fn refresh(app: &Rc<App>) {
+    let (chosen, applied) = super::recommendation_state(app);
     let changed = {
         let mut managed = app.managed.borrow_mut();
         let snapshot = policy::load().retaining(&managed.snapshot);
@@ -111,7 +112,7 @@ pub(super) fn refresh(app: &Rc<App>) {
             if restrictions.engines_differ(&managed.restrictions) {
                 managed.reselect = true;
             }
-            if restrictions.pairs_differ(&managed.restrictions) {
+            if restrictions.pairs_differ(&managed.restrictions, chosen, applied) {
                 managed.restart = true;
             }
             managed.restrictions = restrictions;

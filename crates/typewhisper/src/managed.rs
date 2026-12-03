@@ -206,13 +206,16 @@ impl Restrictions {
         engines(self) != engines(other)
     }
 
-    /// Whether the engine and model these restrictions enforce or
-    /// recommend differ from those of `other`, so the engine that runs has
-    /// to list and pick its models again.
-    pub fn pairs_differ(&self, other: &Self) -> bool {
+    /// Whether the engine and model these restrictions enforce, or
+    /// recommend while that waits (see [`Self::waiting_recommendation`]),
+    /// differ from those of `other`, so the engine that runs has to list and
+    /// pick its models again. A recommendation that can no longer apply
+    /// changes nothing.
+    pub fn pairs_differ(&self, other: &Self, engine_chosen: bool, applied: bool) -> bool {
         self.enforced() != other.enforced()
             || self.locks_engine() != other.locks_engine()
-            || self.recommended != other.recommended
+            || self.waiting_recommendation(engine_chosen, applied)
+                != other.waiting_recommendation(engine_chosen, applied)
     }
 
     /// The engine and model enforced for every dictation.
@@ -890,11 +893,13 @@ mod tests {
         let base = restrictions(json!({"AllowPluginDownloads": true}));
         let downloads =
             restrictions(json!({"AllowPluginDownloads": false, "AllowModelDownloads": "x"}));
+        // A user who never chose an engine, before any recommendation.
+        let differ = |a: &Restrictions, b: &Restrictions| a.pairs_differ(b, false, false);
         assert!(!base.engines_differ(&downloads));
-        assert!(!base.pairs_differ(&downloads));
+        assert!(!differ(&base, &downloads));
         let cloud = restrictions(json!({"AllowCloudTranscription": false}));
         assert!(base.engines_differ(&cloud));
-        assert!(!base.pairs_differ(&cloud));
+        assert!(!differ(&base, &cloud));
         let pair = |model: &str| {
             restrictions(json!({
                 "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
@@ -902,16 +907,26 @@ mod tests {
             }))
         };
         assert!(base.engines_differ(&pair("tiny")));
-        assert!(pair("tiny").pairs_differ(&pair("small")));
-        assert!(pair("tiny").pairs_differ(&base));
-        assert!(!pair("tiny").pairs_differ(&pair("tiny")));
-        let recommended = restrictions(json!({"Recommended": {
-            "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
-            "TranscriptionModelId": "base",
-        }}));
-        assert!(base.pairs_differ(&recommended));
+        assert!(differ(&pair("tiny"), &pair("small")));
+        assert!(differ(&pair("tiny"), &base));
+        assert!(!differ(&pair("tiny"), &pair("tiny")));
+        let recommended = |model: &str| {
+            restrictions(json!({"Recommended": {
+                "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
+                "TranscriptionModelId": model,
+            }}))
+        };
+        assert!(differ(&base, &recommended("base")));
+        assert!(differ(&recommended("base"), &recommended("small")));
+        // Once the user chose an engine, or the recommendation applied, a
+        // new one cannot apply, and the engine that runs stays.
+        for (chosen, applied) in [(true, false), (false, true)] {
+            assert!(!base.pairs_differ(&recommended("base"), chosen, applied));
+            assert!(!recommended("base").pairs_differ(&recommended("small"), chosen, applied));
+            assert!(pair("tiny").pairs_differ(&recommended("base"), chosen, applied));
+        }
         let half = restrictions(json!({"TranscriptionProviderId": "com.typewhisper.groq"}));
-        assert!(base.pairs_differ(&half));
+        assert!(differ(&base, &half));
     }
 
     #[test]
