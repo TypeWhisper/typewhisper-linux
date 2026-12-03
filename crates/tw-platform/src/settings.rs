@@ -14,6 +14,17 @@ pub const APP_FORMATTING: &str = "appFormattingEnabled";
 /// Drop a model-added period after a value dictated into an empty field. On by
 /// default, as on macOS.
 pub const STRIP_STANDALONE_VALUE_PERIOD: &str = "stripFinalPeriodFromStandaloneValuesEnabled";
+/// Write spoken numbers as digits. On by default, as on macOS.
+pub const NUMBER_NORMALIZATION: &str = "transcriptionNumberNormalizationEnabled";
+/// The smallest number written as digits: 0, 10 (the default) or 100. The
+/// macOS key and values.
+pub const NUMBER_NORMALIZATION_MINIMUM: &str = "transcriptionNumberNormalizationMinimumValue";
+/// Keep the engine's punctuation in one- or two-word dictations. On by
+/// default. A Windows setting, in its key.
+pub const SHORT_PHRASE_PUNCTUATION: &str = "shortUtterancePunctuationEnabled";
+/// How spoken punctuation is handled per engine, model and language: a list
+/// in the format of the macOS key.
+pub const PUNCTUATION_PROFILES: &str = "dictationPunctuationProfiles";
 /// App IDs of terminals the user added to the built-in ones. The key is the
 /// macOS one, where the list holds bundle identifiers.
 pub const TERMINAL_APPS: &str = "terminalAppBundleIdentifiers";

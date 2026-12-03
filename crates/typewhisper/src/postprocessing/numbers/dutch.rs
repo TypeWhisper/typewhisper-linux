@@ -1,0 +1,296 @@
+//! `DutchNumberWordParser` of the macOS app.
+
+use super::{Kind, ParsedWords, fold_latin};
+
+fn unit_values(word: &str) -> Option<i64> {
+    Some(match word {
+        "nul" => 0,
+        "een" => 1,
+        "twee" => 2,
+        "drie" => 3,
+        "vier" => 4,
+        "vijf" => 5,
+        "zes" => 6,
+        "zeven" => 7,
+        "acht" => 8,
+        "negen" => 9,
+        _ => return None,
+    })
+}
+
+fn teen_value(word: &str) -> Option<i64> {
+    Some(match word {
+        "tien" => 10,
+        "elf" => 11,
+        "twaalf" => 12,
+        "dertien" => 13,
+        "veertien" => 14,
+        "vijftien" => 15,
+        "zestien" => 16,
+        "zeventien" => 17,
+        "achttien" => 18,
+        "negentien" => 19,
+        _ => return None,
+    })
+}
+
+fn tens_value(word: &str) -> Option<i64> {
+    Some(match word {
+        "twintig" => 20,
+        "dertig" => 30,
+        "veertig" => 40,
+        "vijftig" => 50,
+        "zestig" => 60,
+        "zeventig" => 70,
+        "tachtig" => 80,
+        "negentig" => 90,
+        _ => return None,
+    })
+}
+
+/// Parses words that went through `normalize_word`.
+pub(super) fn parse(words: &[String]) -> Option<ParsedWords> {
+    if words.is_empty() {
+        return None;
+    }
+    let mut index = 0;
+    let mut negative = false;
+    if matches!(words[0].as_str(), "min" | "minus") {
+        negative = true;
+        index += 1;
+        if index >= words.len() {
+            return None;
+        }
+    }
+
+    let allow_leading_article_one = negative || starts_with_one_decimal(index, words);
+    let (value, next) = parse_integer(words, index, allow_leading_article_one)?;
+    index = next;
+    let mut replacement = value.to_string();
+    let mut kind = Kind::Number;
+    if words.get(index).is_some_and(|word| word == "komma") {
+        let (digits, next) = parse_decimal_digits(words, index + 1);
+        if !digits.is_empty() {
+            kind = Kind::Decimal;
+            replacement = format!("{replacement},{digits}");
+            index = next;
+        }
+    }
+    if negative {
+        replacement.insert(0, '-');
+    }
+    Some(ParsedWords::new(replacement, index, kind))
+}
+
+fn parse_integer(
+    words: &[String],
+    start: usize,
+    allow_leading_article_one: bool,
+) -> Option<(i64, usize)> {
+    if start >= words.len() {
+        return None;
+    }
+    let mut total: i64 = 0;
+    let mut current: i64 = 0;
+    let mut index = start;
+    let mut consumed = false;
+    let mut last_was_plain_small_number = false;
+
+    while index < words.len() {
+        let word = words[index].as_str();
+
+        if word == "en"
+            && let Some((value, next)) = parse_optional_and_remainder(words, index, current, total)
+        {
+            current = current.saturating_add(value);
+            index = next;
+            consumed = true;
+            last_was_plain_small_number = false;
+            continue;
+        }
+        if matches!(word, "miljoen" | "miljoenen") {
+            total = total.saturating_add(current.max(1).saturating_mul(1_000_000));
+            current = 0;
+            index += 1;
+            consumed = true;
+            last_was_plain_small_number = false;
+            continue;
+        }
+        if word == "duizend" {
+            total = total.saturating_add(current.max(1).saturating_mul(1_000));
+            current = 0;
+            index += 1;
+            consumed = true;
+            last_was_plain_small_number = false;
+            continue;
+        }
+        if word == "honderd" {
+            current = current.max(1).saturating_mul(100);
+            index += 1;
+            consumed = true;
+            last_was_plain_small_number = false;
+            continue;
+        }
+
+        let allow_article_one = allows_article_one(
+            index,
+            words,
+            start,
+            allow_leading_article_one,
+            current,
+            total,
+        );
+        let Some((value, next)) = parse_segment(words, index, allow_article_one) else {
+            break;
+        };
+        if last_was_plain_small_number {
+            break;
+        }
+        current = current.saturating_add(value);
+        index = next;
+        consumed = true;
+        last_was_plain_small_number = value < 10 && !allow_article_one;
+    }
+
+    consumed.then_some((total.saturating_add(current), index))
+}
+
+fn parse_segment(words: &[String], start: usize, allow_article_one: bool) -> Option<(i64, usize)> {
+    if let Some(under_hundred) = parse_under_hundred_words(words, start, allow_article_one) {
+        return Some(under_hundred);
+    }
+    let compound = parse_compound(words.get(start)?, allow_article_one)?;
+    Some((compound, start + 1))
+}
+
+/// "drie en twintig" as three words, or a word below a hundred.
+fn parse_under_hundred_words(
+    words: &[String],
+    start: usize,
+    allow_article_one: bool,
+) -> Option<(i64, usize)> {
+    let word = words.get(start)?;
+    if let Some(unit) = unit_value(word, true)
+        && unit > 0
+        && start + 2 < words.len()
+        && words[start + 1] == "en"
+        && let Some(ten) = tens_value(&words[start + 2])
+    {
+        return Some((unit + ten, start + 3));
+    }
+    direct_value(word, allow_article_one).map(|direct| (direct, start + 1))
+}
+
+fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
+    if let Some(direct) = direct_value(word, allow_article_one) {
+        return Some(direct);
+    }
+    if let Some((prefix, suffix)) = word.split_once("duizend") {
+        let prefix = if prefix.is_empty() {
+            1
+        } else {
+            parse_compound(prefix, true)?
+        };
+        return Some(prefix * 1_000 + compound_suffix_value(suffix)?);
+    }
+    if let Some((prefix, suffix)) = word.split_once("honderd") {
+        let prefix = if prefix.is_empty() {
+            1
+        } else {
+            parse_under_hundred(prefix, true)?
+        };
+        return Some(prefix * 100 + compound_suffix_value(suffix)?);
+    }
+    parse_under_hundred(word, allow_article_one)
+}
+
+/// A word below a hundred, such as "drieëntwintig" ("drieentwintig" once
+/// folded).
+fn parse_under_hundred(word: &str, allow_article_one: bool) -> Option<i64> {
+    if let Some(direct) = direct_value(word, allow_article_one) {
+        return Some(direct);
+    }
+    word.match_indices("en").find_map(|(offset, _)| {
+        let unit = unit_value(&word[..offset], true).filter(|unit| *unit > 0)?;
+        Some(unit + tens_value(&word[offset + 2..])?)
+    })
+}
+
+/// What follows "duizend" or "honderd" in one word; "en" there joins only
+/// the values up to twelve, as in "honderdeneen".
+fn compound_suffix_value(suffix: &str) -> Option<i64> {
+    if suffix.is_empty() {
+        return Some(0);
+    }
+    if let Some(remainder) = suffix.strip_prefix("en") {
+        return parse_compound(remainder, true).filter(|value| *value <= 12);
+    }
+    parse_compound(suffix, true)
+}
+
+fn parse_optional_and_remainder(
+    words: &[String],
+    start: usize,
+    current: i64,
+    total: i64,
+) -> Option<(i64, usize)> {
+    if !(current > 0 || total > 0) || start + 1 >= words.len() {
+        return None;
+    }
+    parse_segment(words, start + 1, true).filter(|(value, _)| *value <= 12)
+}
+
+fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
+    let mut digits = String::new();
+    let mut index = start;
+    while let Some(digit) = words.get(index).and_then(|word| unit_value(word, true)) {
+        digits.push_str(&digit.to_string());
+        index += 1;
+    }
+    (digits, index)
+}
+
+fn direct_value(word: &str, allow_article_one: bool) -> Option<i64> {
+    unit_value(word, allow_article_one)
+        .or_else(|| teen_value(word))
+        .or_else(|| tens_value(word))
+}
+
+/// "een" counts as 1 only where the article makes no sense.
+fn unit_value(word: &str, allow_article_one: bool) -> Option<i64> {
+    let value = unit_values(word)?;
+    if value == 1 && !allow_article_one {
+        return None;
+    }
+    Some(value)
+}
+
+fn allows_article_one(
+    index: usize,
+    words: &[String],
+    start: usize,
+    allow_leading_article_one: bool,
+    current: i64,
+    total: i64,
+) -> bool {
+    if index == start && allow_leading_article_one {
+        return true;
+    }
+    if current >= 100 || total > 0 {
+        return true;
+    }
+    words.get(index + 1).is_some_and(|next| {
+        matches!(
+            next.as_str(),
+            "honderd" | "duizend" | "miljoen" | "miljoenen" | "komma"
+        )
+    })
+}
+
+fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
+    index + 1 < words.len() && words[index] == "een" && words[index + 1] == "komma"
+}
+
+pub(super) fn normalize_word(word: &str) -> String {
+    fold_latin(word)
+}

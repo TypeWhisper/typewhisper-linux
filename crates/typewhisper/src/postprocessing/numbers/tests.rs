@@ -1,0 +1,568 @@
+use std::collections::HashSet;
+
+use super::normalize;
+
+fn n(text: &str, language: &str) -> String {
+    normalize(text, language, 0, &HashSet::new())
+}
+
+fn at(text: &str, language: &str, minimum_value: u64) -> String {
+    normalize(text, language, minimum_value, &HashSet::new())
+}
+
+#[test]
+fn minimum_ten_preserves_small_numbers_and_converts_whole_expressions() {
+    assert_eq!(
+        at(
+            "I was talking to one of my clients about four hundred ninety seven files",
+            "en",
+            10
+        ),
+        "I was talking to one of my clients about 497 files"
+    );
+    assert_eq!(
+        at("Zero, Three, nine, ten, eleven", "en", 10),
+        "Zero, Three, nine, 10, 11"
+    );
+}
+
+#[test]
+fn minimum_hundred_preserves_entire_expression_and_original_separators() {
+    assert_eq!(
+        at(
+            "Twenty-Three, ninety\nnine, one hundred, one hundred and one",
+            "en",
+            100
+        ),
+        "Twenty-Three, ninety\nnine, 100, 101"
+    );
+}
+
+#[test]
+fn threshold_applies_to_magnitude_and_ordinals() {
+    assert_eq!(
+        at("minus nine, minus ten, negative one hundred", "en", 10),
+        "minus nine, -10, -100"
+    );
+    assert_eq!(
+        at("fourth, ninth, tenth, twenty-first", "en", 10),
+        "fourth, ninth, 10th, 21st"
+    );
+    assert_eq!(
+        at("twenty-first, one hundred first", "en", 100),
+        "twenty-first, 101st"
+    );
+}
+
+#[test]
+fn threshold_preserves_digit_sequences_and_their_leading_zeros() {
+    for (spoken, expected) in [
+        ("zero zero zero one", "0001"),
+        ("zero zero zero zero", "0000"),
+        ("four oh oh two", "4002"),
+        ("one two three", "one two three"),
+    ] {
+        assert_eq!(at(spoken, "en", 100), expected);
+    }
+}
+
+#[test]
+fn threshold_keeps_decimals_normalized_across_languages() {
+    for (language, spoken, expected) in [
+        ("en", "minus two point five", "-2.5"),
+        ("de", "minus zwei komma fünf", "-2,5"),
+        ("fr", "deux virgule cinq", "2,5"),
+        ("fr", "3 point 14", "3.14"),
+        ("es", "dos coma cinco", "2,5"),
+        ("nl", "twee komma vijf", "2,5"),
+        ("zh", "二点五", "2.5"),
+        ("ja", "二点五", "2.5"),
+    ] {
+        assert_eq!(at(spoken, language, 100), expected, "{}", language);
+    }
+}
+
+#[test]
+fn threshold_across_supported_languages() {
+    for (language, spoken, expected) in [
+        (
+            "de",
+            "drei, neun, zehn, siebenundneunzig",
+            "drei, neun, 10, 97",
+        ),
+        ("fr", "trois, neuf, dix", "trois, neuf, 10"),
+        ("es", "tres, nueve, diez", "tres, nueve, 10"),
+        ("nl", "drie, negen, tien", "drie, negen, 10"),
+        ("zh", "三，九，十", "三，九，10"),
+        ("ja", "三、九、十", "三、九、10"),
+    ] {
+        assert_eq!(at(spoken, language, 10), expected, "{}", language);
+    }
+}
+
+#[test]
+fn always_converts_small_numbers_and_threshold_leaves_existing_digits_alone() {
+    assert_eq!(at("zero, three, minus nine", "en", 0), "0, 3, -9");
+    assert_eq!(
+        at("1 of my clients, 3rd, -2.5, 0001", "en", 100),
+        "1 of my clients, 3rd, -2.5, 0001"
+    );
+}
+
+#[test]
+fn english_simple_numbers_normalize_to_digits() {
+    assert_eq!(n("I have two questions", "en"), "I have 2 questions");
+}
+
+#[test]
+fn german_simple_numbers_normalize_to_digits() {
+    assert_eq!(n("ich habe zwei Fragen", "de"), "ich habe 2 Fragen");
+}
+
+#[test]
+fn english_compound_number_normalizes_to_digits() {
+    assert_eq!(n("twenty three files", "en"), "23 files");
+}
+
+#[test]
+fn german_compound_number_normalizes_to_digits() {
+    assert_eq!(n("dreiundzwanzig Dateien", "de"), "23 Dateien");
+}
+
+#[test]
+fn english_scale_number_normalizes_to_digits() {
+    assert_eq!(n("one thousand two hundred thirty four", "en"), "1234");
+}
+
+#[test]
+fn german_scale_number_normalizes_to_digits() {
+    assert_eq!(n("eintausendzweihundertvierunddreißig", "de"), "1234");
+}
+
+#[test]
+fn german_millionen_without_number_word_stays_a_word() {
+    assert_eq!(
+        n("erreichte 200 Millionen Euro", "de"),
+        "erreichte 200 Millionen Euro"
+    );
+    assert_eq!(n("Millionen Menschen", "de"), "Millionen Menschen");
+    assert_eq!(n("zweihundert Millionen Euro", "de"), "200000000 Euro");
+}
+
+#[test]
+fn english_negative_decimal_normalizes_to_digits() {
+    assert_eq!(n("minus two point five", "en"), "-2.5");
+}
+
+#[test]
+fn english_and_separator_does_not_merge_independent_numbers() {
+    assert_eq!(n("two and three", "en"), "2 and 3");
+    assert_eq!(
+        n("between two and three minutes", "en"),
+        "between 2 and 3 minutes"
+    );
+}
+
+#[test]
+fn english_hundred_and_scale_and_still_normalize() {
+    assert_eq!(n("one hundred and twenty three", "en"), "123");
+    assert_eq!(n("one thousand and five", "en"), "1005");
+}
+
+#[test]
+fn english_compound_ordinal_normalizes_to_digits() {
+    assert_eq!(n("twenty eighth", "en"), "28th");
+    assert_eq!(n("thirty first", "en"), "31st");
+    assert_eq!(n("forty second", "en"), "42nd");
+    assert_eq!(n("twenty third", "en"), "23rd");
+    assert_eq!(n("twenty-third", "en"), "23rd");
+    assert_eq!(n("one hundred first", "en"), "101st");
+    assert_eq!(n("one hundred twenty first", "en"), "121st");
+}
+
+#[test]
+fn english_standalone_ordinal_normalizes_to_digits() {
+    assert_eq!(n("eighth", "en"), "8th");
+    assert_eq!(n("twelfth", "en"), "12th");
+    assert_eq!(n("twentieth", "en"), "20th");
+    assert_eq!(n("thirtieth", "en"), "30th");
+}
+
+#[test]
+fn english_ordinal_suffix_selection() {
+    // st/nd/rd come from compounds; the th-exception (11–13) from teen ordinals.
+    assert_eq!(n("twenty first", "en"), "21st");
+    assert_eq!(n("twenty second", "en"), "22nd");
+    assert_eq!(n("twenty third", "en"), "23rd");
+    assert_eq!(n("fourth", "en"), "4th");
+    assert_eq!(n("eleventh", "en"), "11th");
+    assert_eq!(n("twelfth", "en"), "12th");
+    assert_eq!(n("thirteenth", "en"), "13th");
+}
+
+#[test]
+fn english_bare_first_second_third_are_left_unchanged() {
+    assert_eq!(n("first", "en"), "first");
+    assert_eq!(n("second", "en"), "second");
+    assert_eq!(n("third", "en"), "third");
+    assert_eq!(n("first, let's start", "en"), "first, let's start");
+    assert_eq!(n("wait a second", "en"), "wait a second");
+}
+
+#[test]
+fn english_ordinal_within_sentence_normalizes_to_digits() {
+    assert_eq!(n("the thirty first of May", "en"), "the 31st of May");
+    assert_eq!(n("every twenty fourth hour", "en"), "every 24th hour");
+}
+
+#[test]
+fn english_ordinal_digit_output_is_idempotent() {
+    assert_eq!(n("28th", "en"), "28th");
+    assert_eq!(n("the 31st of May", "en"), "the 31st of May");
+}
+
+#[test]
+fn english_digit_sequence_joins_bare_single_digits() {
+    // A run of four or more bare single digits is read as one sequence
+    // (phone numbers, PINs, codes, digit-by-digit years) instead of the
+    // spaced individual digits the cardinal path would emit.
+    assert_eq!(n("one nine eight four", "en"), "1984");
+    assert_eq!(n("my pin is one two three four", "en"), "my pin is 1234");
+    assert_eq!(
+        n("call five five five one two one two now", "en"),
+        "call 5551212 now"
+    );
+    assert_eq!(n("one two three four dogs", "en"), "1234 dogs");
+}
+
+#[test]
+fn english_digit_sequence_reads_oh_as_zero_when_flanked() {
+    assert_eq!(n("five five five oh one two three", "en"), "5550123");
+    assert_eq!(n("four oh oh two", "en"), "4002");
+    // A leading zero is preserved because the run is emitted as written.
+    assert_eq!(n("zero one two three", "en"), "0123");
+}
+
+#[test]
+fn english_short_digit_runs_stay_split() {
+    // Below the four-digit threshold, dictated counting must not collapse.
+    assert_eq!(n("one two three", "en"), "1 2 3");
+    // "oh" is only zero when flanked by digits inside a qualifying run;
+    // a short run leaves it as an interjection.
+    assert_eq!(n("four oh two", "en"), "4 oh 2");
+}
+
+#[test]
+fn english_digit_sequence_does_not_disturb_cardinals_or_ordinals() {
+    assert_eq!(n("one hundred", "en"), "100");
+    assert_eq!(n("two thousand", "en"), "2000");
+    assert_eq!(n("twenty third", "en"), "23rd");
+    assert_eq!(n("two point five", "en"), "2.5");
+}
+
+#[test]
+fn english_digit_sequence_output_is_idempotent() {
+    assert_eq!(n("1984", "en"), "1984");
+    assert_eq!(n("5550123", "en"), "5550123");
+}
+
+#[test]
+fn german_negative_decimal_normalizes_to_digits() {
+    assert_eq!(n("minus zwei komma fünf", "de"), "-2,5");
+}
+
+#[test]
+fn french_numbers_normalize_to_digits() {
+    assert_eq!(n("J'ai deux questions", "fr"), "J'ai 2 questions");
+    assert_eq!(n("vingt trois fichiers", "fr"), "23 fichiers");
+    assert_eq!(n("mille deux cent trente quatre", "fr"), "1234");
+    assert_eq!(n("moins deux virgule cinq", "fr"), "-2,5");
+    assert_eq!(n("trois point six", "fr"), "3.6");
+    assert_eq!(n("moins trois point six", "fr"), "-3.6");
+}
+
+#[test]
+fn french_digit_point_decimals_normalize_to_digits() {
+    assert_eq!(n("3 point 6", "fr"), "3.6");
+    assert_eq!(n("2 point 75", "fr"), "2.75");
+    assert_eq!(
+        n("la valeur est 3 point 6 aujourd'hui", "fr"),
+        "la valeur est 3.6 aujourd'hui"
+    );
+    assert_eq!(n("3 Point 6", "fr"), "3.6");
+}
+
+#[test]
+fn french_point_is_preserved_outside_digit_decimals() {
+    assert_eq!(n("point final", "fr"), "point final");
+    assert_eq!(n("au point du jour", "fr"), "au point du jour");
+    assert_eq!(n("3 point final", "fr"), "3 point final");
+    assert_eq!(n("3 point 6", "en"), "3 point 6");
+}
+
+#[test]
+fn french_article_one_is_preserved_outside_clear_number_constructs() {
+    assert_eq!(n("j'ai un problème", "fr"), "j'ai un problème");
+    assert_eq!(n("un million de lignes", "fr"), "1000000 de lignes");
+}
+
+#[test]
+fn spanish_numbers_normalize_to_digits() {
+    assert_eq!(n("tengo dos preguntas", "es"), "tengo 2 preguntas");
+    assert_eq!(n("veintitrés archivos", "es"), "23 archivos");
+    assert_eq!(n("veinte y tres archivos", "es"), "23 archivos");
+    assert_eq!(n("mil doscientos treinta y cuatro", "es"), "1234");
+    assert_eq!(n("menos dos coma cinco", "es"), "-2,5");
+}
+
+#[test]
+fn spanish_article_one_is_preserved_outside_clear_number_constructs() {
+    assert_eq!(n("tengo un problema", "es"), "tengo un problema");
+    assert_eq!(n("un millón de filas", "es"), "1000000 de filas");
+}
+
+#[test]
+fn dutch_numbers_normalize_to_digits() {
+    assert_eq!(n("ik heb twee vragen", "nl"), "ik heb 2 vragen");
+    assert_eq!(n("drieëntwintig bestanden", "nl"), "23 bestanden");
+    assert_eq!(n("twee en twintig bestanden", "nl"), "22 bestanden");
+    assert_eq!(n("duizend tweehonderd vierendertig", "nl"), "1234");
+    assert_eq!(n("driehonderdvijfendertig", "nl"), "335");
+    assert_eq!(n("min twee komma vijf", "nl"), "-2,5");
+    assert_eq!(n("minus een komma vijf", "nl"), "-1,5");
+}
+
+#[test]
+fn dutch_article_one_is_preserved_outside_clear_number_constructs() {
+    assert_eq!(n("ik heb een probleem", "nl"), "ik heb een probleem");
+    assert_eq!(n("een miljoen regels", "nl"), "1000000 regels");
+    assert_eq!(n("een komma vijf seconden", "nl"), "1,5 seconden");
+}
+
+#[test]
+fn polish_numbers_normalize_to_digits() {
+    for (spoken, expected) in [
+        ("mam dziesięć plików", "mam 10 plików"),
+        ("dwadzieścia trzy", "23"),
+        ("sto dwadzieścia", "120"),
+        ("tysiąc", "1000"),
+        ("dwa tysiące pięćset", "2500"),
+        ("Dziewiętnaście, dwieście, milion", "19, 200, 1000000"),
+        ("dwa przecinek pięć", "2,5"),
+        ("dwa przecinek dwadzieścia pięć", "2,25"),
+        ("trzy przecinek czternaście", "3,14"),
+        ("zero przecinek zero pięć", "0,05"),
+        ("zero przecinek zero dwadzieścia pięć", "0,025"),
+        ("minus jeden przecinek pięć", "-1,5"),
+    ] {
+        assert_eq!(n(spoken, "pl"), expected, "{}", spoken);
+    }
+}
+
+#[test]
+fn polish_keeps_declined_forms_lone_one_or_zero_and_plural_scales() {
+    for text in [
+        "dla dziesięciu osób",
+        "jeden z nich",
+        "tysiące ludzi",
+        "piec jest gorący",
+        "zero błędów",
+    ] {
+        assert_eq!(n(text, "pl"), text);
+    }
+}
+
+#[test]
+fn chinese_han_numbers_normalize_to_digits() {
+    assert_eq!(n("我有二十三个文件", "zh"), "我有23个文件");
+    assert_eq!(n("一千二百三十四", "zh"), "1234");
+    assert_eq!(n("负二点五", "zh"), "-2.5");
+}
+
+#[test]
+fn chinese_mixed_ascii_digits_and_large_units_normalize() {
+    assert_eq!(n("10万", "zh"), "100000");
+    assert_eq!(n("100万", "zh"), "1000000");
+    assert_eq!(n("1億", "zh"), "100000000");
+    assert_eq!(n("1万2千", "zh"), "12000");
+    assert_eq!(n("十萬", "zh"), "100000");
+    assert_eq!(n("負二點五", "zh"), "-2.5");
+}
+
+#[test]
+fn chinese_spoken_tail_numbers_normalize() {
+    assert_eq!(n("一萬五", "zh"), "15000");
+    assert_eq!(n("兩萬三", "zh"), "23000");
+    assert_eq!(n("千二", "zh"), "1200");
+    assert_eq!(n("一百二", "zh"), "120");
+    assert_eq!(n("一百零二", "zh"), "102");
+    assert_eq!(n("一千零二", "zh"), "1002");
+    assert_eq!(n("一千二百三十四", "zh"), "1234");
+    assert_eq!(n("一萬五千", "zh"), "15000");
+    assert_eq!(n("一萬零五", "zh"), "10005");
+    assert_eq!(n("一萬零二", "zh"), "10002");
+    assert_eq!(n("1万5", "zh"), "15000");
+}
+
+#[test]
+fn chinese_spoken_tail_does_not_scale_multi_digit_tails() {
+    assert_eq!(n("1万05", "zh"), "10005");
+    assert_eq!(n("1万005", "zh"), "10005");
+    assert_eq!(n("1万2345", "zh"), "12345");
+    assert_eq!(n("1万23", "zh"), "10023");
+    assert_eq!(n("2千345", "zh"), "2345");
+    assert_eq!(n("10万5", "zh"), "105000");
+}
+
+#[test]
+fn chinese_han_number_overflow_is_preserved() {
+    let oversized = "万9223372036854775807";
+    assert_eq!(n(oversized, "zh"), oversized);
+    let overflowing_unit = "9223372036854775807万";
+    assert_eq!(n(overflowing_unit, "zh"), overflowing_unit);
+    let overflowing_large_unit = "922337203685477580億";
+    assert_eq!(n(overflowing_large_unit, "zh"), overflowing_large_unit);
+    assert_eq!(n("10万", "zh"), "100000");
+}
+
+#[test]
+fn chinese_ascending_large_units_compose_multiplicatively() {
+    assert_eq!(n("1万亿", "zh"), "1000000000000");
+    assert_eq!(n("一万亿", "zh"), "1000000000000");
+    assert_eq!(n("万亿", "zh"), "1000000000000");
+    assert_eq!(n("一万二千亿", "zh"), "1200000000000");
+    assert_eq!(n("一千二百万亿", "zh"), "1200000000000000");
+    // Descending large units stay additive.
+    assert_eq!(n("1亿2万", "zh"), "100020000");
+}
+
+#[test]
+fn chinese_lexical_words_stay_intact_before_ascii_digits() {
+    assert_eq!(n("万一5个人都来了", "zh"), "万一5个人都来了");
+    assert_eq!(n("萬一5個人都來了", "zh"), "萬一5個人都來了");
+    assert_eq!(n("萬能5", "zh"), "萬能5");
+    // Mixed numerals that do not form lexical words keep merging.
+    assert_eq!(n("1万5", "zh"), "15000");
+    // Numerals after a protected lexical word still merge and normalize.
+    assert_eq!(n("万一5个人，10万", "zh"), "万一5个人，100000");
+    assert_eq!(n("萬一5個人，10萬", "zh"), "萬一5個人，100000");
+}
+
+#[test]
+fn chinese_count_label_suffixes_still_normalize() {
+    assert_eq!(n("总数一百", "zh"), "总数100");
+    assert_eq!(n("總數一百", "zh"), "總數100");
+    assert_eq!(n("人数三千", "zh"), "人数3000");
+    assert_eq!(n("訂單數兩千", "zh"), "訂單數2000");
+    // Genuine approximations of bare units stay unchanged.
+    assert_eq!(n("數百", "zh"), "數百");
+    assert_eq!(n("數千", "zh"), "數千");
+    assert_eq!(n("幾千", "zh"), "幾千");
+    assert_eq!(n("上百", "zh"), "上百");
+    assert_eq!(n("成千上萬", "zh"), "成千上萬");
+    // 上 and 成 only approximate with 百, 千 and 万; before 十 they end
+    // ordinary words and the number still normalizes.
+    assert_eq!(n("完成十项任务", "zh"), "完成10项任务");
+    assert_eq!(n("分成十组", "zh"), "分成10组");
+    assert_eq!(n("楼上十个人", "zh"), "楼上10个人");
+    assert_eq!(n("加上十块", "zh"), "加上10块");
+}
+
+#[test]
+fn chinese_decimals_before_large_units_stay_unchanged() {
+    // The Han parser cannot represent fractional unit scaling, so leave
+    // the decimal text unchanged instead of producing a wrong value.
+    assert_eq!(n("1.5万元", "zh"), "1.5万元");
+    assert_eq!(n("1.五万元", "zh"), "1.五万元");
+    assert_eq!(n("1.五万", "zh"), "1.五万");
+    assert_eq!(n("1.二五萬億", "zh"), "1.二五萬億");
+    assert_eq!(n("1.2千円", "ja"), "1.2千円");
+    assert_eq!(n("2.3亿", "zh"), "2.3亿");
+    assert_eq!(n("2.三亿", "zh"), "2.三亿");
+}
+
+#[test]
+fn han_numbered_list_prefix_does_not_block_unit_first_numerals() {
+    assert_eq!(n("1.十个人", "zh"), "1.10个人");
+    assert_eq!(n("1.十個人", "zh"), "1.10個人");
+    assert_eq!(n("2.百名參與者", "zh"), "2.100名參與者");
+    assert_eq!(n("1.十人", "ja"), "1.10人");
+}
+
+#[test]
+fn han_numbered_list_prefix_does_not_block_digit_first_numerals() {
+    assert_eq!(n("1.二十個人", "zh"), "1.20個人");
+    assert_eq!(n("2.兩百名參與者", "zh"), "2.200名參與者");
+    assert_eq!(n("3.一萬二千人", "zh"), "3.12000人");
+    assert_eq!(n("1.二十人", "ja"), "1.20人");
+}
+
+#[test]
+fn han_decimal_after_period_does_not_create_an_extra_decimal_point() {
+    assert_eq!(n("1.二點五公尺", "zh"), "1.二點五公尺");
+    assert_eq!(n("1.十点五公尺", "zh"), "1.十点五公尺");
+    assert_eq!(n("1. 二點五公尺", "zh"), "1. 2.5公尺");
+}
+
+#[test]
+fn chinese_unit_characters_inside_words_are_preserved() {
+    assert_eq!(n("萬能", "zh"), "萬能");
+    assert_eq!(n("万能", "zh"), "万能");
+    assert_eq!(n("幾千", "zh"), "幾千");
+    assert_eq!(n("几千", "zh"), "几千");
+    assert_eq!(n("數千", "zh"), "數千");
+    assert_eq!(n("幾千萬", "zh"), "幾千萬");
+    assert_eq!(n("數百", "zh"), "數百");
+    assert_eq!(n("成千上萬", "zh"), "成千上萬");
+    assert_eq!(n("百姓", "zh"), "百姓");
+}
+
+#[test]
+fn chinese_number_normalization_output_is_idempotent() {
+    for text in [
+        "10万",
+        "100万",
+        "1億",
+        "1万2千",
+        "一萬五",
+        "兩萬三",
+        "千二",
+        "一萬零五",
+        "萬能",
+        "幾千",
+        "幾千萬",
+        "成千上萬",
+    ] {
+        let once = n(text, "zh");
+        assert_eq!(n(&once, "zh"), once, "{text}");
+    }
+}
+
+#[test]
+fn japanese_han_numbers_normalize_to_digits() {
+    assert_eq!(n("二十三個のファイル", "ja"), "23個のファイル");
+    assert_eq!(n("千二百三十四", "ja"), "1234");
+    assert_eq!(n("千二", "ja"), "1002");
+    assert_eq!(n("負二点五", "ja"), "-2.5");
+}
+
+#[test]
+fn japanese_single_kanji_in_words_is_preserved() {
+    assert_eq!(n("一緒に行く", "ja"), "一緒に行く");
+}
+
+#[test]
+fn unsupported_language_is_no_op() {
+    assert_eq!(n("twenty three", "it"), "twenty three");
+}
+
+#[test]
+fn already_digit_text_is_no_op() {
+    assert_eq!(n("I have 23 files", "en"), "I have 23 files");
+}
+
+#[test]
+fn german_article_one_is_preserved_outside_clear_number_constructs() {
+    assert_eq!(n("ich habe ein Problem", "de"), "ich habe ein Problem");
+    assert_eq!(n("ein hundert Euro", "de"), "100 Euro");
+}

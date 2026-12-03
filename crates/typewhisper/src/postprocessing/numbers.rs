@@ -1,0 +1,498 @@
+//! Spoken numbers to digits: a port of `NumberWordNormalizer` and the parsers
+//! in `TW/Services/NumberNormalization/` of the macOS app, for English,
+//! German, French, Spanish, Dutch, Polish, Chinese and Japanese.
+//!
+//! As with Swift's `Character`, a character here is a grapheme cluster.
+
+mod dutch;
+mod english;
+mod french;
+mod german;
+mod han;
+mod polish;
+mod spanish;
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use gtk::glib;
+use regex::Regex;
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::language_code;
+
+const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "nl", "pl", "zh", "ja"];
+
+/// Han words that start with a number character but are no number, such as
+/// 万一 ("in case").
+const HAN_LEXICAL_NUMBER_WORDS: &[&str] = &[
+    "萬能", "万能", "萬一", "万一", "萬分", "万分", "百般", "百姓",
+];
+/// Characters in front of a bare unit that make it an approximation, as in
+/// 幾千 or 成千上萬.
+const HAN_APPROXIMATION_PREFIXES: &[&str] = &["幾", "几", "數", "数", "上", "成"];
+const HAN_LARGE_UNITS: &[char] = &['万', '萬', '亿', '億'];
+const HAN_UNITS: &[char] = &['万', '萬', '亿', '億', '十', '百', '千'];
+const HAN_FRACTIONAL_DIGITS: &[char] = &[
+    '零', '〇', '一', '二', '两', '兩', '三', '四', '五', '六', '七', '八', '九',
+];
+const CJK_NUMBER_CHARACTERS: &str = "零〇一二两兩三四五六七八九十百千万萬亿億点點負负";
+
+/// Whether there are number words for `language`.
+pub fn supports(language: &str) -> bool {
+    language_code(language).is_some_and(|code| SUPPORTED_LANGUAGES.contains(&code.as_str()))
+}
+
+/// Ordinary words in `language` that another language's parser reads as a
+/// number, such as Polish `ten` ("this") and `one` ("they") for English.
+pub fn ordinary_words(language: &str) -> &'static [&'static str] {
+    match language_code(language).as_deref() {
+        Some("pl") => &["ten", "one"],
+        _ => &[],
+    }
+}
+
+/// Writes the number words of `language` in `text` as digits. A whole number
+/// below `minimum_value` keeps its words; decimals and digit sequences always
+/// become digits. Words in `preserved_standalone_words`, in lower case, stay
+/// as they are when they form a number on their own.
+pub fn normalize(
+    text: &str,
+    language: &str,
+    minimum_value: u64,
+    preserved_standalone_words: &HashSet<String>,
+) -> String {
+    let Some(code) = language_code(language)
+        .filter(|code| SUPPORTED_LANGUAGES.contains(&code.as_str()))
+        .filter(|_| !text.is_empty())
+    else {
+        return text.to_owned();
+    };
+
+    let tokens = tokenize(text);
+    if !tokens.iter().any(|token| token.kind.is_word()) {
+        return text.to_owned();
+    }
+
+    let parser = latin_parser(&code);
+    // A number candidate runs from a word to the next punctuation, so every
+    // word takes part in many candidates. Each is normalized only once.
+    let mut normalized_words: Vec<Option<String>> = vec![None; tokens.len()];
+    let mut result = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        if let Some(decimal) = parse_digit_decimal(index, &tokens, &code) {
+            result.push_str(&decimal.words.value);
+            index = decimal.end_index;
+        } else if tokens[index].kind.is_word()
+            && let Some(parsed) = parse_number(index, &tokens, &code, parser, &mut normalized_words)
+        {
+            let preserved = parsed.end_index == index + 1
+                && preserved_standalone_words.contains(&tokens[index].text.to_lowercase());
+            if !preserved && parsed.words.should_normalize(minimum_value) {
+                result.push_str(&parsed.words.value);
+            } else {
+                // The whole expression is consumed, also where it keeps its words.
+                for token in &tokens[index..parsed.end_index] {
+                    result.push_str(&token.text);
+                }
+            }
+            index = parsed.end_index;
+        } else {
+            result.push_str(&tokens[index].text);
+            index += 1;
+        }
+    }
+    result
+}
+
+/// What a parser made of the words at the start of a candidate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ParsedWords {
+    value: String,
+    consumed_words: usize,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Number,
+    Decimal,
+    DigitSequence,
+}
+
+impl ParsedWords {
+    fn new(value: String, consumed_words: usize, kind: Kind) -> Self {
+        Self {
+            value,
+            consumed_words,
+            kind,
+        }
+    }
+
+    fn number(value: String, consumed_words: usize) -> Self {
+        Self::new(value, consumed_words, Kind::Number)
+    }
+
+    fn should_normalize(&self, minimum_value: u64) -> bool {
+        if minimum_value == 0 || self.kind != Kind::Number {
+            return true;
+        }
+        // Parsers emit ASCII digits, optionally signed and with an ordinal suffix.
+        let magnitude: String = self
+            .value
+            .trim_start_matches('-')
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        magnitude
+            .parse::<u64>()
+            .is_ok_and(|number| number >= minimum_value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TokenKind {
+    Word,
+    Digit,
+    CjkNumber,
+    Other,
+}
+
+impl TokenKind {
+    fn is_word(self) -> bool {
+        matches!(self, Self::Word | Self::CjkNumber)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Token {
+    text: String,
+    kind: TokenKind,
+}
+
+struct ParsedNumber {
+    words: ParsedWords,
+    end_index: usize,
+}
+
+/// `3 point 6` in French, where the speech model wrote the digits already.
+fn parse_digit_decimal(index: usize, tokens: &[Token], code: &str) -> Option<ParsedNumber> {
+    let separator = match code {
+        "fr" => ".",
+        _ => return None,
+    };
+    let matches = index + 4 < tokens.len()
+        && tokens[index].kind == TokenKind::Digit
+        && is_word_connector(&tokens[index + 1].text)
+        && tokens[index + 2].kind.is_word()
+        && fold_latin(&tokens[index + 2].text) == "point"
+        && is_word_connector(&tokens[index + 3].text)
+        && tokens[index + 4].kind == TokenKind::Digit;
+    matches.then(|| ParsedNumber {
+        words: ParsedWords::new(
+            format!(
+                "{}{separator}{}",
+                tokens[index].text,
+                tokens[index + 4].text
+            ),
+            1,
+            Kind::Decimal,
+        ),
+        end_index: index + 5,
+    })
+}
+
+/// A Latin-script parser and the word normalization it expects.
+#[derive(Clone, Copy)]
+struct LatinParser {
+    normalize_word: fn(&str) -> String,
+    parse: fn(&[String]) -> Option<ParsedWords>,
+}
+
+fn latin_parser(code: &str) -> Option<LatinParser> {
+    Some(match code {
+        "en" => LatinParser {
+            normalize_word: english::normalize_word,
+            parse: english::parse,
+        },
+        "de" => LatinParser {
+            normalize_word: german::normalize_word,
+            parse: german::parse,
+        },
+        "fr" => LatinParser {
+            normalize_word: french::normalize_word,
+            parse: french::parse,
+        },
+        "es" => LatinParser {
+            normalize_word: spanish::normalize_word,
+            parse: spanish::parse,
+        },
+        "nl" => LatinParser {
+            normalize_word: dutch::normalize_word,
+            parse: dutch::parse,
+        },
+        "pl" => LatinParser {
+            normalize_word: polish::normalize_word,
+            parse: polish::parse,
+        },
+        _ => return None,
+    })
+}
+
+fn parse_number(
+    index: usize,
+    tokens: &[Token],
+    code: &str,
+    parser: Option<LatinParser>,
+    normalized_words: &mut [Option<String>],
+) -> Option<ParsedNumber> {
+    let words = word_candidates(index, tokens);
+    if words.is_empty() {
+        return None;
+    }
+
+    let parsed = match parser {
+        Some(parser) => {
+            let normalized: Vec<String> = words
+                .iter()
+                .map(|&word| {
+                    normalized_words[word]
+                        .get_or_insert_with(|| (parser.normalize_word)(&tokens[word].text))
+                        .clone()
+                })
+                .collect();
+            (parser.parse)(&normalized)
+        }
+        None => {
+            let texts: Vec<&str> = words
+                .iter()
+                .map(|&word| tokens[word].text.as_str())
+                .collect();
+            if code == "zh" || code == "ja" {
+                if is_han_lexical_number_word(index, texts[0], tokens) {
+                    return None;
+                }
+                if index > 1
+                    && tokens[index - 1].kind == TokenKind::Other
+                    && tokens[index - 1].text == "."
+                    && tokens[index - 2].kind == TokenKind::Digit
+                    && should_preserve_han_run_after_period(texts[0])
+                {
+                    return None;
+                }
+            }
+            match code {
+                "zh" => han::parse(&texts, true),
+                "ja" => han::parse(&texts, false),
+                _ => None,
+            }
+        }
+    }?;
+
+    if parsed.consumed_words == 0 || parsed.consumed_words > words.len() {
+        return None;
+    }
+    let final_token = words[parsed.consumed_words - 1];
+    Some(ParsedNumber {
+        words: parsed,
+        end_index: final_token + 1,
+    })
+}
+
+/// The indexes of the words from `index` on that only spaces or hyphens
+/// separate.
+fn word_candidates(index: usize, tokens: &[Token]) -> Vec<usize> {
+    let mut words = Vec::new();
+    let mut current = index;
+    while current < tokens.len() && tokens[current].kind.is_word() {
+        words.push(current);
+        let separator = current + 1;
+        let next = current + 2;
+        if !(next < tokens.len()
+            && tokens[next].kind.is_word()
+            && is_word_connector(&tokens[separator].text))
+        {
+            break;
+        }
+        current = next;
+    }
+    words
+}
+
+fn tokenize(text: &str) -> Vec<Token> {
+    let mut tokens: Vec<Token> = Vec::new();
+    for grapheme in text.graphemes(true) {
+        let kind = token_kind(grapheme);
+        match tokens.last_mut() {
+            Some(last) if last.kind == kind => last.text.push_str(grapheme),
+            _ => tokens.push(Token {
+                text: grapheme.to_owned(),
+                kind,
+            }),
+        }
+    }
+    merging_adjacent_numeric_runs(tokens)
+}
+
+fn is_numeric_run(kind: TokenKind) -> bool {
+    matches!(kind, TokenKind::Digit | TokenKind::CjkNumber)
+}
+
+/// Joins digits and Han numerals that touch, as in `1万2千`, into one token.
+fn merging_adjacent_numeric_runs(tokens: Vec<Token>) -> Vec<Token> {
+    let mut result = Vec::with_capacity(tokens.len());
+    let mut index = 0;
+    'runs: while index < tokens.len() {
+        if !is_numeric_run(tokens[index].kind) {
+            result.push(tokens[index].clone());
+            index += 1;
+            continue;
+        }
+
+        let mut end = index;
+        let mut text = String::new();
+        let mut contains_cjk_number = false;
+        while end < tokens.len() && is_numeric_run(tokens[end].kind) {
+            if tokens[end].kind == TokenKind::Digit
+                && !text.is_empty()
+                && let Some(lexical) = HAN_LEXICAL_NUMBER_WORDS
+                    .iter()
+                    .find(|word| text.ends_with(*word))
+            {
+                // A digit run must not merge into a lexical word: in
+                // 万一5个人都来了 the 万一 is "in case", not a number. Mixed
+                // numbers such as 1万5 keep merging because 万 alone is never
+                // lexical. Merging resumes after the protected word.
+                let number_part = &text[..text.len() - lexical.len()];
+                if !number_part.is_empty() {
+                    result.push(Token {
+                        text: number_part.to_owned(),
+                        kind: TokenKind::CjkNumber,
+                    });
+                }
+                result.push(Token {
+                    text: (*lexical).to_owned(),
+                    kind: TokenKind::CjkNumber,
+                });
+                index = end;
+                continue 'runs;
+            }
+            text.push_str(&tokens[end].text);
+            contains_cjk_number |= tokens[end].kind == TokenKind::CjkNumber;
+            end += 1;
+        }
+
+        if contains_cjk_number {
+            result.push(Token {
+                text,
+                kind: TokenKind::CjkNumber,
+            });
+        } else {
+            result.extend_from_slice(&tokens[index..end]);
+        }
+        index = end;
+    }
+    result
+}
+
+fn is_han_lexical_number_word(index: usize, text: &str, tokens: &[Token]) -> bool {
+    if HAN_LEXICAL_NUMBER_WORDS.contains(&text) {
+        return true;
+    }
+
+    if index > 0
+        && tokens[index - 1].kind == TokenKind::Word
+        && let Some(left) = tokens[index - 1].text.graphemes(true).next_back()
+    {
+        // Approximations attach the prefix directly to bare units (幾千, 數百,
+        // 成千上萬). Count labels such as 总数, 人数 and 訂單數 end in the same
+        // character, so the prefix only approximates a number without digits:
+        // 數百 stays, 总数一百 becomes 总数100. 上 and 成 only approximate with
+        // 百, 千 and 万; before 十 they end words such as 完成十项 and 楼上十个.
+        if HAN_APPROXIMATION_PREFIXES.contains(&left)
+            && is_bare_han_unit_run(text)
+            && !(text.starts_with('十') && (left == "上" || left == "成"))
+        {
+            return true;
+        }
+        if HAN_LEXICAL_NUMBER_WORDS.contains(&format!("{left}{text}").as_str()) {
+            return true;
+        }
+    }
+
+    if index + 1 < tokens.len()
+        && tokens[index + 1].kind == TokenKind::Word
+        && let Some(right) = tokens[index + 1].text.graphemes(true).next()
+        && HAN_LEXICAL_NUMBER_WORDS.contains(&format!("{text}{right}").as_str())
+    {
+        return true;
+    }
+
+    false
+}
+
+fn should_preserve_han_run_after_period(text: &str) -> bool {
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    // Don't rewrite fractional scaling (1.5万) or create a second decimal
+    // point in compact text such as 1.二點五.
+    if first.is_ascii_digit() || text.contains(['点', '點']) {
+        return true;
+    }
+    if !HAN_FRACTIONAL_DIGITS.contains(&first) {
+        return false;
+    }
+    // Preserve possible fractional scaling (五万), but not Han cardinals with
+    // internal place values (二十, 一萬二千).
+    text.chars()
+        .skip_while(|c| HAN_FRACTIONAL_DIGITS.contains(c) || c.is_ascii_digit())
+        .all(|c| HAN_LARGE_UNITS.contains(&c))
+}
+
+fn is_bare_han_unit_run(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| HAN_UNITS.contains(&c))
+}
+
+/// Decimal digits, as Foundation's `decimalDigits`.
+static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Nd}+$").expect("valid"));
+/// Letters and marks, as Foundation's `letters`.
+static LETTERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{M}]+$").expect("valid"));
+
+fn token_kind(grapheme: &str) -> TokenKind {
+    let mut chars = grapheme.chars();
+    if let (Some(single), None) = (chars.next(), chars.next())
+        && CJK_NUMBER_CHARACTERS.contains(single)
+    {
+        TokenKind::CjkNumber
+    } else if DIGITS.is_match(grapheme) {
+        TokenKind::Digit
+    } else if LETTERS.is_match(grapheme) {
+        TokenKind::Word
+    } else {
+        TokenKind::Other
+    }
+}
+
+/// Spaces, line breaks and hyphens between the words of one number.
+fn is_word_connector(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_whitespace() || c == '-' || c == '\u{2011}')
+}
+
+/// Lower case without accents, as Foundation's case- and
+/// diacritic-insensitive folding: `Fünf` becomes `funf`.
+fn fold_latin(word: &str) -> String {
+    glib::normalize(word, glib::NormalizeMode::Default)
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Ported from `NumberWordNormalizerTests` in the macOS app.
+#[cfg(test)]
+mod tests;

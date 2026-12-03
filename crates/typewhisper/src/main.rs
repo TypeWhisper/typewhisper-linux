@@ -14,6 +14,7 @@ mod output;
 mod overlay;
 mod pages;
 mod paste_key;
+mod postprocessing;
 mod recovery;
 mod restart;
 mod review;

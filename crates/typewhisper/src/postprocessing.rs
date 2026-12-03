@@ -1,0 +1,379 @@
+//! What happens to a dictation's text between the engine and the paste, in
+//! the order of the macOS app's `PostProcessingPipeline`. The app-aware
+//! formatting follows when the text is pasted, see `formatting`.
+
+mod normalization;
+mod numbers;
+pub mod punctuation;
+mod short_phrases;
+
+use tw_platform::settings::{self, Settings};
+
+use punctuation::profiles::Profiles;
+
+/// The smallest number that becomes digits when the setting holds none, or
+/// one the macOS app does not offer.
+pub const DEFAULT_MINIMUM_NUMBER: u64 = 10;
+/// The thresholds of "Convert numbers to digits": always, 10 and above, 100
+/// and above.
+pub const MINIMUM_NUMBERS: [u64; 3] = [0, 10, 100];
+
+/// The language of a code such as `de-DE` or `pt_BR`, in lower case, as the
+/// macOS app's `PunctuationLanguageNormalizer`.
+pub fn language_code(language: &str) -> Option<String> {
+    let primary = language.trim().split(['-', '_']).next()?.to_lowercase();
+    (!primary.is_empty()).then_some(primary)
+}
+
+/// The settings of the steps, as they are when the dictation ends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Options {
+    /// The smallest number written as digits, or `None` while spoken numbers
+    /// stay words.
+    pub numbers: Option<u64>,
+    /// Keep the engine's punctuation in one- or two-word dictations, as the
+    /// Windows setting.
+    pub keep_short_phrase_punctuation: bool,
+    pub punctuation: Profiles,
+}
+
+impl Options {
+    pub fn load(settings: &Settings) -> Self {
+        let numbers = settings
+            .bool(settings::NUMBER_NORMALIZATION, true)
+            .then(|| minimum_number(settings));
+        Self {
+            numbers,
+            keep_short_phrase_punctuation: settings.bool(settings::SHORT_PHRASE_PUNCTUATION, true),
+            punctuation: Profiles::from_value(settings.value(settings::PUNCTUATION_PROFILES)),
+        }
+    }
+}
+
+/// The threshold of "Convert numbers to digits", as the macOS app reads it.
+pub fn minimum_number(settings: &Settings) -> u64 {
+    settings
+        .integer(settings::NUMBER_NORMALIZATION_MINIMUM)
+        .and_then(|value| u64::try_from(value).ok())
+        .filter(|value| MINIMUM_NUMBERS.contains(value))
+        .unwrap_or(DEFAULT_MINIMUM_NUMBER)
+}
+
+/// Where a dictation's text comes from.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Source<'a> {
+    /// The plugin ID of the engine, such as `com.typewhisper.parakeet`.
+    pub engine_id: Option<&'a str>,
+    pub model_id: Option<&'a str>,
+    /// The language the dictation asked for; `None` lets the engine detect it.
+    pub language: Option<&'a str>,
+    /// The languages the engine detects among.
+    pub language_hints: &'a [String],
+    /// The language the engine reports.
+    pub detected_language: Option<&'a str>,
+    /// Translated into English.
+    pub translate: bool,
+}
+
+impl Source<'_> {
+    fn languages(&self) -> Vec<String> {
+        normalization::languages(
+            self.translate,
+            self.detected_language,
+            self.language,
+            self.language_hints,
+        )
+    }
+}
+
+/// Spoken numbers, dates and times in an engine's text, as the macOS app
+/// writes them in every transcription, also of recovered recordings.
+pub fn normalize_transcription(text: &str, source: &Source, options: &Options) -> String {
+    normalization::normalize_text(text, &source.languages(), options.numbers)
+}
+
+/// A dictation's text after the steps the Linux app has, in the order of the
+/// macOS pipeline.
+pub fn process(text: &str, source: &Source, options: &Options) -> String {
+    let languages = source.languages();
+    // 50: Windows only.
+    let text = short_phrases::normalize(text, options.keep_short_phrase_punctuation);
+    // 100: numbers, English dates and German times.
+    let text = normalization::normalize_text(&text, &languages, options.numbers);
+    // 200
+    let text = spoken_punctuation(&text, source, &options.punctuation);
+    // The dictionary before the language model (250), the language model
+    // (300), plugins, snippets (500) and dictionary corrections (600) come
+    // here once the app has them.
+    // 700: times that the steps above wrote.
+    normalization::normalize_time_notation(&text, &languages)
+}
+
+fn spoken_punctuation(text: &str, source: &Source, profiles: &Profiles) -> String {
+    let text = punctuation::remove_spaces_before_full_width_punctuation(text);
+    let Some(resolved) = profiles.resolve(
+        source.engine_id,
+        source.model_id,
+        source.language,
+        source.detected_language,
+    ) else {
+        return text;
+    };
+    let mode = match resolved.strategy {
+        punctuation::profiles::Strategy::NativeOnly => return text,
+        punctuation::profiles::Strategy::Automatic => punctuation::Mode::Selective,
+        punctuation::profiles::Strategy::FallbackOnly => punctuation::Mode::Full,
+    };
+    punctuation::normalize(&text, &resolved.language_code, mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::punctuation::profiles::{Strategy, Verification};
+    use super::*;
+
+    fn options() -> Options {
+        Options {
+            numbers: Some(DEFAULT_MINIMUM_NUMBER),
+            keep_short_phrase_punctuation: true,
+            punctuation: Profiles::default(),
+        }
+    }
+
+    fn source(language: Option<&str>) -> Source<'_> {
+        Source {
+            engine_id: Some("com.typewhisper.whisper-cpp"),
+            model_id: Some("base"),
+            language,
+            ..Source::default()
+        }
+    }
+
+    fn settings_with(values: serde_json::Value) -> Settings {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tw-postprocessing-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, values.to_string()).unwrap();
+        let settings = Settings::load_from(path);
+        let _ = std::fs::remove_dir_all(&dir);
+        settings
+    }
+
+    #[test]
+    fn numbers_become_digits_before_later_steps() {
+        assert_eq!(
+            process("twenty three", &source(Some("en")), &options()),
+            "23"
+        );
+    }
+
+    #[test]
+    fn numbers_stay_words_with_the_setting_off() {
+        let options = Options {
+            numbers: None,
+            ..options()
+        };
+        assert_eq!(
+            process("twenty three", &source(Some("en")), &options),
+            "twenty three"
+        );
+        // The time rewrite does not depend on the setting.
+        assert_eq!(
+            process("um 20.45 Uhr", &source(Some("de")), &options),
+            "um 20:45 Uhr"
+        );
+    }
+
+    #[test]
+    fn spoken_punctuation_follows_the_strategy() {
+        let mut options = options();
+        let text = "hallo komma welt";
+        assert_eq!(process(text, &source(Some("de")), &options), "hallo, welt");
+        for (strategy, expected) in [
+            (Strategy::NativeOnly, "hallo komma welt"),
+            (Strategy::FallbackOnly, "hallo, welt"),
+        ] {
+            options.punctuation.save_user_override(
+                "com.typewhisper.whisper-cpp",
+                Some("base"),
+                "de",
+                Strategy::Automatic,
+                strategy,
+                Some(Verification::Unknown),
+                false,
+                0.0,
+            );
+            assert_eq!(process(text, &source(Some("de")), &options), expected);
+        }
+    }
+
+    #[test]
+    fn automatic_punctuation_leaves_text_without_commands_alone() {
+        assert_eq!(
+            process("Hallo ,  Welt", &source(Some("de")), &options()),
+            "Hallo ,  Welt"
+        );
+    }
+
+    #[test]
+    fn detected_language_picks_the_rules_without_a_configured_one() {
+        let source = Source {
+            detected_language: Some("it"),
+            ..source(None)
+        };
+        assert_eq!(
+            process("come stai punto interrogativo", &source, &options()),
+            "come stai?"
+        );
+    }
+
+    #[test]
+    fn spaces_before_full_width_punctuation_go_for_every_strategy() {
+        let mut options = options();
+        let text = "明日は晴れますか ？";
+        assert_eq!(
+            process(text, &source(Some("ja")), &options),
+            "明日は晴れますか？"
+        );
+        // Automatic detection can leave no language to pick a strategy for.
+        assert_eq!(process(text, &source(None), &options), "明日は晴れますか？");
+        options.punctuation.save_user_override(
+            "com.typewhisper.whisper-cpp",
+            Some("base"),
+            "ja",
+            Strategy::Automatic,
+            Strategy::NativeOnly,
+            None,
+            false,
+            0.0,
+        );
+        assert_eq!(
+            process(text, &source(Some("ja")), &options),
+            "明日は晴れますか？"
+        );
+    }
+
+    #[test]
+    fn without_an_engine_no_punctuation_rules_apply() {
+        let source = Source {
+            engine_id: None,
+            ..source(Some("en"))
+        };
+        assert_eq!(
+            process("hello comma world", &source, &options()),
+            "hello comma world"
+        );
+    }
+
+    #[test]
+    fn short_phrases_lose_their_punctuation_with_the_setting_off() {
+        let options = Options {
+            keep_short_phrase_punctuation: false,
+            ..options()
+        };
+        assert_eq!(
+            process("Hallo, Marco.", &source(Some("de")), &options),
+            "Hallo Marco"
+        );
+        assert_eq!(
+            process("Hallo, Marco.", &source(Some("de")), &self::options()),
+            "Hallo, Marco."
+        );
+        // Before the rules, so a spoken period stays.
+        assert_eq!(
+            process("fertig punkt", &source(Some("de")), &options),
+            "fertig."
+        );
+    }
+
+    #[test]
+    fn numbers_come_before_spoken_punctuation() {
+        // "komma" is the German decimal separator and a spoken comma; the
+        // macOS order reads it as part of the number first.
+        assert_eq!(
+            process(
+                "drei komma fünf Liter komma bitte",
+                &source(Some("de")),
+                &options()
+            ),
+            "3,5 Liter, bitte"
+        );
+    }
+
+    #[test]
+    fn translation_normalizes_english_numbers() {
+        let source = Source {
+            translate: true,
+            ..source(Some("de"))
+        };
+        assert_eq!(
+            normalize_transcription("twenty three", &source, &options()),
+            "23"
+        );
+    }
+
+    #[test]
+    fn options_read_the_macos_and_windows_keys() {
+        let defaults = Options::load(&settings_with(json!({})));
+        assert_eq!(defaults.numbers, Some(10));
+        assert!(defaults.keep_short_phrase_punctuation);
+        assert_eq!(defaults.punctuation, Profiles::default());
+
+        let changed = Options::load(&settings_with(json!({
+            "transcriptionNumberNormalizationEnabled": true,
+            "transcriptionNumberNormalizationMinimumValue": 100,
+            "shortUtterancePunctuationEnabled": false,
+            "dictationPunctuationProfiles": [{
+                "engineId": "e",
+                "languageCode": "de",
+                "defaultStrategy": "automatic",
+                "userOverride": "nativeOnly",
+                "verificationState": "userVerifiedGood"
+            }]
+        })));
+        assert_eq!(changed.numbers, Some(100));
+        assert!(!changed.keep_short_phrase_punctuation);
+        assert_eq!(
+            changed
+                .punctuation
+                .resolve(Some("e"), None, Some("de"), None)
+                .map(|r| r.strategy),
+            Some(Strategy::NativeOnly)
+        );
+
+        let off = Options::load(&settings_with(json!({
+            "transcriptionNumberNormalizationEnabled": false,
+            "transcriptionNumberNormalizationMinimumValue": 0
+        })));
+        assert_eq!(off.numbers, None);
+    }
+
+    #[test]
+    fn unknown_thresholds_fall_back_to_ten() {
+        for value in [json!(0), json!(10), json!(100)] {
+            let settings =
+                settings_with(json!({ "transcriptionNumberNormalizationMinimumValue": value }));
+            assert_eq!(Some(minimum_number(&settings)), value.as_u64());
+        }
+        for value in [json!(5), json!(-10), json!(1000), json!("10"), json!(10.5)] {
+            let settings =
+                settings_with(json!({ "transcriptionNumberNormalizationMinimumValue": value }));
+            assert_eq!(minimum_number(&settings), 10, "{value}");
+        }
+    }
+
+    #[test]
+    fn language_codes_keep_only_the_language() {
+        assert_eq!(language_code("de-DE").as_deref(), Some("de"));
+        assert_eq!(language_code(" PT_br ").as_deref(), Some("pt"));
+        assert_eq!(language_code(""), None);
+        assert_eq!(language_code("-DE"), None);
+    }
+}

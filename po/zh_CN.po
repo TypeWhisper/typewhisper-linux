@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr "无法重启 TypeWhisper：{error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
@@ -1459,6 +1459,30 @@ msgid "Cancellation behavior"
 msgstr "取消方式"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Strategy"
+msgstr "策略"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation…"
+msgstr "测试 口语标点…"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Spoken Punctuation"
+msgstr "口语标点"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Set a spoken language to configure punctuation behavior."
+msgstr "请先设置口语语言，再配置标点处理方式。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Select a transcription engine to configure punctuation behavior."
+msgstr "选择转录引擎，以配置标点处理方式。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No punctuation profile is available for the current selection."
+msgstr "当前选项没有可用的标点配置文件。"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
 msgstr "双次：按两次 Esc 取消。单次：按一次 Esc 取消。这两种方式都会显示 1.5 秒的取消提示。即时：按一次 Esc 取消，不显示提示。禁用：Esc 不会取消，并传递给应用。适用于录音和处理。"
 
@@ -1473,6 +1497,76 @@ msgstr "桌面没有为用 Esc 取消分配按键。请在其键盘设置中分�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "桌面键盘设置中的另一个快捷键占用了 Esc。请在那里释放 Esc 以用它取消；“取消”快捷键仍可取消。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native"
+msgstr "原生"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Automatic"
+msgstr "自动"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Fallback"
+msgstr "回退"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use the engine output unchanged."
+msgstr "直接使用引擎输出，不作修改。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Prefer native punctuation and only fix visible spoken commands."
+msgstr "优先使用原生标点，仅修正文本中明显出现的口述命令。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Always apply spoken punctuation fallback rules."
+msgstr "始终应用口述标点的备用规则。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Unverified"
+msgstr "未验证"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Suggested default"
+msgstr "建议默认值"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: native works"
+msgstr "已验证：原生可用"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Verified: fallback needed"
+msgstr "已验证：需要回退"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Test Spoken Punctuation"
+msgstr "测试 口语标点"
+
+#. Leave {selection} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use these phrases with {selection} in any text field. If the native output already matches the expected result, keep Native. Otherwise use Fallback for this combination."
+msgstr "请在任意文本框中使用 {selection} 测试这些短语。如果系统原生输出符合预期，请保留“原生”；否则为此组合选择“备用”。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "No guided phrases are available for this language yet."
+msgstr "此语言目前尚无引导短语。"
+
+#. Leave {text} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Expected: {text}"
+msgstr "预期结果：{text}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep Automatic"
+msgstr "保持自动"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Use Fallback"
+msgstr "使用回退"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Native Works"
+msgstr "原生功能"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Default Engine"
@@ -1559,12 +1653,44 @@ msgid "When enabled, TypeWhisper uses target-app rules and available cursor cont
 msgstr "启用后，TypeWhisper 会结合目标应用规则和可用的光标上下文，更智能地插入文本。"
 
 #: crates/typewhisper/src/pages/dictation.rs
+msgid "Normalize spoken numbers to digits"
+msgstr "将口述数字转换为阿拉伯数字"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr "始终"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "10 and above"
+msgstr "10及以上"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "100 and above"
+msgstr "100及以上"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Convert numbers to digits"
+msgstr "转换为数字的范围"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Smaller numbers stay as spoken words. Decimals and digit sequences still convert to digits. Existing digits stay unchanged."
+msgstr "较小的数保留原来的文字写法。小数和逐位口述的数字串仍会转换为数字。已有的数字保持不变。"
+
+#: crates/typewhisper/src/pages/dictation.rs
 msgid "Strip final period from standalone values"
 msgstr "去除单独值末尾的句号"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Removes a model-added period when a dictated email address, URL, number, or version string is inserted on its own, keeping the value usable in form fields. Abbreviations, dates, and sentences are left alone."
 msgstr "当听写的电子邮件地址、网址、数字或版本号被单独插入时，去除模型添加的句号，使该值可直接用于表单字段。缩写、日期和句子保持不变。"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep punctuation in short phrases"
+msgstr "保留短语中的标点"
+
+#: crates/typewhisper/src/pages/dictation.rs
+msgid "Keep model punctuation in one- or two-word phrases. When off, remove greeting commas and ending punctuation from these phrases."
+msgstr "在一到两个词的短语中保留模型的标点。关闭时，会移除这些短语中问候语后的逗号和结尾标点。"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Output Formatting"

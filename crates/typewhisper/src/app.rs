@@ -8,6 +8,7 @@ mod installer;
 mod microphone;
 mod packages;
 mod preroll;
+mod text_processing;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -61,6 +62,7 @@ use crate::pages::plugin::{self, PluginPage};
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
+use crate::postprocessing;
 use crate::recovery::{self, End, Kind, Recording as Kept, Retention, Store};
 use crate::review;
 use crate::server_profiles::{self, ServerProfiles};
@@ -485,6 +487,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         }
     ));
     app.refresh_escape_note();
+    text_processing::start(&app);
     for access in app.access_rows() {
         access.button.connect_clicked(glib::clone!(
             #[strong]
@@ -588,6 +591,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         move |selection| {
             save_choice(&app, settings::SELECTED_LANGUAGE, &selection.stored());
             app.refresh_status_menu();
+            text_processing::refresh(&app);
         }
     ));
     spoken_language.connect_task(glib::clone!(
@@ -1419,6 +1423,7 @@ impl App {
         self.refresh_plugin_pages();
         self.refresh_picker_sensitivity();
         self.refresh_hero();
+        text_processing::refresh(self);
     }
 
     /// Shows on a plugin's page and in the sidebar whether it is on.
@@ -1823,6 +1828,7 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
         .spoken_language
         .show(&selection, app.task());
     app.refresh_status_menu();
+    text_processing::refresh(app);
 }
 
 /// Starts a dictation from the menu, or stops the one that records. A
@@ -3867,14 +3873,30 @@ async fn transcribe_dictation(
         Ok(found) => found,
         Err(error) => return (Err(error), None),
     };
+    // The text runs through the steps with the settings and the engine of
+    // the moment the model is ready.
+    let processing = text_processing::options(app);
+    let engine_id = app.engine().map(|e| e.manifest.id);
+    let model_id = app.current_model().map(|m| m.id);
     let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
         let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
         let result = process
             .transcribe_with(&samples, &options)
             .map_err(|e| CallError::from_plugin(e, &source))?;
-        Ok(Heard::Text(
-            result["text"].as_str().unwrap_or_default().to_owned(),
-        ))
+        let text = result["text"].as_str().unwrap_or_default();
+        let origin = postprocessing::Source {
+            engine_id: engine_id.as_deref(),
+            model_id: model_id.as_deref(),
+            language: options.language.as_deref(),
+            language_hints: &options.language_hints,
+            detected_language: result["language"].as_str(),
+            translate: options.translate,
+        };
+        Ok(Heard::Text(postprocessing::process(
+            text,
+            &origin,
+            &processing,
+        )))
     })
     .await
     .unwrap_or(Err(CallError::Lost));
@@ -4109,6 +4131,7 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     glib::spawn_future_local(async move {
         // An unloaded model loads again first.
         let plugin = plugin_for_dictation(&app, None, false).await;
+        let processing = text_processing::options(&app);
         let file = path.clone();
         let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
             let samples = recovery::read_samples(&file).map_err(|e| {
@@ -4122,11 +4145,21 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             let result = process
                 .transcribe_with(&samples, &options)
                 .map_err(|e| CallError::from_plugin(e, &source))?;
-            Ok(result["text"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_owned())
+            // As on macOS, numbers, dates and times as in every
+            // transcription; the other steps are for dictations.
+            let origin = postprocessing::Source {
+                language: options.language.as_deref(),
+                language_hints: &options.language_hints,
+                detected_language: result["language"].as_str(),
+                translate: options.translate,
+                ..postprocessing::Source::default()
+            };
+            let text = result["text"].as_str().unwrap_or_default();
+            Ok(
+                postprocessing::normalize_transcription(text, &origin, &processing)
+                    .trim()
+                    .to_owned(),
+            )
         })
         .await
         .unwrap_or(Err(CallError::Lost));
