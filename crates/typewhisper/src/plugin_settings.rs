@@ -156,6 +156,17 @@ fn entry_row(
     if let Some(description) = &setting.description {
         row.set_tooltip_text(Some(&tr(description)));
     }
+    if let Some(max) = max_length {
+        // Text beyond the plugin's limit is cut off as it comes in, so that
+        // the row shows what it saves.
+        row.connect_changed(move |row| {
+            let text = row.text();
+            if let Some((end, _)) = text.char_indices().nth(max) {
+                row.set_text(&text[..end]);
+                row.set_position(-1);
+            }
+        });
+    }
     let key = setting.key.clone();
     let changed = Rc::clone(changed);
     row.connect_apply(move |row| changed(&key, text_value(&row.text(), max_length)));

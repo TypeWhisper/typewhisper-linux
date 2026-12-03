@@ -347,12 +347,17 @@ pub struct Manifest {
 impl Manifest {
     /// The settings the host can show, in their order. Settings of a type
     /// this host does not know, or without a key or title, are left out, so
-    /// that a newer plugin still runs.
+    /// that a newer plugin still runs. So are keys with a dot: the host keeps
+    /// a value as `plugin.<id>.<key>` and gives a plugin only the names
+    /// without one, which would otherwise include those of a plugin whose ID
+    /// starts with its own.
     pub fn settings(&self) -> Vec<Setting> {
         self.settings
             .iter()
             .filter_map(|s| serde_json::from_value::<Setting>(s.clone()).ok())
-            .filter(|s| !s.key.trim().is_empty() && !s.title.trim().is_empty())
+            .filter(|s| {
+                !s.key.trim().is_empty() && !s.key.contains('.') && !s.title.trim().is_empty()
+            })
             .collect()
     }
 }
@@ -539,6 +544,7 @@ mod tests {
                  "description": "Background for GPT Transcribe."},
                 {"key": "region", "type": "region-picker", "title": "Region"},
                 {"key": "name", "type": "text", "title": " "},
+                {"key": "decoder.context", "type": "text", "title": "Context"},
                 {"key": "nickname", "type": "text", "title": "Nickname"},
                 "not a setting"
             ]
@@ -569,6 +575,6 @@ mod tests {
             ]
         );
         // The manifest keeps what it does not know, as it was written.
-        assert_eq!(manifest.settings.len(), 5);
+        assert_eq!(manifest.settings.len(), 6);
     }
 }

@@ -95,7 +95,7 @@ pub trait Engine {
     /// them, such as `de` or `yue`.
     fn languages(&self) -> &'static [&'static str];
 
-    /// Turns one recording into text, within [`Job::time_left`].
+    /// Turns one recording into text, each request within [`Job::time_left`].
     fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error>;
 }
 
@@ -113,11 +113,17 @@ pub struct Job<'a> {
 }
 
 impl Job<'_> {
-    /// The time left for requests, at least a second.
-    pub fn time_left(&self) -> Duration {
-        self.deadline
-            .saturating_duration_since(Instant::now())
-            .max(Duration::from_secs(1))
+    /// The time left for the next request, or a timeout once the recording's
+    /// time is up, so that a part after the last one gets no time of its own.
+    pub fn time_left(&self) -> Result<Duration, Error> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error::new(
+                ErrorKind::Timeout,
+                "The transcription took too long.",
+            ));
+        }
+        Ok(left)
     }
 
     /// The spoken language, or `None` to let the service detect it.
@@ -321,13 +327,16 @@ impl<E: Engine> Plugin<E> {
         if pending.samples.is_empty() {
             return Err(self.failure(Error::new(ErrorKind::InvalidRequest, "No audio captured.")));
         }
-        if options.translate && !self.model.translates {
-            let message = format!("{} does not translate.", self.model.name);
+        // Asked again, so that a model the service has retired since it was
+        // chosen gives way to its successor.
+        let model = self.engine.model(self.model.id).unwrap_or(self.model);
+        if options.translate && !model.translates {
+            let message = format!("{} does not translate.", model.name);
             return Err(self.failure(Error::new(ErrorKind::InvalidRequest, message)));
         }
         let job = Job {
             api_key,
-            model: self.model,
+            model,
             samples: &pending.samples,
             options,
             settings: &self.settings,
@@ -563,6 +572,7 @@ mod tests {
     use super::testing::{configure, dictate, initialize};
     use super::*;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     static FAST: Model = Model::new("fast", "Fast");
     static WIDE: Model = Model::new("wide", "Wide")
@@ -584,6 +594,8 @@ mod tests {
     struct Fake {
         answers: Mutex<Vec<Result<Transcript, Error>>>,
         jobs: Mutex<Vec<Seen>>,
+        /// The service has retired Fast for Wide.
+        fast_retired: AtomicBool,
     }
 
     impl Engine for Fake {
@@ -600,6 +612,7 @@ mod tests {
             // A retired model stands for its successor.
             match id {
                 "old" => Some(&WIDE),
+                "fast" if self.fast_retired.load(Ordering::Relaxed) => Some(&WIDE),
                 _ => self.models().into_iter().find(|m| m.id == id),
             }
         }
@@ -615,7 +628,7 @@ mod tests {
                 terms: job.terms().iter().map(|t| t.to_string()).collect(),
                 context: job.setting("context").map(str::to_owned),
             });
-            assert!(job.time_left() > Duration::from_secs(20));
+            assert!(job.time_left().unwrap() > Duration::from_secs(20));
             self.answers.lock().unwrap().remove(0)
         }
     }
@@ -765,6 +778,44 @@ mod tests {
         assert_eq!(reply["error"]["message"], "Fast does not translate.");
         assert_eq!(reply["error"]["data"]["kind"], "invalidRequest");
         assert!(plugin.engine().jobs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn asks_for_the_model_again_before_each_transcription() {
+        let fake = Fake::default();
+        fake.answers.lock().unwrap().push(said("Hello."));
+        let mut plugin = Plugin::new(fake);
+        configure(
+            &mut plugin,
+            json!({"values": {"selectedModel": "fast"}, "secrets": {"api-key": "k"}}),
+        );
+        // The service retires Fast while the plugin runs, and Wide translates.
+        plugin.engine().fast_retired.store(true, Ordering::Relaxed);
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "a", "translate": true}),
+            &[0.0; 10],
+        );
+        assert_eq!(reply["result"]["text"], "Hello.");
+        assert_eq!(plugin.engine().jobs.lock().unwrap()[0].model, "wide");
+    }
+
+    #[test]
+    fn gives_no_request_time_after_the_deadline() {
+        let options = TranscriptionOptions::default();
+        let settings = Map::new();
+        let job = |deadline| Job {
+            api_key: "k",
+            model: &FAST,
+            samples: &[0.0],
+            options: &options,
+            settings: &settings,
+            deadline,
+        };
+        let soon = job(Instant::now() + Duration::from_secs(60));
+        assert!(soon.time_left().unwrap() > Duration::from_secs(59));
+        let over = job(Instant::now()).time_left().unwrap_err();
+        assert_eq!(over.kind, ErrorKind::Timeout);
     }
 
     #[test]

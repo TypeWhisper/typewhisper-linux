@@ -86,7 +86,7 @@ impl OpenAi {
             fields.extend(languages.iter().map(|l| ("languages[]", *l)));
             let url = format!("{}/audio/transcriptions", self.base_url);
             let body = openai::form(&fields, &wav);
-            return openai::send(&url, Some(job.api_key), &body, job.time_left());
+            return openai::send(&url, Some(job.api_key), &body, job.time_left()?);
         }
         // A translation goes to its own endpoint and, as on macOS, without the
         // spoken language.
@@ -109,7 +109,7 @@ impl OpenAi {
                 "json"
             },
         };
-        openai::transcribe(&request, &wav, job.time_left())
+        openai::transcribe(&request, &wav, job.time_left()?)
     }
 }
 
@@ -205,8 +205,13 @@ mod tests {
         request.head.split_whitespace().nth(1).unwrap()
     }
 
+    /// A plugin as it runs the day before OpenAI shuts the older models
+    /// down; the test above covers the day itself.
     fn plugin(url: &str, model: &str, context: &str) -> Plugin<OpenAi> {
-        let mut plugin = Plugin::new(OpenAi::new(&format!("{url}/v1")));
+        let mut plugin = Plugin::new(OpenAi {
+            base_url: format!("{url}/v1"),
+            now: Some(OLDER_MODELS_SHUT_DOWN - 86_400),
+        });
         configure(
             &mut plugin,
             json!({"values": {"selectedModel": model, "transcriptionContext": context},
