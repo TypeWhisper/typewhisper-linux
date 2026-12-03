@@ -9,6 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
 #. Leave {error} as it is.
 #: crates/tw-platform/src/audio.rs
@@ -79,34 +80,28 @@ msgstr "检测到静音，录音已停止，正在转录"
 msgid "Recording stopped, transcribing"
 msgstr "录音已停止，正在转录"
 
-#: crates/typewhisper/src/announce.rs
-msgid "Transcription complete, 1 word"
-msgstr "转录完成，共 1 字"
-
 #. Leave {count} as it is.
 #: crates/typewhisper/src/announce.rs
-msgid "Transcription complete, {count} words"
-msgstr "转录完成，共 {count} 字"
+msgid "Transcription complete, {count} word"
+msgid_plural "Transcription complete, {count} words"
+msgstr[0] "转录完成，共 {count} 字"
 
 #. Leave {reason} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "Error: {reason}"
 msgstr "错误: {reason}"
 
-#. Leave {done} as it is.
-#: crates/typewhisper/src/announce.rs
-msgid "Transcription complete: {done} of 1 file"
-msgstr "转录完成：1 个文件中的 {done} 个"
-
 #. Leave {done} and {total} as it is.
 #: crates/typewhisper/src/announce.rs
-msgid "Transcription complete: {done} of {total} files"
-msgstr "转录完成：{total} 个文件中的 {done} 个"
+msgid "Transcription complete: {done} of {total} file"
+msgid_plural "Transcription complete: {done} of {total} files"
+msgstr[0] "转录完成：{total} 个文件中的 {done} 个"
 
 #. Leave {failed} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "{failed} failed"
-msgstr "{failed} 个失败"
+msgid_plural "{failed} failed"
+msgstr[0] "{failed} 个失败"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."

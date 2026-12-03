@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use tw_platform::i18n::{tr, tr_with};
+use tw_platform::i18n::{tr, tr_plural, tr_with};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// A message repeated within this time is said once, as on macOS: some
@@ -74,13 +74,13 @@ pub fn recording_stopped(after_silence: bool) -> String {
 }
 
 pub fn transcription_complete(text: &str) -> String {
-    match words(text) {
-        1 => tr("Transcription complete, 1 word"),
-        count => tr_with(
-            "Transcription complete, {count} words",
-            &[("count", &count.to_string())],
-        ),
-    }
+    let count = words(text);
+    tr_plural(
+        "Transcription complete, {count} word",
+        "Transcription complete, {count} words",
+        count,
+        &[("count", &count.to_string())],
+    )
 }
 
 pub fn error(reason: &str) -> String {
@@ -111,22 +111,21 @@ pub fn feedback(state: &str, text: &str, transcript: Option<&str>) -> Vec<(Strin
 /// file, as on macOS: how many of the `total` files are `done`, and how
 /// many `failed`.
 pub fn batch_complete(done: usize, total: usize, failed: usize) -> String {
-    let done = done.to_string();
-    let complete = if total == 1 {
-        tr_with(
-            "Transcription complete: {done} of 1 file",
-            &[("done", &done)],
-        )
-    } else {
-        tr_with(
-            "Transcription complete: {done} of {total} files",
-            &[("done", &done), ("total", &total.to_string())],
-        )
-    };
+    let complete = tr_plural(
+        "Transcription complete: {done} of {total} file",
+        "Transcription complete: {done} of {total} files",
+        total,
+        &[("done", &done.to_string()), ("total", &total.to_string())],
+    );
     if failed == 0 {
         return complete;
     }
-    let failed = tr_with("{failed} failed", &[("failed", &failed.to_string())]);
+    let failed = tr_plural(
+        "{failed} failed",
+        "{failed} failed",
+        failed,
+        &[("failed", &failed.to_string())],
+    );
     format!("{complete}, {failed}")
 }
 

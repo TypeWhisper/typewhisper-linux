@@ -9,6 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
 #. Leave {error} as it is.
 #: crates/tw-platform/src/audio.rs
@@ -79,34 +80,31 @@ msgstr ""
 msgid "Recording stopped, transcribing"
 msgstr ""
 
-#: crates/typewhisper/src/announce.rs
-msgid "Transcription complete, 1 word"
-msgstr ""
-
 #. Leave {count} as it is.
 #: crates/typewhisper/src/announce.rs
-msgid "Transcription complete, {count} words"
-msgstr ""
+msgid "Transcription complete, {count} word"
+msgid_plural "Transcription complete, {count} words"
+msgstr[0] ""
+msgstr[1] ""
 
 #. Leave {reason} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "Error: {reason}"
 msgstr ""
 
-#. Leave {done} as it is.
-#: crates/typewhisper/src/announce.rs
-msgid "Transcription complete: {done} of 1 file"
-msgstr ""
-
 #. Leave {done} and {total} as it is.
 #: crates/typewhisper/src/announce.rs
-msgid "Transcription complete: {done} of {total} files"
-msgstr ""
+msgid "Transcription complete: {done} of {total} file"
+msgid_plural "Transcription complete: {done} of {total} files"
+msgstr[0] ""
+msgstr[1] ""
 
 #. Leave {failed} as it is.
 #: crates/typewhisper/src/announce.rs
 msgid "{failed} failed"
-msgstr ""
+msgid_plural "{failed} failed"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
