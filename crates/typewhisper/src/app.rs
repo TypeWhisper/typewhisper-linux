@@ -4700,30 +4700,41 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     let app = Rc::clone(app);
     glib::spawn_future_local(async move {
         // An unloaded model loads again first.
-        let plugin = plugin_for_dictation(&app, None, false)
-            .await
-            .and_then(|found| dictation_refusal(&app).map_or(Ok(found), Err));
+        let plugin = plugin_for_dictation(&app, None, false).await;
         let file = path.clone();
-        let transcribed = gio::spawn_blocking(move || -> Result<String, CallError> {
-            let samples = recovery::read_samples(&file).map_err(|e| {
+        let samples = gio::spawn_blocking(move || {
+            recovery::read_samples(&file).map_err(|e| {
                 CallError::Failed(tr_with(
                     "The recording could not be read: {error}",
                     &[("error", &e.to_string())],
                 ))
-            })?;
-            let (plugin, _) = plugin?;
-            let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-            let result = process
-                .transcribe_with(&samples, &options)
-                .map_err(|e| CallError::from_plugin(e, &source))?;
-            Ok(result["text"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_owned())
+            })
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        // The managed settings may have changed while the model loaded or
+        // the file was read. As for a dictation, they are checked right
+        // before the audio goes to the engine, once it is read.
+        let ready = samples.and_then(|samples| {
+            let (plugin, _) = plugin?;
+            dictation_refusal(&app).map_or(Ok((plugin, samples)), Err)
+        });
+        let transcribed = match ready {
+            Ok((plugin, samples)) => gio::spawn_blocking(move || -> Result<String, CallError> {
+                let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
+                let result = process
+                    .transcribe_with(&samples, &options)
+                    .map_err(|e| CallError::from_plugin(e, &source))?;
+                Ok(result["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned())
+            })
+            .await
+            .unwrap_or(Err(CallError::Lost)),
+            Err(error) => Err(error),
+        };
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
             Err(CallError::Lost) => Ending::Lost,
