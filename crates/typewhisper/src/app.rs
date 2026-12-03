@@ -4,6 +4,7 @@
 mod appearance;
 mod discover;
 mod feedback;
+mod files;
 mod general;
 mod installer;
 mod microphone;
@@ -56,6 +57,7 @@ use crate::pages::advanced::{AdvancedPage, EscapeNote};
 use crate::pages::appearance::AppearancePage;
 use crate::pages::dictation::DictationPage;
 use crate::pages::discover::DiscoverPage;
+use crate::pages::file_transcription::FileTranscriptionPage;
 use crate::pages::general::GeneralPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
@@ -127,6 +129,7 @@ struct Ui {
     dictation: DictationPage,
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
+    files: FileTranscriptionPage,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
 }
@@ -273,6 +276,8 @@ struct App {
     installer: RefCell<installer::Installer>,
     /// The indicator as the user set it on Appearance.
     appearance: RefCell<appearance::Appearance>,
+    /// The files on File Transcription and the batch that transcribes them.
+    files: RefCell<files::Files>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -322,6 +327,9 @@ pub fn handle_local_options(
     application: &adw::Application,
     options: &glib::VariantDict,
 ) -> std::ops::ControlFlow<glib::ExitCode> {
+    if options.contains(FILES_OPTION) {
+        return open_files_page(application);
+    }
     let option = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
     if !options.contains(option) {
         return std::ops::ControlFlow::Continue(());
@@ -336,6 +344,34 @@ pub fn handle_local_options(
         return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
     }
     std::ops::ControlFlow::Continue(())
+}
+
+/// `--files` opens File Transcription, as on Windows.
+pub const FILES_OPTION: &str = "files";
+
+/// Opens File Transcription in the app that runs, or in this one, which
+/// then goes on.
+fn open_files_page(application: &adw::Application) -> std::ops::ControlFlow<glib::ExitCode> {
+    if let Err(error) = application.register(gio::Cancellable::NONE) {
+        eprintln!("typewhisper: {error}");
+        return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
+    }
+    application.activate_action(files::OPEN_PAGE, None);
+    if application.is_remote() {
+        return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+    }
+    std::ops::ControlFlow::Continue(())
+}
+
+/// Files given to the app, from the command line or the file manager, go
+/// to File Transcription, which opens. The app that runs gets them.
+pub fn open(application: &adw::Application, files: &[gio::File], _hint: &str) {
+    let paths: Vec<String> = files
+        .iter()
+        .filter_map(|file| file.path())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    application.activate_action(files::ADD_FILES, Some(&paths.to_variant()));
 }
 
 /// Builds the app. After a restart it opens `restart_page`.
@@ -418,6 +454,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
         appearance: RefCell::new(appearance::Appearance::new()),
+        files: RefCell::default(),
     });
     installer::start(&app);
     start_recovery(&app);
@@ -654,6 +691,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     app.request(Request::Start { defer_load });
     general::start(&app);
     appearance::start(&app);
+    files::start(&app);
     discover::start(&app, restart_page);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
@@ -761,6 +799,7 @@ fn build_ui(application: &adw::Application) -> Ui {
     let dictation = DictationPage::new();
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
+    let files = FileTranscriptionPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
     let window = SettingsWindow::new(
@@ -772,6 +811,7 @@ fn build_ui(application: &adw::Application) -> Ui {
             (window::DICTATION, dictation.page.clone().upcast()),
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
+            (window::FILE_TRANSCRIPTION, files.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
         ],
@@ -784,6 +824,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         dictation,
         recovery,
         hotkeys,
+        files,
         advanced,
         discover,
     }
@@ -1807,6 +1848,10 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
         }
         Action::TogglePause => toggle_pause(app),
         Action::CopyLastTranscription => copy_last_transcription(app),
+        Action::TranscribeFile => {
+            app.present(Some(window::FILE_TRANSCRIPTION), token);
+            files::choose_files(app);
+        }
         Action::Settings => app.present(Some(window::HOME), token),
         Action::About => {
             app.present(None, token);
@@ -3125,6 +3170,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
     }
     app.refresh_model();
     app.refresh_unload(false);
+    files::refresh(app);
     for waiter in app.setup_waiters.take() {
         let _ = waiter.try_send(());
     }

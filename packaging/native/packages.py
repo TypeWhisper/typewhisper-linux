@@ -67,6 +67,22 @@ RPM_MINIMUM_VERSIONS = [
     "(libadwaita >= 1.7 or libadwaita-1-0 >= 1.7)",
 ]
 
+# File Transcription reads files with GStreamer's plugins, which no soname
+# names. Base has the decoding pipeline, Ogg, Vorbis and Opus; Good has WAV,
+# FLAC, MP3, MP4 and Matroska; libav adds AAC and WMA. Fedora and openSUSE
+# name them differently.
+GSTREAMER_DEPENDS = {
+    "deb": ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"],
+    "rpm": [
+        "(gstreamer1-plugins-base or gstreamer-plugins-base)",
+        "(gstreamer1-plugins-good or gstreamer-plugins-good)",
+    ],
+}
+GSTREAMER_RECOMMENDS = {
+    "deb": ["gstreamer1.0-libav"],
+    "rpm": ["(gstreamer1-plugin-libav or gstreamer-plugins-libav)"],
+}
+
 
 class PackageError(Exception):
     pass
@@ -192,7 +208,7 @@ def contents(name, stage, fmt, owned, config_files=()):
     return list(unique.values())
 
 
-def config(name, version, arch, description, depends, entries, section="utils"):
+def config(name, version, arch, description, depends, entries, section="utils", recommends=()):
     return {
         "name": name,
         "arch": arch,
@@ -207,6 +223,7 @@ def config(name, version, arch, description, depends, entries, section="utils"):
         "license": LICENSE,
         "description": description,
         "depends": depends,
+        "recommends": list(recommends),
         "contents": entries,
     }
 
@@ -249,9 +266,12 @@ def app(args):
         depends = deb_depends(elf_files(stage))
     else:
         depends = RPM_MINIMUM_VERSIONS + rpm_requires(stage)
+    depends += GSTREAMER_DEPENDS[args.format]
     owned = ["/usr/lib/typewhisper", "/usr/share/gnome-shell/extensions/typewhisper@typewhisper.com"]
     entries = contents(APP, stage, args.format, owned)
-    nfpm(config(APP, app_version(), nfpm_arch(args.arch), app_description(), depends, entries), args.format, args.out)
+    package = config(APP, app_version(), nfpm_arch(args.arch), app_description(), depends, entries,
+                     recommends=GSTREAMER_RECOMMENDS[args.format])
+    nfpm(package, args.format, args.out)
 
 
 def check_key(path):

@@ -5,6 +5,7 @@ pub mod advanced;
 pub mod appearance;
 pub mod dictation;
 pub mod discover;
+pub mod file_transcription;
 pub mod general;
 pub mod home;
 pub mod hotkeys;
