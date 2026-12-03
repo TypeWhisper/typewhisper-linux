@@ -6,7 +6,10 @@
 //! The exported model fails on about ten minutes of audio in one pass, and its
 //! memory grows with the length. So a recording longer than 300 s is split into
 //! chunks of at most 300 s that overlap by 5 s, and the words that the overlap
-//! repeats are dropped when the transcripts are joined.
+//! repeats are dropped when the transcripts are joined. The segments drop
+//! them by time: the tokens of a chunk that the chunk before already covered
+//! go, and the tokens of all chunks are grouped together, so a sentence that
+//! runs across the overlap stays whole.
 
 use std::ops::Range;
 
@@ -46,7 +49,7 @@ pub fn transcribe(
         );
     }
     let mut transcript = String::new();
-    let mut timed: Vec<Segment> = Vec::new();
+    let mut tokens: Vec<Token> = Vec::new();
     // Only neighbouring chunks share audio. After a chunk without text, the
     // transcript ends with an earlier one, so nothing of it may count as overlap.
     let mut previous_had_text = false;
@@ -59,20 +62,37 @@ pub fn transcribe(
             join(&transcript, &heard.text)
         };
         previous_had_text = !heard.text.trim().is_empty();
-        // The overlap's words are in the segments of the chunk before.
-        let covered = timed.last().map_or(0.0, |s| s.end);
-        timed.extend(
-            segments::group(&heard.tokens, offset)
-                .into_iter()
-                .filter(|s| s.start + OVERLAP_TOLERANCE >= covered),
-        );
+        // The overlap's words are in the tokens of the chunk before, as they
+        // are in the transcript.
+        let covered = tokens.last().map_or(0.0, |t| t.end(None));
+        tokens.extend(uncovered(heard.tokens, offset, covered));
     }
-    (transcript, timed)
+    (transcript, segments::group(&tokens))
 }
 
-/// A segment of the next chunk may start this much before the last one of
-/// the chunk before ends, as token times are not exact.
+/// A token of the next chunk may start this much before the end of what the
+/// chunk before covered, as token times are not exact.
 const OVERLAP_TOLERANCE: f64 = 0.1;
+
+/// The tokens of a chunk that starts `offset` seconds into the recording,
+/// moved to their place in it, without those that the chunk before covered
+/// up to `covered` seconds. The rest of a word that began there goes too.
+fn uncovered(chunk: Vec<Token>, offset: f64, covered: f64) -> impl Iterator<Item = Token> {
+    let mut first = chunk
+        .iter()
+        .position(|t| offset + t.start + OVERLAP_TOLERANCE >= covered)
+        .unwrap_or(chunk.len());
+    if first > 0 {
+        first += chunk[first..]
+            .iter()
+            .take_while(|t| !t.starts_word())
+            .count();
+    }
+    chunk.into_iter().skip(first).map(move |mut token| {
+        token.start += offset;
+        token
+    })
+}
 
 /// Sample ranges of at most 300 s that overlap by 5 s and share the length
 /// evenly, so that the last chunk is not much shorter than the others.
@@ -308,7 +328,7 @@ mod tests {
     }
 
     /// Tokens of whole words, one per `(word, start)`, each 0.4 s long.
-    fn timed(words: &[(&str, f32)]) -> Recognized {
+    fn timed(words: &[(&str, f64)]) -> Recognized {
         Recognized {
             text: words.iter().map(|(w, _)| *w).collect::<Vec<_>>().join(" "),
             tokens: words
@@ -382,6 +402,62 @@ mod tests {
                 ("Later on.", 187.5)
             ]
         );
+    }
+
+    #[test]
+    fn a_sentence_that_runs_across_the_overlap_keeps_its_new_words() {
+        // 360 s: the chunks share 177.5 s to 182.5 s. The sentence begins in
+        // there, and only the second chunk hears how it goes on.
+        let samples = vec![0.0; 360 * SECOND];
+        let mut calls = 0;
+        let (text, segments) = transcribe(&samples, |_| {
+            calls += 1;
+            if calls == 1 {
+                timed(&[
+                    ("We", 170.0),
+                    ("went.", 170.5),
+                    ("Hello", 181.5),
+                    ("there", 182.0),
+                ])
+            } else {
+                timed(&[
+                    ("Hello", 4.0),
+                    ("there", 4.5),
+                    ("new", 5.0),
+                    ("words.", 5.5),
+                ])
+            }
+        });
+        assert_eq!(text, "We went. Hello there new words.");
+        let found: Vec<(&str, f64, f64)> = segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("We went.", 170.0, 170.9),
+                ("Hello there new words.", 181.5, 183.4)
+            ]
+        );
+        let joined: Vec<&str> = segments.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(joined.join(" "), text);
+    }
+
+    #[test]
+    fn the_rest_of_a_covered_word_goes_with_it() {
+        let token = |text: &str, start| Token {
+            text: text.into(),
+            start,
+            duration: Some(0.2),
+        };
+        // This chunk starts at 177.5 s; the chunk before covered up to
+        // 182.25 s, where "lo" begins.
+        let chunk = vec![token(" Hel", 4.5), token("lo", 4.75), token(" you", 5.25)];
+        let kept: Vec<(String, f64)> = uncovered(chunk, 177.5, 182.25)
+            .map(|t| (t.text, t.start))
+            .collect();
+        assert_eq!(kept, [(" you".to_owned(), 182.75)]);
     }
 
     #[test]

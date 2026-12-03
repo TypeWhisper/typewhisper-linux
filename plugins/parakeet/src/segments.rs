@@ -8,10 +8,10 @@ use tw_plugin_protocol::Segment;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub text: String,
-    /// Seconds from the start of the chunk.
-    pub start: f32,
+    /// Seconds from the start of the audio the model heard.
+    pub start: f64,
     /// How long the token lasts, when the model says.
-    pub duration: Option<f32>,
+    pub duration: Option<f64>,
 }
 
 impl Token {
@@ -31,17 +31,17 @@ impl Token {
             .enumerate()
             .map(|(index, (text, start))| Token {
                 text: text.clone(),
-                start: *start,
-                duration: durations.map(|durations| durations[index]),
+                start: f64::from(*start),
+                duration: durations.map(|durations| f64::from(durations[index])),
             })
             .collect()
     }
 
-    fn starts_word(&self) -> bool {
+    pub fn starts_word(&self) -> bool {
         self.text.starts_with(' ') || self.text.starts_with('▁')
     }
 
-    fn end(&self, next: Option<&Token>) -> f32 {
+    pub fn end(&self, next: Option<&Token>) -> f64 {
         match (self.duration, next) {
             (Some(duration), _) if duration > 0.0 => self.start + duration,
             // Without a duration, a token lasts until the next one, but not
@@ -53,28 +53,27 @@ impl Token {
 }
 
 /// A token without a duration is taken to last this long at most.
-const LONGEST_TOKEN: f32 = 0.5;
+const LONGEST_TOKEN: f64 = 0.5;
 /// A silence this long between two words starts a new segment.
-const PAUSE: f32 = 0.8;
+const PAUSE: f64 = 0.8;
 /// A segment this long ends before the next word.
-const LONGEST_SEGMENT: f32 = 10.0;
+const LONGEST_SEGMENT: f64 = 10.0;
 /// About two subtitle lines.
 const LONGEST_TEXT: usize = 84;
 
-/// The segments of a chunk's tokens, moved by `offset` seconds to their place
-/// in the whole recording.
-pub fn group(tokens: &[Token], offset: f64) -> Vec<Segment> {
+/// The segments of the tokens, with the tokens' times.
+pub fn group(tokens: &[Token]) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut text = String::new();
-    let mut start = 0.0f32;
-    let mut end = 0.0f32;
+    let mut start = 0.0;
+    let mut end = 0.0;
     for (index, token) in tokens.iter().enumerate() {
         let next = tokens.get(index + 1);
         if !text.is_empty() && token.starts_word() {
             let paused = token.start - end >= PAUSE;
             let long = end - start >= LONGEST_SEGMENT || text.chars().count() >= LONGEST_TEXT;
             if paused || long {
-                push(&mut segments, &text, start, end, offset);
+                push(&mut segments, &text, start, end);
                 text.clear();
             }
         }
@@ -89,36 +88,36 @@ pub fn group(tokens: &[Token], offset: f64) -> Vec<Segment> {
             .ends_with(['.', '?', '!', '…', '。', '？', '！']);
         // "Dr." or "3.5" go on when the next token continues the word.
         if sentence_ends && next.is_none_or(Token::starts_word) {
-            push(&mut segments, &text, start, end, offset);
+            push(&mut segments, &text, start, end);
             text.clear();
         }
     }
-    push(&mut segments, &text, start, end, offset);
+    push(&mut segments, &text, start, end);
     segments
 }
 
-fn push(segments: &mut Vec<Segment>, text: &str, start: f32, end: f32, offset: f64) {
+fn push(segments: &mut Vec<Segment>, text: &str, start: f64, end: f64) {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         return;
     }
     segments.push(Segment {
         text,
-        start: offset + round(start),
-        end: offset + round(end.max(start)),
+        start: round(start),
+        end: round(end.max(start)),
     });
 }
 
 /// Token times are floats from the model; keep milliseconds.
-fn round(seconds: f32) -> f64 {
-    (f64::from(seconds) * 1000.0).round() / 1000.0
+fn round(seconds: f64) -> f64 {
+    (seconds * 1000.0).round() / 1000.0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn token(text: &str, start: f32) -> Token {
+    fn token(text: &str, start: f64) -> Token {
         Token {
             text: text.into(),
             start,
@@ -145,20 +144,20 @@ mod tests {
             token("?", 1.4),
         ];
         assert_eq!(
-            texts(&group(&tokens, 0.0)),
+            texts(&group(&tokens)),
             [("Hello.", 0.0, 0.6), ("How are you?", 0.8, 1.6)]
         );
     }
 
     #[test]
-    fn a_pause_ends_a_segment_and_the_offset_moves_it() {
+    fn a_pause_ends_a_segment() {
         let tokens = [
-            token("▁wait", 1.0),
-            token("▁here", 1.2),
-            token("▁then", 3.0),
+            token("▁wait", 101.0),
+            token("▁here", 101.2),
+            token("▁then", 103.0),
         ];
         assert_eq!(
-            texts(&group(&tokens, 100.0)),
+            texts(&group(&tokens)),
             [("wait here", 101.0, 101.4), ("then", 103.0, 103.2)]
         );
     }
@@ -171,18 +170,20 @@ mod tests {
             token(".", 0.4),
             token("5", 0.6),
         ];
-        assert_eq!(texts(&group(&tokens, 0.0)), [("Version 3.5", 0.0, 0.8)]);
+        assert_eq!(texts(&group(&tokens)), [("Version 3.5", 0.0, 0.8)]);
     }
 
     #[test]
     fn a_long_run_of_words_is_split_before_a_word() {
-        let tokens: Vec<Token> = (0..30).map(|i| token(" word", i as f32 * 0.5)).collect();
-        let segments = group(&tokens, 0.0);
+        let tokens: Vec<Token> = (0..30)
+            .map(|i| token(" word", f64::from(i) * 0.5))
+            .collect();
+        let segments = group(&tokens);
         assert!(segments.len() > 1);
         assert!(
             segments
                 .iter()
-                .all(|s| s.end - s.start <= LONGEST_SEGMENT as f64 + 0.5)
+                .all(|s| s.end - s.start <= LONGEST_SEGMENT + 0.5)
         );
         assert_eq!(
             segments
@@ -196,13 +197,13 @@ mod tests {
     #[test]
     fn tokens_without_durations_last_until_the_next_one() {
         let tokens = Token::list(&[" one".into(), " two".into()], Some(&[0.0, 0.3]), None);
-        assert_eq!(texts(&group(&tokens, 0.0)), [("one two", 0.0, 0.8)]);
+        assert_eq!(texts(&group(&tokens)), [("one two", 0.0, 0.8)]);
     }
 
     #[test]
     fn tokens_without_times_give_no_segments() {
         assert!(Token::list(&[" one".into()], None, None).is_empty());
         assert!(Token::list(&[" one".into()], Some(&[0.0, 1.0]), None).is_empty());
-        assert!(group(&[], 0.0).is_empty());
+        assert!(group(&[]).is_empty());
     }
 }
