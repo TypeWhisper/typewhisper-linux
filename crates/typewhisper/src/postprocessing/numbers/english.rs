@@ -106,6 +106,11 @@ fn ordinal_cardinal(word: &str) -> Option<&'static str> {
     })
 }
 
+/// An ordinal word and the word after it that make a word of their own, as
+/// "first aid": a count before them stays a cardinal, so "twenty first aid
+/// kits" are 20 kits. The macOS app writes "21st aid kits".
+const ORDINAL_COMPOUNDS: &[(&str, &str)] = &[("first", "aid")];
+
 /// Ordinals that multiply the count before them, as in "two hundredth".
 fn is_multiplying_ordinal(word: &str) -> bool {
     matches!(word, "hundredth" | "thousandth" | "millionth")
@@ -133,6 +138,12 @@ fn parse_compound_ordinal(
         cardinal_end + usize::from(words.get(cardinal_end).is_some_and(|word| word == "and"));
     let ordinal = words.get(ordinal_index)?;
     let cardinal = ordinal_cardinal(ordinal)?;
+    if words
+        .get(ordinal_index + 1)
+        .is_some_and(|next| ORDINAL_COMPOUNDS.contains(&(ordinal.as_str(), next.as_str())))
+    {
+        return None;
+    }
     let mut spoken = words[start..ordinal_index].to_vec();
     spoken.push(cardinal.to_owned());
     let multiplying = is_multiplying_ordinal(ordinal) && ordinal_index == cardinal_end;

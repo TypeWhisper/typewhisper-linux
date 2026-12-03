@@ -1236,3 +1236,23 @@ fn spanish_cien_takes_only_a_scale_after_it() {
         assert_eq!(n(spoken, "es"), expected, "{spoken}");
     }
 }
+
+// Linux addition: "first" that starts "first aid" is no part of the number
+// before it. The macOS app writes "21st aid".
+#[test]
+fn english_first_aid_keeps_its_first() {
+    for (spoken, expected) in [
+        ("twenty first aid", "20 first aid"),
+        (
+            "we bought twenty first aid kits",
+            "we bought 20 first aid kits",
+        ),
+        ("one hundred first aid stations", "100 first aid stations"),
+        ("first aid", "first aid"),
+        ("twenty first", "21st"),
+        ("the twenty first century", "the 21st century"),
+        ("the twenty first of May", "the 21st of May"),
+    ] {
+        assert_eq!(n(spoken, "en"), expected, "{spoken}");
+    }
+}
