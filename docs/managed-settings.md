@@ -105,7 +105,7 @@ Settings.
 | `AllowCloudTextProcessing` | boolean | `false`: a cloud plugin that only processes text does not run and is not offered. |
 | `AllowPluginDownloads` | boolean | `false`: Discover Plugins installs nothing, and plugins update only with the system or the software center. |
 | `AllowModelDownloads` | boolean | `false`: models that are not downloaded yet cannot be downloaded. |
-| `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. Recommended: set once for a user who has not chosen. |
+| `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once for a user who has not chosen. |
 
 Engines and plugins are named by plugin ID: `com.typewhisper.parakeet`,
 `com.typewhisper.whisper-cpp`, `com.typewhisper.groq` and
@@ -120,11 +120,12 @@ ID of a server profile.
 
 The restrictions apply where audio leaves for the engine: a dictation or a
 batch on File Transcription that runs when a key changes sends nothing more
-to an engine the key refuses.
+to an engine the key refuses, or to another model than the enforced one.
 
 A recommended engine and model apply once, for a user who has not chosen an
 engine, as soon as the model is downloaded and the engine is set up, for
-example with its API key. They are then saved as the user's choice.
+example with its API key. They are then saved as the user's choice. A model
+the user picks counts as a choice of its engine.
 
 `AllowedPlugins`, `AllowCloudTranscription` and `AllowCloudTextProcessing`
 judge a plugin by its manifest: its ID, whether it runs on the computer
