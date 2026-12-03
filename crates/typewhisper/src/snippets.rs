@@ -529,9 +529,14 @@ pub fn expand(replacement: &str, now: &glib::DateTime, clipboard: &str) -> Strin
     }
     result = result.replace("{day}", &format_date(now, "EEEE"));
     result = result.replace("{year}", &now.year().to_string());
-    result = result.replace(CLIPBOARD, clipboard);
-    result.replace("{clipboard}", clipboard)
+    // One pass, so placeholders in the clipboard text stay as they are.
+    CLIPBOARD_PLACEHOLDER
+        .replace_all(&result, regex::NoExpand(clipboard))
+        .into_owned()
 }
+
+static CLIPBOARD_PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{\{CLIPBOARD\}\}|\{clipboard\}").expect("a valid pattern"));
 
 fn glib_format(now: &glib::DateTime, format: &str) -> String {
     now.format(format)
@@ -812,6 +817,10 @@ mod tests {
             "04.03.26 4/3 9:05 AM"
         );
         assert_eq!(expand("{{CLIPBOARD}}|{clipboard}", &now, "x"), "x|x");
+        assert_eq!(
+            expand("{{CLIPBOARD}}", &now, "literal {clipboard} $1"),
+            "literal {clipboard} $1"
+        );
         assert_eq!(
             expand("'{{DATE:'Week' w, yyyy-MM-dd'T'HH:mm:ss.SSS}}'", &now, ""),
             "'Week 10, 2026-03-04T09:05:07.250'"
