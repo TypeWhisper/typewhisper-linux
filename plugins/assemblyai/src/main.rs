@@ -6,7 +6,10 @@
 //! API, which also cleans the text up. A recording these APIs do not take
 //! (Universal-2, over 20 minutes or with more than 100 dictionary terms), the
 //! Async mode and a failed Sync request go to the async API: the plugin
-//! uploads the file, starts a job and asks for it once a second.
+//! uploads the file, starts a job and asks for it once a second. A Sync
+//! request may take as long as on Windows and still leaves the async API time
+//! of its own, so the plugin asks the host for more time than other cloud
+//! plugins get.
 
 use std::time::Duration;
 
@@ -21,6 +24,14 @@ const DICTATION_URL: &str = "https://dictation.assemblyai.com/v1/transcribe";
 /// AssemblyAI's limit for an uploaded file, 2.2 GB.
 const MAXIMUM_UPLOAD_BYTES: usize = 2_200_000_000;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// The time a failed or stalled Sync request leaves for the async API: the
+/// upload, the job and its polls. A short recording took 6.4 s that way in a
+/// live test.
+const ASYNC_RESERVE: Duration = Duration::from_secs(30);
+/// The time for a recording's requests besides its length: the 45 s Windows
+/// gives a Sync request and the reserve for the async API. The Dictation API's
+/// longer timeout fits into it with the length of the recording.
+const REQUEST_TIME: Duration = Duration::from_secs(75);
 /// The setting with the API the recordings go to.
 const MODE: &str = "transcriptionMode";
 
@@ -85,6 +96,8 @@ struct AssemblyAi {
     sync_url: String,
     dictation_url: String,
     poll_interval: Duration,
+    request_time: Duration,
+    async_reserve: Duration,
 }
 
 impl AssemblyAi {
@@ -94,6 +107,8 @@ impl AssemblyAi {
             sync_url: SYNC_URL.to_owned(),
             dictation_url: DICTATION_URL.to_owned(),
             poll_interval: POLL_INTERVAL,
+            request_time: REQUEST_TIME,
+            async_reserve: ASYNC_RESERVE,
         }
     }
 
@@ -129,7 +144,14 @@ impl AssemblyAi {
             Endpoint::Dictation => &self.dictation_url,
         };
         let audio = cloud::audio_length(job.samples.len());
-        let timeout = endpoint.timeout(audio, wav.len()).min(job.time_left()?);
+        let left = job.time_left()?.saturating_sub(self.async_reserve);
+        if left.is_zero() {
+            return Err(Error::new(
+                ErrorKind::Timeout,
+                "No time left for the Sync API.",
+            ));
+        }
+        let timeout = endpoint.timeout(audio, wav.len()).min(left);
         let answer = openai::post(url, &headers, &body.content_type, &body.bytes, timeout)?;
         parse_sync(&answer, endpoint, language, audio)
     }
@@ -218,6 +240,10 @@ impl Engine for AssemblyAi {
 
     fn languages(&self) -> &'static [&'static str] {
         LANGUAGES
+    }
+
+    fn request_time(&self) -> Duration {
+        self.request_time
     }
 
     fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error> {
@@ -516,6 +542,8 @@ mod tests {
             sync_url: format!("{url}/sync"),
             dictation_url: format!("{url}/dictation"),
             poll_interval: Duration::from_millis(1),
+            request_time: REQUEST_TIME,
+            async_reserve: ASYNC_RESERVE,
         }
     }
 
@@ -556,6 +584,8 @@ mod tests {
         );
         assert_eq!(info["supportedLanguages"].as_array().unwrap().len(), 32);
         assert_eq!(info["supportsTranslation"], false);
+        // The host waits as long as the plugin, five seconds more.
+        assert_eq!(info["transcriptionTimeout"], json!({"baseSeconds": 80}));
         let engine = AssemblyAi::new();
         for retired in ["universal-3-5-pro", "universal-3-pro", "unknown"] {
             assert_eq!(engine.model(retired), Some(&STT_37));
@@ -714,6 +744,34 @@ mod tests {
         assert!(paths[3].starts_with("GET /v2/transcript/job-3 "));
         let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.1; 1600]);
         assert_eq!(reply["error"]["data"]["kind"], "authentication");
+    }
+
+    #[test]
+    fn a_stalled_sync_request_leaves_time_for_the_async_api() {
+        // Takes the request and never answers.
+        let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (url, received) = fake_service(vec![
+            ok(json!({"upload_url": "https://cdn.assemblyai.com/upload/abc"})),
+            ok(json!({"id": "job-6", "status": "queued"})),
+            ok(json!({"id": "job-6", "status": "completed", "text": "Still here."})),
+        ]);
+        let engine = AssemblyAi {
+            sync_url: format!("http://{}/sync", stalled.local_addr().unwrap()),
+            request_time: Duration::from_secs(2),
+            async_reserve: Duration::from_secs(1),
+            ..at(&url)
+        };
+        let mut plugin = Plugin::new(engine);
+        configure(&mut plugin, json!({"secrets": {"api-key": "aai-test"}}));
+        let reply = dictate(&mut plugin, json!({"requestId": "dictation"}), &[0.1; 1600]);
+        assert_eq!(reply["result"]["text"], "Still here.");
+        assert!(
+            received
+                .recv()
+                .unwrap()
+                .head
+                .starts_with("POST /v2/upload ")
+        );
     }
 
     #[test]
