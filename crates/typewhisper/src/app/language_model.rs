@@ -1003,12 +1003,13 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
     // the plugin, or a cancel, keeps the settings, keys and text here, and
     // new settings make the request start over. Once the text went out,
     // new settings keep the answer, so the text goes out once.
-    let (plugin, refused) = hold(
+    let (held, refused) = hold(
         app,
         &plugin.manifest.id,
         Purpose::Text,
         Some(Rc::clone(wanted)),
     )?;
+    let plugin = as_listed(plugin, held)?;
     let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
     let result = run(app, &plugin, settings, Some(call), Arc::clone(&refused)).await;
@@ -1028,6 +1029,19 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
             }
         }
         Err(error) => Err(explain(&error, &name, &plugin.manifest.name).into()),
+    }
+}
+
+/// The plugin a request was made for, `listed`, whose providers named its
+/// provider, model and timeout, as [`hold`] held it, `held`. A plugin found
+/// again in another version or place while the keyring opened has no run
+/// waiting for it that a change could stop, so the request starts over
+/// here, and the new version never gets what the old one listed.
+fn as_listed(listed: InstalledPlugin, held: InstalledPlugin) -> Result<InstalledPlugin, Stop> {
+    if super::same_plugin(&listed, &held) {
+        Ok(held)
+    } else {
+        Err(Stop::StartOver)
     }
 }
 
@@ -1448,6 +1462,30 @@ mod tests {
         assert_eq!(
             after_change(&held, Err("Turned off.".to_owned())),
             Some("Turned off.".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_plugin_updated_while_the_keyring_opens_gets_no_request_made_for_the_old_one() {
+        let listed = installed("cloud");
+        // Found again as it was: the request goes on.
+        assert_eq!(
+            as_listed(listed.clone(), installed("cloud")).map(|p| p.manifest.version),
+            Ok("0.1.0".to_owned())
+        );
+        // Updated meanwhile: the provider, model and timeout come from the
+        // old version's list, so the request starts over.
+        let mut updated = installed("cloud");
+        updated.manifest.version = "0.2.0".to_owned();
+        assert_eq!(
+            as_listed(listed.clone(), updated).map(|p| p.manifest.version),
+            Err(Stop::StartOver)
+        );
+        let mut moved = installed("cloud");
+        moved.dir = "elsewhere".into();
+        assert_eq!(
+            as_listed(listed, moved).map(|p| p.manifest.version),
+            Err(Stop::StartOver)
         );
     }
 
