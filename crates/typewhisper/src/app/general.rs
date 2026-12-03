@@ -17,10 +17,10 @@ use gtk::glib;
 use serde_json::Value;
 use tw_platform::autostart::{self, AutostartFile, BACKGROUND_OPTION, BackgroundError};
 use tw_platform::i18n::{self, n_, tr, tr_with};
-use tw_platform::settings;
+use tw_platform::settings::{self, Settings};
 
 use super::App;
-use crate::managed::{self, LaunchState};
+use crate::managed::{self, LaunchPlan, LaunchState};
 use crate::pages::general::LanguageNote;
 use crate::{APP_ID, restart, window};
 
@@ -229,26 +229,55 @@ fn show_launch_at_login(app: &App) {
 pub(super) fn apply_policy(app: &Rc<App>) {
     let current = starts_at_login(app);
     let plan = {
-        let settings = app.settings.borrow();
-        let state = LaunchState {
-            current,
-            retained: settings
-                .value(settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE)
-                .and_then(Value::as_bool),
-            // Outside Flatpak, an autostart file is there only when the user
-            // switched it on.
-            user_chose: settings
-                .value(settings::LAUNCH_AT_LOGIN_USER_CHOICE)
-                .is_some()
-                || (current && !autostart::sandboxed()),
-            setup_completed: settings.bool(settings::SETUP_WIZARD_COMPLETED, false),
-            recommendation_applied: settings.bool(
-                settings::MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED,
-                false,
-            ),
-        };
+        let state = launch_state(&app.settings.borrow(), current, autostart::sandboxed());
         managed::launch_plan(&app.managed.borrow().snapshot, state)
     };
+    let values = plan_saves(&plan);
+    let kept = values.is_empty() || {
+        let saved = app.settings.borrow_mut().set_values(values);
+        if let Err(error) = &saved {
+            app.toast(&tr_with(
+                "The setting could not be saved: {error}",
+                &[("error", &error.to_string())],
+            ));
+        }
+        saved.is_ok()
+    };
+    match planned_change(&plan, current, kept) {
+        Some((enable, change)) => set_launch_at_login(app, enable, change),
+        None => {
+            if plan.restores {
+                forget_retained(app);
+            }
+            show_launch_at_login(app);
+        }
+    }
+}
+
+/// What the app knows about Launch at Login from its settings, with the
+/// `current` state.
+fn launch_state(settings: &Settings, current: bool, sandboxed: bool) -> LaunchState {
+    LaunchState {
+        current,
+        retained: settings
+            .value(settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE)
+            .and_then(Value::as_bool),
+        // Outside Flatpak, an autostart file is there only when the user
+        // switched it on.
+        user_chose: settings
+            .value(settings::LAUNCH_AT_LOGIN_USER_CHOICE)
+            .is_some()
+            || (current && !sandboxed),
+        setup_completed: settings.bool(settings::SETUP_WIZARD_COMPLETED, false),
+        recommendation_applied: settings.bool(
+            settings::MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED,
+            false,
+        ),
+    }
+}
+
+/// What a plan saves before it changes anything.
+fn plan_saves(plan: &LaunchPlan) -> Vec<(&'static str, Value)> {
     let mut values = Vec::new();
     if let Some(retain) = plan.retain {
         values.push((
@@ -262,30 +291,23 @@ pub(super) fn apply_policy(app: &Rc<App>) {
             Value::Bool(true),
         ));
     }
-    if !values.is_empty()
-        && let Err(error) = app.settings.borrow_mut().set_values(values)
-    {
-        app.toast(&tr_with(
-            "The setting could not be saved: {error}",
-            &[("error", &error.to_string())],
-        ));
+    values
+}
+
+/// The state a plan sets from the `current` one, and who changes it. When
+/// the state before enforcement could not be `kept`, nothing changes, as it
+/// could not come back.
+fn planned_change(plan: &LaunchPlan, current: bool, kept: bool) -> Option<(bool, Change)> {
+    if plan.retain.is_some() && !kept {
+        return None;
     }
-    match plan.set {
-        Some(enable) if enable != current => {
-            let change = if plan.restores {
-                Change::Restore
-            } else {
-                Change::Policy
-            };
-            set_launch_at_login(app, enable, change);
-        }
-        _ => {
-            if plan.restores {
-                forget_retained(app);
-            }
-            show_launch_at_login(app);
-        }
-    }
+    let enable = plan.set.filter(|&enable| enable != current)?;
+    let change = if plan.restores {
+        Change::Restore
+    } else {
+        Change::Policy
+    };
+    Some((enable, change))
 }
 
 /// The state kept before enforcement is back, so it is no longer kept.
@@ -326,19 +348,16 @@ fn set_launch_at_login(app: &Rc<App>, enable: bool, change: Change) {
             file.disable()
         }
     });
-    match changed {
-        Ok(()) if change == Change::User => {
-            let _ = app
-                .settings
-                .borrow_mut()
-                .set_bool(settings::LAUNCH_AT_LOGIN_USER_CHOICE, enable);
-        }
-        Ok(()) if change == Change::Restore => forget_retained(app),
-        Ok(()) => {}
-        Err(error) => app.toast(&tr_with(
+    let answer = match &changed {
+        Ok(()) => Answer::Confirmed(enable),
+        Err(_) => Answer::Failed,
+    };
+    save(app, saves(change, answer, false));
+    if let Err(error) = changed {
+        app.toast(&tr_with(
             "Launch at Login could not be changed: {error}",
             &[("error", &error.to_string())],
-        )),
+        ));
     }
     // The switch keeps the user's change while it reports it, so the state
     // shows once that is done.
@@ -407,8 +426,12 @@ async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
     };
     row.set_sensitive(!launch_locked(&app));
     let confirmed = starts_at_login(&app);
-    let answered = answer.is_ok();
-    let (enabled, notice) = portal_outcome(confirmed, enable, answer);
+    let answered = match &answer {
+        Ok(enabled) => Answer::Confirmed(*enabled),
+        Err(BackgroundError::Declined) => Answer::Declined,
+        Err(BackgroundError::Failed(_)) => Answer::Failed,
+    };
+    let (_, notice) = portal_outcome(confirmed, enable, answer);
     match notice {
         None => {}
         Some(PortalNotice::NotStarted) => app.toast_long(&tr(
@@ -422,41 +445,58 @@ async fn ask_portal(app: Rc<App>, enable: bool, change: Change) {
             &[("error", &error)],
         )),
     }
-    let values = portal_saves(change, answered.then_some(enabled), enable);
-    if !values.is_empty() {
-        let saved = app.settings.borrow_mut().set_values(values);
-        if let Err(error) = saved {
-            app.toast(&tr_with(
-                "The setting could not be saved: {error}",
-                &[("error", &error.to_string())],
-            ));
-        }
-    }
+    save(&app, saves(change, answered, true));
     show_launch_at_login(&app);
 }
 
-/// What the Flatpak saves once the portal answered a request to turn Launch
-/// at Login to `requested`: the state the portal `confirmed`, if it
-/// answered; the user's choice only for the user's own change; and a state
-/// kept before enforcement is forgotten only once it is back.
-fn portal_saves(
-    change: Change,
-    confirmed: Option<bool>,
-    requested: bool,
-) -> Vec<(&'static str, Value)> {
-    let Some(enabled) = confirmed else {
-        return Vec::new();
-    };
-    let mut values = vec![(settings::LAUNCH_AT_LOGIN_PORTAL_STATE, Value::Bool(enabled))];
-    match change {
-        Change::User => values.push((settings::LAUNCH_AT_LOGIN_USER_CHOICE, Value::Bool(enabled))),
-        Change::Restore if enabled == requested => {
-            values.push((
-                settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE,
-                Value::Null,
-            ));
+/// Saves `values`; a failure shows as a toast.
+fn save(app: &App, values: Vec<(&'static str, Value)>) {
+    if values.is_empty() {
+        return;
+    }
+    let saved = app.settings.borrow_mut().set_values(values);
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+}
+
+/// How a request to change Launch at Login ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    /// TypeWhisper starts at login as this says, in Flatpak as the portal
+    /// confirmed it.
+    Confirmed(bool),
+    /// The desktop did not allow the change, so the state stays.
+    Declined,
+    /// It could not be changed, as without a portal.
+    Failed,
+}
+
+/// What is saved once a change of Launch at Login ended: in Flatpak
+/// (`portal`), the state the portal confirmed; the user's choice only for
+/// the user's own change, which also replaces a state kept before
+/// enforcement. Restoring that state ends with any answer of the desktop,
+/// as asking it again at every start would only ask again; only a failure
+/// tries again later.
+fn saves(change: Change, answer: Answer, portal: bool) -> Vec<(&'static str, Value)> {
+    let mut values = Vec::new();
+    if let (Answer::Confirmed(enabled), true) = (answer, portal) {
+        values.push((settings::LAUNCH_AT_LOGIN_PORTAL_STATE, Value::Bool(enabled)));
+    }
+    let forget = (
+        settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE,
+        Value::Null,
+    );
+    match (change, answer) {
+        (Change::User, Answer::Confirmed(enabled)) => {
+            values.push((settings::LAUNCH_AT_LOGIN_USER_CHOICE, Value::Bool(enabled)));
+            values.push(forget);
         }
-        Change::Restore | Change::Policy => {}
+        (Change::Restore, Answer::Confirmed(_) | Answer::Declined) => values.push(forget),
+        _ => {}
     }
     values
 }
@@ -464,39 +504,162 @@ fn portal_saves(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tw_platform::policy::{Reading, Snapshot, validate};
+
+    const KEPT: &str = settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE;
 
     #[test]
-    fn the_portal_saves_the_users_choice_only_for_the_user() {
+    fn saves_the_users_choice_only_for_the_user() {
         let state = |on| (settings::LAUNCH_AT_LOGIN_PORTAL_STATE, Value::Bool(on));
+        let forget = (KEPT, Value::Null);
         assert_eq!(
-            portal_saves(Change::User, Some(true), true),
+            saves(Change::User, Answer::Confirmed(true), true),
             [
                 state(true),
-                (settings::LAUNCH_AT_LOGIN_USER_CHOICE, Value::Bool(true))
+                (settings::LAUNCH_AT_LOGIN_USER_CHOICE, Value::Bool(true)),
+                forget.clone(),
+            ]
+        );
+        // Outside Flatpak, the autostart file is the state.
+        assert_eq!(
+            saves(Change::User, Answer::Confirmed(false), false),
+            [
+                (settings::LAUNCH_AT_LOGIN_USER_CHOICE, Value::Bool(false)),
+                forget.clone(),
             ]
         );
         // The managed settings' change is the portal's state, not a choice.
         assert_eq!(
-            portal_saves(Change::Policy, Some(false), false),
+            saves(Change::Policy, Answer::Confirmed(false), true),
             [state(false)]
         );
-        // The kept state is forgotten only once the portal brought it back.
+        assert!(saves(Change::Policy, Answer::Declined, true).is_empty());
+        for answer in [Answer::Declined, Answer::Failed] {
+            assert!(saves(Change::User, answer, true).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_restore_ends_with_any_answer_of_the_desktop() {
+        let forget = (KEPT, Value::Null);
         assert_eq!(
-            portal_saves(Change::Restore, Some(true), true),
+            saves(Change::Restore, Answer::Confirmed(true), false),
+            [forget.clone()]
+        );
+        // The desktop kept the state, or did not allow the change: asking
+        // again at the next start would only ask again.
+        assert_eq!(
+            saves(Change::Restore, Answer::Confirmed(false), true),
             [
-                state(true),
-                (
-                    settings::MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE,
-                    Value::Null
-                )
+                (settings::LAUNCH_AT_LOGIN_PORTAL_STATE, Value::Bool(false)),
+                forget.clone(),
             ]
         );
+        assert_eq!(saves(Change::Restore, Answer::Declined, true), [forget]);
+        // Without an answer, it is tried again later.
+        assert!(saves(Change::Restore, Answer::Failed, true).is_empty());
+    }
+
+    #[test]
+    fn changes_nothing_when_the_state_before_cannot_be_kept() {
+        let enforce = LaunchPlan {
+            locked: true,
+            set: Some(true),
+            retain: Some(false),
+            ..LaunchPlan::default()
+        };
+        assert_eq!(planned_change(&enforce, false, false), None);
         assert_eq!(
-            portal_saves(Change::Restore, Some(false), true),
-            [state(false)]
+            planned_change(&enforce, false, true),
+            Some((true, Change::Policy))
         );
-        assert!(portal_saves(Change::Restore, None, true).is_empty());
-        assert!(portal_saves(Change::User, None, true).is_empty());
+        assert_eq!(planned_change(&enforce, true, true), None);
+        let restore = LaunchPlan {
+            set: Some(false),
+            restores: true,
+            ..LaunchPlan::default()
+        };
+        // A restore keeps nothing, so a failed save of something else does
+        // not hold it up.
+        assert_eq!(
+            planned_change(&restore, true, false),
+            Some((false, Change::Restore))
+        );
+    }
+
+    /// Settings in a folder of the test's own, and that folder.
+    fn stored(name: &str) -> (Settings, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("tw-launch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (Settings::load_from(dir.join("settings.json")), dir)
+    }
+
+    fn policy(value: serde_json::Value) -> Snapshot {
+        let serde_json::Value::Object(object) = value else {
+            panic!("not an object");
+        };
+        validate(Reading::Object(object, Vec::new()))
+    }
+
+    /// One start of the Flatpak, as `apply_policy` runs it, with the desktop
+    /// giving `answer` to the change it asks for. The change it asked for.
+    fn start(settings: &mut Settings, snapshot: &Snapshot, answer: Answer) -> Option<bool> {
+        let current = settings.bool(settings::LAUNCH_AT_LOGIN_PORTAL_STATE, false);
+        let plan = managed::launch_plan(snapshot, launch_state(settings, current, true));
+        let kept = settings.set_values(plan_saves(&plan)).is_ok();
+        let change = planned_change(&plan, current, kept);
+        match change {
+            Some((_, change)) => settings.set_values(saves(change, answer, true)).unwrap(),
+            None if plan.restores => settings.set_values(vec![(KEPT, Value::Null)]).unwrap(),
+            None => {}
+        }
+        change.map(|(enable, _)| enable)
+    }
+
+    #[test]
+    fn a_declined_restore_is_not_asked_for_at_every_start() {
+        let (mut settings, dir) = stored("declined");
+        let on = policy(serde_json::json!({"LaunchAtLogin": true}));
+        assert_eq!(
+            start(&mut settings, &on, Answer::Confirmed(true)),
+            Some(true)
+        );
+        assert_eq!(settings.value(KEPT), Some(&Value::Bool(false)));
+        // Without the key, the state before comes back, and the desktop
+        // does not allow it.
+        let none = Snapshot::default();
+        assert_eq!(start(&mut settings, &none, Answer::Declined), Some(false));
+        assert_eq!(settings.value(KEPT), None);
+        assert_eq!(start(&mut settings, &none, Answer::Declined), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_users_choice_after_a_failed_restore_stays() {
+        let (mut settings, dir) = stored("choice");
+        let on = policy(serde_json::json!({"LaunchAtLogin": true}));
+        start(&mut settings, &on, Answer::Confirmed(true));
+        // The portal does not answer, so the restore is tried again.
+        let none = Snapshot::default();
+        assert_eq!(start(&mut settings, &none, Answer::Failed), Some(false));
+        assert_eq!(start(&mut settings, &none, Answer::Failed), Some(false));
+        // Meanwhile the user keeps it on, on General.
+        settings
+            .set_values(saves(Change::User, Answer::Confirmed(true), true))
+            .unwrap();
+        assert_eq!(start(&mut settings, &none, Answer::Confirmed(false)), None);
+        assert_eq!(
+            settings.value(settings::LAUNCH_AT_LOGIN_USER_CHOICE),
+            Some(&Value::Bool(true))
+        );
+        // A recommendation leaves the choice alone too.
+        let recommended = policy(serde_json::json!({"Recommended": {"LaunchAtLogin": false}}));
+        assert_eq!(
+            start(&mut settings, &recommended, Answer::Confirmed(false)),
+            None
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
