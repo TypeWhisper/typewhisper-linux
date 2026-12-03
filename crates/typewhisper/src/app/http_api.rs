@@ -24,7 +24,7 @@ use super::{
     is_cloud, plugin_for_dictation, start_recording, stop_recording,
 };
 use crate::api::discovery::{self, API_VERSION, DEFAULT_PORT};
-use crate::api::http::{self, MAX_BODY, Request, Response};
+use crate::api::http::{self, Head, MAX_BODY, Part, Request, Response};
 use crate::api::server::{Auth, Job, ROUTES, Server, SharedAuth};
 use crate::engine_setup::ModelAction;
 use crate::languages::{self, LanguageSelection, Task};
@@ -597,24 +597,13 @@ async fn transcribe_upload(app: &Rc<App>, request: Request) -> Response {
     let mut options = Options::default();
     let content_type = head.header("content-type").unwrap_or_default();
     let (audio, extension) = if let Some(boundary) = http::boundary(content_type) {
-        let mut parts = http::parse_multipart(&body, boundary);
+        let parts = http::parse_multipart(&body, boundary);
         drop(body);
-        let Some(index) = parts.iter().position(|p| p.name == "file") else {
-            return Response::error(400, "Missing 'file' part in multipart form data");
+        let (file, form) = match read_form(parts, &head) {
+            Ok(form) => form,
+            Err(refusal) => return *refusal,
         };
-        let file = parts.swap_remove(index);
-        for part in &parts {
-            let name = part.name.trim_end_matches("[]");
-            if let Err(refusal) = options.set(name, &String::from_utf8_lossy(&part.data)) {
-                return *refusal;
-            }
-        }
-        // The command line tools of macOS and Linux ask for it in the query.
-        if let Some(value) = head.query("await_download")
-            && let Err(refusal) = options.set("await_download", value)
-        {
-            return *refusal;
-        }
+        options = form;
         let extension = file
             .filename
             .as_deref()
@@ -658,6 +647,25 @@ async fn transcribe_upload(app: &Rc<App>, request: Request) -> Response {
     let response = transcribe(app, Source::Upload(upload.clone()), options).await;
     let _ = gio::spawn_blocking(move || std::fs::remove_file(&upload)).await;
     response
+}
+
+/// The audio of a multipart form, and the options in its other parts, in
+/// their order, with `await_download` from the query, where the command line
+/// tools of macOS and Linux send it.
+fn read_form(mut parts: Vec<Part>, head: &Head) -> Result<(Part, Options), Refusal> {
+    let Some(index) = parts.iter().position(|p| p.name == "file") else {
+        return Err(bad_request("Missing 'file' part in multipart form data"));
+    };
+    let file = parts.remove(index);
+    let mut options = Options::default();
+    for part in &parts {
+        let name = part.name.trim_end_matches("[]");
+        options.set(name, &String::from_utf8_lossy(&part.data))?;
+    }
+    if let Some(value) = head.query("await_download") {
+        options.set("await_download", value)?;
+    }
+    Ok((file, options))
 }
 
 fn extension_of_type(content_type: &str) -> String {
@@ -1298,6 +1306,35 @@ mod tests {
                 .await_download
         );
         assert!(!Options::from_json(&json!({})).unwrap().await_download);
+    }
+
+    #[test]
+    fn reads_a_form_with_the_audio_first_in_its_order() {
+        // As the command line tool sends it.
+        let mut body = Vec::new();
+        for (name, value) in [
+            ("file", "RIFF"),
+            ("language_hint", "de"),
+            ("language_hint", "en"),
+        ] {
+            body.extend(
+                format!(
+                    "--b\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        body.extend(b"--b--\r\n");
+        let head = Head {
+            query: vec![("await_download".to_owned(), "1".to_owned())],
+            ..Head::default()
+        };
+        let (file, options) = read_form(http::parse_multipart(&body, "b"), &head).unwrap();
+        assert_eq!(file.data, b"RIFF");
+        assert_eq!(options.hints, ["de", "en"]);
+        assert!(options.await_download);
+        let no_file = http::parse_multipart(&body[..0], "b");
+        assert_eq!(read_form(no_file, &head).unwrap_err().status, 400);
     }
 
     #[test]
