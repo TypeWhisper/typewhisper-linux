@@ -23,7 +23,8 @@ on FUSE, which users can mount. A folder with the sticky bit, such as
 `/tmp`, only counts when the user owns it. Links are followed one at a time,
 and every folder the path passes counts. Every link on the path must belong
 to root; otherwise the file counts as unreadable, and everything the keys
-control waits until it is fixed.
+control waits until it is fixed. A link whose file is missing counts as
+unreadable too: to remove the policy, remove the link.
 
 The native app checks the file as the user who runs it. A user who may
 create user namespaces can run TypeWhisper in a sandbox of their own, with
@@ -85,10 +86,12 @@ user can change.
   nothing.
 - `TranscriptionProviderId` and `TranscriptionModelId` only work together,
   both enforced or both recommended.
-- An invalid value blocks what its key controls until it is fixed. A file
-  that is not a JSON object blocks everything the keys control.
+- An invalid enforced value blocks what its key controls until it is fixed.
+  An invalid recommendation is reported and ignored. A file that is not a
+  JSON object blocks everything the keys control.
 - A key set twice keeps its last value, as in JSON, and is reported. A UTF-8
   byte order mark at the start of the file is skipped.
+- A file larger than 1 MiB counts as unreadable.
 
 TypeWhisper reads the file at the start, when it changes, every 30 seconds,
 when its window becomes active, and on Refresh in Advanced › Managed
@@ -105,7 +108,7 @@ Settings.
 | `AllowCloudTextProcessing` | boolean | `false`: a cloud plugin that only processes text does not run and is not offered. |
 | `AllowPluginDownloads` | boolean | `false`: Discover Plugins installs nothing, and plugins update only with the system or the software center. |
 | `AllowModelDownloads` | boolean | `false`: models that are not downloaded yet cannot be downloaded. |
-| `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once for a user who has not chosen. |
+| `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once for a user who has not chosen, unless the user's settings come from a Mac where the setup assistant was finished. |
 
 Engines and plugins are named by plugin ID: `com.typewhisper.parakeet`,
 `com.typewhisper.whisper-cpp`, `com.typewhisper.groq` and
