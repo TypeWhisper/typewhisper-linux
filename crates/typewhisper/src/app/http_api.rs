@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -26,6 +26,7 @@ use super::{
 use crate::api::discovery::{self, API_VERSION, DEFAULT_PORT};
 use crate::api::http::{self, MAX_BODY, Request, Response};
 use crate::api::server::{Auth, Job, ROUTES, Server, SharedAuth};
+use crate::engine_setup::ModelAction;
 use crate::languages::{self, LanguageSelection, Task};
 use crate::sandbox;
 
@@ -35,6 +36,9 @@ const KEPT_SESSIONS: usize = 32;
 const FLATPAK_COMMAND: &str = "flatpak run com.typewhisper.TypeWhisper";
 /// Uploads wait here while they are decoded.
 const UPLOADS: &str = "api-uploads";
+/// How long a transcription with `await_download` waits for the model; the
+/// command line tool waits 30 minutes for the answer.
+const MODEL_WAIT: Duration = Duration::from_secs(20 * 60);
 
 #[derive(Default)]
 pub struct HttpApi {
@@ -302,22 +306,22 @@ fn clear_uploads() {
 }
 
 async fn answer(app: Rc<App>, job: Job) {
-    let response = route(&app, &job.request).await;
+    let response = route(&app, job.request).await;
     let _ = job.reply.try_send(response);
 }
 
-async fn route(app: &Rc<App>, request: &Request) -> Response {
+async fn route(app: &Rc<App>, request: Request) -> Response {
     let head = &request.head;
     match (head.method.as_str(), head.path.as_str()) {
         ("GET", "/v1/status") => status(app),
         ("GET", "/v1/models") => models(app),
         ("GET", "/v1/capabilities") => capabilities(app),
         ("POST", "/v1/transcribe") => transcribe_upload(app, request).await,
-        ("POST", "/v1/transcribe/local-file") => transcribe_local_file(app, request).await,
-        ("POST", "/v1/dictation/start") => dictation_start(app, request),
+        ("POST", "/v1/transcribe/local-file") => transcribe_local_file(app, &request).await,
+        ("POST", "/v1/dictation/start") => dictation_start(app, &request),
         ("POST", "/v1/dictation/stop") => dictation_stop(app),
         ("GET", "/v1/dictation/status") => dictation_status(app),
-        ("GET", "/v1/dictation/transcription") => dictation_transcription(app, request),
+        ("GET", "/v1/dictation/transcription") => dictation_transcription(app, &request),
         (method, path) => Response::error(404, &format!("Not found: {method} {path}")),
     }
 }
@@ -474,6 +478,8 @@ struct Options {
     model: Option<String>,
     target_language: Option<String>,
     detect_speakers: bool,
+    /// Waits for the engine's model, and downloads it if it is missing.
+    await_download: bool,
 }
 
 /// A request's error answer.
@@ -513,6 +519,7 @@ impl Options {
                 boolean(name)?;
             }
             "detect_speakers" if !value.is_empty() => self.detect_speakers = boolean(name)?,
+            "await_download" if !value.is_empty() => self.await_download = boolean(name)?,
             _ => {}
         }
         Ok(())
@@ -558,6 +565,7 @@ impl Options {
         boolean("apply_corrections")?;
         boolean("normalize_numbers")?;
         options.detect_speakers = boolean("detect_speakers")?.unwrap_or(false);
+        options.await_download = boolean("await_download")?.unwrap_or(false);
         Ok(options)
     }
 }
@@ -584,21 +592,28 @@ fn parse_format(value: &str) -> Result<bool, Refusal> {
 /// `POST /v1/transcribe`: a multipart form with the file in `file`, or the
 /// audio as the body with the options in `X-…` headers (macOS) or in the
 /// query (Windows).
-async fn transcribe_upload(app: &Rc<App>, request: &Request) -> Response {
-    let head = &request.head;
+async fn transcribe_upload(app: &Rc<App>, request: Request) -> Response {
+    let Request { head, body } = request;
     let mut options = Options::default();
     let content_type = head.header("content-type").unwrap_or_default();
-    let parts;
     let (audio, extension) = if let Some(boundary) = http::boundary(content_type) {
-        parts = http::parse_multipart(&request.body, boundary);
-        let Some(file) = parts.iter().find(|p| p.name == "file") else {
+        let mut parts = http::parse_multipart(&body, boundary);
+        drop(body);
+        let Some(index) = parts.iter().position(|p| p.name == "file") else {
             return Response::error(400, "Missing 'file' part in multipart form data");
         };
-        for part in parts.iter().filter(|p| p.name != "file") {
+        let file = parts.swap_remove(index);
+        for part in &parts {
             let name = part.name.trim_end_matches("[]");
             if let Err(refusal) = options.set(name, &String::from_utf8_lossy(&part.data)) {
                 return *refusal;
             }
+        }
+        // The command line tools of macOS and Linux ask for it in the query.
+        if let Some(value) = head.query("await_download")
+            && let Err(refusal) = options.set("await_download", value)
+        {
+            return *refusal;
         }
         let extension = file
             .filename
@@ -606,7 +621,7 @@ async fn transcribe_upload(app: &Rc<App>, request: &Request) -> Response {
             .and_then(|name| name.rsplit_once('.'))
             .map(|(_, ext)| ext.to_owned())
             .or_else(|| file.content_type.as_deref().map(extension_of_type));
-        (file.data.as_slice(), extension)
+        (file.data, extension)
     } else {
         for (name, value) in &head.headers {
             if let Some(name) = name.strip_prefix("x-") {
@@ -621,10 +636,7 @@ async fn transcribe_upload(app: &Rc<App>, request: &Request) -> Response {
                 return *refusal;
             }
         }
-        (
-            request.body.as_slice(),
-            Some(extension_of_type(content_type)),
-        )
+        (body, Some(extension_of_type(content_type)))
     };
     if audio.is_empty() {
         return Response::error(400, "No audio data provided");
@@ -633,14 +645,18 @@ async fn transcribe_upload(app: &Rc<App>, request: &Request) -> Response {
         .map(|e| e.to_ascii_lowercase())
         .filter(|e| !e.is_empty() && e.len() <= 10 && e.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or_else(|| "wav".to_owned());
-    let upload = match save_upload(audio, &extension) {
+    // Writing up to 256 MiB and waiting for the disk would hold up the window.
+    let saved = gio::spawn_blocking(move || save_upload(&audio, &extension))
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the writer stopped")));
+    let upload = match saved {
         Ok(path) => path,
         Err(error) => {
             return Response::error(500, &format!("The upload could not be saved: {error}"));
         }
     };
     let response = transcribe(app, Source::Upload(upload.clone()), options).await;
-    let _ = std::fs::remove_file(&upload);
+    let _ = gio::spawn_blocking(move || std::fs::remove_file(&upload)).await;
     response
 }
 
@@ -838,26 +854,118 @@ async fn transcribe(app: &Rc<App>, source: Source, options: Options) -> Response
     if let Some(refusal) = engine_choice_refusal(app, &options) {
         return refusal;
     }
+    if options.await_download {
+        await_model(app).await;
+        // The user may have chosen another engine or model meanwhile.
+        if let Some(refusal) = engine_choice_refusal(app, &options) {
+            return refusal;
+        }
+    }
     if let Some(refusal) = engine_refusal(app) {
         return refusal;
     }
-    let engine_options = match engine_options(app, &options) {
-        Ok(options) => options,
-        Err(refusal) => return refusal,
-    };
+    // Refuses what the model cannot do before the file is read; the options
+    // are worked out again for the model that transcribes.
+    if let Err(refusal) = engine_options(app, &options) {
+        return refusal;
+    }
     // Holds the engine while the file is read, so no dictation starts.
     app.http_api.borrow_mut().transcribing = true;
-    let response = transcribe_held(app, source, &options, engine_options).await;
+    let response = transcribe_held(app, source, &options).await;
     app.http_api.borrow_mut().transcribing = false;
     response
 }
 
-async fn transcribe_held(
-    app: &Rc<App>,
-    source: Source,
-    options: &Options,
-    engine_options: TranscriptionOptions,
-) -> Response {
+/// What a transcription with `await_download` does next about the model.
+#[derive(Debug, PartialEq)]
+enum ModelWait {
+    /// Goes on; the engine's refusal says why, if it cannot transcribe.
+    Go,
+    Wait,
+    /// Starts the download, as the model row's button does.
+    Download,
+}
+
+/// Whether the download that [`ModelWait::Download`] asked for has begun.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Press {
+    Unsent,
+    Sent,
+    Taken,
+}
+
+/// With `await_download`, a transcription waits while the engine's model is
+/// found, downloaded or loaded, or the engine takes new settings, and
+/// downloads a model that is missing, as on macOS and Windows. It does not
+/// wait for a key, a failed model or a dictation.
+fn model_wait(
+    state: &ModelState,
+    button: Option<ModelAction>,
+    press: Press,
+    settled: bool,
+) -> ModelWait {
+    match state {
+        ModelState::Searching | ModelState::Downloading(_) | ModelState::Loading => ModelWait::Wait,
+        ModelState::Ready | ModelState::Unloaded if !settled => ModelWait::Wait,
+        ModelState::NotDownloaded => match press {
+            Press::Unsent if button == Some(ModelAction::Download) => ModelWait::Download,
+            // The setup has not taken the press in yet.
+            Press::Sent => ModelWait::Wait,
+            _ => ModelWait::Go,
+        },
+        _ => ModelWait::Go,
+    }
+}
+
+/// Waits, for at most [`MODEL_WAIT`], until the engine's model can
+/// transcribe or cannot be had without the user.
+async fn await_model(app: &Rc<App>) {
+    let deadline = Instant::now() + MODEL_WAIT;
+    let mut chosen = engine_and_model(app);
+    let mut press = Press::Unsent;
+    loop {
+        let changed = app.setup_changed();
+        // Another engine or model, once they were known: the request's
+        // choice is checked again, and its press was for the other model.
+        let now = engine_and_model(app);
+        let other = |was: &Option<String>, is: &Option<String>| was.is_some() && was != is;
+        if other(&chosen.0, &now.0) || other(&chosen.1, &now.1) {
+            return;
+        }
+        chosen = now;
+        let (next, request) = {
+            let setup = app.setup.borrow();
+            if setup.can_dictate() || setup.dictating() {
+                return;
+            }
+            if press == Press::Sent && *setup.state() != ModelState::NotDownloaded {
+                press = Press::Taken;
+            }
+            let next = model_wait(setup.state(), setup.button(), press, setup.settled());
+            let request = (next == ModelWait::Download)
+                .then(|| setup.press_button())
+                .flatten();
+            (next, request)
+        };
+        match next {
+            ModelWait::Go => return,
+            ModelWait::Download => {
+                let Some(request) = request else { return };
+                press = Press::Sent;
+                app.request(request);
+            }
+            ModelWait::Wait => {}
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        let changed = std::pin::pin!(changed.recv());
+        futures_util::future::select(changed, glib::timeout_future(left)).await;
+    }
+}
+
+async fn transcribe_held(app: &Rc<App>, source: Source, options: &Options) -> Response {
     let path = source.path().to_owned();
     let samples =
         gio::spawn_blocking(move || tw_platform::audio_file::read_for_transcription(&path))
@@ -874,6 +982,16 @@ async fn transcribe_held(
     if !app.setup.borrow().can_dictate() {
         return engine_refusal_after_read(app);
     }
+    // The user may have chosen another engine or model meanwhile: the
+    // request's choice still has to hold, and the options are those of the
+    // model that transcribes.
+    if let Some(refusal) = engine_choice_refusal(app, options) {
+        return refusal;
+    }
+    let engine_options = match engine_options(app, options) {
+        Ok(engine_options) => engine_options,
+        Err(refusal) => return refusal,
+    };
     let (engine, model) = engine_and_model(app);
     let duration = samples.len() as f64 / f64::from(tw_platform::audio::SAMPLE_RATE);
     let source = app.source();
@@ -1165,6 +1283,60 @@ mod tests {
             Options::from_json(&json!({"detect_speakers": true}))
                 .unwrap()
                 .detect_speakers
+        );
+    }
+
+    #[test]
+    fn reads_await_download_from_the_query_form_and_json() {
+        let mut options = Options::default();
+        options.set("await_download", "1").unwrap();
+        assert!(options.await_download);
+        assert!(options.set("await_download", "later").is_err());
+        assert!(
+            Options::from_json(&json!({"await_download": true}))
+                .unwrap()
+                .await_download
+        );
+        assert!(!Options::from_json(&json!({})).unwrap().await_download);
+    }
+
+    #[test]
+    fn waits_for_a_model_that_comes_and_downloads_a_missing_one() {
+        use ModelState::*;
+        let download = Some(ModelAction::Download);
+        let wait = |state: ModelState, press, settled| model_wait(&state, download, press, settled);
+        for state in [
+            Searching,
+            Loading,
+            Downloading(Some(0.5)),
+            Downloading(None),
+        ] {
+            assert_eq!(wait(state, Press::Unsent, false), ModelWait::Wait);
+        }
+        // A missing model downloads once; the press takes a moment to arrive.
+        assert_eq!(
+            wait(NotDownloaded, Press::Unsent, true),
+            ModelWait::Download
+        );
+        assert_eq!(wait(NotDownloaded, Press::Sent, true), ModelWait::Wait);
+        // A download that stopped is not repeated.
+        assert_eq!(wait(NotDownloaded, Press::Taken, true), ModelWait::Go);
+        // The engine takes new settings.
+        assert_eq!(wait(Ready, Press::Unsent, false), ModelWait::Wait);
+        assert_eq!(wait(Ready, Press::Unsent, true), ModelWait::Go);
+        // Nothing to wait for without the user.
+        for state in [NeedsKey, Lost, Failed("x".into()), Unavailable("x".into())] {
+            assert_eq!(wait(state, Press::Unsent, true), ModelWait::Go);
+        }
+        // A server engine's setup repeats rather than downloads.
+        assert_eq!(
+            model_wait(
+                &NotDownloaded,
+                Some(ModelAction::TryAgain),
+                Press::Unsent,
+                true
+            ),
+            ModelWait::Go
         );
     }
 

@@ -67,7 +67,10 @@ A transcription answers with `text`, `language`, `duration`,
 `processing_time`, `engine` and `model`, or with the text alone for
 `response_format=text`. It takes `language` or `language_hint` (repeatable),
 `task` (`transcribe` or `translate`), `engine`, `model`, `response_format`
-and `apply_corrections`.
+and `apply_corrections`. With `await_download` (usually `?await_download=1`,
+as `typewhisper transcribe --await-download` sends it), it waits up to 20
+minutes while the model is found, downloaded or loaded, and downloads a model
+that is missing, as the model row's button does.
 
 Where this app differs from the others:
 

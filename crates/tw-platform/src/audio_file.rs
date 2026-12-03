@@ -441,6 +441,23 @@ mod tests {
     }
 
     #[test]
+    fn reads_other_formats_through_libsndfile() {
+        // A Sun AU file: 16-bit big-endian samples, mono, 16 kHz.
+        let mut bytes = b".snd".to_vec();
+        for field in [24u32, 8, 3, 16_000, 1] {
+            bytes.extend(field.to_be_bytes());
+        }
+        for sample in [0i16, 16384, -16384, 16384] {
+            bytes.extend(sample.to_be_bytes());
+        }
+        let path = std::env::temp_dir().join(format!("tw-audio-file-{}.au", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let samples = read_for_transcription(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(samples.unwrap(), [0.0, 0.5, -0.5, 0.5]);
+    }
+
+    #[test]
     fn reads_to_the_end_when_the_size_is_unknown() {
         let mut bytes = wav(1, 16, 1, 16_000, &[]);
         let at = bytes.len() - 4;

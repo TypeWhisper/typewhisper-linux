@@ -526,25 +526,22 @@ impl SoundFile {
             let reason = unsafe { CStr::from_ptr((library.strerror)(std::ptr::null_mut())) };
             return Err(reason.to_string_lossy().into_owned());
         }
-        let opened = Self {
+        // Owns the handle from here on, so that an early return closes it.
+        let mut opened = Self {
             library,
             file,
             rate: 0,
             channels: 0,
         };
-        let channels = usize::try_from(info.channels)
+        opened.channels = usize::try_from(info.channels)
             .ok()
             .filter(|c| (1..=64).contains(c))
             .ok_or("unsupported number of channels")?;
-        let rate = u32::try_from(info.samplerate)
+        opened.rate = u32::try_from(info.samplerate)
             .ok()
             .filter(|r| (1000..=768_000).contains(r))
             .ok_or("unsupported sample rate")?;
-        Ok(Self {
-            rate,
-            channels,
-            ..opened
-        })
+        Ok(opened)
     }
 
     /// Fills `buffer` with interleaved frames; returns how many frames it
