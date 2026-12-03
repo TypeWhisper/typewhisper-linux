@@ -102,6 +102,7 @@ fn choice_row(
         .build();
     if let Some(description) = &setting.description {
         row.set_subtitle(&tr(description));
+        row.connect_map(show_the_whole_choice);
     }
     let key = setting.key.clone();
     let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
@@ -110,8 +111,33 @@ fn choice_row(
         if let Some(value) = values.get(row.selected() as usize) {
             changed(&key, Value::String(value.clone()));
         }
+        show_the_whole_choice(row);
     });
     row
+}
+
+/// Shows the chosen option in full. libadwaita shortens it to make room for
+/// a long description, down to its first letter; the description wraps
+/// instead. The option's label exists once the row is shown, so this runs
+/// then and after each pick.
+fn show_the_whole_choice(row: &adw::ComboRow) {
+    let Some(chosen) = row.selected_item().and_downcast::<gtk::StringObject>() else {
+        return;
+    };
+    let mut widgets = vec![row.clone().upcast::<gtk::Widget>()];
+    while let Some(widget) = widgets.pop() {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>()
+            && label.text() == chosen.string()
+            && !label.has_css_class("title")
+        {
+            label.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        }
+        let mut child = widget.first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            widgets.push(widget);
+        }
+    }
 }
 
 /// The name of an option in the app's language, or its value.
