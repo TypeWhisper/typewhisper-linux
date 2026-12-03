@@ -113,7 +113,7 @@ impl AdvancedPage {
             adw::SpinRow::with_range(0.0, f64::from(tw_workflows::SHORT_DICTATION_MAX_WORDS), 1.0);
         short_dictation.set_title(&tr("Skip AI post-processing"));
         short_dictation.set_subtitle(&tr(
-            "Dictations with fewer words than this skip the language model of the matching workflow, which still controls the output. 0 turns this off.",
+            "Dictations with fewer words than this skip the language model of the matching workflow and are processed as usual without AI. 0 turns this off.",
         ));
         recording.add(&auto_unload);
         recording.add(&quiet_clips);

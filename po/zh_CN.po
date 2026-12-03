@@ -2574,8 +2574,8 @@ msgid "Skip AI post-processing"
 msgstr "跳过 AI 后处理"
 
 #: crates/typewhisper/src/pages/advanced.rs
-msgid "Dictations with fewer words than this skip the language model of the matching workflow, which still controls the output. 0 turns this off."
-msgstr "字数少于此值的听写会跳过匹配工作流的语言模型，输出仍由该工作流控制。设为 0 可关闭此功能。"
+msgid "Dictations with fewer words than this skip the language model of the matching workflow and are processed as usual without AI. 0 turns this off."
+msgstr "字数少于此值的听写会跳过匹配工作流的语言模型，照常处理，不经 AI。设为 0 可关闭此功能。"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Show"

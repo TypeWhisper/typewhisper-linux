@@ -2577,8 +2577,8 @@ msgid "Skip AI post-processing"
 msgstr "KI-Nachbearbeitung überspringen"
 
 #: crates/typewhisper/src/pages/advanced.rs
-msgid "Dictations with fewer words than this skip the language model of the matching workflow, which still controls the output. 0 turns this off."
-msgstr "Diktate mit weniger Wörtern überspringen das Sprachmodell des passenden Workflows. Die Ausgabe bestimmt er trotzdem. 0 schaltet das aus."
+msgid "Dictations with fewer words than this skip the language model of the matching workflow and are processed as usual without AI. 0 turns this off."
+msgstr "Diktate mit weniger Wörtern überspringen das Sprachmodell des passenden Workflows und werden wie gewohnt ohne KI verarbeitet. 0 schaltet das aus."
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Show"

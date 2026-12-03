@@ -2577,8 +2577,8 @@ msgid "Skip AI post-processing"
 msgstr "Omitir el posprocesamiento con IA"
 
 #: crates/typewhisper/src/pages/advanced.rs
-msgid "Dictations with fewer words than this skip the language model of the matching workflow, which still controls the output. 0 turns this off."
-msgstr "Los dictados con menos palabras omiten el modelo de lenguaje del flujo de trabajo que coincide, que sigue controlando la salida. 0 lo desactiva."
+msgid "Dictations with fewer words than this skip the language model of the matching workflow and are processed as usual without AI. 0 turns this off."
+msgstr "Los dictados con menos palabras omiten el modelo de lenguaje del flujo de trabajo que coincide y se procesan como siempre, sin IA. 0 lo desactiva."
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Show"
