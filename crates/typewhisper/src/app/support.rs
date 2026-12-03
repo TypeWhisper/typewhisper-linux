@@ -17,6 +17,7 @@ use crate::APP_ID;
 use crate::diagnostics::error_log::{Category, ErrorLog};
 use crate::diagnostics::log::{DiagnosticLog, Preferences};
 use crate::diagnostics::{self, report};
+use crate::dictionary::Kind;
 use crate::engine_setup::ModelState;
 use crate::hotkeys::{Action as Hotkey, Notice};
 
@@ -544,7 +545,8 @@ async fn gnome_shell(bus: &gio::DBusConnection) -> Value {
 
 /// The support report: the app, the system and desktop, the portals, the
 /// permissions, hotkeys, engine and plugins, the microphones, the known
-/// settings, the Error Log and the diagnostic log.
+/// settings, the managed settings, counts of History, the dictionary and the
+/// snippets, the Error Log and the diagnostic log.
 async fn build_report(app: &Rc<App>) -> Value {
     let bus = app
         .ui
@@ -617,6 +619,32 @@ async fn build_report(app: &Rc<App>) -> Value {
         .collect();
     let lines = support.log.snapshot();
     let log_lines = &lines[lines.len().saturating_sub(REPORT_LOG_LINES)..];
+    let history_records = super::usage::history_records(app);
+    let policy = super::managed::report(app);
+    // `null` while a file cannot be read, as on Windows, so that a count of
+    // nothing is not taken for an empty dictionary.
+    let (dictionary_terms, dictionary_corrections) = {
+        let dictionary = app.vocabulary.dictionary.borrow();
+        let count = |kind| {
+            dictionary.load_error().is_none().then(|| {
+                dictionary
+                    .entries()
+                    .iter()
+                    .filter(|e| e.kind() == kind)
+                    .count()
+            })
+        };
+        (count(Kind::Term), count(Kind::Correction))
+    };
+    let (snippet_count, enabled_snippets) = {
+        let snippets = app.vocabulary.snippets.borrow();
+        let readable = snippets.load_error().is_none();
+        let all = snippets.all();
+        (
+            readable.then_some(all.len()),
+            readable.then(|| all.iter().filter(|s| s.enabled()).count()),
+        )
+    };
     let locale = std::env::var("LC_ALL")
         .ok()
         .filter(|v| !v.is_empty())
@@ -688,7 +716,13 @@ async fn build_report(app: &Rc<App>) -> Value {
         },
         "plugins": plugins,
         "settings": report::settings(&settings),
+        "policy": policy,
         "counts": {
+            "historyRecords": history_records,
+            "dictionaryTerms": dictionary_terms,
+            "dictionaryCorrections": dictionary_corrections,
+            "snippets": snippet_count,
+            "enabledSnippets": enabled_snippets,
             "errorEntries": errors.len(),
             "recoveryRecordings": state.recordings.len(),
             "diagnosticLogLines": lines.len(),

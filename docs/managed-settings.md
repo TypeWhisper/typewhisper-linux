@@ -4,6 +4,8 @@ Administrators can fix TypeWhisper's settings for everyone on a computer.
 The keys are the same as in the macOS app's configuration profiles and the
 Windows app's Group Policy, so one set of values works on all three.
 Advanced › Managed Settings in the app lists what it read and any problems.
+Export Diagnostics on Advanced adds the same to the support report, with
+`ManagedLicenseKey` only as set and texts other than IDs left out.
 
 ## The policy file
 
@@ -108,7 +110,7 @@ Settings.
 | `AllowCloudTextProcessing` | boolean | `false`: a cloud plugin that only processes text does not run and is not offered. |
 | `AllowPluginDownloads` | boolean | `false`: Discover Plugins installs nothing, and plugins update only with the system or the software center. |
 | `AllowModelDownloads` | boolean | `false`: models that are not downloaded yet cannot be downloaded. |
-| `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once for a user who has not chosen, unless the user's settings come from a Mac where the setup assistant was finished. |
+| `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once, at the start or when the file changes, for a user who has neither chosen nor completed the setup wizard, as on macOS. |
 
 Engines and plugins are named by plugin ID: `com.typewhisper.parakeet`,
 `com.typewhisper.whisper-cpp`, `com.typewhisper.groq` and

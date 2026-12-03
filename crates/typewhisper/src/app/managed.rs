@@ -24,6 +24,9 @@ pub(super) struct Managed {
     /// When the values in use were read, for "Last checked". It changes only
     /// when they change.
     read_at: Option<glib::DateTime>,
+    /// The reads that changed the values, from 1 for the first, as on macOS,
+    /// for the support report.
+    revision: u64,
     /// The next search for engines takes the enforced or the user's engine
     /// anew, as the managed settings changed what may run.
     pub reselect: bool,
@@ -41,6 +44,7 @@ impl Managed {
             restrictions: Restrictions::new(&snapshot),
             snapshot,
             read_at: glib::DateTime::now_local().ok(),
+            revision: 1,
             reselect: false,
             restart: false,
             monitor: None,
@@ -118,6 +122,7 @@ pub(super) fn refresh(app: &Rc<App>) {
             managed.restrictions = restrictions;
             managed.snapshot = snapshot;
             managed.read_at = glib::DateTime::now_local().ok();
+            managed.revision += 1;
             true
         }
     };
@@ -142,6 +147,22 @@ fn apply(app: &Rc<App>) {
     super::discover::refresh(app);
     general::apply_policy(app);
     show(app);
+}
+
+/// The managed settings in the support report.
+pub(super) fn report(app: &App) -> serde_json::Value {
+    let managed = app.managed.borrow();
+    let read_at = managed
+        .read_at
+        .as_ref()
+        .and_then(|time| time.to_utc().ok())
+        .and_then(|time| time.format_iso8601().ok());
+    crate::diagnostics::report::policy(
+        &managed.snapshot,
+        managed.revision,
+        read_at.as_deref(),
+        managed.monitor.is_some(),
+    )
 }
 
 /// Advanced › Managed Settings.

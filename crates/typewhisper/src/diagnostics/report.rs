@@ -1,12 +1,14 @@
 //! The parts of the support report that need neither GTK nor the app's
-//! state: the system, how the app is installed, and which settings it
-//! includes. As on macOS and Windows, the report holds no API keys, no
-//! dictated text and no paths other than hints relative to the home folder.
+//! state: the system, how the app is installed, which settings it includes
+//! and the managed settings. As on macOS and Windows, the report holds no API
+//! keys, no dictated text and no paths other than hints relative to the home
+//! folder.
 
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 use tw_platform::files;
+use tw_platform::policy::{self, OnLinux, Scope, Snapshot, Status};
 use tw_platform::settings::{self, Settings};
 
 use super::log::is_token;
@@ -30,9 +32,17 @@ const SETTINGS: &[&str] = &[
     settings::PRESERVE_CLIPBOARD,
     settings::APP_FORMATTING,
     settings::STRIP_STANDALONE_VALUE_PERIOD,
+    settings::NUMBER_NORMALIZATION,
+    settings::NUMBER_NORMALIZATION_MINIMUM,
+    settings::SHORT_PHRASE_PUNCTUATION,
     settings::TOGGLE_SILENCE_STOP_ENABLED,
     settings::TOGGLE_SILENCE_STOP_DURATION,
+    settings::HISTORY_ENABLED,
+    settings::SAVE_AUDIO_WITH_HISTORY,
+    settings::HISTORY_RETENTION_DAYS,
     settings::DICTATION_RECOVERY_RETENTION_DAYS,
+    settings::FILE_TRANSCRIPTION_AUTO_SAVE,
+    settings::FILE_TRANSCRIPTION_AUTO_SAVE_FORMAT,
     settings::MODEL_AUTO_UNLOAD_SECONDS,
     settings::TRANSCRIBE_SHORT_QUIET_CLIPS_AGGRESSIVELY,
     settings::MICROPHONE_PREROLL_ENABLED,
@@ -44,6 +54,12 @@ const SETTINGS: &[&str] = &[
     settings::AUDIO_DUCKING_ENABLED,
     settings::AUDIO_DUCKING_LEVEL,
     settings::MEDIA_PAUSE_ENABLED,
+    settings::INDICATOR_STYLE,
+    settings::INDICATOR_VISIBLE_IN_SCREEN_CAPTURES,
+    settings::INDICATOR_VISIBILITY,
+    settings::INDICATOR_DISPLAY,
+    settings::OVERLAY_POSITION,
+    settings::OVERLAY_ALIGNMENT,
     settings::PREFERRED_APP_LANGUAGE,
     settings::LAUNCH_AT_LOGIN_USER_CHOICE,
     settings::SETUP_WIZARD_COMPLETED,
@@ -65,6 +81,115 @@ pub fn settings(settings: &Settings) -> Value {
         known.insert((*key).to_owned(), value);
     }
     Value::Object(known)
+}
+
+/// The managed settings, as macOS's `ManagedPolicyDiagnostics` and the
+/// Windows report's `policy` give them: the keys that are set, enforced or
+/// recommended, with their values; the enforced keys whose value is invalid;
+/// and the findings. Sensitive values, such as `ManagedLicenseKey`, are only
+/// `[set]`, and texts other than technical identifiers are `[omitted]`.
+/// `onLinux` says whether a key applies here, has no effect yet, or is
+/// ignored, as Advanced › Managed Settings does. `revision` counts the reads
+/// that changed the values, from 1 for the first; `readAt` is when the values
+/// in use were read; `watching` whether a change of the file is noticed
+/// before the next check.
+pub fn policy(snapshot: &Snapshot, revision: u64, read_at: Option<&str>, watching: bool) -> Value {
+    json!({
+        "status": match snapshot.status {
+            Status::Absent => "absent",
+            Status::Present => "present",
+            Status::Unreadable => "unreadable",
+        },
+        "revision": revision,
+        "readAt": read_at,
+        "watching": watching,
+        "enforced": policy_values(&snapshot.enforced),
+        "recommended": policy_values(&snapshot.recommended),
+        "invalidEnforced": snapshot.invalid_enforced,
+        "issues": snapshot.issues.iter().map(policy_issue).collect::<Vec<_>>(),
+    })
+}
+
+fn policy_values(values: &std::collections::BTreeMap<String, policy::Value>) -> Vec<Value> {
+    values
+        .iter()
+        .map(|(name, value)| {
+            let definition = policy::definition(name);
+            let mut entry = Map::new();
+            entry.insert("name".to_owned(), json!(name));
+            // Only known keys are kept, but a key without a definition would
+            // be kept out like a sensitive one, as on Windows.
+            match value {
+                _ if definition.is_none_or(|d| d.sensitive) => {
+                    entry.insert("value".to_owned(), json!("[set]"));
+                }
+                policy::Value::Boolean(flag) => {
+                    entry.insert("value".to_owned(), json!(flag.to_string()));
+                }
+                policy::Value::Enumeration(number) => {
+                    entry.insert("value".to_owned(), json!(number.to_string()));
+                }
+                policy::Value::Text(text) => {
+                    entry.insert("value".to_owned(), json!(identifier(text)));
+                }
+                policy::Value::List(items) => {
+                    let items: Vec<&str> = items.iter().map(|i| identifier(i)).collect();
+                    entry.insert("items".to_owned(), json!(items));
+                }
+            }
+            let on_linux = match definition.map(|d| d.on_linux) {
+                Some(OnLinux::Applies) => "applies",
+                Some(OnLinux::NotYet) => "notYet",
+                Some(OnLinux::Never) | None => "ignored",
+            };
+            entry.insert("onLinux".to_owned(), json!(on_linux));
+            Value::Object(entry)
+        })
+        .collect()
+}
+
+/// A finding names keys, never values. A finding about an unknown key
+/// carries that key, which comes from outside the known ones and may be
+/// private text: only a technical identifier is kept, in the key and the
+/// message, as on macOS and Windows.
+fn policy_issue(issue: &policy::Issue) -> Value {
+    let mut entry = Map::new();
+    let mut message = issue.message.clone();
+    if let Some(key) = &issue.key {
+        let known = policy::definition(key).is_some() || key == policy::RECOMMENDED;
+        let safe = if known { key.as_str() } else { identifier(key) };
+        if safe != key.as_str() {
+            message = message.replace(key.as_str(), safe);
+        }
+        entry.insert("key".to_owned(), json!(safe));
+    }
+    if let Some(scope) = issue.scope {
+        let scope = match scope {
+            Scope::Enforced => "enforced",
+            Scope::Recommended => "recommended",
+        };
+        entry.insert("scope".to_owned(), json!(scope));
+    }
+    entry.insert("message".to_owned(), json!(message));
+    Value::Object(entry)
+}
+
+/// A technical identifier, such as a plugin or model ID, as it is; paths,
+/// URLs and free text as `[omitted]`. The rule of macOS's and Windows's
+/// `identifier`.
+pub fn identifier(value: &str) -> &str {
+    let drive = {
+        let mut chars = value.chars();
+        matches!((chars.next(), chars.next()), (Some(c), Some(':')) if c.is_ascii_alphabetic())
+    };
+    let kept = (1..=160).contains(&value.chars().count())
+        && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !value.contains("..")
+        && !drive
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | ':'));
+    if kept { value } else { "[omitted]" }
 }
 
 /// How the app was installed: `flatpak`, `package` for a system folder,
@@ -232,6 +357,176 @@ mod tests {
             })
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn includes_the_formatting_history_indicator_and_file_settings() {
+        let dir =
+            std::env::temp_dir().join(format!("tw-report-{}", gtk::glib::uuid_string_random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "transcriptionNumberNormalizationEnabled": false,
+                "transcriptionNumberNormalizationMinimumValue": 100,
+                "shortUtterancePunctuationEnabled": false,
+                "historyEnabled": true,
+                "saveAudioWithHistory": true,
+                "historyRetentionDays": 30,
+                "fileTranscriptionAutoSave": true,
+                "fileTranscriptionAutoSaveFormat": "srt",
+                "fileTranscriptionAutoSaveFolder": "/home/someone/Transcripts",
+                "indicatorStyle": "minimal",
+                "indicatorVisibleInScreenCaptures": false,
+                "notchIndicatorVisibility": "always",
+                "notchIndicatorDisplay": "primaryScreen",
+                "overlayPosition": "top",
+                "overlayAlignment": "right",
+                "dictationPunctuationProfiles": [{"engine": "x"}]
+            }"#,
+        )
+        .unwrap();
+        let known = settings(&Settings::load_from(path));
+        assert_eq!(
+            known,
+            json!({
+                "transcriptionNumberNormalizationEnabled": false,
+                "transcriptionNumberNormalizationMinimumValue": 100,
+                "shortUtterancePunctuationEnabled": false,
+                "historyEnabled": true,
+                "saveAudioWithHistory": true,
+                "historyRetentionDays": 30,
+                "fileTranscriptionAutoSave": true,
+                "fileTranscriptionAutoSaveFormat": "srt",
+                "indicatorStyle": "minimal",
+                "indicatorVisibleInScreenCaptures": false,
+                "notchIndicatorVisibility": "always",
+                "notchIndicatorDisplay": "primaryScreen",
+                "overlayPosition": "top",
+                "overlayAlignment": "right",
+            })
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn managed(value: Value) -> Snapshot {
+        let Value::Object(object) = value else {
+            panic!("not an object");
+        };
+        policy::validate(policy::Reading::Object(object, Vec::new()))
+    }
+
+    #[test]
+    fn reports_the_policy_without_secrets_or_free_text() {
+        let snapshot = managed(json!({
+            "ManagedLicenseKey": "SECRET-LICENSE",
+            "TranscriptionProviderId": "com.typewhisper.parakeet",
+            "TranscriptionModelId": "/home/someone/models/private",
+            "AllowedPlugins": ["com.typewhisper.whisper-cpp", "https://example.com/plugin"],
+            "AllowCloudTranscription": false,
+            "AllowModelDownloads": "no",
+            "UpdateMode": 1,
+            "Private Note For Alice": "text",
+            "Recommended": {"UpdateChannel": 2, "SuppressOptionalPrompts": true},
+        }));
+        let report = policy(&snapshot, 4, Some("2026-12-04T10:00:00Z"), true);
+        assert_eq!(
+            report,
+            json!({
+                "status": "present",
+                "revision": 4,
+                "readAt": "2026-12-04T10:00:00Z",
+                "watching": true,
+                "enforced": [
+                    {"name": "AllowCloudTranscription", "value": "false", "onLinux": "applies"},
+                    {
+                        "name": "AllowedPlugins",
+                        "items": ["com.typewhisper.whisper-cpp", "[omitted]"],
+                        "onLinux": "applies",
+                    },
+                    {"name": "ManagedLicenseKey", "value": "[set]", "onLinux": "ignored"},
+                    {"name": "TranscriptionModelId", "value": "[omitted]", "onLinux": "applies"},
+                    {
+                        "name": "TranscriptionProviderId",
+                        "value": "com.typewhisper.parakeet",
+                        "onLinux": "applies",
+                    },
+                    {"name": "UpdateMode", "value": "1", "onLinux": "ignored"},
+                ],
+                "recommended": [
+                    {"name": "SuppressOptionalPrompts", "value": "true", "onLinux": "notYet"},
+                    {"name": "UpdateChannel", "value": "2", "onLinux": "ignored"},
+                ],
+                "invalidEnforced": ["AllowModelDownloads"],
+                "issues": [
+                    {
+                        "key": "AllowModelDownloads",
+                        "scope": "enforced",
+                        "message": "AllowModelDownloads must be a Boolean (true or false).",
+                    },
+                    {
+                        "key": "[omitted]",
+                        "scope": "enforced",
+                        "message": "[omitted] is not a TypeWhisper managed setting and is not applied as one.",
+                    },
+                ],
+            })
+        );
+        let text = report.to_string();
+        assert!(!text.contains("SECRET-LICENSE"));
+        assert!(!text.contains("Alice"));
+        assert!(!text.contains("someone"));
+    }
+
+    #[test]
+    fn reports_an_unmanaged_and_an_unreadable_policy() {
+        assert_eq!(
+            policy(&Snapshot::default(), 1, None, false),
+            json!({
+                "status": "absent",
+                "revision": 1,
+                "readAt": null,
+                "watching": false,
+                "enforced": [],
+                "recommended": [],
+                "invalidEnforced": [],
+                "issues": [],
+            })
+        );
+        let unreadable = policy::validate(policy::Reading::Unreadable("denied".to_owned()));
+        let report = policy(&unreadable, 2, None, true);
+        assert_eq!(report["status"], "unreadable");
+        assert_eq!(
+            report["issues"],
+            json!([{"message": "The managed settings could not be read (denied)."}])
+        );
+    }
+
+    #[test]
+    fn keeps_technical_identifiers_only() {
+        for kept in [
+            "com.typewhisper.parakeet",
+            "parakeet-tdt-0.6b-v3-int8",
+            "openai-compatible:local",
+            "gpt-4o+audio",
+        ] {
+            assert_eq!(identifier(kept), kept);
+        }
+        let long = "a".repeat(161);
+        for omitted in [
+            "",
+            "/home/a",
+            "C:\\models",
+            "C:models",
+            "two words",
+            "../escape",
+            "-leading",
+            "naïve",
+            long.as_str(),
+        ] {
+            assert_eq!(identifier(omitted), "[omitted]", "{omitted}");
+        }
     }
 
     #[test]
