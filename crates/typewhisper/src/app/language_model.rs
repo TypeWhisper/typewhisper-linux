@@ -654,6 +654,13 @@ fn run_in<P: Talk>(
         }
         if slot.is_none() {
             *slot = Some(start()?);
+            // Right before the plugin gets its settings and keys: while it
+            // started, a change may have refused it, or the request may
+            // have been cancelled. The process stays for the next run, and
+            // a change that turned the plugin off stops it.
+            if !still_allowed(refused) {
+                return Ok((Value::Null, Value::Null));
+            }
         }
         let started = slot.as_mut().expect("started above");
         let process = &mut started.process;
@@ -1163,6 +1170,46 @@ mod tests {
         // Cancelled while it waits: the plugin gets neither settings nor
         // text.
         assert!(send_behind_a_slow_request(|current| current.set(false)).is_empty());
+    }
+
+    /// Runs a request for a plugin that does not run yet; `while_it_starts`
+    /// may refuse the run before the plugin answers `initialize`. Returns
+    /// what the started plugin got.
+    fn send_to_a_plugin_that_starts(while_it_starts: impl FnOnce(&Refused)) -> Vec<String> {
+        let plugin = Noting::default();
+        let slot = Mutex::new(None);
+        let refused = Refused::default();
+        let start = || {
+            while_it_starts(&refused);
+            Ok(Started {
+                process: plugin.clone(),
+                initialized: Value::Null,
+            })
+        };
+        let call = (LLM_PROCESS, json!({"userText": "Dictation"}), Duration::ZERO);
+        let result = run_in(&slot, start, &PluginSettings::default(), Some(call), &refused);
+        let noted = plugin.noted();
+        if noted.is_empty() {
+            assert_eq!(result.unwrap(), (Value::Null, Value::Null));
+        }
+        noted
+    }
+
+    #[test]
+    fn a_plugin_turned_off_while_it_starts_gets_no_keys() {
+        assert_eq!(
+            send_to_a_plugin_that_starts(|_| {}),
+            [
+                "settings".to_owned(),
+                format!("{LLM_PROCESS} {{\"userText\":\"Dictation\"}}")
+            ]
+        );
+        // Turned off while it initializes: neither its settings and keys
+        // nor the text reach it.
+        let turned_off = send_to_a_plugin_that_starts(|refused| {
+            *refused.lock().unwrap() = Some("Turned off.".to_owned());
+        });
+        assert!(turned_off.is_empty());
     }
 
     /// Plugins whose settings wait for the keyring until it is unlocked.
