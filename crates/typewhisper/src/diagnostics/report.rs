@@ -158,16 +158,15 @@ fn policy_values(values: &std::collections::BTreeMap<String, policy::Value>) -> 
 /// A finding names keys, never values. A finding about an unknown key
 /// carries that key, which comes from outside the known ones and may be
 /// private text: only a technical identifier is kept, in the key and the
-/// message, as on macOS and Windows.
+/// message, as on macOS and Windows. The message is put together with the
+/// key that is shown, not patched afterwards.
 fn policy_issue(issue: &policy::Issue) -> Value {
     let mut entry = Map::new();
     let mut message = issue.message.clone();
     if let Some(key) = &issue.key {
         let known = policy::definition(key).is_some() || key == policy::RECOMMENDED;
         let safe = if known { key.as_str() } else { identifier(key) };
-        if safe != key.as_str() {
-            message = message.replace(key.as_str(), safe);
-        }
+        message = issue.message_naming(safe);
         entry.insert("key".to_owned(), json!(safe));
     }
     if let Some(scope) = issue.scope {
@@ -532,6 +531,35 @@ mod tests {
         let text = report.to_string();
         assert!(!text.contains("jane"));
         assert!(!text.contains("alice"));
+    }
+
+    #[test]
+    fn omits_an_empty_key_or_one_with_a_space_without_garbling_the_message() {
+        let Value::Object(object) = json!({"": 1, "a ": 2}) else {
+            panic!("not an object");
+        };
+        let snapshot = policy::validate(policy::Reading::Object(object, vec![vec![String::new()]]));
+        let report = policy(&snapshot, 1, None, false);
+        assert_eq!(
+            report["issues"],
+            json!([
+                {
+                    "key": "[omitted]",
+                    "scope": "enforced",
+                    "message": "[omitted] is set more than once; only its last value is read.",
+                },
+                {
+                    "key": "[omitted]",
+                    "scope": "enforced",
+                    "message": "[omitted] is not a TypeWhisper managed setting and is not applied as one.",
+                },
+                {
+                    "key": "[omitted]",
+                    "scope": "enforced",
+                    "message": "[omitted] is not a TypeWhisper managed setting and is not applied as one.",
+                },
+            ])
+        );
     }
 
     #[test]
