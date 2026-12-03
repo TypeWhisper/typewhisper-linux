@@ -880,3 +880,37 @@ fn words_that_cannot_continue_a_number_start_the_next() {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
 }
+
+// Linux addition: Han numbers that only a hyphen or a space separates are
+// a range or a list where the second cannot continue the first, and the
+// separator stays. The macOS app adds them: 50人.
+#[test]
+fn han_words_that_cannot_continue_a_number_start_the_next() {
+    for (spoken, language, expected) in [
+        ("二十-三十人", "zh", "20-30人"),
+        ("二十-三十人", "ja", "20-30人"),
+        ("一百-二百个", "zh", "100-200个"),
+        ("五千-一万元", "zh", "5000-10000元"),
+        ("一万-两万人", "zh", "10000-20000人"),
+        ("二十 三十个", "zh", "20 30个"),
+        ("三点五-四点五米", "zh", "3.5-4.5米"),
+        // Range words separate the numbers anyway.
+        ("二十到三十人", "zh", "20到30人"),
+        ("二十至三十人", "zh", "20至30人"),
+        ("二十から三十人", "ja", "20から30人"),
+        ("十から二十人", "ja", "10から20人"),
+        ("二十～三十人", "ja", "20～30人"),
+        // Words that go on with the number before them still join it.
+        ("一万 二千", "zh", "12000"),
+        ("一千 二百 三十 四", "zh", "1234"),
+        ("一 万人", "zh", "10000人"),
+        ("一万 亿", "zh", "1000000000000"),
+        ("マイナス 二十", "ja", "-20"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+    // One word with two numbers in it stays as said.
+    for spoken in ["二十三十人", "一百二百个", "一万两万人"] {
+        assert_eq!(n(spoken, "zh"), spoken);
+    }
+}

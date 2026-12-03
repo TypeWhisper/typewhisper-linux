@@ -56,6 +56,9 @@ const HAN_COUNTERS: &[&str] = &[
     // Approximations, as in 一百多个 or 三十几岁.
     "多", "余", "餘", "几", "幾",
 ];
+/// Words between the two numbers of a range, as in 二十到三十人 or
+/// 十から二十人.
+const HAN_RANGE_WORDS: &[&str] = &["到", "至", "から", "～", "〜"];
 /// Words that start with a Han numeral and a counter but are no number,
 /// such as 十分 ("enough", "very") and 万歳 ("hurray").
 const HAN_WORDS_WITH_COUNTERS: &[&str] = &[
@@ -573,9 +576,10 @@ fn should_preserve_han_run_after_period(text: &str) -> bool {
 /// name rather than a number, as the 千 of 千葉県 or the 十 of 十分に
 /// ("enough"). Without a dictionary this errs towards keeping the
 /// characters. A numeral is a number before a counter such as 个 or 円,
-/// before kana if it has a digit in it (二十三の, but not 万が一), and where
-/// it stands on its own, unless it is a bare unit such as 十 or 千万 right
-/// after another Han character (秋千). The macOS app converts them all.
+/// before kana if it has a digit in it (二十三の, but not 万が一), before a
+/// range to another number (二十到三十人), and where it stands on its own,
+/// unless it is a bare unit such as 十 or 千万 right after another Han
+/// character (秋千). The macOS app converts them all.
 fn is_part_of_han_word(tokens: &[Token], start: usize, end: usize) -> bool {
     let numeral: String = tokens[start..end]
         .iter()
@@ -597,6 +601,7 @@ fn is_part_of_han_word(tokens: &[Token], start: usize, end: usize) -> bool {
     // マイナス before the numeral makes it a number.
     let bare = tokens[start].kind == TokenKind::CjkNumber && is_bare_han_unit_run(&numeral);
     match following.chars().next() {
+        _ if starts_range(&following) => false,
         Some(next) if is_han(next) => !HAN_COUNTERS
             .iter()
             .any(|counter| following.starts_with(counter)),
@@ -608,6 +613,20 @@ fn is_part_of_han_word(tokens: &[Token], start: usize, end: usize) -> bool {
                 .is_some_and(is_han)
         }
     }
+}
+
+/// Whether `following` starts with a range word and the number after it.
+fn starts_range(following: &str) -> bool {
+    HAN_RANGE_WORDS.iter().any(|word| {
+        following
+            .strip_prefix(word)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|next| {
+                next.is_ascii_digit()
+                    || HAN_FRACTIONAL_DIGITS.contains(&next)
+                    || HAN_UNITS.contains(&next)
+            })
+    })
 }
 
 fn is_han(character: char) -> bool {

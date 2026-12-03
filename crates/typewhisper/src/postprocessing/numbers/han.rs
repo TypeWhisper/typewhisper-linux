@@ -45,36 +45,71 @@ fn is_negative_marker(character: char) -> bool {
     matches!(character, '负' | '負')
 }
 
-/// `spoken_tail` for Chinese.
+/// `spoken_tail` for Chinese. The words that only spaces or hyphens
+/// separate form one number where each goes on with the ones before, as in
+/// `マイナス 十` or `一万 二千`; in `二十-三十人` each is a number of its own,
+/// and the hyphen stays. The macOS app joins them all and writes 50人.
 pub(super) fn parse(words: &[&str], spoken_tail: bool) -> Option<ParsedWords> {
-    if words.is_empty() {
-        return None;
-    }
-    let mut consumed = 0;
-    let mut pieces: Vec<&str> = Vec::new();
-    if words[0] == "マイナス" {
-        pieces.push("負");
-        consumed = 1;
-    }
-    while consumed < words.len() && is_han_number_word(words[consumed]) {
-        pieces.push(words[consumed]);
-        consumed += 1;
-    }
-    if pieces.is_empty() {
-        return None;
-    }
-
-    let text = pieces.concat();
-    if !contains_number_marker(&text) {
-        return None;
-    }
-    let value = parse_number_text(&text, spoken_tail)?;
-    let kind = if value.contains('.') {
-        Kind::Decimal
-    } else {
-        Kind::Number
+    let (negative, numerals) = match words.split_first()? {
+        (&"マイナス", rest) => (true, rest),
+        _ => (false, words),
     };
-    Some(ParsedWords::new(value, consumed, kind))
+    let mut text = String::from(if negative { "負" } else { "" });
+    let mut consumed = usize::from(negative);
+    // The value of the words so far, also where it is no number yet, as 一
+    // before 万.
+    let mut so_far: Option<String> = None;
+    let mut longest = None;
+    for &word in numerals.iter().take_while(|word| is_han_number_word(word)) {
+        if let Some(so_far) = &so_far
+            && !continues(so_far, word, spoken_tail)
+        {
+            break;
+        }
+        text.push_str(word);
+        consumed += 1;
+        // Words added later cannot mend text that is no number.
+        let Some(value) = parse_number_text(&text, spoken_tail) else {
+            break;
+        };
+        if contains_number_marker(&text) {
+            let kind = if value.contains('.') {
+                Kind::Decimal
+            } else {
+                Kind::Number
+            };
+            longest = Some(ParsedWords::new(value.clone(), consumed, kind));
+        }
+        so_far = Some(value);
+    }
+    longest
+}
+
+/// Whether `word` goes on with the number `so_far`, the value of the words
+/// before it. A word that starts with a unit multiplies them, as 万 after 一
+/// or 亿 after 一万; one that starts with a digit fills a lower place, as 二千
+/// after 一万. In `二十 三十` or `五千-一万` the second word is a number of
+/// its own, as is any word after a decimal.
+fn continues(so_far: &str, word: &str, spoken_tail: bool) -> bool {
+    let Some(first) = word.chars().next() else {
+        return false;
+    };
+    let Ok(before) = so_far.trim_start_matches('-').parse::<i64>() else {
+        return false;
+    };
+    if unit_value(first).is_some() || large_unit_value(first).is_some() || is_decimal_marker(first)
+    {
+        return true;
+    }
+    if !first.is_ascii_digit() && digit_value(first).is_none() {
+        return false;
+    }
+    let integer: Vec<char> = word
+        .chars()
+        .take_while(|c| !is_decimal_marker(*c))
+        .collect();
+    parse_integer(&integer, spoken_tail)
+        .is_some_and(|value| before > 0 && value > 0 && value < super::lowest_place(before))
 }
 
 fn parse_number_text(text: &str, spoken_tail: bool) -> Option<String> {
@@ -126,6 +161,8 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
     let mut number: i64 = 0;
     let mut last_unit: Option<i64> = None;
     let mut last_large_unit: Option<i64> = None;
+    // The last of 十, 百 and 千 since the last large unit.
+    let mut section_unit: Option<i64> = None;
     let mut last_unit_had_explicit_zero = false;
     let mut last_character_was_digit = false;
     // Length of the digit run after the latest unit. The spoken tail only
@@ -174,6 +211,13 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
         run_has_han_digit = false;
 
         if let Some(unit) = unit_value(character) {
+            // The units of a section fall, as in 一千二百三十. In 二十三十
+            // or 一百二百 a second number starts, so the text stays as said.
+            // The macOS app adds them and writes 50 and 300.
+            if section_unit.is_some_and(|last| unit >= last) {
+                return None;
+            }
+            section_unit = Some(unit);
             let magnitude = if number == 0 { 1 } else { number };
             section = section.checked_add(magnitude.checked_mul(unit)?)?;
             number = 0;
@@ -185,6 +229,11 @@ fn parse_integer(characters: &[char], spoken_tail: bool) -> Option<i64> {
         }
 
         if let Some(large_unit) = large_unit_value(character) {
+            // As 一万两万.
+            if last_large_unit == Some(large_unit) {
+                return None;
+            }
+            section_unit = None;
             let section_sum = section.checked_add(number)?;
             if large_unit > last_large_unit.unwrap_or(0) && total > 0 {
                 // Ascending large units compose multiplicatively, as in
