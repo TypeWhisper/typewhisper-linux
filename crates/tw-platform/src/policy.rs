@@ -435,6 +435,9 @@ impl fmt::Debug for Reading {
     }
 }
 
+/// The finding for a link on the path that leads nowhere.
+const DANGLING: &str = "a link on its path leads to a missing file or folder";
+
 /// How often the file is opened when the path leads to another file once it
 /// was opened, as when an administrator replaces it with `rename`, before it
 /// counts as unreadable.
@@ -452,26 +455,26 @@ fn read<F: FileSystem>(files: &F, location: &Location, user: &User) -> Reading {
         let (file, opened) = match files.open(path) {
             Ok(opened) => opened,
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                // In Flatpak, a link that leaves the host's `/etc` leads
-                // nowhere, or into the sandbox; an administrator learns why.
-                let leaves = host_etc.is_some()
-                    && walk(files, path, user, host_etc) == Err(Problem::LeavesHost);
-                if leaves {
-                    return Reading::Unreadable(Problem::LeavesHost.to_string());
-                }
-                // A link whose file is gone is a policy that went missing,
-                // not one that was removed, so its settings stay blocked.
-                match files.entry(path) {
-                    Ok(entry) if entry.kind == EntryKind::Link => {
-                        return Reading::Unreadable(
-                            "the policy is a link to a missing file".to_owned(),
-                        );
+                // The path is followed name by name: `lstat` of the whole
+                // of it follows a link to a folder, so a folder that is gone
+                // looks like a file that is. Who may change the folders
+                // does not matter here; a user who may could remove the
+                // file all the same.
+                match walk(files, path, None, host_etc) {
+                    Ok(Walked::Missing { dangling: false }) => return Reading::Missing,
+                    // A link whose file or folder is gone is a policy that
+                    // went missing, not one that was removed, so its
+                    // settings stay blocked.
+                    Ok(Walked::Missing { dangling: true }) => {
+                        return Reading::Unreadable(DANGLING.to_owned());
                     }
                     // The file was put in place meanwhile.
                     Ok(_) if attempts < ATTEMPTS => continue,
                     Ok(_) => return Reading::Unreadable(Problem::Changed.to_string()),
-                    Err(error) if error.kind() == ErrorKind::NotFound => return Reading::Missing,
-                    Err(error) => return Reading::Unreadable(error.kind().to_string()),
+                    // In Flatpak, a link that leaves the host's `/etc` leads
+                    // nowhere, or into the sandbox; an administrator learns
+                    // why.
+                    Err(problem) => return Reading::Unreadable(problem.to_string()),
                 }
             }
             Err(error) => return Reading::Unreadable(error.kind().to_string()),
@@ -877,10 +880,10 @@ fn user_can_change<F: FileSystem>(
     if user.may_change(opened) || user.may_write(files, path) {
         return Ok(true);
     }
-    match walk(files, path, user, host_etc)? {
+    match walk(files, path, Some(user), host_etc)? {
         Walked::Changeable => Ok(true),
         Walked::To(found) if found.is_same(opened) => Ok(false),
-        Walked::To(_) | Walked::Missing => Err(Problem::Changed),
+        Walked::To(_) | Walked::Missing { .. } | Walked::Elsewhere => Err(Problem::Changed),
     }
 }
 
@@ -891,8 +894,12 @@ enum Walked {
     To(Entry),
     /// Through a folder the user may change.
     Changeable,
-    /// Nowhere: a name on it is missing.
-    Missing,
+    /// Nowhere: a name on it is missing. It is `dangling` when a link's
+    /// target holds that name, so the link leads nowhere, rather than a
+    /// folder the path reached simply has no such entry.
+    Missing { dangling: bool },
+    /// To a folder, or past a file: the path changed meanwhile.
+    Elsewhere,
 }
 
 /// A name on a path still to follow.
@@ -916,15 +923,15 @@ fn names(path: &Path) -> Vec<Name> {
 /// The links the kernel follows on one path at most.
 const MAX_LINKS: usize = 40;
 
-/// Follows the path one name at a time, as the kernel does, so every folder
-/// it passes counts, also those a link leads through, and every link on it
-/// must be root's. Inside Flatpak (`host_etc`), the folders above the host's
-/// `/etc` are the sandbox's and do not count, and the path must not leave
-/// that folder.
+/// Follows the path one name at a time, as the kernel does. With a `user`,
+/// every folder it passes counts, also those a link leads through, and
+/// every link on it must be root's; without one, it only follows the path.
+/// Inside Flatpak (`host_etc`), the folders above the host's `/etc` are the
+/// sandbox's and do not count, and the path must not leave that folder.
 fn walk<F: FileSystem>(
     files: &F,
     path: &Path,
-    user: &User,
+    user: Option<&User>,
     host_etc: Option<&Path>,
 ) -> Result<Walked, Problem> {
     if !path.is_absolute() {
@@ -933,15 +940,16 @@ fn walk<F: FileSystem>(
     let counts = |at: &Path| host_etc.is_none_or(|root| at.starts_with(root));
     let changeable = |at: &Path, folder: &Entry| {
         let sticky = folder.mode & 0o1000 != 0;
-        user.may_change(folder) || (!sticky && user.may_write(files, at))
+        user.is_some_and(|user| user.may_change(folder) || (!sticky && user.may_write(files, at)))
     };
     let mut at = PathBuf::from("/");
-    if counts(&at) && changeable(&at, &files.entry(&at)?) {
+    if user.is_some() && counts(&at) && changeable(&at, &files.entry(&at)?) {
         return Ok(Walked::Changeable);
     }
-    let mut pending = names(path);
+    // Each name, and whether a link's target holds it.
+    let mut pending: Vec<(Name, bool)> = names(path).into_iter().map(|n| (n, false)).collect();
     let mut links = 0;
-    while let Some(name) = pending.pop() {
+    while let Some((name, linked)) = pending.pop() {
         let name = match name {
             Name::Parent => {
                 at.pop();
@@ -956,7 +964,9 @@ fn walk<F: FileSystem>(
         }
         let entry = match files.entry(&next) {
             Ok(entry) => entry,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Walked::Missing),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(Walked::Missing { dangling: linked });
+            }
             Err(error) => return Err(error.into()),
         };
         match entry.kind {
@@ -965,14 +975,14 @@ fn walk<F: FileSystem>(
                 if links > MAX_LINKS {
                     return Err(Problem::Failed("too many levels of links".to_owned()));
                 }
-                if counts(&next) && !user.is_roots(entry.owner) {
+                if counts(&next) && user.is_some_and(|user| !user.is_roots(entry.owner)) {
                     return Err(Problem::ForeignLink);
                 }
                 let target = files.link_target(&next)?;
                 if target.is_absolute() {
                     at = PathBuf::from("/");
                 }
-                pending.extend(names(&target));
+                pending.extend(names(&target).into_iter().map(|n| (n, true)));
             }
             EntryKind::Folder => {
                 if counts(&next) && changeable(&next, &entry) {
@@ -983,12 +993,12 @@ fn walk<F: FileSystem>(
             EntryKind::File | EntryKind::Other if pending.is_empty() => {
                 return Ok(Walked::To(entry));
             }
-            // A name follows a file: the path changed since it was opened.
-            EntryKind::File | EntryKind::Other => return Ok(Walked::Missing),
+            // A name follows a file: the path changed meanwhile.
+            EntryKind::File | EntryKind::Other => return Ok(Walked::Elsewhere),
         }
     }
-    // The path ends at a folder: it changed since the file was opened.
-    Ok(Walked::Missing)
+    // The path ends at a folder: it changed meanwhile.
+    Ok(Walked::Elsewhere)
 }
 
 /// Turns a read into a snapshot.
@@ -1699,7 +1709,7 @@ mod tests {
         let dangling = host().with_link(file, 0, "/srv/policy.json");
         assert_eq!(
             read(&dangling, &Location::native(file), &user),
-            Reading::Unreadable("the policy is a link to a missing file".to_owned())
+            Reading::Unreadable(DANGLING.to_owned())
         );
         // Without the link, there is no policy.
         let mut removed = host();
@@ -1713,11 +1723,72 @@ mod tests {
         let dir = folder("dangling");
         let path = dir.join("policy.json");
         std::os::unix::fs::symlink(dir.join("gone.json"), &path).unwrap();
-        assert_eq!(
-            read_here(&path),
-            Reading::Unreadable("the policy is a link to a missing file".to_owned())
-        );
+        assert_eq!(read_here(&path), Reading::Unreadable(DANGLING.to_owned()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_link_to_a_missing_folder_keeps_the_settings_blocked() {
+        let user = native_user();
+        let file = Location::native("/etc/typewhisper/policy.json");
+        let dangling = Reading::Unreadable(DANGLING.to_owned());
+        let company = host().with("/etc/company", entry(EntryKind::Folder, 0, 0o755));
+        for target in ["/etc/company/typewhisper", "company/typewhisper"] {
+            let gone = company.clone().with_link("/etc/typewhisper", 0, target);
+            assert_eq!(read(&gone, &file, &user), dangling, "{target}");
+            // The folder is there, the file in it is not: no policy.
+            let empty = gone.with(
+                "/etc/company/typewhisper",
+                entry(EntryKind::Folder, 0, 0o755),
+            );
+            assert_eq!(read(&empty, &file, &user), Reading::Missing, "{target}");
+        }
+        // On the disk, where `lstat` of the whole path follows the link.
+        let dir = folder("gone-folder");
+        let sub = dir.join("sub");
+        std::os::unix::fs::symlink(dir.join("gone"), &sub).unwrap();
+        let path = sub.join("policy.json");
+        assert_eq!(read_here(&path), dangling);
+        std::fs::create_dir(dir.join("gone")).unwrap();
+        assert_eq!(read_here(&path), Reading::Missing);
+        // A missing file with no link on its path is no policy either.
+        assert_eq!(read_here(&dir.join("policy.json")), Reading::Missing);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn in_flatpak_a_link_to_a_missing_folder_keeps_the_settings_blocked() {
+        let user = flatpak_user();
+        let link = "/run/host/etc/typewhisper";
+        let host_etc = || {
+            Fake::default()
+                .with("/", entry(EntryKind::Folder, ME, 0o755))
+                .with("/run", entry(EntryKind::Folder, ME, 0o700))
+                .with("/run/host", entry(EntryKind::Folder, ME, 0o755))
+                .with("/run/host/etc", entry(EntryKind::Folder, NOBODY, 0o755))
+                .with(
+                    "/run/host/etc/company",
+                    entry(EntryKind::Folder, NOBODY, 0o755),
+                )
+        };
+        // A relative link, which Flatpak follows, and an absolute one, which
+        // it cannot: either way the settings stay blocked.
+        let relative = host_etc().with_link(link, NOBODY, "company/typewhisper");
+        assert_eq!(
+            read(&relative, &Location::flatpak(), &user),
+            Reading::Unreadable(DANGLING.to_owned())
+        );
+        let absolute = host_etc().with_link(link, NOBODY, "/etc/company/typewhisper");
+        assert_eq!(
+            read(&absolute, &Location::flatpak(), &user),
+            Reading::Unreadable(Problem::LeavesHost.to_string())
+        );
+        // The folder is there, the file in it is not: no policy.
+        let empty = relative.with(
+            "/run/host/etc/company/typewhisper",
+            entry(EntryKind::Folder, NOBODY, 0o755),
+        );
+        assert_eq!(read(&empty, &Location::flatpak(), &user), Reading::Missing);
     }
 
     #[test]
