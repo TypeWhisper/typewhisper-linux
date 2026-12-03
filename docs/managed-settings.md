@@ -105,7 +105,7 @@ Settings.
 | `AllowedTranscriptionProviders` | list | The engines that may transcribe. |
 | `AllowedPlugins` | list | The plugins that may run and be installed. |
 | `AllowCloudTranscription` | boolean | `false`: only engines that run on the computer transcribe. |
-| `AllowCloudTextProcessing` | boolean | `false`: no text goes to a language model that does not run on the computer. Workflows do not offer such language models, and a workflow that uses one inserts the dictation without it and says that AI post-processing failed, as on macOS. A cloud plugin that only processes text does not run and is not offered. |
+| `AllowCloudTextProcessing` | boolean | `false`: no text goes to a language model that does not run on the computer. Workflows do not offer such language models, and a workflow that uses one inserts the dictation without the language model and says so. The macOS app inserts the raw transcription then; Linux keeps the other steps, such as numbers, snippets and dictionary corrections. A cloud plugin that only processes text does not run and is not offered. |
 | `AllowPluginDownloads` | boolean | `false`: Discover Plugins installs nothing, and plugins update only with the system or the software center. |
 | `AllowModelDownloads` | boolean | `false`: models that are not downloaded yet cannot be downloaded. |
 | `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once for a user who has not chosen, unless the user's settings come from a Mac where the setup assistant was finished. |

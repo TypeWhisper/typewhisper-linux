@@ -4566,16 +4566,19 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         }
         match outcome {
             // As on macOS, the text went in, and the indicator says that the
-            // language model failed.
+            // language model failed or the managed settings refused it. The
+            // macOS app then inserts the raw transcription; here the text
+            // keeps the other steps, so the message names only the language
+            // model.
             Ok((Delivered::Inserted, text)) if workflow_failed => app.dictation_feedback(
                 "error",
-                &tr("AI post-processing failed. Raw transcription inserted."),
+                &tr("Inserted without AI processing."),
                 &text,
                 WORKFLOW_FAILED_FEEDBACK,
             ),
             Ok((Delivered::Copied, text)) if workflow_failed => app.dictation_feedback(
                 "error",
-                &tr("AI post-processing failed. Raw transcription copied to the clipboard."),
+                &tr("Copied to the clipboard without AI processing."),
                 &text,
                 WORKFLOW_FAILED_FEEDBACK,
             ),
