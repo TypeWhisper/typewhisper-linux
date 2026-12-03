@@ -1,0 +1,709 @@
+//! Workflows as the macOS app keeps them: what a workflow does with a
+//! dictation, when it runs, and which language model it asks.
+//!
+//! Each workflow is stored in the format of the macOS backup (`WorkflowDTO`
+//! in `SettingsBackupExporter.swift`), with its ID and times, so that a
+//! backup carries it between the apps. Fields this version does not use, such
+//! as macOS hotkeys, websites or an action target, stay as they are.
+
+mod prompt;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use unicode_segmentation::UnicodeSegmentation;
+
+pub use prompt::{
+    PromptContext, english_language_name, mentions_subject_line, output_formats,
+    removing_leading_subject_line, resolved_output_format,
+};
+
+/// The file in the app's data folder.
+pub const FILE: &str = "workflows.json";
+const SCHEMA_VERSION: u32 = 1;
+
+/// Keys of a workflow's `behavior.settings`, as on macOS.
+pub const TARGET_LANGUAGE: &str = "targetLanguage";
+pub const WRITING_TONE: &str = "writingTone";
+pub const INSTRUCTION: &str = "instruction";
+pub const INPUT_LANGUAGE: &str = "inputLanguage";
+
+/// The settings key of the language models workflows use when they choose
+/// none, in order. Linux uses the first one, see [`default_models`].
+pub const DEFAULT_MODELS: &str = "llmFallbackPriorityList";
+/// The settings key of the word count below which a dictation skips the
+/// language model, as on macOS. 0 never skips it.
+pub const SHORT_DICTATION_WORDS: &str = "workflowShortTranscriptionMinimumWords";
+/// The macOS range of [`SHORT_DICTATION_WORDS`].
+pub const SHORT_DICTATION_MAX_WORDS: u32 = 50;
+
+/// What a workflow makes of a dictation, in the macOS catalog's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Template {
+    CleanedText,
+    Translation,
+    EmailReply,
+    MeetingNotes,
+    Checklist,
+    Json,
+    Summary,
+    Dictation,
+    Custom,
+}
+
+impl Template {
+    pub const ALL: [Template; 9] = [
+        Template::CleanedText,
+        Template::Translation,
+        Template::EmailReply,
+        Template::MeetingNotes,
+        Template::Checklist,
+        Template::Json,
+        Template::Summary,
+        Template::Dictation,
+        Template::Custom,
+    ];
+
+    pub fn raw(self) -> &'static str {
+        match self {
+            Template::CleanedText => "cleanedText",
+            Template::Translation => "translation",
+            Template::EmailReply => "emailReply",
+            Template::MeetingNotes => "meetingNotes",
+            Template::Checklist => "checklist",
+            Template::Json => "json",
+            Template::Summary => "summary",
+            Template::Dictation => "dictation",
+            Template::Custom => "custom",
+        }
+    }
+
+    /// The template for a stored value; unknown ones count as custom, as on macOS.
+    pub fn parse(raw: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|t| t.raw() == raw)
+            .unwrap_or(Template::Custom)
+    }
+
+    /// Dictation Only sends nothing to a language model.
+    pub fn uses_language_model(self) -> bool {
+        self != Template::Dictation
+    }
+
+    /// Whether the editor offers a writing tone.
+    pub fn takes_tone(self) -> bool {
+        self == Template::EmailReply
+    }
+}
+
+/// How a workflow starts, `trigger.kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerKind {
+    App,
+    Website,
+    Hotkey,
+    /// "Always": when no app or website workflow matches.
+    Global,
+    /// Only when the user starts it.
+    Manual,
+}
+
+impl TriggerKind {
+    pub fn raw(self) -> &'static str {
+        match self {
+            TriggerKind::App => "app",
+            TriggerKind::Website => "website",
+            TriggerKind::Hotkey => "hotkey",
+            TriggerKind::Global => "global",
+            TriggerKind::Manual => "manual",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        [
+            TriggerKind::App,
+            TriggerKind::Website,
+            TriggerKind::Hotkey,
+            TriggerKind::Global,
+            TriggerKind::Manual,
+        ]
+        .into_iter()
+        .find(|k| k.raw() == raw)
+    }
+}
+
+/// The writing tone of an Email Reply workflow, as on iOS and macOS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Automatic,
+    Casual,
+    Friendly,
+    Professional,
+}
+
+impl Tone {
+    pub const ALL: [Tone; 4] = [
+        Tone::Automatic,
+        Tone::Casual,
+        Tone::Friendly,
+        Tone::Professional,
+    ];
+
+    pub fn raw(self) -> &'static str {
+        match self {
+            Tone::Automatic => "automatic",
+            Tone::Casual => "casual",
+            Tone::Friendly => "friendly",
+            Tone::Professional => "professional",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.raw() == raw)
+    }
+}
+
+fn start_dictation() -> String {
+    "startDictation".to_owned()
+}
+
+/// `trigger`, with the macOS field names. The lists of excluded apps and
+/// websites are written only when they have entries, as on macOS.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trigger {
+    pub kind: String,
+    /// On Linux the IDs of desktop files, such as `org.gnome.TextEditor`.
+    #[serde(default)]
+    pub app_bundle_identifiers: Vec<String>,
+    #[serde(default)]
+    pub website_patterns: Vec<String>,
+    /// The macOS key combinations, kept as they are.
+    #[serde(default)]
+    pub hotkeys: Vec<Value>,
+    #[serde(default = "start_dictation")]
+    pub hotkey_behavior: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_app_bundle_identifiers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_website_patterns: Vec<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Trigger {
+    fn new(kind: TriggerKind) -> Self {
+        Self {
+            kind: kind.raw().to_owned(),
+            app_bundle_identifiers: Vec::new(),
+            website_patterns: Vec::new(),
+            hotkeys: Vec::new(),
+            hotkey_behavior: start_dictation(),
+            excluded_app_bundle_identifiers: Vec::new(),
+            excluded_website_patterns: Vec::new(),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn apps(app_ids: Vec<String>) -> Self {
+        Self {
+            app_bundle_identifiers: app_ids,
+            ..Self::new(TriggerKind::App)
+        }
+    }
+
+    pub fn always(excluded_apps: Vec<String>) -> Self {
+        Self {
+            excluded_app_bundle_identifiers: excluded_apps,
+            ..Self::new(TriggerKind::Global)
+        }
+    }
+
+    pub fn manual() -> Self {
+        Self::new(TriggerKind::Manual)
+    }
+
+    pub fn kind(&self) -> Option<TriggerKind> {
+        TriggerKind::parse(&self.kind)
+    }
+
+    /// Whether the trigger can start the workflow at all: an app, website or
+    /// hotkey trigger needs one of them, as macOS's `hasValues`.
+    pub fn has_values(&self) -> bool {
+        match self.kind() {
+            Some(TriggerKind::Global | TriggerKind::Manual) => true,
+            Some(TriggerKind::App | TriggerKind::Website | TriggerKind::Hotkey) => {
+                !self.app_bundle_identifiers.is_empty()
+                    || !self.website_patterns.is_empty()
+                    || !self.hotkeys.is_empty()
+            }
+            None => false,
+        }
+    }
+}
+
+/// A workflow's temperature: the provider's setting, the service's own, or
+/// a value, as macOS's `PluginLLMTemperatureMode`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TemperatureSetting {
+    Inherit,
+    ProviderDefault,
+    Custom(f64),
+}
+
+/// The value a custom temperature starts with, as on macOS.
+pub const DEFAULT_TEMPERATURE: f64 = 0.3;
+pub const MAX_TEMPERATURE: f64 = 2.0;
+
+/// `behavior`, with the macOS field names. `settings` and `fineTuning` are
+/// always written: macOS cannot read a behavior without them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Behavior {
+    #[serde(default)]
+    pub settings: Map<String, Value>,
+    #[serde(default)]
+    pub fine_tuning: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_mode_raw: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_value: Option<f64>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Behavior {
+    pub fn temperature(&self) -> TemperatureSetting {
+        match self.temperature_mode_raw.as_deref() {
+            Some("providerDefault") => TemperatureSetting::ProviderDefault,
+            Some("custom") => TemperatureSetting::Custom(
+                self.temperature_value
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(DEFAULT_TEMPERATURE)
+                    .clamp(0.0, MAX_TEMPERATURE),
+            ),
+            _ => TemperatureSetting::Inherit,
+        }
+    }
+
+    pub fn set_temperature(&mut self, temperature: TemperatureSetting) {
+        let (mode, value) = match temperature {
+            TemperatureSetting::Inherit => (None, None),
+            TemperatureSetting::ProviderDefault => (Some("providerDefault"), None),
+            TemperatureSetting::Custom(value) => (Some("custom"), Some(value)),
+        };
+        self.temperature_mode_raw = mode.map(str::to_owned);
+        self.temperature_value = value;
+    }
+
+    /// A text setting, trimmed, or `None` when it is missing or blank.
+    pub fn setting(&self, key: &str) -> Option<&str> {
+        self.settings
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Sets a text setting, or removes it when `value` is blank.
+    pub fn set_setting(&mut self, key: &str, value: &str) {
+        let value = value.trim();
+        if value.is_empty() {
+            self.settings.remove(key);
+        } else {
+            self.settings.insert(key.to_owned(), Value::from(value));
+        }
+    }
+}
+
+/// `output`, with the macOS field names. `autoEnter` is always written:
+/// macOS cannot read an output without it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Output {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub auto_enter: bool,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workflow {
+    pub id: String,
+    pub name: String,
+    pub is_enabled: bool,
+    pub sort_order: i64,
+    /// The raw template, kept as it is when this version does not know it.
+    pub template: String,
+    pub trigger: Trigger,
+    pub behavior: Behavior,
+    pub output: Output,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Workflow {
+    /// A new workflow from `template`, enabled, as the editor starts it.
+    pub fn new(id: String, name: String, template: Template, trigger: Trigger, now: &str) -> Self {
+        Self {
+            id,
+            name,
+            is_enabled: true,
+            sort_order: 0,
+            template: template.raw().to_owned(),
+            trigger,
+            behavior: Behavior::default(),
+            output: Output::default(),
+            created_at: now.to_owned(),
+            updated_at: now.to_owned(),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn template(&self) -> Template {
+        Template::parse(&self.template)
+    }
+
+    /// The writing tone; automatic for templates without one.
+    pub fn tone(&self) -> Tone {
+        if !self.template().takes_tone() {
+            return Tone::Automatic;
+        }
+        self.behavior
+            .setting(WRITING_TONE)
+            .and_then(Tone::parse)
+            .unwrap_or(Tone::Automatic)
+    }
+
+    /// The language a translation goes to, under either macOS key.
+    pub fn target_language(&self) -> Option<&str> {
+        self.behavior
+            .setting(TARGET_LANGUAGE)
+            .or_else(|| self.behavior.setting("target"))
+    }
+
+    /// A custom workflow's instruction, under any of the macOS keys.
+    pub fn instruction(&self) -> Option<&str> {
+        ["instruction", "goal", "prompt"]
+            .iter()
+            .find_map(|key| self.behavior.settings.get(*key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// The trigger when it can start the workflow, as macOS's `trigger`.
+    pub fn active_trigger(&self) -> Option<&Trigger> {
+        Some(&self.trigger).filter(|t| t.has_values())
+    }
+
+    /// The provider, model and effort the workflow chose; `None` each for
+    /// the default.
+    pub fn language_model(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
+        fn text(value: &Option<String>) -> Option<&str> {
+            value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        }
+        (
+            text(&self.behavior.provider_id),
+            text(&self.behavior.cloud_model),
+            text(&self.behavior.effort_id),
+        )
+    }
+}
+
+/// A desktop's app ID in the form the lists compare: lower case, without
+/// `.desktop`, as GNOME Shell reports it with and KWin without.
+pub fn normalized_app_id(app_id: &str) -> String {
+    let id = app_id.trim().to_lowercase();
+    match id.strip_suffix(".desktop") {
+        Some(stripped) => stripped.to_owned(),
+        None => id,
+    }
+}
+
+fn contains_app(list: &[String], app_id: &str) -> bool {
+    !app_id.is_empty() && list.iter().any(|id| normalized_app_id(id) == app_id)
+}
+
+/// Why a workflow applies to a dictation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchKind {
+    App,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Match<'a> {
+    pub workflow: &'a Workflow,
+    pub kind: MatchKind,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored {
+    schema_version: u32,
+    #[serde(default)]
+    workflows: Vec<Value>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+/// The workflows in the order the user gave them.
+#[derive(Debug, Default)]
+pub struct Workflows {
+    workflows: Vec<Workflow>,
+    /// Entries this version cannot read, written back as they are.
+    unreadable: Vec<Value>,
+    extra: Map<String, Value>,
+}
+
+impl Workflows {
+    pub fn from_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let stored: Stored = serde_json::from_slice(bytes)?;
+        let mut workflows = Vec::new();
+        let mut unreadable = Vec::new();
+        for entry in stored.workflows {
+            match serde_json::from_value::<Workflow>(entry.clone()) {
+                Ok(workflow) => workflows.push(workflow),
+                Err(_) => unreadable.push(entry),
+            }
+        }
+        let mut this = Self {
+            workflows,
+            unreadable,
+            extra: stored.extra,
+        };
+        this.sort();
+        Ok(this)
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut entries: Vec<Value> = self
+            .workflows
+            .iter()
+            .filter_map(|w| serde_json::to_value(w).ok())
+            .collect();
+        entries.extend(self.unreadable.iter().cloned());
+        let stored = Stored {
+            schema_version: SCHEMA_VERSION,
+            workflows: entries,
+            extra: self.extra.clone(),
+        };
+        serde_json::to_string_pretty(&stored).unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    fn with(workflows: Vec<Workflow>) -> Self {
+        let mut this = Self {
+            workflows,
+            ..Self::default()
+        };
+        this.sort();
+        this
+    }
+
+    /// By sort order, then by name, as macOS lists them.
+    fn sort(&mut self) {
+        self.workflows.sort_by(|a, b| {
+            a.sort_order
+                .cmp(&b.sort_order)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+    }
+
+    pub fn all(&self) -> &[Workflow] {
+        &self.workflows
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Workflow> {
+        self.workflows.iter().find(|w| w.id == id)
+    }
+
+    /// Adds `workflow` after the others.
+    pub fn add(&mut self, mut workflow: Workflow) {
+        workflow.sort_order = self
+            .workflows
+            .iter()
+            .map(|w| w.sort_order)
+            .max()
+            .map_or(0, |max| max + 1);
+        self.workflows.push(workflow);
+        self.sort();
+    }
+
+    /// Puts `workflow` in place of the one with its ID, keeping that one's
+    /// place. False when there is none.
+    pub fn replace(&mut self, mut workflow: Workflow) -> bool {
+        let Some(slot) = self.workflows.iter_mut().find(|w| w.id == workflow.id) else {
+            return false;
+        };
+        workflow.sort_order = slot.sort_order;
+        *slot = workflow;
+        self.sort();
+        true
+    }
+
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.workflows.len();
+        self.workflows.retain(|w| w.id != id);
+        self.workflows.len() != before
+    }
+
+    pub fn set_enabled(&mut self, id: &str, enabled: bool, now: &str) -> bool {
+        match self.workflows.iter_mut().find(|w| w.id == id) {
+            Some(workflow) if workflow.is_enabled != enabled => {
+                workflow.is_enabled = enabled;
+                workflow.updated_at = now.to_owned();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves a workflow `offset` places up (negative) or down and numbers
+    /// them all again from 0, as macOS reorders them.
+    pub fn move_by(&mut self, id: &str, offset: isize, now: &str) -> bool {
+        let Some(from) = self.workflows.iter().position(|w| w.id == id) else {
+            return false;
+        };
+        let to = from
+            .saturating_add_signed(offset)
+            .min(self.workflows.len() - 1);
+        if to == from {
+            return false;
+        }
+        let workflow = self.workflows.remove(from);
+        self.workflows.insert(to, workflow);
+        for (index, workflow) in self.workflows.iter_mut().enumerate() {
+            workflow.sort_order = index as i64;
+            workflow.updated_at = now.to_owned();
+        }
+        true
+    }
+
+    /// The workflow for a dictation into the app `app_id`, as macOS's
+    /// `matchWorkflow` without websites: an enabled workflow for the app,
+    /// else an enabled Always workflow that does not exclude it. Among
+    /// several, the first in the user's order wins.
+    pub fn matching(&self, app_id: Option<&str>) -> Option<Match<'_>> {
+        let app_id = app_id.map(normalized_app_id).unwrap_or_default();
+        let enabled = || self.workflows.iter().filter(|w| w.is_enabled);
+        let for_app = enabled().find(|w| {
+            w.active_trigger().is_some_and(|t| {
+                t.website_patterns.is_empty() && contains_app(&t.app_bundle_identifiers, &app_id)
+            })
+        });
+        if let Some(workflow) = for_app {
+            return Some(Match {
+                workflow,
+                kind: MatchKind::App,
+            });
+        }
+        enabled()
+            .find(|w| {
+                w.active_trigger().is_some_and(|t| {
+                    t.kind() == Some(TriggerKind::Global)
+                        && !contains_app(&t.excluded_app_bundle_identifiers, &app_id)
+                })
+            })
+            .map(|workflow| Match {
+                workflow,
+                kind: MatchKind::Always,
+            })
+    }
+}
+
+/// An entry of [`DEFAULT_MODELS`], as macOS's `LLMFallbackPriorityItem`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelChoice {
+    pub id: String,
+    pub provider_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_id: Option<String>,
+}
+
+/// The entries of [`DEFAULT_MODELS`] that name a provider; others are left out.
+pub fn default_models(value: Option<&Value>) -> Vec<ModelChoice> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| serde_json::from_value::<ModelChoice>(entry.clone()).ok())
+        .filter(|choice| !choice.provider_id.trim().is_empty())
+        .collect()
+}
+
+/// [`DEFAULT_MODELS`] with its first entry set to `choice`, or removed
+/// without one. Linux shows only the first entry; the others stay as macOS
+/// wrote them, and so do fields of the first one that this version does not
+/// know. A new entry gets `id`.
+pub fn with_default_model(value: Option<&Value>, choice: Option<ModelChoice>) -> Value {
+    let mut entries: Vec<Value> = value.and_then(Value::as_array).cloned().unwrap_or_default();
+    let first = entries
+        .iter()
+        .position(|entry| default_models(Some(&Value::Array(vec![entry.clone()]))).len() == 1);
+    let Some(choice) = choice else {
+        if let Some(first) = first {
+            entries.remove(first);
+        }
+        return Value::Array(entries);
+    };
+    let mut entry = first
+        .map(|i| entries[i].clone())
+        .and_then(|e| match e {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let same_provider =
+        entry.get("providerId").and_then(Value::as_str) == Some(&choice.provider_id);
+    if !entry.contains_key("id") || !same_provider {
+        entry.insert("id".to_owned(), Value::from(choice.id));
+    }
+    entry.insert("providerId".to_owned(), Value::from(choice.provider_id));
+    for (key, value) in [("modelId", choice.model_id), ("effortId", choice.effort_id)] {
+        match value {
+            Some(value) => entry.insert(key.to_owned(), Value::from(value)),
+            None => entry.remove(key),
+        };
+    }
+    match first {
+        Some(i) => entries[i] = Value::Object(entry),
+        None => entries.insert(0, Value::Object(entry)),
+    }
+    Value::Array(entries)
+}
+
+/// [`SHORT_DICTATION_WORDS`] as macOS reads it, within 0 to 50.
+pub fn short_dictation_words(value: Option<i64>) -> u32 {
+    value
+        .unwrap_or(0)
+        .clamp(0, i64::from(SHORT_DICTATION_MAX_WORDS)) as u32
+}
+
+/// Whether a dictation is too short for the language model, as macOS's
+/// `shouldSkipAIProcessingForShortDictation`: fewer words than `minimum`,
+/// counted at word boundaries, so that languages without spaces count per
+/// word. Text of only punctuation counts as no words.
+pub fn is_short_dictation(text: &str, minimum: u32) -> bool {
+    minimum > 0 && !text.trim().is_empty() && text.unicode_words().count() < minimum as usize
+}
+
+#[cfg(test)]
+mod tests;

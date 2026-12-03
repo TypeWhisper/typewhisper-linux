@@ -227,21 +227,24 @@ pub fn normalize_transcription(text: &str, source: &Source, options: &Options) -
     normalization::normalize_text(text, &source.languages(), options.numbers)
 }
 
-/// A dictation's text after the steps the Linux app has, in the order of the
-/// macOS pipeline.
-pub fn process(text: &str, source: &Source, options: &Options) -> String {
-    let languages = source.languages();
+/// The steps of the macOS pipeline before a workflow's language model.
+pub fn before_language_model(text: &str, source: &Source, options: &Options) -> String {
     // 50: Windows only.
     let text = short_phrases::normalize(text, options.keep_short_phrase_punctuation);
     // 100: numbers, English dates and German times.
-    let text = normalization::normalize_text(&text, &languages, options.numbers);
+    let text = normalization::normalize_text(&text, &source.languages(), options.numbers);
     // 200
-    let text = spoken_punctuation(&text, source, options);
-    // The dictionary before the language model (250), the language model
-    // (300), plugins, snippets (500) and dictionary corrections (600) come
-    // here once the app has them.
+    spoken_punctuation(&text, source, options)
+    // The dictionary before the language model (250) comes here once the
+    // app has it.
+}
+
+/// The steps of the macOS pipeline after a workflow's language model (300).
+pub fn after_language_model(text: &str, source: &Source) -> String {
+    // Plugins, snippets (500) and dictionary corrections (600) come here once
+    // the app has them.
     // 700: times that the steps above wrote.
-    normalization::normalize_time_notation(&text, &languages)
+    normalization::normalize_time_notation(text, &source.languages())
 }
 
 fn spoken_punctuation(text: &str, source: &Source, options: &Options) -> String {
@@ -271,6 +274,11 @@ mod tests {
 
     use super::punctuation::profiles::{Strategy, Verification};
     use super::*;
+
+    /// A dictation's text after the steps without a workflow.
+    fn process(text: &str, source: &Source, options: &Options) -> String {
+        after_language_model(&before_language_model(text, source, options), source)
+    }
 
     fn options() -> Options {
         Options {

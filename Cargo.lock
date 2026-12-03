@@ -2631,6 +2631,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-workflows"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2659,6 +2668,7 @@ dependencies = [
  "tw-plugin-catalog",
  "tw-plugin-host",
  "tw-plugin-protocol",
+ "tw-workflows",
  "unicode-segmentation",
  "ureq 3.5.2",
  "zip",

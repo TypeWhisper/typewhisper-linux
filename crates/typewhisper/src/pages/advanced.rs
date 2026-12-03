@@ -1,6 +1,7 @@
 //! Advanced. For now its Recording group, as on macOS: when a local model is
-//! unloaded, how short or quiet recordings are judged, and what Esc does while
-//! a dictation runs. Then Spoken Punctuation, as on macOS.
+//! unloaded, how short or quiet recordings are judged, what Esc does while a
+//! dictation runs, and below how many words a dictation skips the language
+//! model of its workflow. Then Spoken Punctuation, as on macOS.
 
 use adw::prelude::*;
 use tw_platform::i18n::{tr, tr_with};
@@ -48,6 +49,9 @@ pub struct AdvancedPage {
     pub auto_unload: adw::ComboRow,
     pub quiet_clips: adw::SwitchRow,
     pub cancellation: adw::ComboRow,
+    /// "Skip AI post-processing": the words below which a dictation skips a
+    /// workflow's language model, 0 to 50.
+    pub short_dictation: adw::SpinRow,
     punctuation: adw::PreferencesGroup,
     /// "Strategy", with the choices in the order of `Strategy::ALL`.
     pub punctuation_strategy: adw::ComboRow,
@@ -87,9 +91,16 @@ impl AdvancedPage {
         let recording = adw::PreferencesGroup::builder()
             .title(tr("Recording"))
             .build();
+        let short_dictation =
+            adw::SpinRow::with_range(0.0, f64::from(tw_workflows::SHORT_DICTATION_MAX_WORDS), 1.0);
+        short_dictation.set_title(&tr("Skip AI post-processing"));
+        short_dictation.set_subtitle(&tr(
+            "Dictations with fewer words than this skip the language model of the matching workflow, which still controls the output. 0 turns this off.",
+        ));
         recording.add(&auto_unload);
         recording.add(&quiet_clips);
         recording.add(&cancellation);
+        recording.add(&short_dictation);
         let titles: Vec<String> = Strategy::ALL.iter().map(|s| strategy_title(*s)).collect();
         let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
         let punctuation_strategy = adw::ComboRow::builder()
@@ -117,6 +128,7 @@ impl AdvancedPage {
             auto_unload,
             quiet_clips,
             cancellation,
+            short_dictation,
             punctuation,
             punctuation_strategy,
             punctuation_status,

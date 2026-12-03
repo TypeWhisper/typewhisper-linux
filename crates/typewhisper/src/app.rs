@@ -5,10 +5,13 @@ mod discover;
 mod feedback;
 mod general;
 mod installer;
+mod language_model;
 mod microphone;
 mod packages;
 mod preroll;
 mod text_processing;
+mod workflow_editor;
+mod workflows;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -60,6 +63,7 @@ use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
 use crate::pages::plugin::{self, PluginPage};
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
+use crate::pages::workflows::WorkflowsPage;
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
 use crate::postprocessing;
@@ -89,6 +93,9 @@ const SELECTED_PLUGIN_MODEL: &str = "selectedModel";
 const INSERTED_FEEDBACK: Duration = Duration::from_millis(900);
 /// Long enough to read "Copied to clipboard".
 const COPIED_FEEDBACK: Duration = Duration::from_secs(2);
+/// How long the indicator says that a workflow's language model failed, as
+/// on macOS.
+const WORKFLOW_FAILED_FEEDBACK: Duration = Duration::from_secs(4);
 const ERROR_FEEDBACK: Duration = Duration::from_secs(3);
 /// How long a failure shows that its recording was saved, as on macOS.
 const RECOVERY_FEEDBACK: Duration = Duration::from_secs(12);
@@ -130,6 +137,7 @@ struct Ui {
     hotkeys: HotkeysPage,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
+    workflows: WorkflowsPage,
 }
 
 /// Transcription plugins that can run here, NVIDIA Parakeet first as the
@@ -274,6 +282,12 @@ struct App {
     discover: RefCell<discover::Discover>,
     /// Downloads, updates and removals of the plugins from the catalog.
     installer: RefCell<installer::Installer>,
+    /// The workflows in the user's order.
+    workflows: RefCell<tw_workflows::Workflows>,
+    /// The plugins' language models, for workflows.
+    language_models: RefCell<language_model::LanguageModels>,
+    /// The open workflow editor.
+    workflow_editor: RefCell<Option<Rc<workflow_editor::Editor>>>,
 }
 
 /// A running plugin, shared with the worker threads that call it.
@@ -298,6 +312,8 @@ struct Recording {
     microphone: Option<String>,
     /// When it began, which is when an unloaded model began to load again.
     began: Instant,
+    /// The app it began in, which chooses the workflow.
+    destination: workflows::Destination,
 }
 
 /// What a dictation asks of the engine, and the languages of the text it
@@ -426,6 +442,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         feedback: RefCell::new(feedback::Feedback::new()),
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
+        workflows: RefCell::default(),
+        language_models: RefCell::default(),
+        workflow_editor: RefCell::default(),
     });
     installer::start(&app);
     start_recovery(&app);
@@ -498,6 +517,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     ));
     app.refresh_escape_note();
     text_processing::start(&app);
+    workflows::start(&app);
     for access in app.access_rows() {
         access.button.connect_clicked(glib::clone!(
             #[strong]
@@ -553,6 +573,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             }
             if page == window::DISCOVER_PLUGINS {
                 discover::shown(&app);
+            }
+            if page == window::WORKFLOWS {
+                workflows::shown(&app);
             }
         }
     ));
@@ -771,6 +794,7 @@ fn build_ui(application: &adw::Application) -> Ui {
     let hotkeys = HotkeysPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
+    let workflows = WorkflowsPage::new();
     let window = SettingsWindow::new(
         application,
         &[
@@ -781,6 +805,7 @@ fn build_ui(application: &adw::Application) -> Ui {
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
+            (window::WORKFLOWS, workflows.page.clone().upcast()),
         ],
     );
     Ui {
@@ -792,6 +817,7 @@ fn build_ui(application: &adw::Application) -> Ui {
         hotkeys,
         advanced,
         discover,
+        workflows,
     }
 }
 
@@ -2264,6 +2290,7 @@ impl server_profiles::Host for ServerHost {
             app.request(Request::SettingsChanged(
                 tw_openai_compatible::PLUGIN_ID.to_owned(),
             ));
+            language_model::changed(&app);
         }
     }
 }
@@ -2300,6 +2327,7 @@ fn show_plugin_pages(app: &Rc<App>) {
         }
     }
     add_plugin_pages(app);
+    language_model::plugins_found(app);
     if let Some(page) = reopen {
         if app.ui.window.has_page(&page) {
             app.ui.window.show(&page);
@@ -2584,6 +2612,7 @@ fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
         engine: id.to_owned(),
         enabled,
     });
+    language_model::changed(app);
     // Its page is open and shows the key field again.
     if enabled {
         read_api_key(app, id);
@@ -3507,6 +3536,8 @@ fn start_recording(app: &Rc<App>) {
         app.dictation_failed(&tr("TypeWhisper is restarting."));
         return;
     }
+    // Before the recording, so that the app in front chooses the workflow.
+    let destination = workflows::Destination::now(app);
     let mut state = app.state.borrow_mut();
     let setup = app.setup.borrow();
     // The setup may not have taken in the end of the last dictation yet.
@@ -3569,6 +3600,7 @@ fn start_recording(app: &Rc<App>) {
                 target,
                 microphone: microphone::recording_device(app),
                 began: Instant::now(),
+                destination,
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
@@ -3713,6 +3745,7 @@ fn stop_recording(app: Rc<App>) {
         output,
         target,
         began,
+        destination,
         ..
     } = recording;
     // As on macOS, the setting counts as it is when the recording stops.
@@ -3740,13 +3773,14 @@ fn stop_recording(app: Rc<App>) {
         }
         // As on macOS, right after the recorder stopped.
         feedback::recording_ended(&app, run);
-        let (transcribed, plugin_id) = match heard {
+        let (transcribed, plugin_id, workflow_failed) = match heard {
             Ok(Ok(samples)) => {
                 let shown = Some((run, began));
-                transcribe_dictation(&app, samples, source, asked, shown, loading).await
+                let workflow = Some((&destination, run));
+                transcribe_dictation(&app, samples, source, asked, shown, loading, workflow).await
             }
-            Ok(Err(heard)) => (Ok(heard), None),
-            Err(error) => (Err(error), None),
+            Ok(Err(heard)) => (Ok(heard), None, false),
+            Err(error) => (Err(error), None, false),
         };
         // A cancel already ended the dictation, also for the setup, but a
         // plugin that died in the dropped transcription is still replaced.
@@ -3814,6 +3848,18 @@ fn stop_recording(app: Rc<App>) {
             feedback::play(&app, SoundEvent::TranscriptionSuccess);
         }
         match outcome {
+            // As on macOS, the text went in, and the indicator says that the
+            // language model failed.
+            Ok((Delivered::Inserted, _)) if workflow_failed => app.indicator_feedback(
+                "error",
+                &tr("AI post-processing failed. Raw transcription inserted."),
+                WORKFLOW_FAILED_FEEDBACK,
+            ),
+            Ok((Delivered::Copied, _)) if workflow_failed => app.indicator_feedback(
+                "error",
+                &tr("AI post-processing failed. Raw transcription copied to the clipboard."),
+                WORKFLOW_FAILED_FEEDBACK,
+            ),
             Ok((Delivered::Inserted, _)) => {
                 app.indicator_feedback("inserting", &tr("Inserted"), INSERTED_FEEDBACK);
             }
@@ -3821,6 +3867,9 @@ fn stop_recording(app: Rc<App>) {
                 app.indicator_feedback("copied", &tr("Copied to clipboard"), COPIED_FEEDBACK);
             }
             Ok((Delivered::Review(reason), text)) => {
+                if workflow_failed {
+                    app.toast(&tr("AI post-processing failed."));
+                }
                 // The window may open behind the app in front, so the
                 // indicator says where the text is when it was not pasted.
                 if reason == ReviewReason::PasteBlocked {
@@ -3873,8 +3922,11 @@ impl Heard {
 }
 
 /// Transcribes a dictation's samples, once the plugin has its model; `shown_for`
-/// and `shown` are as for `plugin_for_dictation`. Also returns the ID of the
-/// plugin they went to.
+/// and `shown` are as for `plugin_for_dictation`. With `workflow`, where the
+/// dictation goes and its number, the matching workflow runs between the
+/// steps before and after the language model, as on macOS. Also returns the
+/// ID of the plugin the samples went to, and whether the workflow's language
+/// model failed.
 async fn transcribe_dictation(
     app: &Rc<App>,
     samples: Vec<f32>,
@@ -3882,10 +3934,11 @@ async fn transcribe_dictation(
     asked: Asked,
     shown_for: Option<(u64, Instant)>,
     shown: bool,
-) -> (Result<Heard, CallError>, Option<u64>) {
+    workflow: Option<(&workflows::Destination, u64)>,
+) -> (Result<Heard, CallError>, Option<u64>, bool) {
     let (plugin, id) = match plugin_for_dictation(app, shown_for, shown).await {
         Ok(found) => found,
-        Err(error) => return (Err(error), None),
+        Err(error) => return (Err(error), None, false),
     };
     // The text runs through the steps with the settings and the engine of
     // the moment the model is ready.
@@ -3896,29 +3949,66 @@ async fn transcribe_dictation(
         options,
         text_languages,
     } = asked;
-    let transcribed = gio::spawn_blocking(move || -> Result<Heard, CallError> {
-        let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
-        let result = process
-            .transcribe_with(&samples, &options)
-            .map_err(|e| CallError::from_plugin(e, &source))?;
-        let text = result["text"].as_str().unwrap_or_default();
-        let origin = postprocessing::Source {
-            engine_id: engine_id.as_deref(),
-            model_id: model_id.as_deref(),
-            language: text_languages.language.as_deref(),
-            language_hints: &text_languages.candidates,
-            detected_language: result["language"].as_str(),
-            translate: options.translate,
-        };
-        Ok(Heard::Text(postprocessing::process(
-            text,
-            &origin,
-            &processing,
-        )))
+    let language = text_languages.language;
+    let language_hints = text_languages.candidates;
+    let translate = options.translate;
+    let before = gio::spawn_blocking({
+        let language = language.clone();
+        let language_hints = language_hints.clone();
+        let engine_id = engine_id.clone();
+        let model_id = model_id.clone();
+        move || -> Result<(String, Option<String>), CallError> {
+            let mut process = plugin.lock().map_err(|_| CallError::Lost)?;
+            let result = process
+                .transcribe_with(&samples, &options)
+                .map_err(|e| CallError::from_plugin(e, &source))?;
+            let text = result["text"].as_str().unwrap_or_default();
+            let detected = result["language"].as_str().map(str::to_owned);
+            let origin = postprocessing::Source {
+                engine_id: engine_id.as_deref(),
+                model_id: model_id.as_deref(),
+                language: language.as_deref(),
+                language_hints: &language_hints,
+                detected_language: detected.as_deref(),
+                translate,
+            };
+            Ok((
+                postprocessing::before_language_model(text, &origin, &processing),
+                detected,
+            ))
+        }
     })
     .await
     .unwrap_or(Err(CallError::Lost));
-    (transcribed, Some(id))
+    let (text, detected) = match before {
+        Ok(before) => before,
+        Err(error) => return (Err(error), Some(id), false),
+    };
+    let (text, failed) = match workflow {
+        Some((destination, run)) => {
+            let processed = workflows::process(
+                app,
+                text,
+                destination,
+                detected.as_deref(),
+                language.as_deref(),
+                run,
+            )
+            .await;
+            (processed.text, processed.failed)
+        }
+        None => (text, false),
+    };
+    let origin = postprocessing::Source {
+        engine_id: engine_id.as_deref(),
+        model_id: model_id.as_deref(),
+        language: language.as_deref(),
+        language_hints: &language_hints,
+        detected_language: detected.as_deref(),
+        translate,
+    };
+    let text = postprocessing::after_language_model(&text, &origin);
+    (Ok(Heard::Text(text)), Some(id), failed)
 }
 
 /// The plugin for the dictation that runs, and its ID, once the model the

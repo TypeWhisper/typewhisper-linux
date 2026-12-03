@@ -1,0 +1,603 @@
+//! Workflows, as on macOS: kept in `workflows.json` in the format of the
+//! macOS backup, listed and edited on Workflows, and run after a dictation
+//! in place of the macOS pipeline's language model step (300), between the
+//! steps before and after it.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::glib;
+use tw_platform::i18n::{n_, tr, tr_with};
+use tw_plugin_protocol::Temperature;
+use tw_workflows::{
+    self as wf, ModelChoice, PromptContext, TemperatureSetting, Template, TriggerKind, Workflow,
+    Workflows,
+};
+
+use super::language_model::{self, Provider};
+use super::{App, workflow_editor};
+use crate::pages::workflows::{Request, RowView};
+use crate::terminals;
+
+/// Where a dictation goes, as it was when its recording began.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Destination {
+    /// The desktop file ID of the app in front, when the desktop reports it.
+    pub app_id: Option<String>,
+    pub terminal: bool,
+}
+
+impl Destination {
+    pub(super) fn now(app: &App) -> Self {
+        let focused = app.focused_window();
+        Self {
+            app_id: Some(focused.app_id).filter(|id| !id.is_empty()),
+            terminal: app.focused_app_is_terminal(),
+        }
+    }
+}
+
+/// What the workflow step made of a dictation.
+pub(super) struct Processed {
+    pub text: String,
+    /// The language model failed, so the text is the dictation without it.
+    pub failed: bool,
+}
+
+fn path() -> std::io::Result<PathBuf> {
+    Ok(tw_platform::data_dir()?.join(wf::FILE))
+}
+
+/// The saved workflows. A file this version cannot read is kept beside the
+/// new one, not overwritten.
+pub(super) fn load() -> Workflows {
+    let Ok(path) = path() else {
+        return Workflows::default();
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Workflows::default();
+        }
+        Err(error) => {
+            eprintln!("typewhisper: {} could not be read: {error}", path.display());
+            return Workflows::default();
+        }
+    };
+    Workflows::from_json(&bytes).unwrap_or_else(|error| {
+        eprintln!("typewhisper: {} could not be read: {error}", path.display());
+        let _ = std::fs::rename(&path, path.with_extension("json.unreadable"));
+        Workflows::default()
+    })
+}
+
+fn save(app: &App) -> Result<(), String> {
+    let json = app.workflows.borrow().to_json();
+    let path = path().map_err(|e| e.to_string())?;
+    tw_platform::files::write_private(&path, json.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Saves the workflows and shows them, or says why they could not be saved.
+pub(super) fn saved(app: &Rc<App>) -> Result<(), String> {
+    let result = save(app).map_err(|error| {
+        tr_with(
+            "The workflows could not be saved: {error}",
+            &[("error", &error)],
+        )
+    });
+    refresh(app);
+    result
+}
+
+/// An ID as macOS gives workflows.
+pub(super) fn new_id() -> String {
+    glib::uuid_string_random().to_uppercase()
+}
+
+/// The time in the ISO 8601 form the macOS app writes.
+pub(super) fn now() -> String {
+    let Ok(now) = glib::DateTime::now_utc() else {
+        return String::new();
+    };
+    let seconds = now.format("%Y-%m-%dT%H:%M:%S").unwrap_or_default();
+    format!("{seconds}.{:03}Z", now.microsecond() / 1000)
+}
+
+/// The template names and descriptions of the macOS app.
+pub(super) fn template_name(template: Template) -> String {
+    tr(match template {
+        Template::CleanedText => n_("Cleaned Text"),
+        Template::Translation => n_("Translation"),
+        Template::EmailReply => n_("Email Reply"),
+        Template::MeetingNotes => n_("Meeting Notes"),
+        Template::Checklist => n_("Checklist"),
+        Template::Json => return "JSON".to_owned(),
+        Template::Summary => n_("Summary"),
+        Template::Dictation => n_("Dictation Only"),
+        Template::Custom => n_("Custom Workflow"),
+    })
+}
+
+pub(super) fn template_description(template: Template) -> String {
+    tr(match template {
+        Template::CleanedText => n_("Clean up dictated text for readability and punctuation."),
+        Template::Translation => n_("Translate dictated text into the target language."),
+        Template::EmailReply => n_("Turn dictated notes into a reply email."),
+        Template::MeetingNotes => n_("Structure dictated notes into a meeting summary."),
+        Template::Checklist => n_("Extract action items into a checklist."),
+        Template::Json => n_("Extract structured data as JSON."),
+        Template::Summary => n_("Condense dictated text into a concise summary."),
+        Template::Dictation => n_("Transcribe and insert without a language model."),
+        Template::Custom => n_("Start with a flexible workflow draft."),
+    })
+}
+
+pub(super) fn template_icon(template: Template) -> &'static str {
+    match template {
+        Template::CleanedText => "document-edit-symbolic",
+        Template::Translation => "preferences-desktop-locale-symbolic",
+        Template::EmailReply => "mail-reply-sender-symbolic",
+        Template::MeetingNotes => "x-office-document-symbolic",
+        Template::Checklist => "object-select-symbolic",
+        Template::Json => "text-x-generic-symbolic",
+        Template::Summary => "format-justify-left-symbolic",
+        Template::Dictation => "audio-input-microphone-symbolic",
+        Template::Custom => "applications-engineering-symbolic",
+    }
+}
+
+/// The names of installed apps, else their IDs, joined for a sentence.
+pub(super) fn app_names(app_ids: &[String]) -> String {
+    let names: Vec<String> = app_ids
+        .iter()
+        .map(|id| terminals::describe(id).0.unwrap_or_else(|| id.clone()))
+        .collect();
+    names.join(", ")
+}
+
+/// When a workflow runs, for its row.
+fn trigger_summary(workflow: &Workflow) -> String {
+    let trigger = &workflow.trigger;
+    match trigger.kind() {
+        Some(TriggerKind::Global) if trigger.excluded_app_bundle_identifiers.is_empty() => {
+            tr("Always")
+        }
+        Some(TriggerKind::Global) => tr_with(
+            "Always, except in {apps}",
+            &[("apps", &app_names(&trigger.excluded_app_bundle_identifiers))],
+        ),
+        Some(TriggerKind::Manual) => tr("Manual"),
+        Some(TriggerKind::App) if !trigger.website_patterns.is_empty() => {
+            tr("Websites, not supported on Linux yet")
+        }
+        Some(TriggerKind::App) if trigger.app_bundle_identifiers.is_empty() => {
+            tr("No apps selected yet")
+        }
+        Some(TriggerKind::App) => app_names(&trigger.app_bundle_identifiers),
+        Some(TriggerKind::Website) => tr("Websites, not supported on Linux yet"),
+        Some(TriggerKind::Hotkey) => tr("Hotkey, not supported on Linux yet"),
+        None => trigger.kind.clone(),
+    }
+}
+
+/// Shows the workflows on Workflows.
+pub(super) fn refresh(app: &App) {
+    let workflows = app.workflows.borrow();
+    let all = workflows.all();
+    let rows: Vec<RowView> = all
+        .iter()
+        .enumerate()
+        .map(|(index, workflow)| RowView {
+            id: workflow.id.clone(),
+            name: workflow.name.clone(),
+            subtitle: format!(
+                "{} · {}",
+                template_name(workflow.template()),
+                trigger_summary(workflow)
+            ),
+            icon: template_icon(workflow.template()),
+            enabled: workflow.is_enabled,
+            first: index == 0,
+            last: index + 1 == all.len(),
+        })
+        .collect();
+    app.ui.workflows.show(&rows);
+}
+
+pub(super) fn start(app: &Rc<App>) {
+    *app.workflows.borrow_mut() = load();
+    refresh(app);
+    let weak = Rc::downgrade(app);
+    app.ui.workflows.connect(move |request| {
+        if let Some(app) = weak.upgrade() {
+            handle(&app, request);
+        }
+    });
+    let page = &app.ui.workflows;
+    page.default_provider.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| choose_default(&app, false)
+    ));
+    page.default_model.connect_selected_notify(glib::clone!(
+        #[weak]
+        app,
+        move |_| choose_default(&app, true)
+    ));
+    show_default_model(app);
+
+    let short = &app.ui.advanced.short_dictation;
+    short.set_value(f64::from(short_dictation_words(app)));
+    short.connect_value_notify(glib::clone!(
+        #[weak]
+        app,
+        move |row| {
+            let words = row.value().round() as i64;
+            let saved = app
+                .settings
+                .borrow_mut()
+                .set_integer(wf::SHORT_DICTATION_WORDS, words);
+            if let Err(error) = saved {
+                app.toast(&tr_with(
+                    "The setting could not be saved: {error}",
+                    &[("error", &error.to_string())],
+                ));
+            }
+        }
+    ));
+}
+
+/// Workflows opened: the language models are asked for, unless known.
+pub(super) fn shown(app: &Rc<App>) {
+    if language_model::known_providers(app).is_some() {
+        return;
+    }
+    let app = Rc::clone(app);
+    glib::spawn_future_local(async move {
+        language_model::providers(&app).await;
+        providers_changed(&app);
+    });
+}
+
+/// The language models changed, or are being asked for again.
+pub(super) fn providers_changed(app: &Rc<App>) {
+    show_default_model(app);
+    workflow_editor::providers_changed(app);
+    // Workflows shows them, so it asks the plugins again at once.
+    if language_model::known_providers(app).is_none()
+        && app.ui.window.showing(crate::window::WORKFLOWS)
+    {
+        shown(app);
+    }
+}
+
+fn handle(app: &Rc<App>, request: Request) {
+    match request {
+        Request::New => workflow_editor::choose_template(app),
+        Request::Edit(id) => {
+            let workflow = app.workflows.borrow().get(&id).cloned();
+            if let Some(workflow) = workflow {
+                workflow_editor::open(app, workflow, false);
+            }
+        }
+        Request::Enable(id, enabled) => {
+            let changed = app.workflows.borrow_mut().set_enabled(&id, enabled, &now());
+            if changed && let Err(error) = save(app) {
+                app.toast(&tr_with(
+                    "The workflows could not be saved: {error}",
+                    &[("error", &error)],
+                ));
+            }
+        }
+        Request::Move(id, offset) => {
+            let moved = app.workflows.borrow_mut().move_by(&id, offset, &now());
+            if moved && let Err(error) = saved(app) {
+                app.toast(&error);
+            }
+        }
+        Request::Delete(id) => {
+            let app = Rc::clone(app);
+            glib::spawn_future_local(async move { confirm_delete(&app, &id, None).await });
+        }
+    }
+}
+
+/// Asks before a workflow is deleted, over `parent` or the window. Returns
+/// whether it was.
+pub(super) async fn confirm_delete(app: &Rc<App>, id: &str, parent: Option<&adw::Dialog>) -> bool {
+    let Some(name) = app.workflows.borrow().get(id).map(|w| w.name.clone()) else {
+        return false;
+    };
+    let alert = adw::AlertDialog::new(
+        Some(&tr("Delete Workflow?")),
+        Some(&tr_with(
+            "“{name}” is removed from the workflows.",
+            &[("name", &name)],
+        )),
+    );
+    alert.add_responses(&[("cancel", &tr("Cancel")), ("delete", &tr("Delete"))]);
+    alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    alert.set_default_response(Some("cancel"));
+    alert.set_close_response("cancel");
+    let answer = match parent {
+        Some(dialog) => alert.choose_future(Some(dialog)).await,
+        None => alert.choose_future(Some(&app.ui.window.window)).await,
+    };
+    if answer != "delete" {
+        return false;
+    }
+    app.workflows.borrow_mut().remove(id);
+    if let Err(error) = saved(app) {
+        app.toast(&error);
+    }
+    true
+}
+
+/// The language model that workflows use when they choose none.
+pub(super) fn default_model(app: &App) -> Option<ModelChoice> {
+    wf::default_models(app.settings.borrow().value(wf::DEFAULT_MODELS))
+        .into_iter()
+        .next()
+}
+
+/// The providers as the default model rows list them: the known ones, and a
+/// chosen one that is gone, so the choice stays.
+fn listed_providers(app: &App) -> Vec<(String, String)> {
+    let mut listed: Vec<(String, String)> = language_model::known_providers(app)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.info.id, p.info.name))
+        .collect();
+    if let Some(default) = default_model(app)
+        && !listed.iter().any(|(id, _)| *id == default.provider_id)
+    {
+        let name = tr_with(
+            "{provider} (not available)",
+            &[("provider", &default.provider_id)],
+        );
+        listed.push((default.provider_id, name));
+    }
+    listed
+}
+
+fn provider(app: &App, id: &str) -> Option<Provider> {
+    language_model::known_providers(app)?
+        .into_iter()
+        .find(|p| p.info.id == id)
+}
+
+/// The models of a provider as the rows list them, with a chosen one that it
+/// does not list.
+pub(super) fn listed_models(
+    provider: Option<&Provider>,
+    chosen: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut listed: Vec<(String, String)> = provider
+        .map(|p| {
+            p.info
+                .models
+                .iter()
+                .map(|m| (m.id.clone(), m.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(chosen) = chosen
+        && !listed.iter().any(|(id, _)| id == chosen)
+    {
+        listed.push((chosen.to_owned(), chosen.to_owned()));
+    }
+    listed
+}
+
+fn show_default_model(app: &App) {
+    let known = language_model::known_providers(app);
+    let default = default_model(app);
+    let providers = listed_providers(app);
+    let chosen = default.as_ref().and_then(|d| {
+        providers
+            .iter()
+            .position(|(id, _)| *id == d.provider_id)
+            .map(|i| i as u32 + 1)
+    });
+    let current = default.as_ref().and_then(|d| provider(app, &d.provider_id));
+    let models = listed_models(
+        current.as_ref(),
+        default.as_ref().and_then(|d| d.model_id.as_deref()),
+    );
+    let model = default
+        .as_ref()
+        .and_then(|d| d.model_id.as_deref())
+        .and_then(|m| models.iter().position(|(id, _)| id == m))
+        .map_or(0, |i| i as u32 + 1);
+    let description = match &known {
+        None => tr("Looking for language models…"),
+        Some(list) if list.is_empty() => tr(
+            "No language models found. Add a server profile with a language model on the OpenAI Compatible page.",
+        ),
+        Some(_) => tr(
+            "Workflows that choose no language model use this one. Automatic uses the first one that is set up.",
+        ),
+    };
+    let names: Vec<String> = providers.into_iter().map(|(_, name)| name).collect();
+    let model_names: Vec<String> = models.into_iter().map(|(_, name)| name).collect();
+    app.filling_pickers.set(true);
+    app.ui.workflows.show_models(
+        &names,
+        chosen.unwrap_or(0),
+        &model_names,
+        model,
+        &description,
+    );
+    app.filling_pickers.set(false);
+}
+
+/// Saves the default model the rows show. `model` when only its model changed.
+fn choose_default(app: &Rc<App>, model: bool) {
+    if app.filling_pickers.get() {
+        return;
+    }
+    let page = &app.ui.workflows;
+    let providers = listed_providers(app);
+    let previous = default_model(app);
+    let choice = (page.default_provider.selected() as usize)
+        .checked_sub(1)
+        .and_then(|i| providers.get(i))
+        .map(|(id, _)| {
+            let same = previous.as_ref().is_some_and(|p| p.provider_id == *id);
+            let current = provider(app, id);
+            let models = listed_models(
+                current.as_ref(),
+                previous
+                    .as_ref()
+                    .filter(|_| same)
+                    .and_then(|p| p.model_id.as_deref()),
+            );
+            let model_id = if model && same {
+                (page.default_model.selected() as usize)
+                    .checked_sub(1)
+                    .and_then(|i| models.get(i))
+                    .map(|(id, _)| id.clone())
+            } else if same {
+                previous.as_ref().and_then(|p| p.model_id.clone())
+            } else {
+                None
+            };
+            ModelChoice {
+                id: new_id(),
+                provider_id: id.clone(),
+                model_id,
+                effort_id: previous
+                    .as_ref()
+                    .filter(|_| same)
+                    .and_then(|p| p.effort_id.clone()),
+            }
+        });
+    let value = {
+        let settings = app.settings.borrow();
+        wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice)
+    };
+    let saved = app
+        .settings
+        .borrow_mut()
+        .set_values(vec![(wf::DEFAULT_MODELS, value)]);
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+    if !model {
+        show_default_model(app);
+    }
+}
+
+fn short_dictation_words(app: &App) -> u32 {
+    wf::short_dictation_words(app.settings.borrow().integer(wf::SHORT_DICTATION_WORDS))
+}
+
+/// A workflow's temperature as the plugin takes it; `None` leaves it to the
+/// provider's setting.
+pub(super) fn temperature(workflow: &Workflow) -> Option<Temperature> {
+    match workflow.behavior.temperature() {
+        TemperatureSetting::Inherit => None,
+        TemperatureSetting::ProviderDefault => Some(Temperature::ProviderDefault),
+        TemperatureSetting::Custom(value) => Some(Temperature::Custom { value }),
+    }
+}
+
+/// The language model's request for a workflow and its prompt.
+pub(super) fn request(
+    workflow: &Workflow,
+    system_prompt: String,
+    text: &str,
+) -> language_model::Request {
+    let (provider, model, effort) = workflow.language_model();
+    language_model::Request {
+        provider_id: provider.map(str::to_owned),
+        model: model.map(str::to_owned),
+        effort: effort.map(str::to_owned),
+        temperature: temperature(workflow),
+        system_prompt,
+        user_text: text.to_owned(),
+    }
+}
+
+/// The language a workflow's prompt names when the engine reported none:
+/// the workflow's own input language, else the one set for dictation.
+pub(super) fn configured_language<'a>(
+    workflow: &'a Workflow,
+    dictation: Option<&'a str>,
+) -> Option<&'a str> {
+    workflow
+        .behavior
+        .setting(wf::INPUT_LANGUAGE)
+        .filter(|l| !l.eq_ignore_ascii_case("auto") && !l.eq_ignore_ascii_case("inherit"))
+        .or(dictation)
+}
+
+/// Runs the workflow for a dictation into `destination` on its text, as
+/// macOS does after its steps before the language model: the first enabled
+/// workflow for the app, else the first that runs always. Dictation Only and
+/// short dictations keep the text. When the language model fails, the text
+/// stays as it was, as on macOS. `run` is the dictation, which may be
+/// cancelled meanwhile.
+pub(super) async fn process(
+    app: &Rc<App>,
+    text: String,
+    destination: &Destination,
+    detected_language: Option<&str>,
+    dictation_language: Option<&str>,
+    run: u64,
+) -> Processed {
+    let unchanged = |text: String| Processed {
+        text,
+        failed: false,
+    };
+    if text.trim().is_empty() {
+        return unchanged(text);
+    }
+    let workflow = {
+        let workflows = app.workflows.borrow();
+        match workflows.matching(destination.app_id.as_deref()) {
+            Some(found) => found.workflow.clone(),
+            None => return unchanged(text),
+        }
+    };
+    if !workflow.template().uses_language_model()
+        || wf::is_short_dictation(&text, short_dictation_words(app))
+    {
+        return unchanged(text);
+    }
+    let format = wf::resolved_output_format(
+        workflow.output.format.as_deref(),
+        destination.app_id.as_deref(),
+        destination.terminal,
+    );
+    let context = PromptContext {
+        detected_language,
+        configured_language: configured_language(&workflow, dictation_language),
+        output_format: format.as_deref(),
+        vocabulary: &[],
+    };
+    let Some(prompt) = workflow.system_prompt(&context) else {
+        return unchanged(text);
+    };
+    if !app.state.borrow().runs.is_current(run) {
+        return unchanged(text);
+    }
+    app.show_step(&tr("Processing…"));
+    match language_model::process(app, request(&workflow, prompt, &text)).await {
+        Ok(result) => Processed {
+            text: workflow.finished_result(&result),
+            failed: false,
+        },
+        Err(error) => {
+            eprintln!(
+                "typewhisper: the workflow “{}” failed: {error}",
+                workflow.name
+            );
+            Processed { text, failed: true }
+        }
+    }
+}

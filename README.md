@@ -10,8 +10,9 @@ runs on GNOME and KDE Plasma under Wayland and inside Flatpak.
 **Status: early development.** The app dictates: hold or tap a global shortcut,
 speak, and a local speech engine transcribes on the CPU and pastes the text into
 the focused app. The engines are NVIDIA Parakeet, the default, and OpenAI Whisper
-through whisper.cpp, with the model sizes of the Windows app. There are a few
-settings, but no workflows yet. The groundwork comes from a [platform spike](docs/spike-2026-11.md) on GNOME 51 and
+through whisper.cpp, with the model sizes of the Windows app. Workflows can rework
+the text with a language model from a plugin, such as a local server through the
+OpenAI Compatible plugin. The groundwork comes from a [platform spike](docs/spike-2026-11.md) on GNOME 51 and
 Plasma 6.8.
 
 After a dictation, the text is pasted into the focused app, put on the clipboard,
@@ -59,6 +60,7 @@ from the status menu frees their keys until they are resumed.
 | `crates/typewhisper` | The GTK 4 and libadwaita app, the indicator overlay on KDE Plasma and other compositors with wlr-layer-shell, the tray icon, and the KWin script that reports the focused app |
 | `crates/tw-platform` | Desktop services: microphone capture, sounds, audio ducking and media pause, global shortcuts, pasting through the portals, plugin secrets in the desktop's keyring |
 | `crates/tw-formats` | Formats shared with the macOS, Windows and iOS apps, with conformance tests against fixtures written by the Mac app |
+| `crates/tw-workflows` | Workflows as the macOS app stores and matches them, and the prompts they send to a language model |
 | `crates/tw-plugin-protocol` | Wire protocol between the app and plugin processes |
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |
 | `crates/tw-plugin-catalog` | Reads and checks the plugin catalog and picks how this installation gets each plugin; the format is in [docs/plugin-catalog.md](docs/plugin-catalog.md) |

@@ -189,7 +189,7 @@ msgstr "GNOME Software または Discover でアドオンを開けませんで�
 msgid "Close"
 msgstr "閉じる"
 
-#: crates/typewhisper/src/app/discover.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs
 msgid "Copy"
 msgstr "コピー"
 
@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr "TypeWhisper を再起動できませんでした: {error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
@@ -337,6 +337,39 @@ msgstr "{plugin} をインストールしました。"
 msgid "Open"
 msgstr "開く"
 
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
+msgstr "言語モデル「{provider}」は利用できません。ワークフローに別のモデルを選んでください。"
+
+#: crates/typewhisper/src/app/language_model.rs
+msgid "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page."
+msgstr "言語モデルが設定されていません。「OpenAI Compatible」ページで、言語モデルを含むサーバープロファイルを設定してください。"
+
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The plugin of the language model is no longer installed."
+msgstr "言語モデルのプラグインはインストールされていません。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
+msgid "{engine} answered without any text."
+msgstr "{engine} がテキストなしで応答しました。"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "“{provider}” has no language model. Choose one for the workflow or in the server profile."
+msgstr "「{provider}」には言語モデルがありません。ワークフローまたはサーバープロファイルで選んでください。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
+msgid "{engine} timed out. Try again."
+msgstr "{engine} がタイムアウトしました。もう一度お試しください。"
+
+#. Leave {error} and {plugin} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The {plugin} plugin stopped: {error}"
+msgstr "{plugin} プラグインが停止しました: {error}"
+
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
 msgstr "マイクが切断されました"
@@ -363,6 +396,447 @@ msgstr "システム標準"
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "{plugin} をアンインストールすると {packages} も削除されます。パッケージマネージャーで削除してください。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
+msgstr "えーと、会議を木曜の3時に、いや待って、4時に移したほうがいいと思う。あと、アンナにスライドを持ってくるよう頼んでくれる？ありがとう"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Low"
+msgstr "低"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Medium"
+msgstr "中"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "High"
+msgstr "高"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "X High"
+msgstr "最高"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Max"
+msgstr "最大"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/workflows.rs
+msgid "Automatic"
+msgstr "自動"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Casual"
+msgstr "カジュアル"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Friendly"
+msgstr "フレンドリー"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Professional"
+msgstr "ビジネス"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Auto-Detect"
+msgstr "自動検出"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Plain Text"
+msgstr "プレーンテキスト"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Code"
+msgstr "コード"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
+msgid "New Workflow"
+msgstr "新規ワークフロー"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Name"
+msgstr "名前"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Template fixed after creation"
+msgstr "作成後にテンプレートを固定"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Target Language"
+msgstr "翻訳先言語"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Tone"
+msgstr "トーン"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Behavior"
+msgstr "動作"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Instruction"
+msgstr "指示"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "What the language model makes of the dictation."
+msgstr "言語モデルが音声入力をどう処理するかを指定します。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Fine-Tuning"
+msgstr "微調整"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Extra rules for the language model, such as “Use British spelling.”"
+msgstr "言語モデルへの追加ルール。例:「イギリス式の綴りを使う。」"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
+msgid "Provider"
+msgstr "提供者"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/status_menu.rs
+msgid "Model"
+msgstr "モデル"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Effort"
+msgstr "推論レベル"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Temperature"
+msgstr "温度"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Provider Setting"
+msgstr "提供者の設定"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/server_profiles.rs
+msgid "Provider Default"
+msgstr "プロバイダのデフォルト"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Custom"
+msgstr "カスタム"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Temperature Value"
+msgstr "温度の値"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "From 0 to 2. Lower values give more consistent results."
+msgstr "0〜2。値が低いほど結果が安定します。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Language Model"
+msgstr "言語モデル"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Output Format"
+msgstr "出力形式"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/sounds.rs
+msgid "None"
+msgstr "なし"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictation.rs
+msgid "Output"
+msgstr "出力"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Auto-Detect asks for code in terminals and code editors, Markdown in Markdown editors, and plain text elsewhere."
+msgstr "自動検出では、ターミナルとコードエディタではコード、Markdown エディタでは Markdown、それ以外ではプレーンテキストを求めます。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/microphone.rs
+msgid "Manual"
+msgstr "手動"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr "常に"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Trigger"
+msgstr "トリガー"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Choose when this workflow runs after a dictation."
+msgstr "音声入力の後、このワークフローをいつ実行するかを選びます。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Apps"
+msgstr "アプリ"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Runs when you dictate into one of these apps. On GNOME this needs the TypeWhisper extension."
+msgstr "これらのアプリに音声入力したときに実行します。GNOME では TypeWhisper 拡張機能が必要です。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Excluded Apps"
+msgstr "除外するアプリ"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Runs in every app except these."
+msgstr "これら以外のすべてのアプリで実行します。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Run Test"
+msgstr "テストを実行"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Insert Example"
+msgstr "例を挿入"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Show Prompt"
+msgstr "プロンプトを表示"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "A real dictation this short is inserted without AI processing. The test still runs it."
+msgstr "これほど短い実際の音声入力は、AI処理なしで挿入されます。テストでは処理を実行します。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Try It Out"
+msgstr "試してみる"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Type or paste a sample dictation and run the workflow with the current settings. Nothing is saved or inserted. The test uses the workflow's language model."
+msgstr "サンプルの音声入力テキストを入力または貼り付けて、現在の設定でワークフローを実行します。保存も挿入もされません。テストにはワークフローの言語モデルを使います。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Review"
+msgstr "レビュー"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "This is how the workflow currently reads before saving."
+msgstr "保存する前のワークフローの現在の設定内容です。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Delete Workflow"
+msgstr "ワークフローを削除"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "キャンセル"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Save"
+msgstr "保存"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs
+msgid "Copied to clipboard"
+msgstr "クリップボードにコピーしました"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/workflows.rs
+msgid "Default Language Model"
+msgstr "デフォルトの言語モデル"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs
+msgid "{provider} (not available)"
+msgstr "{provider}（利用不可）"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The default language model on Workflows."
+msgstr "「ワークフロー」のデフォルトの言語モデルです。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Not set up on this computer."
+msgstr "このコンピューターでは設定されていません。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Please select at least one app."
+msgstr "少なくとも1つのアプリを選択してください。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Translation workflows need a target language."
+msgstr "翻訳ワークフローには翻訳先言語が必要です。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Custom workflows need an instruction or fine-tuning text."
+msgstr "カスタムワークフローには、指示または微調整用のテキストが必要です。"
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} is kept as {template} but never runs automatically after dictation."
+msgstr "{name} は {template} として保持されますが、音声入力の後に自動では実行されません。"
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs always as {template}."
+msgstr "{name} は常に {template} として実行されます。"
+
+#. Leave {apps} and {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs always as {template}, except in {apps}."
+msgstr "{name} は {apps} 以外で常に {template} として実行されます。"
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} once you select apps."
+msgstr "アプリを選択すると、{name} は {template} として実行されます。"
+
+#. Leave {apps} and {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} in {apps}."
+msgstr "{name} は {apps} で {template} として実行されます。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Enter an instruction or fine-tuning text first."
+msgstr "先に指示または微調整のテキストを入力してください。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "It never runs automatically after dictation."
+msgstr "音声入力の後に自動では実行されません。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Runs when no workflow for the app in front matches."
+msgstr "前面のアプリに合うワークフローがないときに実行します。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The websites and hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
+msgstr "このワークフローが macOS から引き継いだ Web サイトとホットキーは保持されますが、Linux ではまだ使用されません。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Hide Prompt"
+msgstr "プロンプトを隠す"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Result"
+msgstr "結果"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard Changes?"
+msgstr "変更を破棄しますか？"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The changes to this workflow are not saved."
+msgstr "このワークフローの変更は保存されていません。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+msgid "Keep Editing"
+msgstr "編集を続ける"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard"
+msgstr "破棄"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/workflows.rs
+msgid "The workflows could not be saved: {error}"
+msgstr "ワークフローを保存できませんでした: {error}"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Cleaned Text"
+msgstr "整形済みテキスト"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Translation"
+msgstr "翻訳"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Email Reply"
+msgstr "メール返信"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Meeting Notes"
+msgstr "議事録"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Checklist"
+msgstr "チェックリスト"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Summary"
+msgstr "要約"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Dictation Only"
+msgstr "音声入力のみ"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Custom Workflow"
+msgstr "カスタムワークフロー"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Clean up dictated text for readability and punctuation."
+msgstr "音声入力されたテキストの句読点を補い、読みやすく整形します。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Translate dictated text into the target language."
+msgstr "音声入力したテキストを翻訳先言語に翻訳します。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Turn dictated notes into a reply email."
+msgstr "音声入力したメモを返信メールに変換します。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Structure dictated notes into a meeting summary."
+msgstr "音声入力したメモを議事録として構造化します。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Extract action items into a checklist."
+msgstr "アクションアイテムを抽出してチェックリストを作成します。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Extract structured data as JSON."
+msgstr "構造化データをJSONとして抽出します。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Condense dictated text into a concise summary."
+msgstr "音声入力されたテキストを簡潔な要約にまとめます。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Transcribe and insert without a language model."
+msgstr "言語モデルを使わずに文字起こしして挿入します。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Start with a flexible workflow draft."
+msgstr "柔軟なワークフローの下書きから開始します。"
+
+#. Leave {apps} as it is.
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Always, except in {apps}"
+msgstr "常に（{apps} を除く）"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Websites, not supported on Linux yet"
+msgstr "Web サイト（Linux では未対応）"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "No apps selected yet"
+msgstr "アプリがまだ選択されていません"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey, not supported on Linux yet"
+msgstr "ホットキー（Linux では未対応）"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Delete Workflow?"
+msgstr "ワークフローを削除しますか？"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/workflows.rs
+msgid "“{name}” is removed from the workflows."
+msgstr "「{name}」をワークフローから削除します。"
+
+#: crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/server_profiles.rs
+msgid "Delete"
+msgstr "削除"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Looking for language models…"
+msgstr "言語モデルを検索しています…"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "No language models found. Add a server profile with a language model on the OpenAI Compatible page."
+msgstr "言語モデルが見つかりません。「OpenAI Compatible」ページで、言語モデルを含むサーバープロファイルを追加してください。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Workflows that choose no language model use this one. Automatic uses the first one that is set up."
+msgstr "言語モデルを選んでいないワークフローはこのモデルを使います。「自動」では、最初に設定されているモデルを使います。"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Processing…"
+msgstr "処理中…"
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -528,10 +1002,6 @@ msgstr "{plugin} はディクテーションのエンジンとして使用中で
 msgid "Disable {plugin}?"
 msgstr "{plugin} を無効にしますか？"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "キャンセル"
-
 #: crates/typewhisper/src/app.rs
 msgid "Disable"
 msgstr "無効にする"
@@ -617,8 +1087,16 @@ msgid "The speech model stopped. Starting it again…"
 msgstr "音声モデルが停止しました。再起動しています…"
 
 #: crates/typewhisper/src/app.rs
-msgid "Copied to clipboard"
-msgstr "クリップボードにコピーしました"
+msgid "AI post-processing failed. Raw transcription inserted."
+msgstr "AI後処理に失敗しました。未処理の文字起こしを挿入しました。"
+
+#: crates/typewhisper/src/app.rs
+msgid "AI post-processing failed. Raw transcription copied to the clipboard."
+msgstr "AI後処理に失敗しました。未処理の文字起こしをクリップボードにコピーしました。"
+
+#: crates/typewhisper/src/app.rs
+msgid "AI post-processing failed."
+msgstr "AI後処理に失敗しました。"
 
 #: crates/typewhisper/src/app.rs
 msgid "Not inserted. Copy the text from the review window."
@@ -731,11 +1209,6 @@ msgstr "{engine} に接続できませんでした。インターネット接続
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/cloud.rs
-msgid "{engine} timed out. Try again."
-msgstr "{engine} がタイムアウトしました。もう一度お試しください。"
-
-#. Leave {engine} as it is.
-#: crates/typewhisper/src/cloud.rs
 msgid "Recording exceeds {engine}'s upload limit. Use a shorter recording."
 msgstr "録音が {engine} のアップロード上限を超えています。より短い録音を使用してください。"
 
@@ -758,11 +1231,6 @@ msgstr "{engine} はAPIキーを必要としていますが、キーはHTTPS経�
 #: crates/typewhisper/src/cloud.rs
 msgid "{engine} stopped its answer at its token limit."
 msgstr "{engine} がトークン上限で回答を打ち切りました。"
-
-#. Leave {engine} as it is.
-#: crates/typewhisper/src/cloud.rs
-msgid "{engine} answered without any text."
-msgstr "{engine} がテキストなしで応答しました。"
 
 #: crates/typewhisper/src/cloud.rs crates/typewhisper/src/server_profiles.rs
 msgid "API Key"
@@ -1459,6 +1927,14 @@ msgid "Cancellation behavior"
 msgstr "キャンセル方法"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Skip AI post-processing"
+msgstr "AIによる後処理をスキップ"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Dictations with fewer words than this skip the language model of the matching workflow, which still controls the output. 0 turns this off."
+msgstr "これより少ない単語数の音声入力では、該当するワークフローの言語モデルをスキップします。出力は引き続きそのワークフローが制御します。0 でオフになります。"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Strategy"
 msgstr "処理方法"
 
@@ -1501,10 +1977,6 @@ msgstr "デスクトップのキーボード設定で別のショートカット
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native"
 msgstr "ネイティブ"
-
-#: crates/typewhisper/src/pages/advanced.rs
-msgid "Automatic"
-msgstr "自動"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Fallback"
@@ -1572,10 +2044,6 @@ msgstr "ネイティブで動作"
 msgid "Default Engine"
 msgstr "デフォルトエンジン"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
-msgid "Model"
-msgstr "モデル"
-
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Download"
 msgstr "ダウンロード"
@@ -1637,10 +2105,6 @@ msgid "Pastes only while the text field that was active when recording started s
 msgstr "録音開始時にアクティブだったテキスト入力欄にフォーカスがある間だけ貼り付けます。アプリがその入力欄を公開していない場合は、代わりにそのウィンドウで判断します。それ以外の場合は、別の場所に貼り付けずに結果を確認用に開きます。"
 
 #: crates/typewhisper/src/pages/dictation.rs
-msgid "Output"
-msgstr "出力"
-
-#: crates/typewhisper/src/pages/dictation.rs
 msgid "Terminal Apps"
 msgstr "ターミナルアプリ"
 
@@ -1655,10 +2119,6 @@ msgstr "有効にすると、TypeWhisper は対象アプリのルールと利用
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Normalize spoken numbers to digits"
 msgstr "話し言葉の数字を数値に変換"
-
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Always"
-msgstr "常に"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "10 and above"
@@ -1991,7 +2451,7 @@ msgstr "接続解除"
 msgid "No more microphones"
 msgstr "追加できるマイクはありません"
 
-#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/pages/workflows.rs
 msgid "Move Up"
 msgstr "上へ移動"
 
@@ -2000,7 +2460,7 @@ msgstr "上へ移動"
 msgid "Move {microphone} up"
 msgstr "{microphone} を上へ移動"
 
-#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/pages/workflows.rs
 msgid "Move Down"
 msgstr "下へ移動"
 
@@ -2029,10 +2489,6 @@ msgstr "オフ"
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr "自動（Whisperモード）"
-
-#: crates/typewhisper/src/pages/microphone.rs
-msgid "Manual"
-msgstr "手動"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
@@ -2235,10 +2691,6 @@ msgstr "文字起こし"
 msgid "Transcribe the recording from {date}"
 msgstr "{date}の録音を文字起こし"
 
-#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
-msgid "Discard"
-msgstr "破棄"
-
 #. Leave {date} as it is.
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Discard the recording from {date}"
@@ -2380,6 +2832,39 @@ msgstr "完了"
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "言語を選択"
+
+#: crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "ワークフロー"
+
+#: crates/typewhisper/src/pages/workflows.rs
+msgid "After a dictation, the first enabled workflow for the app in front runs, else the first one that runs always."
+msgstr "音声入力の後、前面のアプリ用に有効になっている最初のワークフローが実行されます。ない場合は、常に実行される最初のワークフローが実行されます。"
+
+#: crates/typewhisper/src/pages/workflows.rs
+msgid "No Workflows Yet"
+msgstr "ワークフローがまだありません"
+
+#: crates/typewhisper/src/pages/workflows.rs
+msgid "Start with a concrete outcome, such as cleaned text or a translation, and choose when it runs."
+msgstr "整形済みテキストや翻訳など具体的な結果から始め、いつ実行するかを選びます。"
+
+#: crates/typewhisper/src/pages/workflows.rs
+msgid "Create First Workflow"
+msgstr "最初のワークフローを作成"
+
+#. Leave {workflow} as it is.
+#: crates/typewhisper/src/pages/workflows.rs
+msgid "Enable {workflow}"
+msgstr "{workflow} を有効にする"
+
+#: crates/typewhisper/src/pages/workflows.rs
+msgid "Edit"
+msgstr "編集"
+
+#: crates/typewhisper/src/pages/workflows.rs
+msgid "More"
+msgstr "その他"
 
 #: crates/typewhisper/src/recovery.rs
 msgid "Immediately (disable recovery)"
@@ -2527,10 +3012,6 @@ msgid "When this profile is the engine, recorded audio is sent to this server fo
 msgstr "このプロファイルをエンジンにすると、録音した音声は文字起こしのためにこのサーバーへ送信されます。"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Provider Default"
-msgstr "プロバイダのデフォルト"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "LLM Model"
 msgstr "LLMモデル"
 
@@ -2551,44 +3032,8 @@ msgid "Provider Default omits reasoning. Other values send reasoning: { effort: 
 msgstr "プロバイダーのデフォルトではreasoningを送信しません。その他の値ではreasoning: { effort: ... }を/v1/responsesに送信します。"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Low"
-msgstr "低"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Medium"
-msgstr "中"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "High"
-msgstr "高"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "X High"
-msgstr "最高"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Max"
-msgstr "最大"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Temperature"
-msgstr "温度"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "Provider Default sends no temperature override."
 msgstr "プロバイダーのデフォルトでは温度を指定しません。"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Custom"
-msgstr "カスタム"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Temperature Value"
-msgstr "温度の値"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "From 0 to 2. Lower values give more consistent results."
-msgstr "0〜2。値が低いほど結果が安定します。"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Provider Thinking Extension"
@@ -2611,20 +3056,12 @@ msgid "Send Test Prompt"
 msgstr "テストプロンプトを送信"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Language Model"
-msgstr "言語モデル"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "For text processing. The test prompt sends a short question to the LLM model above."
 msgstr "テキスト処理に使います。テストプロンプトは、上のLLMモデルに短い質問を送信します。"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Delete Profile"
 msgstr "プロファイルを削除"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Save"
-msgstr "保存"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "New Profile"
@@ -2661,16 +3098,8 @@ msgid "Answer from {model}"
 msgstr "{model}からの回答"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Discard Changes?"
-msgstr "変更を破棄しますか？"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "The changes to this profile are not saved."
 msgstr "このプロファイルの変更は保存されていません。"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Keep Editing"
-msgstr "編集を続ける"
 
 #. Leave {name} as it is.
 #: crates/typewhisper/src/server_profiles.rs
@@ -2680,10 +3109,6 @@ msgstr "「{name}」を削除しますか？"
 #: crates/typewhisper/src/server_profiles.rs
 msgid "The profile and its saved API key are removed."
 msgstr "プロファイルと保存されたAPIキーが削除されます。"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Delete"
-msgstr "削除"
 
 #: crates/typewhisper/src/server_profiles.rs
 msgid "Enter a server URL that starts with http:// or https://."
@@ -2738,10 +3163,6 @@ msgstr "文字起こし成功"
 #: crates/typewhisper/src/sounds.rs
 msgid "Error"
 msgstr "エラー"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "None"
-msgstr "なし"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Recording Start"
@@ -2903,10 +3324,6 @@ msgstr "辞書"
 #: crates/typewhisper/src/window.rs
 msgid "Snippets"
 msgstr "スニペット"
-
-#: crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "ワークフロー"
 
 #: crates/typewhisper/src/window.rs
 msgid "Premium"
