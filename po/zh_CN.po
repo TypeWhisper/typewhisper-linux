@@ -4204,6 +4204,10 @@ msgstr "支持 99 种语言的本地语音识别"
 msgid "Cloud speech recognition with AssemblyAI"
 msgstr "通过 AssemblyAI 进行云端语音识别"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr "通过 Deepgram 进行云端语音识别"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
 msgid "Cloud speech recognition with Gladia"
 msgstr "通过 Gladia 进行云端语音识别"
@@ -4219,6 +4223,10 @@ msgstr "通过 OpenAI 进行云端语音识别"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "来自 OpenAI 兼容服务器的语音识别和语言模型"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr "通过 OpenRouter 进行云端语音识别"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
 msgid "Cloud speech recognition with Speechmatics"

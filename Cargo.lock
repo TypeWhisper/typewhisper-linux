@@ -2671,6 +2671,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tw-plugin-deepgram"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
+]
+
+[[package]]
 name = "tw-plugin-gladia"
 version = "0.1.0"
 dependencies = [
@@ -2716,6 +2726,16 @@ dependencies = [
  "tw-openai-transcription",
  "tw-plugin-protocol",
  "ureq 3.5.2",
+]
+
+[[package]]
+name = "tw-plugin-openrouter"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde_json",
+ "tw-cloud-plugin",
+ "tw-openai-transcription",
 ]
 
 [[package]]
