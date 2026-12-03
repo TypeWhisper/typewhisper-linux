@@ -37,6 +37,49 @@ const HAN_FRACTIONAL_DIGITS: &[char] = &[
     '零', '〇', '一', '二', '两', '兩', '三', '四', '五', '六', '七', '八', '九',
 ];
 const CJK_NUMBER_CHARACTERS: &str = "零〇一二两兩三四五六七八九十百千万萬亿億点點負负";
+/// Counters and units after which a Han numeral is a number, in Chinese and
+/// Japanese, as in 二十三个 or 千円. Characters that often continue a word
+/// that starts with a numeral are missing: 家, 里, 头, 代 and 位, for 百家,
+/// 千里, 千头万绪, 千代田 and 十位数.
+const HAN_COUNTERS: &[&str] = &[
+    // Things and people.
+    "个", "個", "箇", "人", "名", "件", "本", "枚", "台", "辆", "輛", "只", "隻", "条", "條", "张",
+    "張", "册", "冊", "匹", "杯", "瓶", "碗", "盒", "箱", "袋", "双", "雙", "套", "份", "种", "種",
+    "类", "類", "样", "樣", "项", "項", "组", "組", "队", "隊", "班", "页", "頁", "章", "节", "節",
+    "课", "課", "题", "題", "道", "场", "場", "届", "屆", "期", "层", "層", "楼", "樓", "階",
+    // Times.
+    "次", "回", "遍", "趟", "倍", "岁", "歲", "歳", "才", "年", "月", "日", "号", "號", "天", "周",
+    "週", "星期", "世纪", "世紀", "小时", "小時", "时", "時", "分", "秒",
+    // Money and measures.
+    "元", "円", "块", "塊", "角", "美元", "欧元", "歐元", "英镑", "英鎊", "港币", "港幣", "米",
+    "公里", "公尺", "厘米", "公分", "毫米", "公斤", "斤", "克", "吨", "噸", "升", "毫升", "度",
+    // Approximations, as in 一百多个 or 三十几岁.
+    "多", "余", "餘", "几", "幾",
+];
+/// Words that start with a Han numeral and a counter but are no number,
+/// such as 十分 ("enough", "very") and 万歳 ("hurray").
+const HAN_WORDS_WITH_COUNTERS: &[&str] = &[
+    "十分",
+    "百分",
+    "千分",
+    "十二分",
+    "万人",
+    "萬人",
+    "百人一首",
+    "十人十色",
+    "万年",
+    "萬年",
+    "万歳",
+    "萬歳",
+    "万岁",
+    "萬歲",
+    "千歳",
+    "百日",
+    "千日",
+    "百度",
+    "千层",
+    "千層",
+];
 
 /// Whether there are number words for `language`.
 pub fn supports(language: &str) -> bool {
@@ -337,6 +380,9 @@ fn parse_number(
         return None;
     }
     let final_token = words.tokens[word + parsed.consumed_words - 1];
+    if parser.is_none() && is_part_of_han_word(tokens, index, final_token + 1) {
+        return None;
+    }
     Some(ParsedNumber {
         words: parsed,
         end_index: final_token + 1,
@@ -523,6 +569,55 @@ fn should_preserve_han_run_after_period(text: &str) -> bool {
         .all(|c| HAN_LARGE_UNITS.contains(&c))
 }
 
+/// Whether the Han numeral in `tokens[start..end]` is part of a word or
+/// name rather than a number, as the 千 of 千葉県 or the 十 of 十分に
+/// ("enough"). Without a dictionary this errs towards keeping the
+/// characters. A numeral is a number before a counter such as 个 or 円,
+/// before kana if it has a digit in it (二十三の, but not 万が一), and where
+/// it stands on its own, unless it is a bare unit such as 十 or 千万 right
+/// after another Han character (秋千). The macOS app converts them all.
+fn is_part_of_han_word(tokens: &[Token], start: usize, end: usize) -> bool {
+    let numeral: String = tokens[start..end]
+        .iter()
+        .filter(|token| token.kind == TokenKind::CjkNumber)
+        .map(|token| token.text.as_str())
+        .collect();
+    let following: String = tokens[end..]
+        .iter()
+        .flat_map(|token| token.text.chars())
+        .take(4)
+        .collect();
+    if HAN_WORDS_WITH_COUNTERS.iter().any(|word| {
+        word.strip_prefix(numeral.as_str())
+            .is_some_and(|rest| !rest.is_empty() && following.starts_with(rest))
+    }) {
+        return true;
+    }
+
+    // マイナス before the numeral makes it a number.
+    let bare = tokens[start].kind == TokenKind::CjkNumber && is_bare_han_unit_run(&numeral);
+    match following.chars().next() {
+        Some(next) if is_han(next) => !HAN_COUNTERS
+            .iter()
+            .any(|counter| following.starts_with(counter)),
+        Some(next) if is_kana(next) => bare,
+        _ => {
+            bare && start
+                .checked_sub(1)
+                .and_then(|previous| tokens[previous].text.chars().next_back())
+                .is_some_and(is_han)
+        }
+    }
+}
+
+fn is_han(character: char) -> bool {
+    HAN.is_match(character.encode_utf8(&mut [0; 4]))
+}
+
+fn is_kana(character: char) -> bool {
+    KANA.is_match(character.encode_utf8(&mut [0; 4]))
+}
+
 fn is_bare_han_unit_run(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| HAN_UNITS.contains(&c))
 }
@@ -531,6 +626,11 @@ fn is_bare_han_unit_run(text: &str) -> bool {
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Nd}+$").expect("valid"));
 /// Letters and marks, as Foundation's `letters`.
 static LETTERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{M}]+$").expect("valid"));
+/// A Han character: kanji or hanzi.
+static HAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Han}$").expect("valid"));
+/// A hiragana or katakana character.
+static KANA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\p{Hiragana}\p{Katakana}]$").expect("valid"));
 
 fn token_kind(grapheme: &str) -> TokenKind {
     let mut chars = grapheme.chars();

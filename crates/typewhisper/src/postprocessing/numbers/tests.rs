@@ -796,3 +796,46 @@ fn english_compound_ordinals_are_read_as_a_whole() {
         "200th anniversary"
     );
 }
+
+// Linux addition: a Han numeral inside a word or name stays. The macOS app
+// writes 1000葉県 and 10分に.
+#[test]
+fn han_numerals_inside_words_stay() {
+    for (spoken, language) in [
+        ("千葉県に住んでいます", "ja"),
+        ("十分に確認してください", "ja"),
+        ("万が一のために", "ja"),
+        ("万歳と叫んだ", "ja"),
+        ("五十嵐さんと八百屋に行った", "ja"),
+        ("千歳空港", "ja"),
+        ("这个问题十分重要", "zh"),
+        ("你千万别忘了", "zh"),
+        ("我们去荡秋千", "zh"),
+        ("百分之", "zh"),
+        ("用百度搜索", "zh"),
+    ] {
+        assert_eq!(n(spoken, language), spoken, "{language}: {spoken}");
+    }
+}
+
+#[test]
+fn han_numbers_before_counters_kana_and_punctuation_convert() {
+    for (spoken, language, expected) in [
+        ("千円です", "ja", "1000円です"),
+        ("三十分後に", "ja", "30分後に"),
+        ("十時に会いましょう", "ja", "10時に会いましょう"),
+        ("二十三の例", "ja", "23の例"),
+        ("百人以上", "ja", "100人以上"),
+        ("一万人", "ja", "10000人"),
+        ("十。", "ja", "10。"),
+        ("十分钟", "zh", "十分钟"),
+        ("二十分钟", "zh", "20分钟"),
+        ("一百多个人", "zh", "100多个人"),
+        ("百分之五十", "zh", "百分之50"),
+        ("第十名", "zh", "第10名"),
+        ("三千米", "zh", "3000米"),
+        ("マイナス 十", "ja", "-10"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
