@@ -101,7 +101,8 @@ impl KeyGroup {
         self.row.set_subtitle(&status.subtitle);
         self.icon.set_icon_name(Some(status.icon));
         self.icon.set_css_classes(&[status.tone]);
-        self.group.set_description(Some(&status.device));
+        self.group
+            .set_description(Some(&plain_description(&status.device)));
     }
 
     pub fn show_hint(&self, hint: Option<&str>) {
@@ -125,6 +126,12 @@ impl KeyGroup {
         self.refresh.set_sensitive(!busy);
         self.deactivate.set_sensitive(!busy);
     }
+}
+
+/// A group's description takes markup, and the name of a computer or user
+/// may hold an `&` or a `<`, so the whole text is escaped.
+fn plain_description(text: &str) -> gtk::glib::GString {
+    gtk::glib::markup_escape_text(text)
 }
 
 fn last_four(hint: &str) -> &str {
@@ -317,6 +324,15 @@ impl LicensePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_the_device_description_as_plain_text() {
+        assert_eq!(
+            plain_description("Activated on this device as “workstation (R&D)”."),
+            "Activated on this device as “workstation (R&amp;D)”."
+        );
+        assert_eq!(plain_description("<b>ada</b>"), "&lt;b&gt;ada&lt;/b&gt;");
+    }
 
     #[test]
     fn names_the_last_four_characters_of_a_hint() {
