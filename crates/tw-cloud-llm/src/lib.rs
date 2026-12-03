@@ -63,7 +63,7 @@ pub struct Efforts {
 pub type Values = serde_json::Map<String, Value>;
 
 /// One request, with its model and settings decided.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Request<'a> {
     pub api_key: &'a str,
     pub model: &'a str,
@@ -76,6 +76,22 @@ pub struct Request<'a> {
     pub timeout: Duration,
     /// The plugin's settings, for those only the service knows.
     pub settings: &'a Values,
+}
+
+/// Keeps the API key out of logs and panic messages.
+impl std::fmt::Debug for Request<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("api_key", &"…")
+            .field("model", &self.model)
+            .field("system_prompt", &self.system_prompt)
+            .field("user_text", &self.user_text)
+            .field("temperature", &self.temperature)
+            .field("effort", &self.effort)
+            .field("timeout", &self.timeout)
+            .field("settings", &self.settings)
+            .finish()
+    }
 }
 
 /// A language model service.
@@ -228,18 +244,40 @@ impl<S: Service> LanguageModels<S> {
         self.values = settings.values.clone();
     }
 
-    /// The models on offer: the fetched list, else the plugin's own.
+    /// The models on offer: the fetched list, else the plugin's own. A list
+    /// fetched before the service retired a model can still hold it; it
+    /// offers the successor in its place, once, as macOS does.
     fn model_list(&self) -> Vec<(String, String)> {
         let fetched = self.models.models();
         if fetched.is_empty() {
-            self.service
+            return self
+                .service
                 .models()
                 .iter()
                 .map(|m| (m.id.to_owned(), m.name.to_owned()))
-                .collect()
-        } else {
-            fetched.into_iter().map(|m| (m.id, m.name)).collect()
+                .collect();
         }
+        let mut listed: Vec<(String, String)> = Vec::with_capacity(fetched.len());
+        for model in fetched {
+            let (id, name) = match self.service.successor(&model.id) {
+                Some(successor) => (successor.to_owned(), self.model_name(successor)),
+                None => (model.id, model.name),
+            };
+            if !listed.iter().any(|(listed, _)| *listed == id) {
+                listed.push((id, name));
+            }
+        }
+        listed
+    }
+
+    /// The name the plugin gives a model it knows, else its ID.
+    fn model_name(&self, id: &str) -> String {
+        self.service
+            .models()
+            .iter()
+            .find(|m| m.id == id)
+            .map_or(id, |m| m.name)
+            .to_owned()
     }
 
     /// The model a request without one uses: the one chosen in the settings

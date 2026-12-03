@@ -611,6 +611,10 @@ mod tests {
                 "429 Too Many Requests",
                 r#"{"error":{"message":"Rate limit reached for model","type":"tokens"}}"#.into(),
             ),
+            (
+                "200 OK",
+                r#"{"choices":[{"message":{"content":"Hallo."},"finish_reason":"stop"}]}"#.into(),
+            ),
         ]);
         let mut plugin = Plugin::with_chat(ENDPOINT, GroqChat::at(&format!("{url}/openai/v1")));
         let replies = exchange(
@@ -627,6 +631,11 @@ mod tests {
                 (
                     LLM_PROCESS,
                     json!({"providerId": "Groq", "systemPrompt": "", "userText": "again"}),
+                ),
+                (
+                    LLM_PROCESS,
+                    json!({"providerId": "Groq", "model": "qwen/qwen3.8-27b", "effort": "none",
+                           "systemPrompt": "", "userText": "Qwen"}),
                 ),
             ],
         );
@@ -651,6 +660,11 @@ mod tests {
         let sent = received.recv().unwrap().json();
         assert_eq!(sent["model"], "openai/gpt-oss-120b");
         assert!(sent.get("temperature").is_none() && sent.get("reasoning_effort").is_none());
+        // Qwen hides its reasoning, as on Windows.
+        let sent = received.recv().unwrap().json();
+        assert_eq!(sent["model"], "qwen/qwen3.8-27b");
+        assert_eq!(sent["reasoning_effort"], "none");
+        assert_eq!(sent["reasoning_format"], "hidden");
     }
 
     #[test]

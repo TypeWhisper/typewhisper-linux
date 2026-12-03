@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::{Error, http};
 
 /// One request to `…/chat/completions`.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Chat<'a> {
     pub url: &'a str,
     pub api_key: &'a str,
@@ -19,11 +19,32 @@ pub struct Chat<'a> {
     pub temperature: Option<f64>,
     /// Sent as `reasoning_effort`.
     pub reasoning_effort: Option<&'a str>,
+    /// Sent as `reasoning_format`, which Groq takes for some models.
+    pub reasoning_format: Option<&'a str>,
     /// The output limit, under the parameter the service takes.
     pub max_tokens: Option<(&'a str, u32)>,
     /// The service's name, for the English messages.
     pub service: &'a str,
     pub timeout: Duration,
+}
+
+/// Keeps the API key out of logs and panic messages.
+impl std::fmt::Debug for Chat<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Chat")
+            .field("url", &self.url)
+            .field("api_key", &"…")
+            .field("model", &self.model)
+            .field("system_prompt", &self.system_prompt)
+            .field("user_text", &self.user_text)
+            .field("temperature", &self.temperature)
+            .field("reasoning_effort", &self.reasoning_effort)
+            .field("reasoning_format", &self.reasoning_format)
+            .field("max_tokens", &self.max_tokens)
+            .field("service", &self.service)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
 }
 
 impl Chat<'_> {
@@ -46,6 +67,9 @@ impl Chat<'_> {
         }
         if let Some(effort) = self.reasoning_effort.filter(|e| !e.is_empty()) {
             body.insert("reasoning_effort".into(), json!(effort));
+        }
+        if let Some(format) = self.reasoning_format.filter(|f| !f.is_empty()) {
+            body.insert("reasoning_format".into(), json!(format));
         }
         Value::Object(body)
     }
@@ -127,12 +151,14 @@ mod tests {
         let all = Chat {
             temperature: Some(0.3),
             reasoning_effort: Some("high"),
+            reasoning_format: Some("hidden"),
             max_tokens: Some(("max_completion_tokens", 4096)),
             ..chat()
         }
         .body();
         assert_eq!(all["temperature"], 0.3);
         assert_eq!(all["reasoning_effort"], "high");
+        assert_eq!(all["reasoning_format"], "hidden");
         assert_eq!(all["max_completion_tokens"], 4096);
         assert!(all.get("max_tokens").is_none());
         let empty_effort = Chat {
@@ -140,6 +166,17 @@ mod tests {
             ..chat()
         };
         assert!(empty_effort.body().get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn keeps_the_api_key_out_of_debug_output() {
+        let chat = Chat {
+            api_key: "gsk_secret",
+            ..chat()
+        };
+        let printed = format!("{chat:?}");
+        assert!(!printed.contains("gsk_secret"), "{printed}");
+        assert!(printed.contains("llama"), "{printed}");
     }
 
     #[test]

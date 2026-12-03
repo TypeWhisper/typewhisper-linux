@@ -107,22 +107,30 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The longest service reason a message carries.
+const MAX_DETAIL: usize = 200;
+
 /// `error.message`, `error` as a string, `detail` or `message` from a JSON
-/// error body, or the first 200 characters of the body.
+/// error body, else the body, at most 200 characters of it.
 pub fn error_detail(body: &str) -> String {
-    if let Ok(json) = serde_json::from_str::<Value>(body) {
-        let found = match &json["error"] {
+    let found = serde_json::from_str::<Value>(body).ok().and_then(|json| {
+        match &json["error"] {
             Value::Object(error) => error.get("message").and_then(Value::as_str),
             Value::String(error) => Some(error.as_str()),
             _ => None,
         }
         .or_else(|| json["detail"].as_str())
-        .or_else(|| json["message"].as_str());
-        if let Some(text) = found.filter(|t| !t.trim().is_empty()) {
-            return text.trim().to_owned();
-        }
-    }
-    body.trim().chars().take(200).collect()
+        .or_else(|| json["message"].as_str())
+        .filter(|t| !t.trim().is_empty())
+        .map(str::to_owned)
+    });
+    found
+        .as_deref()
+        .unwrap_or(body)
+        .trim()
+        .chars()
+        .take(MAX_DETAIL)
+        .collect()
 }
 
 #[cfg(test)]
@@ -145,5 +153,15 @@ mod tests {
         assert_eq!(model.to_rpc()["code"], REQUEST_FAILED);
         assert_eq!(Error::from_status(429, "").kind, error_kind::RATE_LIMIT);
         assert_eq!(Error::from_status(500, "").detail, None);
+    }
+
+    #[test]
+    fn cuts_a_long_reason_short() {
+        let long = "x".repeat(500);
+        assert_eq!(error_detail(&long).chars().count(), 200);
+        let json = json!({"error": {"message": format!(" {long} ")}}).to_string();
+        assert_eq!(error_detail(&json), "x".repeat(200));
+        let detail = json!({"detail": "ü".repeat(300)}).to_string();
+        assert_eq!(error_detail(&detail), "ü".repeat(200));
     }
 }

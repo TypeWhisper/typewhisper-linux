@@ -266,6 +266,56 @@ fn keeps_a_fetched_model_list_in_the_data_folder() {
 }
 
 #[test]
+fn offers_the_successor_of_a_retired_model_in_a_fetched_list() {
+    let dir = std::env::temp_dir().join(format!("tw-cloud-llm-retired-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // Fetched before the service retired a model, and listing its successor
+    // after it.
+    let kept = json!({"fetchedAt": 1, "models": [
+        {"id": "new", "name": "New"}, {"id": "retired", "name": "Retired"},
+        {"id": "small", "name": "Small 2"}, {"id": "other", "name": "Other"}
+    ]});
+    std::fs::write(dir.join("llm-models.json"), kept.to_string()).unwrap();
+    let mut models = LanguageModels::new(Fake::default());
+    models.initialize(&json!({"dataDir": dir}));
+    let listed: Vec<(String, String)> = models
+        .provider()
+        .models
+        .into_iter()
+        .map(|m| (m.id, m.name))
+        .collect();
+    let pair = |id: &str, name: &str| (id.to_owned(), name.to_owned());
+    assert_eq!(
+        listed,
+        [
+            pair("new", "New"),
+            pair("small", "Small"),
+            pair("other", "Other")
+        ]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn keeps_the_api_key_out_of_debug_output() {
+    let values = Values::new();
+    let request = Request {
+        api_key: "sk-ant-secret",
+        model: "thinker",
+        system_prompt: "Fix it.",
+        user_text: "hello",
+        temperature: None,
+        effort: Some("low"),
+        timeout: Duration::from_secs(60),
+        settings: &values,
+    };
+    let printed = format!("{request:?}");
+    assert!(!printed.contains("sk-ant-secret"), "{printed}");
+    assert!(printed.contains("thinker"), "{printed}");
+}
+
+#[test]
 fn answers_the_host_through_its_own_loop() {
     let replies = exchange(
         Fake::default(),

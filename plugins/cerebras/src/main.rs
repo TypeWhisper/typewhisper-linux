@@ -31,13 +31,8 @@ const RETIRED: &[&str] = &[
 ];
 
 /// Models whose reasoning counts against the output limit, which the Windows
-/// plugin gives room for.
-const REASONING: &[&str] = &[
-    "gpt-oss-120b",
-    "qwen-3.8-27b",
-    "zai-glm-4.7",
-    "kimi-k2.7-code",
-];
+/// plugin gives room for. Retired ones never reach a request.
+const REASONING: &[&str] = &["gpt-oss-120b", "qwen-3.8-27b", "kimi-k2.7-code"];
 
 /// The `reasoning_effort` levels Cerebras documents per model and the level
 /// it uses without one, from the macOS plugin.
@@ -158,6 +153,7 @@ impl Service for Cerebras {
             user_text: request.user_text,
             temperature: request.temperature,
             reasoning_effort: request.effort,
+            reasoning_format: None,
             max_tokens: Some(("max_completion_tokens", max_tokens(request))),
             service: "Cerebras",
             timeout: request.timeout,
@@ -241,6 +237,32 @@ mod tests {
             )[0]["result"]["capabilities"],
             json!(["llm", "settings"])
         );
+    }
+
+    #[test]
+    fn offers_no_retired_model_from_a_fetched_list() {
+        let dir = std::env::temp_dir().join(format!("tw-plugin-cerebras-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Fetched before Cerebras retired two of them, sorted by ID.
+        let kept = json!({"fetchedAt": 1, "models": [
+            {"id": "gpt-oss-120b", "name": "gpt-oss-120b"},
+            {"id": "llama3.1-8b", "name": "llama3.1-8b"},
+            {"id": "qwen-3.8-27b", "name": "qwen-3.8-27b"},
+            {"id": "zai-glm-4.7", "name": "zai-glm-4.7"}
+        ]});
+        std::fs::write(dir.join("llm-models.json"), kept.to_string()).unwrap();
+        let replies = exchange(
+            Cerebras::default(),
+            &[(
+                "initialize",
+                json!({"protocolVersion": PROTOCOL_VERSION, "dataDir": dir}),
+            )],
+        );
+        let provider = &LlmProvider::list(&replies[0]["result"])[0];
+        let ids: Vec<&str> = provider.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gpt-oss-120b", "qwen-3.8-27b"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

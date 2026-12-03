@@ -128,12 +128,20 @@ impl Service for GroqChat {
             user_text: request.user_text,
             temperature: request.temperature,
             reasoning_effort: request.effort,
+            reasoning_format: hides_reasoning(request.model).then_some("hidden"),
             max_tokens: Some(("max_tokens", tokens)),
             service: "Groq",
             timeout: request.timeout,
         }
         .send()
     }
+}
+
+/// Groq documents `raw`, the reasoning as a `<think>` block in the answer,
+/// as Qwen's default `reasoning_format`; the Windows plugin asks for
+/// `hidden` instead.
+fn hides_reasoning(model: &str) -> bool {
+    model.to_lowercase().starts_with("qwen")
 }
 
 /// The chat models of Groq's model list, by ID; Groq names them by ID.
