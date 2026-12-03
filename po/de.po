@@ -9,6 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #. Leave {error} as it is.
 #: crates/tw-platform/src/audio.rs
@@ -66,6 +67,44 @@ msgstr "Strg"
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Shift"
 msgstr "Umschalt"
+
+#: crates/typewhisper/src/announce.rs crates/typewhisper/src/sounds.rs
+msgid "Recording started"
+msgstr "Aufnahme gestartet"
+
+#: crates/typewhisper/src/announce.rs
+msgid "Recording stopped after silence, transcribing"
+msgstr "Aufnahme nach Stille beendet, wird transkribiert"
+
+#: crates/typewhisper/src/announce.rs
+msgid "Recording stopped, transcribing"
+msgstr "Aufnahme beendet, wird transkribiert"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete, {count} word"
+msgid_plural "Transcription complete, {count} words"
+msgstr[0] "Transkription abgeschlossen, {count} Wort"
+msgstr[1] "Transkription abgeschlossen, {count} Wörter"
+
+#. Leave {reason} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Error: {reason}"
+msgstr "Fehler: {reason}"
+
+#. Leave {done} and {total} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of {total} file"
+msgid_plural "Transcription complete: {done} of {total} files"
+msgstr[0] "Transkription abgeschlossen: {done} von {total} Datei"
+msgstr[1] "Transkription abgeschlossen: {done} von {total} Dateien"
+
+#. Leave {failed} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "{failed} failed"
+msgid_plural "{failed} failed"
+msgstr[0] "{failed} fehlgeschlagen"
+msgstr[1] "{failed} fehlgeschlagen"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
@@ -3886,10 +3925,6 @@ msgstr "Stoppt in 1 Sekunde. Sprich weiter, um fortzufahren."
 #: crates/typewhisper/src/silence.rs
 msgid "Stopping in {seconds} seconds. Keep talking to continue."
 msgstr "Stoppt in {seconds} Sekunden. Sprich weiter, um fortzufahren."
-
-#: crates/typewhisper/src/sounds.rs
-msgid "Recording started"
-msgstr "Aufnahme gestartet"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"

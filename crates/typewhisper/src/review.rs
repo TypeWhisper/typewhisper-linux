@@ -11,8 +11,12 @@ use tw_platform::i18n::tr;
 
 use crate::output::ReviewReason;
 
-/// Opens a window with `text`.
-pub fn show(application: Option<&gtk::Application>, text: &str, reason: ReviewReason) {
+/// Opens a window with `text`, and returns it.
+pub fn show(
+    application: Option<&gtk::Application>,
+    text: &str,
+    reason: ReviewReason,
+) -> adw::Window {
     let message = gtk::Label::builder()
         .label(reason.message())
         .wrap(true)
@@ -109,4 +113,5 @@ pub fn show(application: Option<&gtk::Application>, text: &str, reason: ReviewRe
     // The copy button has the focus, as on Windows, so Enter copies at once.
     GtkWindowExt::set_focus(&window, Some(&copy));
     window.present();
+    window
 }

@@ -596,6 +596,19 @@ impl SettingsWindow {
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
+    /// What says an announcement to a screen reader: the window while it
+    /// shows, else the toast overlay inside it. GTK 4.20 sends nothing for a
+    /// window once it is closed, but still does for a widget in it that a
+    /// screen reader has seen, as libadwaita's toasts in a closed window are
+    /// said. Before the window first shows, nothing is said either way.
+    pub fn speaker(&self) -> gtk::Widget {
+        if self.window.is_visible() {
+            self.window.clone().upcast()
+        } else {
+            self.toasts.clone().upcast()
+        }
+    }
+
     /// A toast whose text wraps to more lines, for a notice that must be
     /// read in full, such as where to change a setting. It stays 10 seconds.
     pub fn toast_long(&self, text: &str) {

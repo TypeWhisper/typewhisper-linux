@@ -40,6 +40,7 @@ use tw_plugin_host::{Host, InstalledPlugin, PluginError, PluginProcess, discover
 use tw_plugin_protocol::{PluginSettings, SpokenLanguages, TranscriptionOptions, error_kind};
 
 use crate::APP_ID;
+use crate::announce::{self, Urgency};
 use crate::cloud::{self, ApiKeyGroup};
 use crate::engine_setup::{
     AutoUnload, CallError, Configured, Effect, Ending, EngineSetup, ForDictation, Found, Idle,
@@ -228,6 +229,11 @@ struct State {
     bridge: Option<ShellBridge>,
     /// The indicator on desktops with a layer shell; GNOME has the extension.
     overlay: Option<Overlay>,
+    /// The last announcement for screen readers, which is not said twice.
+    announcements: announce::Recent,
+    /// What the closed settings window is about to say, see
+    /// [`announce::BURST`].
+    announcement_burst: announce::Burst,
     terminal_apps: Option<Rc<TerminalApps>>,
     /// The profiles of the OpenAI-compatible engine, when its plugin is installed.
     server_profiles: Option<Rc<ServerProfiles>>,
@@ -451,6 +457,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     ));
     application.add_action(&quit);
     application.set_accels_for_action("app.quit", &["<Control>q"]);
+    // The window's own close button is no Tab stop, so the keyboard closes
+    // it as in other GNOME and KDE apps; the app keeps running.
+    application.set_accels_for_action("window.close", &["<Control>w"]);
     crate::signals::quit_on_signals(application);
 
     // libadwaita has no style for a key that is named in running text, nor
@@ -1098,13 +1107,39 @@ impl App {
     }
 
     /// Shows a result in the indicator and hides it after `duration`, unless
-    /// another state has replaced it by then.
+    /// another state has replaced it by then; with no `duration`, the
+    /// indicator hides at once. Screen readers hear it either way.
     fn indicator_feedback(self: &Rc<Self>, state: &str, text: &str, duration: Duration) {
+        self.result_feedback(state, text, None, duration);
+    }
+
+    /// Shows a dictation's result, as [`Self::indicator_feedback`], and
+    /// says how many words of the `transcript` went out.
+    fn dictation_feedback(
+        self: &Rc<Self>,
+        state: &str,
+        text: &str,
+        transcript: &str,
+        duration: Duration,
+    ) {
+        self.result_feedback(state, text, Some(transcript), duration);
+    }
+
+    fn result_feedback(
+        self: &Rc<Self>,
+        state: &str,
+        text: &str,
+        transcript: Option<&str>,
+        duration: Duration,
+    ) {
+        let (message, urgency) = announce::feedback(state, text, transcript);
         if duration.is_zero() {
             self.indicator("idle", "");
+            self.announce(&message, urgency);
             return;
         }
         self.indicator(state, text);
+        self.announce(&message, urgency);
         let generation = self.state.borrow().indicator_generation;
         let app = Rc::clone(self);
         glib::timeout_add_local_once(duration, move || {
@@ -1115,12 +1150,82 @@ impl App {
     }
 
     /// Reports a failed dictation where the user is looking: in the indicator
-    /// and, for when the window is open, as a toast.
+    /// and to screen readers, and as a toast while the window shows.
     fn dictation_failed(self: &Rc<Self>, text: &str) {
-        // The indicator shows it, so the notice card does not.
-        self.ui.window.toast(text);
-        self.indicator_feedback("error", text, ERROR_FEEDBACK);
+        self.failure_feedback(text, None);
+    }
+
+    /// Reports a failure as [`Self::dictation_failed`] does. `transcript` is
+    /// the text of a dictation that went to the review window instead;
+    /// screen readers hear its word count first, as on macOS.
+    fn failure_feedback(self: &Rc<Self>, text: &str, transcript: Option<&str>) {
+        self.result_feedback("error", text, transcript, ERROR_FEEDBACK);
+        // After the announcement, as libadwaita says the toast too. The
+        // indicator shows it, so the notice card does not.
+        if self.window_shows() {
+            self.ui.window.toast(text);
+        }
         feedback::play(self, SoundEvent::Error);
+    }
+
+    /// Whether the settings window shows, so that an error can show there as
+    /// a toast too. Screen readers hear the error without it, see
+    /// [`Self::announce`]; libadwaita would say a toast in the closed window
+    /// a second time.
+    fn window_shows(&self) -> bool {
+        self.ui.window.window.is_visible()
+    }
+
+    /// Says `message` to a screen reader, through the indicator while it
+    /// shows, else through a window of the app on screen, such as the
+    /// settings window or a review window, else through the closed settings
+    /// window; see `crate::announce`.
+    fn announce(&self, message: &str, urgency: Urgency) {
+        let indicator = self
+            .state
+            .borrow()
+            .overlay
+            .as_ref()
+            .and_then(Overlay::speaker);
+        let speaker = indicator
+            .or_else(|| {
+                let application = self.ui.window.window.application()?;
+                let shown = application.windows().into_iter().find(|w| w.is_visible());
+                shown.map(Cast::upcast)
+            })
+            .unwrap_or_else(|| self.ui.window.speaker());
+        self.announce_in(&speaker, message, urgency);
+    }
+
+    /// Says `message` through `speaker`, a window that stays on screen or a
+    /// widget in one. Orca drops what a window said once that window hides,
+    /// as the indicator may right after. What a widget says goes out a
+    /// moment later, together with what follows it, see
+    /// [`announce::BURST`].
+    fn announce_in(&self, speaker: &impl IsA<gtk::Widget>, message: &str, urgency: Urgency) {
+        let admitted = self
+            .state
+            .borrow_mut()
+            .announcements
+            .admit(message, Instant::now());
+        let Some(message) = admitted else {
+            return;
+        };
+        if speaker.is::<gtk::Window>() {
+            speaker
+                .upcast_ref::<gtk::Widget>()
+                .announce(&message, urgency.priority());
+            return;
+        }
+        let burst = self.state.borrow().announcement_burst.clone();
+        if burst.add(message, urgency) {
+            let speaker = speaker.clone().upcast::<gtk::Widget>();
+            glib::timeout_add_local_once(announce::BURST, move || {
+                if let Some((message, urgency)) = burst.take() {
+                    speaker.announce(&message, urgency.priority());
+                }
+            });
+        }
     }
 
     /// The window the desktop reports as focused, if it reports one.
@@ -1317,6 +1422,7 @@ impl App {
             state.warning_generation
         };
         self.warning(&target.warning());
+        self.announce(&target.warning(), Urgency::Normal);
         let app = Rc::clone(self);
         glib::timeout_add_local_once(hotkeys::CONFIRMATION_WINDOW, move || {
             if app.state.borrow().warning_generation == generation {
@@ -2046,7 +2152,7 @@ fn toggle_dictation(app: &Rc<App>) {
     app.state.borrow_mut().interpreter.reset();
     match phase {
         Phase::Idle => start_recording(app),
-        Phase::Recording => stop_recording(Rc::clone(app)),
+        Phase::Recording => stop_recording(Rc::clone(app), false),
         Phase::Transcribing => {}
     }
 }
@@ -2103,7 +2209,7 @@ fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
         };
         match command {
             Some(Command::Start) => start_recording(app),
-            Some(Command::Stop) => stop_recording(Rc::clone(app)),
+            Some(Command::Stop) => stop_recording(Rc::clone(app), false),
             None => {}
         }
         return;
@@ -3823,6 +3929,7 @@ fn start_recording(app: &Rc<App>) {
             let effects = app.setup.borrow_mut().begin_dictation();
             app.set_phase(Phase::Recording);
             app.indicator("recording", &tr("Recording"));
+            app.announce(&announce::recording_started(), Urgency::Normal);
             feedback::recording_began(app, run);
             apply_setup(app, effects);
             report_levels(app, meter);
@@ -3918,7 +4025,7 @@ fn silence_phase(app: &Rc<App>, run: u64, phase: silence::Phase) {
     if applies && phase == silence::Phase::EndpointReached {
         // The same stop as a second press: the next press starts anew.
         app.state.borrow_mut().interpreter.reset();
-        stop_recording(Rc::clone(app));
+        stop_recording(Rc::clone(app), true);
         return;
     }
     if toggle {
@@ -3941,7 +4048,8 @@ fn report_levels(app: &Rc<App>, meter: LevelMeter) {
     });
 }
 
-fn stop_recording(app: Rc<App>) {
+/// `after_silence` when the silence stop ended a toggle dictation.
+fn stop_recording(app: Rc<App>, after_silence: bool) {
     let (recording, inserter) = {
         let mut state = app.state.borrow_mut();
         let Some(recording) = state.recorder.take() else {
@@ -3982,6 +4090,7 @@ fn stop_recording(app: Rc<App>) {
             tr("Transcribing…")
         },
     );
+    app.announce(&announce::recording_stopped(after_silence), Urgency::Normal);
     glib::spawn_future_local(async move {
         let heard = Heard::from_recording(recorder, aggressive).await;
         if heard.is_ok() {
@@ -4086,37 +4195,49 @@ fn stop_recording(app: Rc<App>) {
             feedback::play(&app, SoundEvent::TranscriptionSuccess);
         }
         match outcome {
-            Ok((Delivered::Inserted, _)) => {
-                app.indicator_feedback(
-                    "inserting",
-                    &tr("Inserted"),
-                    appearance::result_duration(&app),
-                );
+            Ok((Delivered::Inserted, text)) => {
+                let duration = appearance::result_duration(&app);
+                app.dictation_feedback("inserting", &tr("Inserted"), &text, duration);
             }
-            Ok((Delivered::Copied, _)) => {
-                app.indicator_feedback("copied", &tr("Copied to clipboard"), COPIED_FEEDBACK);
+            Ok((Delivered::Copied, text)) => {
+                let copied = tr("Copied to clipboard");
+                app.dictation_feedback("copied", &copied, &text, COPIED_FEEDBACK);
             }
             Ok((Delivered::Review(reason), text)) => {
-                // The window may open behind the app in front, so the
-                // indicator says where the text is when it was not pasted.
+                let window =
+                    review::show(app.ui.window.window.application().as_ref(), &text, reason);
                 if reason == ReviewReason::PasteBlocked {
-                    app.dictation_failed(&tr(
-                        "Not inserted. Copy the text from the review window.",
-                    ));
+                    // The window may open behind the app in front, so the
+                    // indicator says where the text is. Without the
+                    // indicator, the window that shows by now says it.
+                    app.failure_feedback(
+                        &tr("Not inserted. Copy the text from the review window."),
+                        Some(&text),
+                    );
                 } else {
+                    // The indicator hides at once, so the window says it.
                     app.indicator("idle", "");
+                    app.announce_in(
+                        &window,
+                        &announce::transcription_complete(&text),
+                        Urgency::Normal,
+                    );
                 }
-                review::show(app.ui.window.window.application().as_ref(), &text, reason);
             }
             // As on macOS, the indicator says below the error where the
             // recording went, and stays longer; the window offers to open it.
             Err(error) if kept.is_some() => {
                 let saved = tr("The recording was saved to Dictation Recovery.");
-                app.indicator_feedback("error", &format!("{error}\n{saved}"), RECOVERY_FEEDBACK);
+                let text = format!("{error}\n{saved}");
+                app.indicator_feedback("error", &text, RECOVERY_FEEDBACK);
                 feedback::play(&app, SoundEvent::Error);
-                app.ui
-                    .window
-                    .toast_with_action(&saved, &tr("Open Recovery"), "app.open-recovery");
+                if app.window_shows() {
+                    app.ui.window.toast_with_action(
+                        &saved,
+                        &tr("Open Recovery"),
+                        "app.open-recovery",
+                    );
+                }
             }
             Err(error) => app.dictation_failed(&error),
         }

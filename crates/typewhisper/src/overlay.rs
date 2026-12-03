@@ -875,6 +875,15 @@ impl Overlay {
         self.place_notice();
     }
 
+    /// What says an announcement to a screen reader while the indicator
+    /// shows: the window, not the pill. GTK 4.24 sent nothing for the pill,
+    /// which never has the focus, but does for the window.
+    pub fn speaker(&self) -> Option<gtk::Widget> {
+        self.window
+            .is_visible()
+            .then(|| self.window.clone().upcast())
+    }
+
     /// Shows `text` in place of the waveform or the step while recording or
     /// transcribing, such as "Press Esc again to cancel recording"; empty
     /// text shows them again.

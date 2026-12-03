@@ -27,6 +27,7 @@ use super::{
     App, Asked, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
     load_model, save_choice, text_processing, vocabulary,
 };
+use crate::announce::{self, Urgency};
 use crate::engine_setup::ModelInfo;
 use crate::file_queue::{Finished, Item, Queue, State};
 use crate::languages::TextLanguages;
@@ -79,6 +80,20 @@ impl Files {
     /// The batch of `generation` while it goes on.
     fn running(&mut self, generation: u64) -> Option<&mut Batch> {
         self.batch.as_mut().filter(|b| b.goes_on(generation))
+    }
+
+    /// Ends the batch of `generation`, and returns what screen readers hear,
+    /// as on macOS: that it was stopped, or how many files are done. They hear
+    /// it with the window closed too, as the user may work elsewhere
+    /// meanwhile. The next batch starts only once this one ended, see
+    /// [`transcribe_all`].
+    fn end(&mut self, generation: u64) -> Option<String> {
+        let batch = self.batch.take_if(|b| b.generation == generation)?;
+        if batch.cancelled.load(Ordering::SeqCst) {
+            return Some(tr("Cancelled"));
+        }
+        let (done, failed) = self.queue.outcome();
+        Some(announce::batch_complete(done, self.queue.total(), failed))
     }
 
     /// Stop: the file that runs is cancelled, the others wait, as on macOS.
@@ -453,16 +468,11 @@ async fn run_batch(app: Rc<App>, run: Run) {
     if let Some(plugin) = plugin {
         drop(gio::spawn_blocking(move || drop(plugin)));
     }
-    let mut files = app.files.borrow_mut();
-    if files
-        .batch
-        .as_ref()
-        .is_some_and(|b| b.generation == run.generation)
-    {
-        files.batch = None;
-    }
-    drop(files);
+    let ended = app.files.borrow_mut().end(run.generation);
     refresh(&app);
+    if let Some(message) = ended {
+        app.announce(&message, Urgency::Normal);
+    }
 }
 
 /// A file's transcript and its segments.
@@ -542,11 +552,22 @@ fn set_current(app: &App, id: u64, state: State) {
 }
 
 fn fail(app: &App, id: u64, error: &str) {
-    app.files
-        .borrow_mut()
-        .queue
-        .set_state(id, State::Failed(error.to_owned()));
+    let name = {
+        let mut files = app.files.borrow_mut();
+        files.queue.set_state(id, State::Failed(error.to_owned()));
+        files
+            .queue
+            .item(id)
+            .and_then(|item| item.path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+    };
     refresh(app);
+    // As on macOS, with the file's name, as the user may be elsewhere.
+    let reason = match name {
+        Some(name) => format!("{name}: {error}"),
+        None => error.to_owned(),
+    };
+    app.announce(&announce::error(&reason), Urgency::Error);
 }
 
 /// Reads the audio of a file, showing how far it got.
@@ -902,5 +923,31 @@ mod tests {
         let newer = files.begin();
         assert!(files.running(newer).is_some());
         assert!(files.running(generation).is_none());
+    }
+
+    #[test]
+    fn a_batch_says_how_it_ended() {
+        let mut files = Files::default();
+        files
+            .queue
+            .add(["a.wav", "b.wav", "c.wav"].map(PathBuf::from));
+        let ids: Vec<u64> = files.queue.items().iter().map(|i| i.id).collect();
+        let generation = files.begin();
+        files.queue.set_state(ids[0], State::Done);
+        files.queue.set_state(ids[1], State::Done);
+        files
+            .queue
+            .set_state(ids[2], State::Failed("No speech".into()));
+        assert_eq!(
+            files.end(generation).as_deref(),
+            Some("Transcription complete: 2 of 3 files, 1 failed")
+        );
+        assert!(files.batch.is_none());
+
+        // A batch that was stopped ends once its file gave up.
+        let stopped = files.begin();
+        files.stop();
+        assert_eq!(files.end(stopped).as_deref(), Some("Cancelled"));
+        assert!(files.batch.is_none());
     }
 }
