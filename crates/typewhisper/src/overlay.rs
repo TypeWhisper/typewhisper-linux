@@ -249,6 +249,13 @@ impl Parts {
     }
 }
 
+/// Whether `state` after `before` is the start of a dictation: recording,
+/// after the indicator showed something else, such as the dimmed dot between
+/// dictations or the last result.
+fn begins_dictation(before: &str, state: &str) -> bool {
+    Parts::for_state(state).recording && !Parts::for_state(before).recording
+}
+
 /// Minutes and seconds, as in `0:07` or `12:30`.
 fn elapsed_label(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
@@ -627,15 +634,15 @@ impl Overlay {
     }
 
     /// Takes a new layout, or new details for its content, and shows them
-    /// at once. A new screen takes effect at once too; otherwise a visible
-    /// indicator stays on its screen.
+    /// at once. A new screen takes effect at once too, for the indicator and
+    /// a notice card; otherwise a visible indicator stays on its screen.
     pub fn set_layout(&self, layout: &Layout, details: &Details) {
         let screen_changed = self.layout.get().screen != layout.screen;
         self.layout.set(*layout);
         *self.details.borrow_mut() = details.clone();
         anchor(&self.window, layout, 0);
         if screen_changed {
-            self.move_to_screen();
+            self.map_on_screen(false);
         }
         self.pill.set_spacing(spacing(layout.style));
         if self.window.is_visible() {
@@ -645,37 +652,69 @@ impl Overlay {
     }
 
     /// The output the compositor counts as primary, by its connector name.
-    /// A visible indicator on the primary screen follows it: the user picked
-    /// another primary screen, or the indicator showed at startup before the
-    /// compositor named it.
+    /// A visible indicator on the primary screen follows it, with a notice
+    /// card: the user picked another primary screen, or the indicator showed
+    /// at startup before the compositor named it.
     pub fn set_primary_output(&self, name: Option<String>) {
         if *self.primary.borrow() == name {
             return;
         }
         *self.primary.borrow_mut() = name;
         if self.layout.get().screen == Screen::Primary {
-            self.move_to_screen();
+            self.map_on_screen(false);
         }
     }
 
-    /// Shows a visible indicator again on the screen its layout names. The
-    /// compositor places a surface again only when it maps.
-    fn move_to_screen(&self) {
-        if self.window.is_visible() {
-            self.window.set_visible(false);
-            self.pick_screen(&self.window);
-            self.window.set_visible(true);
+    /// Screens came or went. The compositor closes a layer surface whose
+    /// screen is gone, and the layer shell library keeps its window shown, so
+    /// the indicator would stay away while it always shows: after `removed`,
+    /// the visible surfaces map again, on a screen that is there. A primary
+    /// screen that comes back may be named before GTK knows it, so a new
+    /// screen moves them to the primary one.
+    pub fn screens_changed(&self, removed: bool) {
+        if removed || self.layout.get().screen == Screen::Primary {
+            self.map_on_screen(false);
         }
     }
 
-    /// Picks the screen before a surface maps: the primary one, or none for
-    /// the compositor's active screen.
-    fn pick_screen(&self, window: &gtk::Window) {
-        let monitor = match self.layout.get().screen {
+    /// Maps the indicator, when it shows or `show` asks for it, and a visible
+    /// notice card on the screen the layout names. The compositor places a
+    /// layer surface only when it maps, so a surface on another screen, or on
+    /// the compositor's active screen, maps again. Both map together, so
+    /// that they share the active screen.
+    fn map_on_screen(&self, show: bool) {
+        let monitor = self.layout_monitor();
+        for (window, show) in [(&self.window, show), (&self.notice.window, false)] {
+            if !window.is_visible() {
+                if show {
+                    window.set_monitor(monitor.as_ref());
+                    window.set_visible(true);
+                }
+                continue;
+            }
+            // Already on the screen the layout names; the compositor keeps it.
+            if monitor.is_some() && window.monitor() == monitor {
+                continue;
+            }
+            window.set_visible(false);
+            window.set_monitor(monitor.as_ref());
+            window.set_visible(true);
+        }
+    }
+
+    /// The screen the layout names: the primary one, or none for the
+    /// compositor's active screen.
+    fn layout_monitor(&self) -> Option<gdk::Monitor> {
+        match self.layout.get().screen {
             Screen::Active => None,
             Screen::Primary => self.primary_monitor(),
-        };
-        window.set_monitor(monitor.as_ref());
+        }
+    }
+
+    /// The screen a visible indicator is on, as the compositor told GTK.
+    fn indicator_monitor(&self) -> Option<gdk::Monitor> {
+        let surface = self.window.surface()?;
+        surface.display().monitor_at_surface(&surface)
     }
 
     /// The output named primary, or the first one GTK knows where the
@@ -705,17 +744,19 @@ impl Overlay {
             self.place_notice();
             return;
         }
+        let began = begins_dictation(&self.shown.borrow().0, state);
         *self.shown.borrow_mut() = (state.to_owned(), text.to_owned());
         for slot in [&self.left, &self.right] {
             slot.timer.set_label(&elapsed_label(Duration::ZERO));
         }
         self.show_parts();
-        // The compositor picks the screen when the window is shown. A visible
-        // window stays where it is, so the indicator does not jump between
-        // screens in the middle of a dictation.
-        if !self.window.is_visible() {
-            self.pick_screen(&self.window);
-            self.window.set_visible(true);
+        // The compositor picks the screen when the window maps. A dictation
+        // that begins counts as that too, also while the indicator always
+        // shows; during a dictation it stays where it is, so that it does not
+        // jump between screens.
+        let active = self.layout.get().screen == Screen::Active;
+        if !self.window.is_visible() || (began && active) {
+            self.map_on_screen(true);
         }
         if Parts::for_state(state).recording {
             self.start_timer();
@@ -848,12 +889,16 @@ impl Overlay {
         notice.countdown.set_fraction(1.0);
         self.place_notice();
         if !notice.window.is_visible() {
-            if self.window.is_visible() {
-                // The indicator's screen; the compositor keeps it as chosen.
-                notice.window.set_monitor(self.window.monitor().as_ref());
-            } else {
-                self.pick_screen(&notice.window);
-            }
+            // Beside a visible indicator, on its screen, which the compositor
+            // may no longer count as active; else where the indicator would
+            // show.
+            let monitor = self
+                .window
+                .is_visible()
+                .then(|| self.indicator_monitor())
+                .flatten()
+                .or_else(|| self.layout_monitor());
+            notice.window.set_monitor(monitor.as_ref());
             notice.window.set_visible(true);
         }
         let window = notice.window.clone();
@@ -995,6 +1040,16 @@ mod tests {
             Parts::for_state("translating"),
             Parts::for_state("processing")
         );
+    }
+
+    #[test]
+    fn a_dictation_begins_when_recording_follows_another_state() {
+        assert!(begins_dictation("ready", "recording"));
+        assert!(begins_dictation("inserting", "recording"));
+        assert!(begins_dictation("", "recording"));
+        assert!(!begins_dictation("recording", "recording"));
+        assert!(!begins_dictation("recording", "processing"));
+        assert!(!begins_dictation("ready", "copied"));
     }
 
     #[test]

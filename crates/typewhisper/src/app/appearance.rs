@@ -94,21 +94,45 @@ pub(super) fn start(app: &Rc<App>) {
     {
         glib::spawn_future_local(start_capture(Rc::clone(app), connection));
     }
-    // KWin names the primary output; elsewhere the overlay takes the first.
     if app.state.borrow().overlay.is_some() {
-        let outputs = output_order::watch();
-        glib::spawn_future_local(glib::clone!(
-            #[weak]
-            app,
-            async move {
-                while let Ok(primary) = outputs.recv().await {
-                    if let Some(overlay) = app.state.borrow().overlay.as_ref() {
-                        overlay.set_primary_output(primary);
-                    }
-                }
-            }
-        ));
+        watch_screens(app);
     }
+}
+
+/// Tells the overlay which output KWin names primary, where it names one;
+/// elsewhere the overlay takes the first. And when screens come or go, the
+/// overlay maps its surfaces again where they belong.
+fn watch_screens(app: &Rc<App>) {
+    let outputs = output_order::watch();
+    let weak = Rc::downgrade(app);
+    glib::spawn_future_local(async move {
+        while let Ok(primary) = outputs.recv().await {
+            // The app may quit while this waits.
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            if let Some(overlay) = app.state.borrow().overlay.as_ref() {
+                overlay.set_primary_output(primary);
+            }
+        }
+    });
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    let weak = Rc::downgrade(app);
+    display
+        .monitors()
+        .connect_items_changed(move |_, _, removed, _| {
+            // Once GTK has taken in the change.
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(app) = weak.upgrade()
+                    && let Some(overlay) = app.state.borrow().overlay.as_ref()
+                {
+                    overlay.screens_changed(removed > 0);
+                }
+            });
+        });
 }
 
 fn show_page(app: &App) {

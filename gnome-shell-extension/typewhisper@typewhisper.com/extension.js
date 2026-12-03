@@ -239,7 +239,8 @@ export default class TypeWhisperExtension extends Extension {
         this._text = '';
         this._warning = '';
         this._indicatorLayout = {...DEFAULT_LAYOUT};
-        // The monitor the indicator took when it appeared; it stays there while visible.
+        // The monitor the indicator took when it appeared or a dictation began; it
+        // stays there during a dictation.
         this._monitorIndex = -1;
         this._noticeId = 0;
         this._cancelAction = Meta.KeyBindingAction.NONE;
@@ -395,6 +396,7 @@ export default class TypeWhisperExtension extends Extension {
             });
 
         this._focusId = global.display.connect('notify::focus-window', () => this._reportFocus());
+        this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._monitorsChanged());
         this._acceleratorId = global.display.connect('accelerator-activated', (_d, action) => {
             if (action !== Meta.KeyBindingAction.NONE && action === this._cancelAction)
                 this._reportCancelKey();
@@ -405,6 +407,7 @@ export default class TypeWhisperExtension extends Extension {
         this._setCancelKey(false);
         global.display.disconnect(this._acceleratorId);
         global.display.disconnect(this._focusId);
+        Main.layoutManager.disconnect(this._monitorsId);
         Gio.DBus.session.signal_unsubscribe(this._stateSub);
         Gio.DBus.session.signal_unsubscribe(this._levelSub);
         Gio.DBus.session.signal_unsubscribe(this._menuSub);
@@ -443,6 +446,9 @@ export default class TypeWhisperExtension extends Extension {
         this._stopTimer();
         for (const dot of this._dots())
             dot.remove_all_transitions();
+        // A dictation begins: recording after something else, such as the dimmed dot
+        // between dictations or the last result.
+        const began = state === 'recording' && this._state !== 'recording';
         // A new state ends a warning; the app sends it again if it lasts.
         this._warning = '';
         this._state = state;
@@ -455,9 +461,10 @@ export default class TypeWhisperExtension extends Extension {
         this._left.timer.text = '0:00';
         this._right.timer.text = '0:00';
         this._layout();
-        // The monitor is picked when the indicator appears. A visible indicator stays
-        // where it is, so it does not jump between monitors in the middle of a dictation.
-        if (!this._indicator.visible)
+        // The monitor is picked when the indicator appears and when a dictation begins,
+        // also while it always shows. During a dictation it stays where it is, so it
+        // does not jump between monitors.
+        if (!this._indicator.visible || began)
             this._monitorIndex = this._pickMonitor();
         this._indicator.show();
         this._place();
@@ -535,6 +542,18 @@ export default class TypeWhisperExtension extends Extension {
             this._right.show(layout.right, layout);
         else
             this._right.hide();
+    }
+
+    // Monitors came or went, and their numbers may have changed: the indicator and the
+    // notice card go to a monitor picked again, as when the indicator appears.
+    _monitorsChanged() {
+        if (!this._indicator.visible && !this._notice.visible)
+            return;
+        this._monitorIndex = this._pickMonitor();
+        if (this._indicator.visible)
+            this._place();
+        else
+            this._placeNotice();
     }
 
     // The primary monitor, or where the user works: the monitor of the focused
