@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::dictionary::{
-    IMPORT_MAX_BYTES, Limited, LoadError, TEXT_MAX_BYTES, new_id, now, read_json,
+    IMPORT_MAX_BYTES, Limited, LoadError, Storage, TEXT_MAX_BYTES, new_id, now,
 };
 
 pub const FILE: &str = "snippets.json";
@@ -90,9 +90,7 @@ struct Stored {
 
 #[derive(Default)]
 pub struct Snippets {
-    path: Option<PathBuf>,
-    /// Set while the file cannot be read; nothing is saved then.
-    load_error: Option<LoadError>,
+    storage: Storage,
     /// By trigger, the order in which they apply on macOS.
     snippets: Vec<Snippet>,
     extra: Map<String, Value>,
@@ -108,42 +106,47 @@ enum Stop {
 }
 
 impl Snippets {
-    /// Reads the file in `dir`, as the dictionary does: a damaged file is
-    /// moved aside, and one that cannot be read or moved stays as it is
-    /// while nothing is saved.
+    /// Reads the file in `dir`, as [`Self::open`] does.
+    #[cfg(test)]
     pub fn load(dir: &Path) -> Self {
-        Self::read(dir.join(FILE))
+        Self::open(Ok(dir.to_owned()))
     }
 
-    fn read(path: PathBuf) -> Self {
-        let mut snippets = match read_json::<Stored>(&path) {
-            Ok(Some(stored)) => Self {
-                snippets: stored.snippets,
-                extra: stored.extra,
-                ..Self::default()
-            },
-            Ok(None) => Self::default(),
-            Err(error) => Self {
-                load_error: Some(error),
-                ..Self::default()
-            },
+    /// Reads the file in `dir`, the app's data folder or why there is none,
+    /// as the dictionary does: a damaged file is moved aside, and one that
+    /// cannot be read or moved stays as it is while nothing is saved.
+    pub fn open(dir: Result<PathBuf, String>) -> Self {
+        let (storage, stored) = Storage::open::<Stored>(dir, FILE);
+        let mut snippets = Self {
+            storage,
+            ..Self::default()
         };
-        snippets.path = Some(path);
+        if let Some(stored) = stored {
+            snippets.snippets = stored.snippets;
+            snippets.extra = stored.extra;
+        }
         snippets.sort();
         snippets
     }
 
     /// Why the file could not be read, while it cannot.
     pub fn load_error(&self) -> Option<&LoadError> {
-        self.load_error.as_ref()
+        self.storage.load_error()
+    }
+
+    /// Where a damaged file was moved when it was read, until dismissed.
+    pub fn moved_aside(&self) -> Option<&Path> {
+        self.storage.moved_aside()
+    }
+
+    pub fn dismiss_moved_aside(&mut self) {
+        self.storage.dismiss_moved_aside();
     }
 
     /// Reads the file again after it could not be read.
     pub fn retry_load(&mut self) {
-        if self.load_error.is_some()
-            && let Some(path) = self.path.clone()
-        {
-            *self = Self::read(path);
+        if let Some(dir) = self.storage.retry_dir() {
+            *self = Self::open(dir);
         }
     }
 
@@ -170,22 +173,12 @@ impl Snippets {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        if let Some(error) = &self.load_error {
-            return Err(io::Error::other(format!(
-                "{} could not be read, so it is not written over",
-                error.path.display()
-            )));
-        }
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
         let stored = Stored {
             schema_version: SCHEMA_VERSION,
             snippets: self.snippets.clone(),
             extra: self.extra.clone(),
         };
-        let text = serde_json::to_string_pretty(&stored)?;
-        tw_platform::files::write_private(path, text.as_bytes())
+        self.storage.write(&serde_json::to_string_pretty(&stored)?)
     }
 
     pub fn check(&self, draft: &Draft, editing: Option<&str>) -> Result<(), Invalid> {
@@ -885,8 +878,7 @@ fn gmt_offset(offset: i64, long: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, Permissions};
-    use std::os::unix::fs::PermissionsExt;
+    use std::fs;
 
     use super::*;
     use serde_json::json;
@@ -1153,33 +1145,58 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE);
-        let text = json!({"schemaVersion": 1, "snippets": [snippet("sig", "Ada")]}).to_string();
-        fs::write(&path, &text).unwrap();
-        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
-        // Root reads it anyway, and the case cannot happen.
-        let readable = fs::read(&path).is_ok();
+        // A folder in the file's place cannot be read, by root either.
+        fs::create_dir(&path).unwrap();
         let mut snippets = Snippets::load(&dir);
+        assert!(snippets.load_error().is_some());
         let draft = Draft {
             trigger: "addr".into(),
             replacement: "Main Street 1".into(),
             case_sensitive: false,
         };
         snippets.add(&draft).unwrap();
-        let saved = snippets.save();
-        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
-        let after = fs::read_to_string(&path).unwrap();
-        if !readable {
-            assert!(snippets.load_error().is_some());
-            snippets.retry_load();
-            assert_eq!(snippets.load_error(), None);
-            assert_eq!(snippets.all()[0].trigger(), "sig");
-        }
+        // Refused, not a save that failed on the folder.
+        let saved = snippets.save().map_err(|error| error.to_string());
+        let refused = format!(
+            "{} could not be read, so it is not written over",
+            path.display()
+        );
+        let kept = path.is_dir();
+
+        fs::remove_dir(&path).unwrap();
+        let text = json!({"schemaVersion": 1, "snippets": [snippet("sig", "Ada")]}).to_string();
+        fs::write(&path, &text).unwrap();
+        snippets.retry_load();
+        let error = snippets.load_error().cloned();
+        let triggers: Vec<String> = snippets.all().iter().map(|s| s.trigger().into()).collect();
         let _ = fs::remove_dir_all(&dir);
-        if readable {
-            return;
-        }
-        assert!(saved.is_err());
-        assert_eq!(after, text);
+        assert_eq!(saved, Err(refused));
+        assert!(kept);
+        assert_eq!(error, None);
+        assert_eq!(triggers, ["sig"]);
+    }
+
+    #[test]
+    fn a_damaged_file_is_moved_aside_and_without_a_folder_nothing_is_saved() {
+        let dir = std::env::temp_dir().join(format!("tw-snippets-damaged-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(FILE), "{ damaged").unwrap();
+        let snippets = Snippets::load(&dir);
+        let aside = dir.join("snippets.json.damaged");
+        let moved = snippets.moved_aside().map(Path::to_owned);
+        let copy = fs::read_to_string(&aside);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(moved, Some(aside));
+        assert_eq!(copy.unwrap(), "{ damaged");
+        assert_eq!(snippets.load_error(), None);
+
+        let snippets = Snippets::open(Err("HOME is not set".into()));
+        assert!(snippets.load_error().is_some());
+        assert_eq!(
+            snippets.save().unwrap_err().to_string(),
+            "the data folder for snippets.json could not be opened, so nothing is saved"
+        );
     }
 
     #[test]

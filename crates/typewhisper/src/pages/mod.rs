@@ -19,6 +19,8 @@ pub mod sound;
 pub mod spoken_language;
 pub mod statistics;
 
+use std::path::Path;
+
 use adw::prelude::*;
 use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
@@ -157,6 +159,16 @@ impl LoadFailed {
 fn load_error_text(error: &LoadError) -> String {
     let path = error.path.display().to_string();
     let reason = match &error.problem {
+        LoadProblem::NoFolder(reason) => {
+            return format!(
+                "{}\n\n{}",
+                tr_with(
+                    "TypeWhisper could not open its data folder: {error}",
+                    &[("error", reason)],
+                ),
+                tr("TypeWhisper saves no changes here until the problem is fixed.")
+            );
+        }
         LoadProblem::Unreadable(reason) => tr_with(
             "TypeWhisper could not read {path}: {error}",
             &[("path", &path), ("error", reason)],
@@ -172,6 +184,48 @@ fn load_error_text(error: &LoadError) -> String {
             "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
         )
     )
+}
+
+/// What the Dictionary and Snippets pages show after their file was
+/// damaged and moved aside, until it is dismissed: where it is now.
+pub struct MovedAside {
+    pub group: adw::PreferencesGroup,
+    row: adw::ActionRow,
+    pub dismiss: gtk::Button,
+}
+
+impl MovedAside {
+    pub fn new(title: &str) -> Self {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .use_markup(false)
+            .subtitle_selectable(true)
+            .build();
+        let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
+        icon.add_css_class("warning");
+        row.add_prefix(&icon);
+        let dismiss = icon_button("window-close-symbolic", &tr("Dismiss"), &tr("Dismiss"));
+        row.add_suffix(&dismiss);
+        let group = adw::PreferencesGroup::new();
+        group.add(&row);
+        group.set_visible(false);
+        Self {
+            group,
+            row,
+            dismiss,
+        }
+    }
+
+    /// Shows where the damaged file is now, or hides itself.
+    pub fn show(&self, aside: Option<&Path>) {
+        self.group.set_visible(aside.is_some());
+        if let Some(aside) = aside {
+            self.row.set_subtitle(&tr_with(
+                "TypeWhisper moved it to {path} and started a new, empty one.",
+                &[("path", &aside.display().to_string())],
+            ));
+        }
+    }
 }
 
 fn json_filters() -> gio::ListStore {

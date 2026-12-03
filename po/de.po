@@ -1929,6 +1929,10 @@ msgid "The dictionary could not be loaded"
 msgstr "Das Wörterbuch konnte nicht geladen werden"
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr "Die Wörterbuchdatei war beschädigt"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "Engine-Unterstützung"
 
@@ -2629,6 +2633,15 @@ msgstr "Automatisch (Whisper-Modus)"
 msgid "Manual"
 msgstr "Manuell"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr "TypeWhisper konnte seinen Datenordner nicht öffnen: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr "TypeWhisper speichert hier keine Änderungen, bis das Problem behoben ist."
+
 #. Leave {error} and {path} as it is.
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper could not read {path}: {error}"
@@ -2642,6 +2655,15 @@ msgstr "{path} ist beschädigt und konnte nicht beiseitegelegt werden: {error}"
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
 msgstr "TypeWhisper lässt die Datei unverändert und speichert hier keine Änderungen, bis das Problem behoben ist."
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr "Ausblenden"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
+msgstr "TypeWhisper hat sie nach {path} verschoben und eine neue, leere angelegt."
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
@@ -2864,6 +2886,10 @@ msgstr "Noch keine Snippets"
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "The snippets could not be loaded"
 msgstr "Die Snippets konnten nicht geladen werden"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
+msgstr "Die Snippets-Datei war beschädigt"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs

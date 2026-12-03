@@ -1929,6 +1929,10 @@ msgid "The dictionary could not be loaded"
 msgstr "辞書を読み込めませんでした"
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr "辞書ファイルが破損していました"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "エンジン対応"
 
@@ -2629,6 +2633,15 @@ msgstr "自動（Whisperモード）"
 msgid "Manual"
 msgstr "手動"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr "TypeWhisper はデータフォルダを開けませんでした: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr "問題が解決するまで、TypeWhisper はここでの変更を保存しません。"
+
 #. Leave {error} and {path} as it is.
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper could not read {path}: {error}"
@@ -2642,6 +2655,15 @@ msgstr "{path} は破損しており、別の場所に移動できませんで�
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
 msgstr "問題が解決するまで、TypeWhisper はファイルを変更せず、ここでの変更も保存しません。"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr "閉じる"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
+msgstr "TypeWhisper はこのファイルを {path} に移動し、新しい空のファイルを作成しました。"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
@@ -2864,6 +2886,10 @@ msgstr "スニペットがまだありません"
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "The snippets could not be loaded"
 msgstr "スニペットを読み込めませんでした"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
+msgstr "スニペットファイルが破損していました"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs

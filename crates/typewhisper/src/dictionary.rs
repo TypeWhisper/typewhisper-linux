@@ -12,7 +12,8 @@
 //! expressions with a literal replacement.
 //!
 //! A file that cannot be read is never written over: until it can be read,
-//! or a damaged one has been moved aside, nothing is saved to it.
+//! or a damaged one has been moved aside, nothing is saved to it. Nor is
+//! anything saved while the app's data folder cannot be had.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -182,6 +183,8 @@ pub struct LoadError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadProblem {
+    /// The app's data folder cannot be found or made, with the reason.
+    NoFolder(String),
     /// The file is there but cannot be read, with the system's reason.
     Unreadable(String),
     /// The file is damaged and cannot be moved aside, with the reason.
@@ -191,36 +194,56 @@ pub enum LoadProblem {
 impl LoadError {
     /// What `save` returns while the file stays unread.
     fn refused(&self) -> io::Error {
-        io::Error::other(format!(
-            "{} could not be read, so it is not written over",
-            self.path.display()
-        ))
+        io::Error::other(match self.problem {
+            LoadProblem::NoFolder(_) => format!(
+                "the data folder for {} could not be opened, so nothing is saved",
+                self.path.display()
+            ),
+            _ => format!(
+                "{} could not be read, so it is not written over",
+                self.path.display()
+            ),
+        })
     }
 }
 
-/// Reads the JSON file at `path`. `Ok(None)` means a new file may be
+/// The app's data folder, or why it cannot be had.
+pub fn data_dir() -> Result<PathBuf, String> {
+    tw_platform::data_dir().map_err(|error| error.to_string())
+}
+
+/// What [`read_json`] found.
+enum Found<T> {
+    Read(T),
+    /// There is no file yet.
+    Nothing,
+    /// The file was damaged and is now at this path.
+    MovedAside(PathBuf),
+}
+
+/// Reads the JSON file at `path`. Unless it is read, a new file may be
 /// written there: there is none, or a damaged one was moved aside.
-pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, LoadError> {
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Found<T>, LoadError> {
     let failed = |problem| LoadError {
         path: path.to_owned(),
         problem,
     };
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Nothing),
         Err(error) => {
             eprintln!("typewhisper: {} cannot be read: {error}", path.display());
             return Err(failed(LoadProblem::Unreadable(error.to_string())));
         }
     };
     match serde_json::from_slice(&bytes) {
-        Ok(value) => Ok(Some(value)),
+        Ok(value) => Ok(Found::Read(value)),
         Err(error) => {
             eprintln!("typewhisper: {} is damaged: {error}", path.display());
             match move_aside(path) {
                 Ok(aside) => {
                     eprintln!("typewhisper: it was moved to {}", aside.display());
-                    Ok(None)
+                    Ok(Found::MovedAside(aside))
                 }
                 Err(error) => {
                     eprintln!("typewhisper: it cannot be moved aside: {error}");
@@ -231,37 +254,150 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, L
     }
 }
 
-/// Renames a damaged file to `<name>.damaged`, or `<name>.damaged-2` and
-/// so on, so that an earlier damaged copy stays.
+/// How many damaged copies of a file are kept at most.
+const DAMAGED_COPIES: usize = 100;
+
+/// Moves a damaged file to `<name>.damaged`, or `<name>.damaged-2` and so
+/// on, so that an earlier damaged copy stays.
 fn move_aside(path: &Path) -> io::Result<PathBuf> {
+    move_aside_with(path, |from, to| std::fs::hard_link(from, to))
+}
+
+/// [`move_aside`] with `link`, which gives the file at `from` the second
+/// name `to` and fails when that name is taken. A name that is free when
+/// looked at can be taken before a rename, which would replace that file;
+/// a new link to the name fails instead.
+fn move_aside_with(
+    path: &Path,
+    link: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     let name = path.file_name().unwrap_or_default();
-    for number in 1..=100 {
+    for number in 1..=DAMAGED_COPIES {
         let mut aside = OsString::from(name);
         aside.push(".damaged");
         if number > 1 {
             aside.push(format!("-{number}"));
         }
         let aside = path.with_file_name(aside);
-        match std::fs::symlink_metadata(&aside) {
-            Ok(_) => continue,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return std::fs::rename(path, &aside).map(|()| aside);
+        match link(path, &aside) {
+            Ok(()) => {
+                return match std::fs::remove_file(path) {
+                    Ok(()) => Ok(aside),
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&aside);
+                        Err(error)
+                    }
+                };
             }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {}
+        }
+        // A file system without hard links: an empty file takes the name,
+        // which only one can create, and the rename replaces it.
+        match std::fs::File::create_new(&aside) {
+            Ok(_) => {
+                return match std::fs::rename(path, &aside) {
+                    Ok(()) => Ok(aside),
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&aside);
+                        Err(error)
+                    }
+                };
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "there are 100 damaged copies already",
+        format!("there are {DAMAGED_COPIES} damaged copies already"),
     ))
+}
+
+/// The file a list is kept in, and what reading it found. Nothing is
+/// written while it could not be read.
+#[derive(Default)]
+pub(crate) struct Storage {
+    /// The folder of the file; `None` for a list only in memory, or while
+    /// the app's data folder cannot be had.
+    dir: Option<PathBuf>,
+    name: &'static str,
+    load_error: Option<LoadError>,
+    /// Where a damaged file was moved when it was read, until the user
+    /// dismisses the notice.
+    moved_aside: Option<PathBuf>,
+}
+
+impl Storage {
+    /// Reads `name` in `dir`, the app's data folder or why there is none.
+    pub(crate) fn open<T: DeserializeOwned>(
+        dir: Result<PathBuf, String>,
+        name: &'static str,
+    ) -> (Self, Option<T>) {
+        let mut storage = Self {
+            name,
+            ..Self::default()
+        };
+        let dir = match dir {
+            Ok(dir) => dir,
+            Err(reason) => {
+                storage.load_error = Some(LoadError {
+                    path: PathBuf::from(name),
+                    problem: LoadProblem::NoFolder(reason),
+                });
+                return (storage, None);
+            }
+        };
+        let read = match read_json(&dir.join(name)) {
+            Ok(Found::Read(value)) => Some(value),
+            Ok(Found::Nothing) => None,
+            Ok(Found::MovedAside(aside)) => {
+                storage.moved_aside = Some(aside);
+                None
+            }
+            Err(error) => {
+                storage.load_error = Some(error);
+                None
+            }
+        };
+        storage.dir = Some(dir);
+        (storage, read)
+    }
+
+    pub(crate) fn load_error(&self) -> Option<&LoadError> {
+        self.load_error.as_ref()
+    }
+
+    pub(crate) fn moved_aside(&self) -> Option<&Path> {
+        self.moved_aside.as_deref()
+    }
+
+    pub(crate) fn dismiss_moved_aside(&mut self) {
+        self.moved_aside = None;
+    }
+
+    /// Where to read again while the file could not be read: its folder,
+    /// or the app's data folder, looked for again.
+    pub(crate) fn retry_dir(&self) -> Option<Result<PathBuf, String>> {
+        self.load_error.as_ref()?;
+        Some(self.dir.clone().map_or_else(data_dir, Ok))
+    }
+
+    pub(crate) fn write(&self, text: &str) -> io::Result<()> {
+        if let Some(error) = &self.load_error {
+            return Err(error.refused());
+        }
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        tw_platform::files::write_private(&dir.join(self.name), text.as_bytes())
+    }
 }
 
 /// The dictionary and its file.
 #[derive(Default)]
 pub struct Dictionary {
-    path: Option<PathBuf>,
-    /// Set while the file cannot be read; nothing is saved then.
-    load_error: Option<LoadError>,
+    storage: Storage,
     entries: Vec<Entry>,
     extra: Map<String, Value>,
     /// The enabled corrections in the order they apply.
@@ -269,42 +405,48 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
-    /// Reads the file in `dir`. A damaged file is moved aside; one that
-    /// cannot be read or moved stays as it is, and the dictionary starts
-    /// empty without saving until [`Self::load_error`] is gone.
+    /// Reads the file in `dir`, as [`Self::open`] does.
+    #[cfg(test)]
     pub fn load(dir: &Path) -> Self {
-        Self::read(dir.join(FILE))
+        Self::open(Ok(dir.to_owned()))
     }
 
-    fn read(path: PathBuf) -> Self {
-        let mut dictionary = match read_json::<Stored>(&path) {
-            Ok(Some(stored)) => Self {
-                entries: stored.entries,
-                extra: stored.extra,
-                ..Self::default()
-            },
-            Ok(None) => Self::default(),
-            Err(error) => Self {
-                load_error: Some(error),
-                ..Self::default()
-            },
+    /// Reads the file in `dir`, the app's data folder or why there is none.
+    /// A damaged file is moved aside; one that cannot be read or moved stays
+    /// as it is, and the dictionary starts empty without saving until
+    /// [`Self::load_error`] is gone. So it does without a data folder.
+    pub fn open(dir: Result<PathBuf, String>) -> Self {
+        let (storage, stored) = Storage::open::<Stored>(dir, FILE);
+        let mut dictionary = Self {
+            storage,
+            ..Self::default()
         };
-        dictionary.path = Some(path);
+        if let Some(stored) = stored {
+            dictionary.entries = stored.entries;
+            dictionary.extra = stored.extra;
+        }
         dictionary.prepare();
         dictionary
     }
 
     /// Why the file could not be read, while it cannot.
     pub fn load_error(&self) -> Option<&LoadError> {
-        self.load_error.as_ref()
+        self.storage.load_error()
+    }
+
+    /// Where a damaged file was moved when it was read, until dismissed.
+    pub fn moved_aside(&self) -> Option<&Path> {
+        self.storage.moved_aside()
+    }
+
+    pub fn dismiss_moved_aside(&mut self) {
+        self.storage.dismiss_moved_aside();
     }
 
     /// Reads the file again after it could not be read.
     pub fn retry_load(&mut self) {
-        if self.load_error.is_some()
-            && let Some(path) = self.path.clone()
-        {
-            *self = Self::read(path);
+        if let Some(dir) = self.storage.retry_dir() {
+            *self = Self::open(dir);
         }
     }
 
@@ -327,19 +469,12 @@ impl Dictionary {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        if let Some(error) = &self.load_error {
-            return Err(error.refused());
-        }
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
         let stored = Stored {
             schema_version: SCHEMA_VERSION,
             entries: self.entries.clone(),
             extra: self.extra.clone(),
         };
-        let text = serde_json::to_string_pretty(&stored)?;
-        tw_platform::files::write_private(path, text.as_bytes())
+        self.storage.write(&serde_json::to_string_pretty(&stored)?)
     }
 
     /// Checks an entry before it is saved; `editing` is the entry it replaces.
@@ -1161,8 +1296,7 @@ fn starts_with_particle(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, Permissions};
-    use std::os::unix::fs::PermissionsExt;
+    use std::fs;
     use std::time::Duration;
 
     use super::*;
@@ -1183,7 +1317,6 @@ mod tests {
 
     impl Drop for Folder {
         fn drop(&mut self) {
-            let _ = fs::set_permissions(&self.0, Permissions::from_mode(0o700));
             let _ = fs::remove_dir_all(&self.0);
         }
     }
@@ -1314,48 +1447,53 @@ mod tests {
         assert_eq!(counts, [0, 1]);
     }
 
+    /// What `save` says while the file at `path` could not be read. A save
+    /// that was tried and failed says something else.
+    fn refused(path: &Path) -> String {
+        format!(
+            "{} could not be read, so it is not written over",
+            path.display()
+        )
+    }
+
     #[test]
     fn a_file_that_cannot_be_read_is_not_written_over() {
         let folder = Folder::new("unreadable");
         let path = folder.0.join(FILE);
-        let text = json!({"schemaVersion": 1, "entries": [correction("teh", "the")]}).to_string();
-        fs::write(&path, &text).unwrap();
-        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
-        // Root reads it anyway, and the case cannot happen.
-        let readable = fs::read(&path).is_ok();
+        // A folder in the file's place cannot be read, by root either.
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("kept"), "kept").unwrap();
         let mut dictionary = Dictionary::load(&folder.0);
+        let error = dictionary.load_error().cloned().unwrap();
+        assert!(matches!(error.problem, LoadProblem::Unreadable(_)));
         dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
-        let saved = dictionary.save();
-        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
-        if readable {
-            return;
-        }
-        assert!(saved.is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        let saved = dictionary.save().unwrap_err();
+        assert_eq!(saved.to_string(), refused(&path));
+        assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "kept");
     }
 
     #[test]
     fn says_why_the_file_cannot_be_read_and_reads_it_once_it_can() {
         let folder = Folder::new("retry");
         let path = folder.0.join(FILE);
-        let text = json!({"schemaVersion": 1, "entries": [correction("teh", "the")]}).to_string();
-        fs::write(&path, &text).unwrap();
-        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
-        let readable = fs::read(&path).is_ok();
+        fs::create_dir(&path).unwrap();
         let mut dictionary = Dictionary::load(&folder.0);
-        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
-        if readable {
-            return;
-        }
         let error = dictionary.load_error().cloned().unwrap();
         assert_eq!(error.path, path);
         assert!(matches!(error.problem, LoadProblem::Unreadable(_)));
         assert!(dictionary.entries().is_empty());
         dictionary.retry_load();
+        assert!(dictionary.load_error().is_some());
+
+        fs::remove_dir(&path).unwrap();
+        let text = json!({"schemaVersion": 1, "entries": [correction("teh", "the")]}).to_string();
+        fs::write(&path, &text).unwrap();
+        dictionary.retry_load();
         assert_eq!(dictionary.load_error(), None);
         assert_eq!(dictionary.entries()[0].original(), "teh");
         dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
         assert!(dictionary.save().is_ok());
+        assert_eq!(Dictionary::load(&folder.0).entries().len(), 2);
     }
 
     #[test]
@@ -1363,16 +1501,19 @@ mod tests {
         let folder = Folder::new("stuck");
         let path = folder.0.join(FILE);
         fs::write(&path, "{ damaged").unwrap();
-        fs::set_permissions(&folder.0, Permissions::from_mode(0o500)).unwrap();
-        // Root may rename anyway, and the case cannot happen.
-        let writable = fs::File::create(folder.0.join("probe")).is_ok();
-        let mut dictionary = Dictionary::load(&folder.0);
-        fs::set_permissions(&folder.0, Permissions::from_mode(0o700)).unwrap();
-        if writable {
-            return;
+        // Every name for a damaged copy is taken, for root too.
+        fs::write(folder.0.join("dictionary.json.damaged"), "earlier").unwrap();
+        for number in 2..=DAMAGED_COPIES {
+            let name = format!("dictionary.json.damaged-{number}");
+            fs::write(folder.0.join(name), "earlier").unwrap();
         }
+        let mut dictionary = Dictionary::load(&folder.0);
+        let error = dictionary.load_error().cloned().unwrap();
+        assert!(matches!(error.problem, LoadProblem::Damaged(_)));
+        assert_eq!(dictionary.moved_aside(), None);
         dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
-        let _ = dictionary.save();
+        let saved = dictionary.save().unwrap_err();
+        assert_eq!(saved.to_string(), refused(&path));
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ damaged");
     }
 
@@ -1386,11 +1527,68 @@ mod tests {
         let mut dictionary = Dictionary::load(&folder.0);
         assert_eq!(fs::read_to_string(&earlier).unwrap(), "earlier");
         let aside = folder.0.join("dictionary.json.damaged-2");
-        assert_eq!(fs::read_to_string(aside).unwrap(), "{ damaged");
+        assert_eq!(fs::read_to_string(&aside).unwrap(), "{ damaged");
+        assert!(!path.exists());
+        // The page says where it went until the notice is dismissed.
+        assert_eq!(dictionary.moved_aside(), Some(aside.as_path()));
         // A new file may be written once the damaged one is aside.
         dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
         assert!(dictionary.save().is_ok());
-        assert_eq!(Dictionary::load(&folder.0).entries().len(), 1);
+        assert_eq!(dictionary.moved_aside(), Some(aside.as_path()));
+        dictionary.dismiss_moved_aside();
+        assert_eq!(dictionary.moved_aside(), None);
+        let again = Dictionary::load(&folder.0);
+        assert_eq!(again.entries().len(), 1);
+        assert_eq!(again.moved_aside(), None);
+    }
+
+    #[test]
+    fn a_damaged_copy_made_meanwhile_is_not_replaced() {
+        let folder = Folder::new("race");
+        let path = folder.0.join(FILE);
+        fs::write(&path, "{ damaged").unwrap();
+        let first = folder.0.join("dictionary.json.damaged");
+        // Another copy takes the first name just before this one does.
+        let aside = move_aside_with(&path, |from, to| {
+            if to == first {
+                fs::write(to, "other")?;
+            }
+            fs::hard_link(from, to)
+        })
+        .unwrap();
+        assert_eq!(aside, folder.0.join("dictionary.json.damaged-2"));
+        assert_eq!(fs::read_to_string(&first).unwrap(), "other");
+        assert_eq!(fs::read_to_string(&aside).unwrap(), "{ damaged");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_damaged_file_is_moved_aside_without_hard_links() {
+        let folder = Folder::new("no-links");
+        let path = folder.0.join(FILE);
+        fs::write(&path, "{ damaged").unwrap();
+        let earlier = folder.0.join("dictionary.json.damaged");
+        fs::write(&earlier, "earlier").unwrap();
+        let unsupported = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+        let aside = move_aside_with(&path, unsupported).unwrap();
+        assert_eq!(aside, folder.0.join("dictionary.json.damaged-2"));
+        assert_eq!(fs::read_to_string(&earlier).unwrap(), "earlier");
+        assert_eq!(fs::read_to_string(&aside).unwrap(), "{ damaged");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn without_a_data_folder_nothing_is_saved_and_the_page_says_why() {
+        let reason = "neither XDG_DATA_HOME nor HOME is set";
+        let mut dictionary = Dictionary::open(Err(reason.into()));
+        let error = dictionary.load_error().cloned().unwrap();
+        assert_eq!(error.problem, LoadProblem::NoFolder(reason.into()));
+        dictionary.add(Kind::Term, &term("TypeWhisper")).unwrap();
+        let saved = dictionary.save().unwrap_err();
+        assert_eq!(
+            saved.to_string(),
+            "the data folder for dictionary.json could not be opened, so nothing is saved"
+        );
     }
 
     #[test]

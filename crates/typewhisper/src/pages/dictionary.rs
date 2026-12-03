@@ -10,8 +10,8 @@ use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 
 use super::{
-    LoadFailed, editor_content, error_label, icon_button, name_for_screen_readers, open_json,
-    save_json, show_error, spawn,
+    LoadFailed, MovedAside, editor_content, error_label, icon_button, name_for_screen_readers,
+    open_json, save_json, show_error, spawn,
 };
 use crate::dictionary::{self, Dictionary, Draft, Entry, ImportError, Invalid, Kind};
 
@@ -65,6 +65,8 @@ pub struct DictionaryPage {
     /// Shown instead of everything else but the engines while the file
     /// cannot be read.
     failed: LoadFailed,
+    /// Where a damaged file went, until dismissed.
+    moved: MovedAside,
     controls: adw::PreferencesGroup,
     search: gtk::SearchEntry,
     filter: adw::ToggleGroup,
@@ -157,6 +159,7 @@ impl DictionaryPage {
         let empty_group = adw::PreferencesGroup::new();
         empty_group.add(&empty);
         let failed = LoadFailed::new(&tr("The dictionary could not be loaded"));
+        let moved = MovedAside::new(&tr("The dictionary file was damaged"));
 
         let engines = adw::PreferencesGroup::builder()
             .title(tr("Engine Support"))
@@ -167,6 +170,7 @@ impl DictionaryPage {
 
         let page = adw::PreferencesPage::new();
         page.add(&failed.group);
+        page.add(&moved.group);
         page.add(&controls);
         page.add(&list);
         page.add(&empty_group);
@@ -176,6 +180,7 @@ impl DictionaryPage {
             page,
             store,
             failed,
+            moved,
             controls,
             search,
             filter,
@@ -229,6 +234,14 @@ impl DictionaryPage {
                 }
             }
         ));
+        this.moved.dismiss.connect_clicked(glib::clone!(
+            #[weak]
+            this,
+            move |_| {
+                this.store.borrow_mut().dismiss_moved_aside();
+                this.show_entries();
+            }
+        ));
         this.search.connect_search_changed(glib::clone!(
             #[weak]
             this,
@@ -272,6 +285,7 @@ impl DictionaryPage {
             self.list.remove(&row);
         }
         let store = self.store.borrow();
+        self.moved.show(store.moved_aside());
         if self.failed.show(store.load_error()) {
             self.controls.set_visible(false);
             self.list.set_visible(false);

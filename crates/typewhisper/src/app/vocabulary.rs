@@ -26,18 +26,16 @@ pub struct Vocabulary {
 }
 
 impl Vocabulary {
-    /// Reads both from the app's data folder.
+    /// Reads both from the app's data folder. Without one, both pages say
+    /// so and nothing is saved, as when a file cannot be read.
     pub fn load() -> Self {
-        let (dictionary, snippets) = match tw_platform::data_dir() {
-            Ok(dir) => (Dictionary::load(&dir), Snippets::load(&dir)),
-            Err(error) => {
-                eprintln!("typewhisper: the dictionary and snippets cannot be read: {error}");
-                (Dictionary::default(), Snippets::default())
-            }
-        };
+        let dir = dictionary::data_dir();
+        if let Err(error) = &dir {
+            eprintln!("typewhisper: the dictionary and snippets cannot be read: {error}");
+        }
         Self {
-            dictionary: Rc::new(RefCell::new(dictionary)),
-            snippets: Rc::new(RefCell::new(snippets)),
+            dictionary: Rc::new(RefCell::new(Dictionary::open(dir.clone()))),
+            snippets: Rc::new(RefCell::new(Snippets::open(dir))),
         }
     }
 }

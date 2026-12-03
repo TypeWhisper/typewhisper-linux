@@ -10,8 +10,8 @@ use tw_platform::i18n::{tr, tr_with};
 
 use super::dictionary::badge;
 use super::{
-    LoadFailed, editor_content, error_label, icon_button, name_for_screen_readers, open_json,
-    save_json, show_error, spawn,
+    LoadFailed, MovedAside, editor_content, error_label, icon_button, name_for_screen_readers,
+    open_json, save_json, show_error, spawn,
 };
 use crate::snippets::{self, Draft, ImportError, Invalid, Snippet, Snippets};
 
@@ -22,6 +22,8 @@ pub struct SnippetsPage {
     store: Rc<RefCell<Snippets>>,
     /// Shown instead of the snippets while the file cannot be read.
     failed: LoadFailed,
+    /// Where a damaged file went, until dismissed.
+    moved: MovedAside,
     controls: adw::PreferencesGroup,
     list: adw::PreferencesGroup,
     rows: RefCell<Vec<adw::ActionRow>>,
@@ -81,9 +83,11 @@ impl SnippetsPage {
         let empty_group = adw::PreferencesGroup::new();
         empty_group.add(&empty);
         let failed = LoadFailed::new(&tr("The snippets could not be loaded"));
+        let moved = MovedAside::new(&tr("The snippets file was damaged"));
 
         let page = adw::PreferencesPage::new();
         page.add(&failed.group);
+        page.add(&moved.group);
         page.add(&controls);
         page.add(&list);
         page.add(&empty_group);
@@ -91,6 +95,7 @@ impl SnippetsPage {
             page,
             store,
             failed,
+            moved,
             controls,
             list,
             rows: RefCell::default(),
@@ -125,6 +130,14 @@ impl SnippetsPage {
                 }
             }
         ));
+        this.moved.dismiss.connect_clicked(glib::clone!(
+            #[weak]
+            this,
+            move |_| {
+                this.store.borrow_mut().dismiss_moved_aside();
+                this.show_snippets();
+            }
+        ));
         for button in [&add, &empty_add] {
             button.connect_clicked(glib::clone!(
                 #[weak]
@@ -150,6 +163,7 @@ impl SnippetsPage {
         for row in self.rows.take() {
             self.list.remove(&row);
         }
+        self.moved.show(self.store.borrow().moved_aside());
         if self.failed.show(self.store.borrow().load_error()) {
             self.controls.set_visible(false);
             self.list.set_visible(false);

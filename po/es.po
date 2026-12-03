@@ -1929,6 +1929,10 @@ msgid "The dictionary could not be loaded"
 msgstr "No se pudo cargar el diccionario"
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr "El archivo del diccionario estaba dañado"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "Compatibilidad del motor"
 
@@ -2629,6 +2633,15 @@ msgstr "Automático (modo Whisper)"
 msgid "Manual"
 msgstr "Manual"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr "TypeWhisper no pudo abrir su carpeta de datos: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr "TypeWhisper no guarda cambios aquí hasta que se resuelva el problema."
+
 #. Leave {error} and {path} as it is.
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper could not read {path}: {error}"
@@ -2642,6 +2655,15 @@ msgstr "{path} está dañado y no se pudo apartar: {error}"
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
 msgstr "TypeWhisper deja el archivo tal como está y no guarda cambios aquí hasta que se resuelva el problema."
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr "Descartar"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
+msgstr "TypeWhisper lo movió a {path} y empezó uno nuevo y vacío."
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
@@ -2864,6 +2886,10 @@ msgstr "Todavía no hay fragmentos"
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "The snippets could not be loaded"
 msgstr "No se pudieron cargar los fragmentos"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
+msgstr "El archivo de fragmentos estaba dañado"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs

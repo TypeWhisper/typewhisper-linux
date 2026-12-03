@@ -1929,6 +1929,10 @@ msgid "The dictionary could not be loaded"
 msgstr ""
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr ""
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr ""
 
@@ -2629,6 +2633,15 @@ msgstr ""
 msgid "Manual"
 msgstr ""
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr ""
+
 #. Leave {error} and {path} as it is.
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper could not read {path}: {error}"
@@ -2641,6 +2654,15 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr ""
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr ""
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
 msgstr ""
 
 #: crates/typewhisper/src/pages/mod.rs
@@ -2863,6 +2885,10 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "The snippets could not be loaded"
+msgstr ""
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
 msgstr ""
 
 #. Leave {replacement} and {trigger} as it is.

@@ -1929,6 +1929,10 @@ msgid "The dictionary could not be loaded"
 msgstr "无法加载词典"
 
 #: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr "词典文件已损坏"
+
+#: crates/typewhisper/src/pages/dictionary.rs
 msgid "Engine Support"
 msgstr "引擎支持"
 
@@ -2629,6 +2633,15 @@ msgstr "自动（Whisper 模式）"
 msgid "Manual"
 msgstr "手动"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr "TypeWhisper 无法打开其数据文件夹：{error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr "在问题解决之前，TypeWhisper 不会保存此处的更改。"
+
 #. Leave {error} and {path} as it is.
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper could not read {path}: {error}"
@@ -2642,6 +2655,15 @@ msgstr "{path} 已损坏，且无法移到一旁：{error}"
 #: crates/typewhisper/src/pages/mod.rs
 msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
 msgstr "在问题解决之前，TypeWhisper 不会改动该文件，也不会保存此处的更改。"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr "关闭"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
+msgstr "TypeWhisper 已将其移到 {path}，并新建了一个空文件。"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "JSON files"
@@ -2864,6 +2886,10 @@ msgstr "暂无快捷短语"
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "The snippets could not be loaded"
 msgstr "无法加载快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
+msgstr "快捷短语文件已损坏"
 
 #. Leave {replacement} and {trigger} as it is.
 #: crates/typewhisper/src/pages/snippets.rs
