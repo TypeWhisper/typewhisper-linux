@@ -9,6 +9,7 @@ mod hotkeys;
 mod kglobalaccel;
 mod kwin_script;
 mod languages;
+mod launch;
 mod login1;
 mod microphone_priority;
 mod output;
@@ -77,6 +78,7 @@ fn main() -> gtk::glib::ExitCode {
         &tw_platform::i18n::tr("Open File Transcription"),
         None,
     );
+    launch::add_options(&application);
     application.connect_handle_local_options(app::handle_local_options);
     application.connect_open(app::open);
     application.connect_startup(move |application| {

@@ -1463,6 +1463,18 @@ msgstr "Kantonesisch"
 msgid "Chinese"
 msgstr "Chinesisch"
 
+#: crates/typewhisper/src/launch.rs
+msgid "Open the page with this name, such as dictation or hotkeys"
+msgstr "Die Seite mit diesem Namen öffnen, etwa dictation oder hotkeys"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr "Verlauf & Sync öffnen"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show the setup steps"
+msgstr "Einrichtungsschritte anzeigen"
+
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
 msgstr "Ohne Fenster starten, wie bei der Anmeldung"

@@ -56,8 +56,11 @@ pub(super) struct Discover {
     new_addons: BTreeSet<String>,
     probing: bool,
     probed_at: Option<Instant>,
-    /// The page to open once the plugins' pages exist, after a restart.
+    /// The page to open once the plugins' pages exist, after a restart or
+    /// for `--page`.
     pending_page: Option<String>,
+    /// The plugins were found, and have their pages.
+    found: bool,
     icons: Icons,
     /// A restart is starting the new sandbox.
     restarting: bool,
@@ -113,6 +116,7 @@ impl Discover {
             probing: false,
             probed_at: None,
             pending_page: None,
+            found: false,
             icons: Icons::default(),
             restarting: false,
             updates: HashMap::new(),
@@ -329,6 +333,7 @@ async fn typewhisper_repository(kit: &PackageKit, reread: bool) -> Result<(bool,
 /// The plugins are found and have their pages.
 pub(super) fn plugins_found(app: &Rc<App>) {
     refresh(app);
+    app.discover.borrow_mut().found = true;
     let page = app.discover.borrow_mut().pending_page.take();
     if let Some(page) = page {
         if app.ui.window.has_page(&page) {
@@ -336,6 +341,18 @@ pub(super) fn plugins_found(app: &Rc<App>) {
         } else {
             app.ui.window.show(window::DISCOVER_PLUGINS);
         }
+    }
+}
+
+/// Opens the plugin's page `page`, or Discover Plugins when there is no such
+/// plugin. Before the plugins are found, the page opens once they are.
+pub(super) fn show_plugin_page(app: &Rc<App>, page: &str) {
+    if app.ui.window.has_page(page) {
+        app.ui.window.show(page);
+    } else if app.discover.borrow().found {
+        app.ui.window.show(window::DISCOVER_PLUGINS);
+    } else {
+        app.discover.borrow_mut().pending_page = Some(page.to_owned());
     }
 }
 

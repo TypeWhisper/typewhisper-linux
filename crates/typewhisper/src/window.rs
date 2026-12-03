@@ -85,6 +85,13 @@ const LATER: &str = n_("This page is coming in a later version.");
 /// Narrower windows show the sidebar or a page, not both.
 const NARROW: f64 = 600.0;
 
+/// The names of the built-in pages, in the sidebar's order.
+pub fn page_names() -> impl Iterator<Item = &'static str> {
+    SECTIONS
+        .iter()
+        .flat_map(|section| section.iter().map(|(name, _, _)| *name))
+}
+
 /// The name of a plugin's page.
 pub fn plugin_page(id: &str) -> String {
     format!("plugin:{id}")
