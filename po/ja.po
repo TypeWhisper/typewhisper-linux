@@ -207,7 +207,7 @@ msgid "TypeWhisper could not restart: {error}"
 msgstr "TypeWhisper を再起動できませんでした: {error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
@@ -364,6 +364,90 @@ msgstr "システム標準"
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "{plugin} をアンインストールすると {packages} も削除されます。パッケージマネージャーで削除してください。"
 
+#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Recording"
+msgstr "録音"
+
+#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
+msgid "Transcribing…"
+msgstr "文字起こし中…"
+
+#: crates/typewhisper/src/app/setup.rs
+msgid "You're all set!"
+msgstr "すべて準備完了！"
+
+#: crates/typewhisper/src/app/setup.rs
+msgid "TypeWhisper is ready to help you work faster."
+msgstr "TypeWhisperで作業を効率化する準備が整いました。"
+
+#: crates/typewhisper/src/app/setup.rs
+msgid "Try it out"
+msgstr "試してみる"
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/app/setup.rs
+msgid "Press {key} and say something. The text appears in the field above."
+msgstr "{key} を押して何か話してください。上の欄にテキストが表示されます。"
+
+#: crates/typewhisper/src/app/support.rs crates/typewhisper/src/app.rs
+msgid "The speech model stopped unexpectedly."
+msgstr "音声モデルが予期せず停止しました。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The error log could not be cleared: {error}"
+msgstr "エラーログを消去できませんでした: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostic log could not be cleaned up: {error}"
+msgstr "診断ログを整理できませんでした: {error}"
+
+#: crates/typewhisper/src/app/support.rs
+msgid "Diagnostic log deleted."
+msgstr "診断ログを削除しました。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostic log could not be deleted: {error}"
+msgstr "診断ログを削除できませんでした: {error}"
+
+#: crates/typewhisper/src/app/support.rs crates/typewhisper/src/error_log_window.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Export Diagnostics"
+msgstr "診断情報を書き出し"
+
+#: crates/typewhisper/src/app/support.rs
+msgid "JSON files"
+msgstr "JSON ファイル"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "Diagnostics exported to {file}"
+msgstr "診断情報を {file} に書き出しました"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostics could not be exported: {error}"
+msgstr "診断情報を書き出せませんでした: {error}"
+
+#: crates/typewhisper/src/app/support.rs
+msgid "Export Diagnostic Log"
+msgstr "診断ログを書き出し"
+
+#: crates/typewhisper/src/app/support.rs
+msgid "Log files"
+msgstr "ログファイル"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "Diagnostic log exported to {file}"
+msgstr "診断ログを {file} に書き出しました"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostic log could not be exported: {error}"
+msgstr "診断ログを書き出せませんでした: {error}"
+
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
 msgstr "APIキーなしでオフラインで動作します。"
@@ -383,10 +467,6 @@ msgstr "エンジンなし"
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
 msgstr "起動中…"
-
-#: crates/typewhisper/src/app.rs
-msgid "The speech model stopped unexpectedly."
-msgstr "音声モデルが予期せず停止しました。"
 
 #. Leave {size} as it is.
 #: crates/typewhisper/src/app.rs
@@ -425,14 +505,6 @@ msgstr "メモリを空けるためにアンロードしました。次の音声
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "デスクトップに接続できません"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
-msgid "Recording"
-msgstr "録音"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
-msgid "Transcribing…"
-msgstr "文字起こし中…"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/status_menu.rs
 msgid "Dictation hotkeys paused"
@@ -565,6 +637,11 @@ msgstr "LM Studio、Ollama、vLLM、クラウドサービスなど、OpenAIのAP
 #: crates/typewhisper/src/app.rs
 msgid "The keyring could not be read: {error}"
 msgstr "キーリングを読み取れませんでした: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "No connection to the desktop: {error}"
+msgstr "デスクトップに接続できません: {error}"
 
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs
@@ -809,6 +886,18 @@ msgstr "1時間後"
 msgid "All installed speech engines are disabled. Enable one on its plugin page."
 msgstr "インストールされている音声エンジンはすべて無効です。プラグインのページでいずれかを有効にしてください。"
 
+#: crates/typewhisper/src/error_log_window.rs
+msgid "No errors recorded."
+msgstr "記録されたエラーはありません。"
+
+#: crates/typewhisper/src/error_log_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "Error Log"
+msgstr "エラーログ"
+
+#: crates/typewhisper/src/error_log_window.rs
+msgid "Clear All"
+msgstr "すべてクリア"
+
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
 msgstr "音声入力を開始・停止"
@@ -881,7 +970,7 @@ msgstr "最新の文字起こしをフォーカス中のアプリに挿入しま
 msgid "Cancel dictation with Esc while it runs"
 msgstr "実行中の音声入力を Esc でキャンセル"
 
-#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
 msgid "Set Up"
 msgstr "設定する"
 
@@ -1459,6 +1548,54 @@ msgid "Cancellation behavior"
 msgstr "キャンセル方法"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Show"
+msgstr "表示"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Errors TypeWhisper recorded, such as failed dictations."
+msgstr "失敗した音声入力など、TypeWhisper が記録したエラー。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Export…"
+msgstr "書き出す…"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Creates a JSON support report with app, system, desktop, permission, plugin, settings and audio device diagnostics. It contains no API keys, dictated text or audio. Microphone names may contain personal names."
+msgstr "アプリ、システム、デスクトップ、権限、プラグイン、設定、オーディオデバイスの診断情報を含む JSON のサポートレポートを作成します。API キー、音声入力したテキスト、音声は含まれません。マイク名には個人名が含まれる場合があります。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep diagnostic log"
+msgstr "診断ログを保存"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Records dictation steps, timings, settings choices such as the engine, and error types on this device. It never contains dictated text, clipboard contents, window titles, file names or error messages, and it is never sent automatically. Turning the log off deletes it."
+msgstr "音声入力の手順、所要時間、エンジンなどの設定、エラーの種類をこのデバイスに記録します。音声入力したテキスト、クリップボードの内容、ウインドウのタイトル、ファイル名、エラーメッセージは一切含まれず、自動で送信されることもありません。オフにするとログは削除されます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep entries for"
+msgstr "エントリの保存期間"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Older entries are deleted automatically."
+msgstr "古いエントリは自動的に削除されます。"
+
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/server_profiles.rs
+msgid "Delete"
+msgstr "削除"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Diagnostic Log"
+msgstr "診断ログ"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Export the log and attach it when you contact support."
+msgstr "サポートに問い合わせるときは、ログを書き出して添付してください。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Support Diagnostics"
+msgstr "サポート診断"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Double: press Esc twice to cancel. Single: press Esc once. Both show a cancellation banner for 1.5 seconds. Instant: press Esc once without a banner. Disabled: Esc never cancels and passes through to the app. Applies to recording and processing."
 msgstr "2回：Escキーを2回押してキャンセルします。1回：Escキーを1回押します。どちらもキャンセル通知を1.5秒間表示します。即時：Escキーを1回押すと、通知を表示せずにキャンセルします。無効：Escを押してもキャンセルされず、アプリにそのまま渡されます。録音中と処理中の両方に適用されます。"
 
@@ -1474,29 +1611,25 @@ msgstr "デスクトップが Esc でのキャンセルにキーを割り当て�
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "デスクトップのキーボード設定で別のショートカットが Esc を使っています。そこで Esc を解除すると Esc でキャンセルできます。「キャンセル」のホットキーでは引き続きキャンセルできます。"
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Default Engine"
-msgstr "デフォルトエンジン"
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/recovery.rs
+msgid "1 day"
+msgstr "1 日"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
-msgid "Model"
-msgstr "モデル"
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "3 days"
+msgstr "3 日"
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Download"
-msgstr "ダウンロード"
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/recovery.rs
+msgid "7 days"
+msgstr "7 日"
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Loading"
-msgstr "読み込み中"
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "14 days"
+msgstr "14 日"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Ready"
-msgstr "準備完了"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Engine"
-msgstr "エンジン"
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/recovery.rs
+msgid "30 days"
+msgstr "30 日"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Stop recording after silence"
@@ -1570,17 +1703,9 @@ msgstr "音声入力したメールアドレス、URL、数値、バージョン
 msgid "Output Formatting"
 msgstr "出力のフォーマット"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Permissions"
 msgstr "権限"
-
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/discover.rs
-msgid "Restart"
-msgstr "再起動"
-
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Try Again"
-msgstr "再試行"
 
 #: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
 msgid "Transcription"
@@ -1666,7 +1791,7 @@ msgstr "1件利用可能"
 msgid "{count} available"
 msgstr "{count}件利用可能"
 
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/window.rs
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/window.rs
 msgid "Discover Plugins"
 msgstr "プラグインを見つける"
 
@@ -1730,10 +1855,42 @@ msgstr "インストール…"
 msgid "Copy Command"
 msgstr "コマンドをコピー"
 
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/engine.rs
+msgid "Restart"
+msgstr "再起動"
+
 #. Leave {count} as it is.
 #: crates/typewhisper/src/pages/discover.rs
 msgid "{count} Functions"
 msgstr "{count}件の機能"
+
+#: crates/typewhisper/src/pages/engine.rs
+msgid "Default Engine"
+msgstr "デフォルトエンジン"
+
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/status_menu.rs
+msgid "Model"
+msgstr "モデル"
+
+#: crates/typewhisper/src/pages/engine.rs
+msgid "Download"
+msgstr "ダウンロード"
+
+#: crates/typewhisper/src/pages/engine.rs
+msgid "Loading"
+msgstr "読み込み中"
+
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+msgid "Ready"
+msgstr "準備完了"
+
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+msgid "Engine"
+msgstr "エンジン"
+
+#: crates/typewhisper/src/pages/engine.rs
+msgid "Try Again"
+msgstr "再試行"
 
 #: crates/typewhisper/src/pages/general.rs
 msgid "App Language"
@@ -1756,6 +1913,22 @@ msgid "Startup"
 msgstr "起動"
 
 #: crates/typewhisper/src/pages/general.rs
+msgid "Open Setup Wizard"
+msgstr "セットアップウィザードを開く"
+
+#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/window.rs
+msgid "TypeWhisper Setup"
+msgstr "TypeWhisper セットアップ"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Walks through permissions, the hotkey, the engine and a first dictation."
+msgstr "権限、ホットキー、エンジン、最初の音声入力を順に案内します。"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Setup"
+msgstr "セットアップ"
+
+#: crates/typewhisper/src/pages/general.rs
 msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
 msgstr "システムに翻訳を利用できるロケールがないため、テキストは英語のままです。en_US.UTF-8 などの UTF-8 ロケールをインストールしてから、TypeWhisper を再起動してください。"
 
@@ -1763,7 +1936,7 @@ msgstr "システムに翻訳を利用できるロケールがないため、テ
 msgid "Last Transcription"
 msgstr "最後の文字起こし"
 
-#: crates/typewhisper/src/pages/hotkeys.rs
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Change…"
 msgstr "変更…"
 
@@ -1771,7 +1944,7 @@ msgstr "変更…"
 msgid "Hotkeys"
 msgstr "ホットキー"
 
-#: crates/typewhisper/src/pages/hotkeys.rs
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
 msgid "The keys are assigned in the desktop's settings."
 msgstr "キーはデスクトップの設定で割り当てます。"
 
@@ -1853,7 +2026,7 @@ msgstr "マイクレベル"
 msgid "Test Microphone"
 msgstr "マイクをテスト"
 
-#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
 msgid "Microphone"
 msgstr "マイク"
 
@@ -2011,7 +2184,7 @@ msgstr "動作しません。"
 msgid "Details"
 msgstr "詳細"
 
-#: crates/typewhisper/src/pages/plugin.rs
+#: crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Enabled"
 msgstr "有効"
 
@@ -2208,7 +2381,7 @@ msgstr "英語に翻訳"
 msgid "Task"
 msgstr "出力"
 
-#: crates/typewhisper/src/pages/spoken_language.rs
+#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Spoken Language"
 msgstr "話す言語"
 
@@ -2258,18 +2431,6 @@ msgstr "言語を選択"
 #: crates/typewhisper/src/recovery.rs
 msgid "Immediately (disable recovery)"
 msgstr "すぐに（復元を無効化）"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "1 day"
-msgstr "1 日"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "7 days"
-msgstr "7 日"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "30 days"
-msgstr "30 日"
 
 #: crates/typewhisper/src/recovery.rs
 msgid "60 days"
@@ -2556,10 +2717,6 @@ msgid "The profile and its saved API key are removed."
 msgstr "プロファイルと保存されたAPIキーが削除されます。"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Delete"
-msgstr "削除"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "Enter a server URL that starts with http:// or https://."
 msgstr "http://またはhttps://で始まるサーバーURLを入力してください。"
 
@@ -2591,6 +2748,173 @@ msgstr "サーバープロファイルが未完成です。サーバーURLと音
 #: crates/typewhisper/src/server_profiles.rs
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "OpenAI互換プラグインが停止しました: {error}"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Welcome"
+msgstr "ようこそ"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Hotkey"
+msgstr "ショートカットキー"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Finish"
+msgstr "完了"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Welcome to TypeWhisper"
+msgstr "TypeWhisperへようこそ"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose Your Hotkey"
+msgstr "ホットキーの選択"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Engine & Language"
+msgstr "エンジンと言語"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Try It Out"
+msgstr "試してみる"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Set up voice typing in a few simple steps."
+msgstr "いくつかの簡単なステップで音声入力をセットアップします。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "TypeWhisper needs access to work on your desktop."
+msgstr "TypeWhisper がデスクトップで動作するにはアクセスが必要です。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Start and stop dictation without leaving your app."
+msgstr "アプリを離れることなく、音声入力の開始と停止ができます。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Local engines run offline; cloud providers can wait."
+msgstr "ローカルエンジンはオフラインで動作します。クラウドプロバイダは後からでも構いません。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Press your hotkey and say something."
+msgstr "ホットキーを押して何か話してください。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Speak naturally"
+msgstr "自然に話す"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Press a hotkey and talk in any app."
+msgstr "ホットキーを押して、任意のアプリで話します。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Type instantly"
+msgstr "瞬時に入力"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Your words appear as text right away."
+msgstr "話した言葉がすぐにテキストとして表示されます。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "GNOME Shell Extension"
+msgstr "GNOME Shell 拡張機能"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Shows the recording indicator and the status menu in the top bar, and lets Esc cancel a dictation."
+msgstr "トップバーに録音インジケーターとステータスメニューを表示し、Esc で音声入力をキャンセルできるようにします。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Enable"
+msgstr "有効にする"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Not enabled"
+msgstr "有効になっていません"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Recommended"
+msgstr "推奨"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Also used for dictation. You can change it later on the Dictation page."
+msgstr "音声入力にも使われます。後から「ディクテーション」ページで変更できます。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Cloud providers can be added later in Settings."
+msgstr "クラウドプロバイダは後で「設定」から追加できます。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Try dictation text field"
+msgstr "音声入力テキストフィールドを試す"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Press your hotkey and dictate. Inserted text appears here."
+msgstr "ホットキーを押して音声入力を開始します。入力されたテキストがここに表示されます。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Setup progress"
+msgstr "セットアップの進行状況"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Back"
+msgstr "戻る"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Skip Setup"
+msgstr "設定をスキップ"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Continue"
+msgstr "続ける"
+
+#. Leave {count} and {index} and {title} as it is.
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Step {index} of {count}, {title}"
+msgstr "ステップ {index}/{count}、{title}"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Completed"
+msgstr "完了"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Current"
+msgstr "現在"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Upcoming"
+msgstr "予定"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Complete Setup"
+msgstr "セットアップを完了"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Finish Later"
+msgstr "後で完了"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Required to capture your voice. Dictations record from {microphone}."
+msgstr "声を録音するために必要です。音声入力は {microphone} から録音します。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Required to capture your voice. No microphone is connected."
+msgstr "声を録音するために必要です。マイクが接続されていません。"
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Your hotkey: {key}"
+msgstr "ホットキー: {key}"
+
+#: crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+msgid "Auto-detect"
+msgstr "自動認識"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "KDE Plasma asks in its own dialogs: allow remote control to paste text, and the global shortcuts for the hotkeys. You can change both later in the System Settings."
+msgstr "KDE Plasma は独自のダイアログで確認します。テキストを貼り付けるためのリモート操作と、ホットキー用のグローバルショートカットを許可してください。どちらも後でシステム設定から変更できます。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "The desktop asks in its own dialogs. You can change your choices later in its settings."
+msgstr "デスクトップは独自のダイアログで確認します。選択内容は後でデスクトップの設定から変更できます。"
 
 #: crates/typewhisper/src/silence.rs
 msgid "Stopping in 1 second. Keep talking to continue."
@@ -2686,10 +3010,6 @@ msgstr "終了"
 #: crates/typewhisper/src/status_menu.rs
 msgid "{microphone} (disconnected)"
 msgstr "{microphone}（接続解除）"
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Auto-detect"
-msgstr "自動認識"
 
 #. Leave {language} as it is.
 #: crates/typewhisper/src/status_menu.rs

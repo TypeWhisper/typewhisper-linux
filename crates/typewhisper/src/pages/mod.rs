@@ -4,6 +4,7 @@
 pub mod advanced;
 pub mod dictation;
 pub mod discover;
+pub mod engine;
 pub mod general;
 pub mod home;
 pub mod hotkeys;

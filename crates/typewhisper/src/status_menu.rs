@@ -32,6 +32,7 @@ const DICTATION_SETTINGS: &str = "dictation-settings";
 const PAUSE: &str = "pause-hotkeys";
 const COPY_LAST: &str = "copy-last-transcription";
 const SETTINGS: &str = "settings";
+const ERROR_LOG: &str = "error-log";
 const ABOUT: &str = "about";
 const QUIT: &str = "quit";
 /// The prefixes of the IDs of an engine's or a model's entry.
@@ -191,6 +192,8 @@ pub enum Action {
     TogglePause,
     CopyLastTranscription,
     Settings,
+    /// Opens the Error Log window, as on macOS.
+    ErrorLog,
     About,
     Quit,
 }
@@ -222,6 +225,7 @@ impl Action {
             PAUSE => Action::TogglePause,
             COPY_LAST => Action::CopyLastTranscription,
             SETTINGS => Action::Settings,
+            ERROR_LOG => Action::ErrorLog,
             ABOUT => Action::About,
             QUIT => Action::Quit,
             _ => return None,
@@ -420,6 +424,7 @@ impl Menu {
             ),
             Item::separator("separator-app"),
             Item::window(SETTINGS, tr("Settings…")),
+            Item::window(ERROR_LOG, tr("Error Log")),
             Item::window(ABOUT, tr("About TypeWhisper")),
             Item::action(QUIT, tr("Quit"), true),
         ]);
@@ -656,6 +661,7 @@ mod tests {
                 COPY_LAST,
                 "separator-app",
                 SETTINGS,
+                ERROR_LOG,
                 ABOUT,
                 QUIT
             ]
@@ -1061,7 +1067,7 @@ mod tests {
             .map(|i| i.id.as_str())
             .collect();
         // "More Languages…" opens it from the language submenu.
-        assert_eq!(windows, [DICTATION_SETTINGS, SETTINGS, ABOUT]);
+        assert_eq!(windows, [DICTATION_SETTINGS, SETTINGS, ERROR_LOG, ABOUT]);
         assert_eq!(
             menu.action(DICTATION_SETTINGS),
             Some(Action::DictationSettings)

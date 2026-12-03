@@ -123,6 +123,19 @@ pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
 /// where it holds the user's choice.
 pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
 
+/// Whether the setup wizard was completed, as on macOS. False while it was
+/// shown and closed before the app was ready to dictate, so it shows again
+/// at the next start; missing until it was first shown.
+pub const SETUP_WIZARD_COMPLETED: &str = "setupWizardCompleted";
+/// The wizard's step, from 0, where it opens again after it was closed
+/// unfinished, as on macOS.
+pub const SETUP_WIZARD_CURRENT_STEP: &str = "setupWizardCurrentStep";
+/// Whether the local diagnostic log is kept. On by default, as on Windows.
+pub const DIAGNOSTIC_LOG_ENABLED: &str = "diagnosticLogEnabled";
+/// How many days the diagnostic log keeps its entries: 1, 3, 7, 14 or 30,
+/// as on Windows. 7 by default.
+pub const DIAGNOSTIC_LOG_RETENTION_DAYS: &str = "diagnosticLogRetentionDays";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {

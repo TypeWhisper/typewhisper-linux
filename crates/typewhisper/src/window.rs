@@ -160,9 +160,16 @@ impl SettingsWindow {
             .css_classes(["navigation-sidebar"])
             .build();
         sidebar.update_property(&[gtk::accessible::Property::Label(&tr("Settings"))]);
+        // As on macOS, the setup wizard and the Error Log open from the app.
+        let tools = gio::Menu::new();
+        tools.append(Some(&tr("TypeWhisper Setup")), Some("app.setup"));
+        tools.append(Some(&tr("Error Log")), Some("app.error-log"));
+        let about = gio::Menu::new();
+        about.append(Some(&tr("About TypeWhisper")), Some("app.about"));
+        about.append(Some(&tr("Quit")), Some("app.quit"));
         let menu = gio::Menu::new();
-        menu.append(Some(&tr("About TypeWhisper")), Some("app.about"));
-        menu.append(Some(&tr("Quit")), Some("app.quit"));
+        menu.append_section(None, &tools);
+        menu.append_section(None, &about);
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text(tr("Main Menu"))

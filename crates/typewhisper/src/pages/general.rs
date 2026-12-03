@@ -1,5 +1,6 @@
 //! General, as on macOS: the language of the app's texts and Launch at
-//! Login. The spoken language lives on Dictation, next to the engine.
+//! Login, and, as on Windows, the setup wizard. The spoken language lives on
+//! Dictation, next to the engine.
 
 use std::cell::Cell;
 
@@ -22,6 +23,8 @@ pub struct GeneralPage {
     /// "System Default", then the languages of `APP_LANGUAGES` in its order.
     pub language: adw::ComboRow,
     pub launch_at_login: adw::SwitchRow,
+    /// Opens the setup wizard.
+    pub open_setup: gtk::Button,
     /// Set while the app itself sets the picker or the switch, so only the
     /// user's changes count.
     showing: Cell<bool>,
@@ -52,13 +55,26 @@ impl GeneralPage {
             .build();
         startup.add(&launch_at_login);
 
+        let open_setup = super::button(&tr("Open Setup Wizard"));
+        let setup_row = super::row(
+            &tr("TypeWhisper Setup"),
+            &tr("Walks through permissions, the hotkey, the engine and a first dictation."),
+            "system-run-symbolic",
+        );
+        setup_row.add_suffix(&open_setup);
+        setup_row.set_activatable_widget(Some(&open_setup));
+        let setup = adw::PreferencesGroup::builder().title(tr("Setup")).build();
+        setup.add(&setup_row);
+
         let page = adw::PreferencesPage::new();
         page.add(&language_group);
         page.add(&startup);
+        page.add(&setup);
         Self {
             page,
             language,
             launch_at_login,
+            open_setup,
             showing: Cell::new(false),
         }
     }
