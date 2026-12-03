@@ -68,7 +68,7 @@ msgid "Shift"
 msgstr "Shift"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
@@ -287,7 +287,7 @@ msgid "GStreamer is not available: {error}"
 msgstr "GStreamer 不可用：{error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/files.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
 msgid "The file could not be read: {error}"
 msgstr "无法读取文件：{error}"
 
@@ -492,11 +492,11 @@ msgstr "删除所有历史记录？"
 msgid "This deletes all history stored on this computer. This cannot be undone."
 msgstr "这将删除此电脑上存储的所有历史记录。此操作无法撤销。"
 
-#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
 msgstr "取消"
 
-#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Delete"
 msgstr "删除"
 
@@ -1026,11 +1026,11 @@ msgstr "播放"
 msgid "Transcription"
 msgstr "转录"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard"
 msgstr "放弃"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Save"
 msgstr "保存"
 
@@ -1083,7 +1083,7 @@ msgid "This cannot be undone."
 msgstr "此操作无法撤销。"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
 msgid "The file could not be saved: {error}"
 msgstr "无法保存文件：{error}"
 
@@ -2170,7 +2170,7 @@ msgstr "保留剪贴板内容"
 msgid "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."
 msgstr "在文本插入后恢复你的剪贴板。如果不启用此选项，听写后剪贴板中将包含转录文本。"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/snippets.rs
 msgid "Clipboard"
 msgstr "剪贴板"
 
@@ -2222,9 +2222,228 @@ msgstr "权限"
 msgid "Restart"
 msgstr "重新启动"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
 msgid "Try Again"
 msgstr "重试"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "All"
+msgstr "全部"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms"
+msgstr "词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Corrections"
+msgstr "修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Dictionary filter"
+msgstr "词典筛选"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Add Term"
+msgstr "添加词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Add Correction"
+msgstr "添加修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Export…"
+msgstr "导出…"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Import…"
+msgstr "导入…"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "More"
+msgstr "更多"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Search…"
+msgstr "搜索…"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms help only on engines that support transcription-time biasing. Corrections always run after transcription and apply across engines."
+msgstr "词条仅在支持转录时偏置的引擎上有效。词典纠正始终在转录后运行，并适用于所有引擎。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr "无法加载词典"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr "词典文件已损坏"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Engine Support"
+msgstr "引擎支持"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms depend on engine support. Corrections always run after transcription."
+msgstr "词条功能取决于引擎支持情况；修正始终在转录后执行。"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
+msgstr "仍无法加载该文件。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No dictionary entries"
+msgstr "暂无词典条目"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No search results"
+msgstr "无搜索结果"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Try a different search term or filter."
+msgstr "请尝试其他搜索词或筛选条件。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No entries for this filter"
+msgstr "当前筛选条件下没有条目"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "{original}, removed"
+msgstr "{original}，删除"
+
+#. Leave {original} and {replacement} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "{original}, replaced with {replacement}"
+msgstr "{original}，替换为{replacement}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Term"
+msgstr "词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Correction"
+msgstr "修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Regular expression"
+msgstr "正则表达式"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Case sensitive"
+msgstr "区分大小写"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Enable {original}"
+msgstr "启用{original}"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Delete {original}"
+msgstr "删除{original}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Could not save the dictionary entry."
+msgstr "无法保存词典条目。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms + Corrections"
+msgstr "词条和修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "This engine currently uses Dictionary Corrections only."
+msgstr "此引擎当前仅使用“词典纠正”功能。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Corrections only"
+msgstr "仅修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
+msgstr "默认关闭，因为词典词条可能导致此引擎跳过部分听写内容。转录后的词典修正在任何情况下都会生效。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Send Dictionary Terms to {engine}"
+msgstr "将词典词条发送到{engine}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Select a dictionary JSON file to import."
+msgstr "选择要导入的词典 JSON 文件。"
+
+#. Leave {imported} and {skipped} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Entries imported: {imported}. Duplicates skipped: {skipped}."
+msgstr "已导入条目：{imported}。已跳过重复项：{skipped}。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms requires plugin setting"
+msgstr "词条功能需要插件设置"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The file is not a valid dictionary JSON file."
+msgstr "该文件不是有效的词典 JSON 文件。"
+
+#. Leave {field} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Missing required field: {field}"
+msgstr "缺少必填字段：{field}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The file contains no dictionary entries."
+msgstr "文件中没有词典条目。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "New Term"
+msgstr "新建词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "New Correction"
+msgstr "新建修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Edit Term"
+msgstr "编辑词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Edit Correction"
+msgstr "编辑修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Correct Text"
+msgstr "修正文本"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Wrong Text"
+msgstr "错误文本"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Regex pattern"
+msgstr "正则表达式模式"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Original text cannot be empty"
+msgstr "原始文本不能为空"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Invalid regular expression."
+msgstr "正则表达式无效。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "An entry with this original and matching mode already exists."
+msgstr "已存在具有相同原文和匹配模式的条目。"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard Changes?"
+msgstr "放弃更改？"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The changes to this entry are not saved."
+msgstr "对此条目的更改尚未保存。"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+msgid "Keep Editing"
+msgstr "继续编辑"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "LLM"
@@ -2756,6 +2975,42 @@ msgstr "自动（Whisper 模式）"
 msgid "Manual"
 msgstr "手动"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr "TypeWhisper 无法打开其数据文件夹：{error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr "在问题解决之前，TypeWhisper 不会保存此处的更改。"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr "TypeWhisper 无法读取 {path}：{error}"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr "{path} 已损坏，且无法移到一旁：{error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr "在问题解决之前，TypeWhisper 不会改动该文件，也不会保存此处的更改。"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr "关闭"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
+msgstr "TypeWhisper 已将其移到 {path}，并新建了一个空文件。"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "JSON files"
+msgstr "JSON 文件"
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
 msgstr "键盘和剪贴板访问权限"
@@ -2961,6 +3216,109 @@ msgstr "转录 {date} 的录音"
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Discard the recording from {date}"
 msgstr "丢弃 {date} 的录音"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Add Snippet"
+msgstr "添加快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Create snippets to automatically expand short triggers into longer text"
+msgstr "创建快捷短语，将简短触发词自动展开为完整文本"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "No snippets yet"
+msgstr "暂无快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
+msgstr "无法加载快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
+msgstr "快捷短语文件已损坏"
+
+#. Leave {replacement} and {trigger} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "{trigger}, expands to {replacement}"
+msgstr "{trigger}，展开为{replacement}"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Could not save the snippet."
+msgstr "无法保存快捷短语。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Select a snippets JSON file to import."
+msgstr "选择要导入的快捷短语 JSON 文件。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The file contains no snippets."
+msgstr "文件中没有快捷短语。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The file is not a valid snippets JSON file."
+msgstr "该文件不是有效的快捷短语 JSON 文件。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Trigger"
+msgstr "触发"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Replacement"
+msgstr "替换"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Dynamic Placeholders"
+msgstr "动态占位符"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Click to insert a placeholder:"
+msgstr "点击插入占位符："
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Date"
+msgstr "日期"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Time"
+msgstr "时间"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Clipboard content"
+msgstr "剪贴板内容"
+
+#. Leave {example} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "e.g. {example}"
+msgstr "例如：{example}"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Click to insert"
+msgstr "点击插入"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Insert {name} placeholder"
+msgstr "插入{name}占位符"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Edit Snippet"
+msgstr "编辑快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "New Snippet"
+msgstr "新建快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Trigger and replacement cannot be empty"
+msgstr "触发词和替换文本不能为空"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "A snippet with this trigger already exists."
+msgstr "已存在使用此触发词的快捷短语。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The changes to this snippet are not saved."
+msgstr "对此快捷短语的更改尚未保存。"
 
 #: crates/typewhisper/src/pages/sound.rs
 msgid "Play sound feedback"
@@ -3466,16 +3824,8 @@ msgid "Answer from {model}"
 msgstr "来自 {model} 的回答"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Discard Changes?"
-msgstr "放弃更改？"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "The changes to this profile are not saved."
 msgstr "对此配置文件的更改尚未保存。"
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Keep Editing"
-msgstr "继续编辑"
 
 #. Leave {name} as it is.
 #: crates/typewhisper/src/server_profiles.rs

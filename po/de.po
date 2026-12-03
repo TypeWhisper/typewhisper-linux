@@ -68,7 +68,7 @@ msgid "Shift"
 msgstr "Umschalt"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
 
@@ -287,7 +287,7 @@ msgid "GStreamer is not available: {error}"
 msgstr "GStreamer ist nicht verfügbar: {error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/files.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
 msgid "The file could not be read: {error}"
 msgstr "Die Datei konnte nicht gelesen werden: {error}"
 
@@ -492,11 +492,11 @@ msgstr "Gesamten Verlauf löschen?"
 msgid "This deletes all history stored on this computer. This cannot be undone."
 msgstr "Dadurch wird der gesamte auf diesem Computer gespeicherte Verlauf gelöscht. Dies kann nicht rückgängig gemacht werden."
 
-#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Delete"
 msgstr "Löschen"
 
@@ -1026,11 +1026,11 @@ msgstr "Abspielen"
 msgid "Transcription"
 msgstr "Transkription"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard"
 msgstr "Verwerfen"
 
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Save"
 msgstr "Sichern"
 
@@ -1083,7 +1083,7 @@ msgid "This cannot be undone."
 msgstr "Dies kann nicht rückgängig gemacht werden."
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
 msgid "The file could not be saved: {error}"
 msgstr "Die Datei konnte nicht gespeichert werden: {error}"
 
@@ -2170,7 +2170,7 @@ msgstr "Zwischenablage-Inhalt beibehalten"
 msgid "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."
 msgstr "Stellt die Zwischenablage nach dem Einfügen wieder her. Ohne diese Option enthält die Zwischenablage nach dem Diktieren den transkribierten Text."
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/snippets.rs
 msgid "Clipboard"
 msgstr "Zwischenablage"
 
@@ -2222,9 +2222,228 @@ msgstr "Berechtigungen"
 msgid "Restart"
 msgstr "Neu starten"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
 msgid "Try Again"
 msgstr "Erneut versuchen"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "All"
+msgstr "Alle"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms"
+msgstr "Begriffe"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Corrections"
+msgstr "Korrekturen"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Dictionary filter"
+msgstr "Wörterbuchfilter"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Add Term"
+msgstr "Begriff hinzufügen"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Add Correction"
+msgstr "Korrektur hinzufügen"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Export…"
+msgstr "Exportieren…"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Import…"
+msgstr "Importieren…"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "More"
+msgstr "Mehr"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Search…"
+msgstr "Suchen…"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms help only on engines that support transcription-time biasing. Corrections always run after transcription and apply across engines."
+msgstr "Begriffe helfen nur bei Engines, die sie schon beim Transkribieren berücksichtigen. Korrekturen laufen immer nach der Transkription und gelten für alle Engines."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr "Das Wörterbuch konnte nicht geladen werden"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr "Die Wörterbuchdatei war beschädigt"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Engine Support"
+msgstr "Engine-Unterstützung"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms depend on engine support. Corrections always run after transcription."
+msgstr "Ob Begriffe wirken, hängt von der Engine ab. Korrekturen laufen immer nach der Transkription."
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
+msgstr "Die Datei konnte weiterhin nicht geladen werden."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No dictionary entries"
+msgstr "Keine Wörterbucheinträge"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No search results"
+msgstr "Keine Suchergebnisse"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Try a different search term or filter."
+msgstr "Versuche einen anderen Suchbegriff oder Filter."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No entries for this filter"
+msgstr "Keine Einträge für diesen Filter"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "{original}, removed"
+msgstr "{original}, wird entfernt"
+
+#. Leave {original} and {replacement} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "{original}, replaced with {replacement}"
+msgstr "{original}, ersetzt durch {replacement}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Term"
+msgstr "Begriff"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Correction"
+msgstr "Korrektur"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Regular expression"
+msgstr "Regulärer Ausdruck"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Case sensitive"
+msgstr "Groß-/Kleinschreibung beachten"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Enable {original}"
+msgstr "{original} aktivieren"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Delete {original}"
+msgstr "{original} löschen"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Could not save the dictionary entry."
+msgstr "Der Wörterbucheintrag konnte nicht gespeichert werden."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms + Corrections"
+msgstr "Begriffe + Korrekturen"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "This engine currently uses Dictionary Corrections only."
+msgstr "Diese Engine nutzt derzeit nur Wörterbuchkorrekturen."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Corrections only"
+msgstr "Nur Korrekturen"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
+msgstr "Standardmäßig aus, weil diese Engine mit Wörterbuchbegriffen Teile eines Diktats auslassen kann. Wörterbuchkorrekturen nach der Transkription gelten in jedem Fall."
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Send Dictionary Terms to {engine}"
+msgstr "Wörterbuchbegriffe an {engine} senden"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Select a dictionary JSON file to import."
+msgstr "Wähle eine Wörterbuch-JSON-Datei zum Importieren aus."
+
+#. Leave {imported} and {skipped} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Entries imported: {imported}. Duplicates skipped: {skipped}."
+msgstr "Importierte Einträge: {imported}. Übersprungene Duplikate: {skipped}."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms requires plugin setting"
+msgstr "Begriffe erfordern eine Plugin-Einstellung"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The file is not a valid dictionary JSON file."
+msgstr "Die Datei ist keine gültige Wörterbuch-JSON-Datei."
+
+#. Leave {field} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Missing required field: {field}"
+msgstr "Pflichtfeld fehlt: {field}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The file contains no dictionary entries."
+msgstr "Die Datei enthält keine Wörterbuch-Einträge."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "New Term"
+msgstr "Neuer Begriff"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "New Correction"
+msgstr "Neue Korrektur"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Edit Term"
+msgstr "Begriff bearbeiten"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Edit Correction"
+msgstr "Korrektur bearbeiten"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Correct Text"
+msgstr "Korrekter Text"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Wrong Text"
+msgstr "Falscher Text"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Regex pattern"
+msgstr "Regex-Muster"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Original text cannot be empty"
+msgstr "Originaltext darf nicht leer sein"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Invalid regular expression."
+msgstr "Ungültiger regulärer Ausdruck."
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "An entry with this original and matching mode already exists."
+msgstr "Ein Eintrag mit diesem Ausgangstext und Suchmodus existiert bereits."
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+msgid "Discard Changes?"
+msgstr "Änderungen verwerfen?"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The changes to this entry are not saved."
+msgstr "Die Änderungen an diesem Eintrag sind nicht gespeichert."
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+msgid "Keep Editing"
+msgstr "Weiter bearbeiten"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "LLM"
@@ -2756,6 +2975,42 @@ msgstr "Automatisch (Whisper-Modus)"
 msgid "Manual"
 msgstr "Manuell"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr "TypeWhisper konnte seinen Datenordner nicht öffnen: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr "TypeWhisper speichert hier keine Änderungen, bis das Problem behoben ist."
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr "TypeWhisper konnte {path} nicht lesen: {error}"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr "{path} ist beschädigt und konnte nicht beiseitegelegt werden: {error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr "TypeWhisper lässt die Datei unverändert und speichert hier keine Änderungen, bis das Problem behoben ist."
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr "Ausblenden"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
+msgstr "TypeWhisper hat sie nach {path} verschoben und eine neue, leere angelegt."
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "JSON files"
+msgstr "JSON-Dateien"
+
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
 msgstr "Zugriff auf Tastatur und Zwischenablage"
@@ -2961,6 +3216,109 @@ msgstr "Aufnahme vom {date} transkribieren"
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Discard the recording from {date}"
 msgstr "Aufnahme vom {date} verwerfen"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Add Snippet"
+msgstr "Snippet hinzufügen"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Create snippets to automatically expand short triggers into longer text"
+msgstr "Erstelle Snippets, um kurze Auslöser automatisch in längeren Text zu expandieren"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "No snippets yet"
+msgstr "Noch keine Snippets"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
+msgstr "Die Snippets konnten nicht geladen werden"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
+msgstr "Die Snippets-Datei war beschädigt"
+
+#. Leave {replacement} and {trigger} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "{trigger}, expands to {replacement}"
+msgstr "{trigger}, wird zu {replacement}"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Could not save the snippet."
+msgstr "Das Snippet konnte nicht gespeichert werden."
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Select a snippets JSON file to import."
+msgstr "Wähle eine Snippets-JSON-Datei zum Importieren aus."
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The file contains no snippets."
+msgstr "Die Datei enthält keine Snippets."
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The file is not a valid snippets JSON file."
+msgstr "Die Datei ist keine gültige Snippets-JSON-Datei."
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Trigger"
+msgstr "Auslöser"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Replacement"
+msgstr "Ersetzung"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Dynamic Placeholders"
+msgstr "Dynamische Platzhalter"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Click to insert a placeholder:"
+msgstr "Klicke, um einen Platzhalter einzufügen:"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Date"
+msgstr "Datum"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Time"
+msgstr "Uhrzeit"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Clipboard content"
+msgstr "Inhalt der Zwischenablage"
+
+#. Leave {example} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "e.g. {example}"
+msgstr "z. B. {example}"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Click to insert"
+msgstr "Klicke zum Einfügen"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Insert {name} placeholder"
+msgstr "Platzhalter „{name}“ einfügen"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Edit Snippet"
+msgstr "Snippet bearbeiten"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "New Snippet"
+msgstr "Neues Snippet"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Trigger and replacement cannot be empty"
+msgstr "Auslöser und Ersetzung dürfen nicht leer sein"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "A snippet with this trigger already exists."
+msgstr "Ein Snippet mit diesem Auslöser gibt es bereits."
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The changes to this snippet are not saved."
+msgstr "Die Änderungen an diesem Snippet sind nicht gespeichert."
 
 #: crates/typewhisper/src/pages/sound.rs
 msgid "Play sound feedback"
@@ -3466,16 +3824,8 @@ msgid "Answer from {model}"
 msgstr "Antwort von {model}"
 
 #: crates/typewhisper/src/server_profiles.rs
-msgid "Discard Changes?"
-msgstr "Änderungen verwerfen?"
-
-#: crates/typewhisper/src/server_profiles.rs
 msgid "The changes to this profile are not saved."
 msgstr "Die Änderungen an diesem Profil sind nicht gespeichert."
-
-#: crates/typewhisper/src/server_profiles.rs
-msgid "Keep Editing"
-msgstr "Weiter bearbeiten"
 
 #. Leave {name} as it is.
 #: crates/typewhisper/src/server_profiles.rs

@@ -4,6 +4,7 @@
 pub mod advanced;
 pub mod appearance;
 pub mod dictation;
+pub mod dictionary;
 pub mod discover;
 pub mod file_transcription;
 pub mod general;
@@ -14,12 +15,18 @@ pub mod job;
 pub mod microphone;
 pub mod plugin;
 pub mod recovery;
+pub mod snippets;
 pub mod sound;
 pub mod spoken_language;
 pub mod statistics;
 
+use std::path::Path;
+
 use adw::prelude::*;
-use tw_platform::i18n::tr;
+use gtk::{gio, glib};
+use tw_platform::i18n::{tr, tr_with};
+
+use crate::dictionary::{LoadError, LoadProblem};
 
 /// A row with an icon. Titles and subtitles show text from the desktop, from
 /// errors and from dictations, none of which is markup.
@@ -47,6 +54,241 @@ pub fn button(label: &str) -> gtk::Button {
         .label(label)
         .valign(gtk::Align::Center)
         .build()
+}
+
+/// A flat button with an icon, a tooltip and a label for screen readers.
+pub fn icon_button(icon: &str, tooltip: &str, label: &str) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .valign(gtk::Align::Center)
+        .build();
+    button.add_css_class("flat");
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
+}
+
+/// Names `widget` for screen readers. GTK and libadwaita name a row or a
+/// button after the text it shows, which beats a label set without this.
+pub fn name_for_screen_readers(widget: &impl IsA<gtk::Widget>, name: &str) {
+    let widget = widget.upcast_ref::<gtk::Widget>();
+    widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    widget.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
+/// The content of an editor dialog: its groups without a scrolled page, so
+/// that the dialog grows when an [`error_label`] appears.
+pub fn editor_content(groups: &[&adw::PreferencesGroup]) -> gtk::Box {
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(24)
+        .margin_top(12)
+        .margin_bottom(24)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    for group in groups {
+        content.append(*group);
+    }
+    content
+}
+
+/// A line under an editor's fields that says why it cannot save yet.
+pub fn error_label() -> gtk::Label {
+    gtk::Label::builder()
+        .wrap(true)
+        .xalign(0.0)
+        .margin_top(12)
+        .css_classes(["error"])
+        .visible(false)
+        .build()
+}
+
+/// Shows `text` in an [`error_label`] and reads it out, or hides the label.
+pub fn show_error(label: &gtk::Label, text: Option<&str>) {
+    label.set_visible(text.is_some());
+    if let Some(text) = text {
+        label.set_label(text);
+        label.announce(text, gtk::AccessibleAnnouncementPriority::High);
+    }
+}
+
+/// What the Dictionary and Snippets pages show instead of their entries
+/// while their file cannot be read.
+pub struct LoadFailed {
+    pub group: adw::PreferencesGroup,
+    status: adw::StatusPage,
+    pub retry: gtk::Button,
+}
+
+impl LoadFailed {
+    pub fn new(title: &str) -> Self {
+        let retry = gtk::Button::builder()
+            .label(tr("Try Again"))
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .build();
+        let status = adw::StatusPage::builder()
+            .icon_name("dialog-warning-symbolic")
+            .title(title)
+            .css_classes(["compact"])
+            .child(&retry)
+            .build();
+        let group = adw::PreferencesGroup::new();
+        group.add(&status);
+        group.set_visible(false);
+        Self {
+            group,
+            status,
+            retry,
+        }
+    }
+
+    /// Shows `error`, or hides itself without one. Returns whether it shows.
+    pub fn show(&self, error: Option<&LoadError>) -> bool {
+        self.group.set_visible(error.is_some());
+        if let Some(error) = error {
+            // The description is markup; a path may hold `&` or `<`.
+            let text = load_error_text(error);
+            self.status
+                .set_description(Some(&glib::markup_escape_text(&text)));
+        }
+        error.is_some()
+    }
+}
+
+fn load_error_text(error: &LoadError) -> String {
+    let path = error.path.display().to_string();
+    let reason = match &error.problem {
+        LoadProblem::NoFolder(reason) => {
+            return format!(
+                "{}\n\n{}",
+                tr_with(
+                    "TypeWhisper could not open its data folder: {error}",
+                    &[("error", reason)],
+                ),
+                tr("TypeWhisper saves no changes here until the problem is fixed.")
+            );
+        }
+        LoadProblem::Unreadable(reason) => tr_with(
+            "TypeWhisper could not read {path}: {error}",
+            &[("path", &path), ("error", reason)],
+        ),
+        LoadProblem::Damaged(reason) => tr_with(
+            "{path} is damaged and could not be moved aside: {error}",
+            &[("path", &path), ("error", reason)],
+        ),
+    };
+    format!(
+        "{reason}\n\n{}",
+        tr(
+            "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+        )
+    )
+}
+
+/// What the Dictionary and Snippets pages show after their file was
+/// damaged and moved aside, until it is dismissed: where it is now.
+pub struct MovedAside {
+    pub group: adw::PreferencesGroup,
+    row: adw::ActionRow,
+    pub dismiss: gtk::Button,
+}
+
+impl MovedAside {
+    pub fn new(title: &str) -> Self {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .use_markup(false)
+            .subtitle_selectable(true)
+            .build();
+        let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
+        icon.add_css_class("warning");
+        row.add_prefix(&icon);
+        let dismiss = icon_button("window-close-symbolic", &tr("Dismiss"), &tr("Dismiss"));
+        row.add_suffix(&dismiss);
+        let group = adw::PreferencesGroup::new();
+        group.add(&row);
+        group.set_visible(false);
+        Self {
+            group,
+            row,
+            dismiss,
+        }
+    }
+
+    /// Shows where the damaged file is now, or hides itself.
+    pub fn show(&self, aside: Option<&Path>) {
+        self.group.set_visible(aside.is_some());
+        if let Some(aside) = aside {
+            self.row.set_subtitle(&tr_with(
+                "TypeWhisper moved it to {path} and started a new, empty one.",
+                &[("path", &aside.display().to_string())],
+            ));
+        }
+    }
+}
+
+fn json_filters() -> gio::ListStore {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(&tr("JSON files")));
+    filter.add_mime_type("application/json");
+    filter.add_suffix("json");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    filters
+}
+
+/// Asks where to save `text`, offering `name`, and writes it there. Closing
+/// the dialog is no error.
+pub async fn save_json(
+    parent: &impl IsA<gtk::Widget>,
+    name: &str,
+    text: String,
+) -> Result<(), String> {
+    let window = parent.root().and_downcast::<gtk::Window>();
+    let dialog = gtk::FileDialog::builder()
+        .modal(true)
+        .initial_name(name)
+        .filters(&json_filters())
+        .build();
+    let Ok(file) = dialog.save_future(window.as_ref()).await else {
+        return Ok(());
+    };
+    file.replace_contents_future(
+        text.into_bytes(),
+        None,
+        false,
+        gio::FileCreateFlags::REPLACE_DESTINATION,
+    )
+    .await
+    .map(drop)
+    .map_err(|(_, error)| error.message().to_owned())
+}
+
+/// Asks for a JSON file and reads it, or `None` when the dialog was closed.
+pub async fn open_json(
+    parent: &impl IsA<gtk::Widget>,
+    title: &str,
+) -> Option<Result<Vec<u8>, String>> {
+    let window = parent.root().and_downcast::<gtk::Window>();
+    let dialog = gtk::FileDialog::builder()
+        .title(title)
+        .modal(true)
+        .filters(&json_filters())
+        .build();
+    let file = dialog.open_future(window.as_ref()).await.ok()?;
+    Some(
+        file.load_contents_future()
+            .await
+            .map(|(bytes, _)| bytes.to_vec())
+            .map_err(|error| error.message().to_owned()),
+    )
+}
+
+/// Runs `future` on the main loop; the window's pages do their file work so.
+pub fn spawn(future: impl std::future::Future<Output = ()> + 'static) {
+    glib::spawn_future_local(future);
 }
 
 /// Shows a combo row's choices in full, in the row and in its list, where

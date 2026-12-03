@@ -50,6 +50,22 @@
 //! translates. A plugin without these members gets `"language": null` and
 //! nothing else, as before they existed.
 //!
+//! # Dictionary terms
+//!
+//! A transcription plugin whose engine can be told which names and terms to
+//! expect says so in its `manifest.json`, so that the host can show it before
+//! the plugin runs:
+//!
+//! ```json
+//! "dictionaryTerms": {"support": "supported", "maxChars": 500}
+//! ```
+//!
+//! With `supported`, `transcription.begin` carries the user's dictionary terms
+//! in `prompt`, separated by `, ` and at most `maxChars` characters long. With
+//! `setting`, the host sends them only while the plugin value named in
+//! `setting` is `true`, because the terms can make that engine worse; the user
+//! turns it on. A plugin without the member gets no terms.
+//!
 //! # Segments
 //!
 //! The answer to `transcription.end` carries the `text`, and may carry its
@@ -80,7 +96,8 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 /// Version of this protocol. Host and plugin compare it in `initialize`.
@@ -392,13 +409,67 @@ pub struct Manifest {
     pub locality: String,
     /// `x64` and `arm64`, as in the Windows plugin catalog.
     pub architectures: Vec<String>,
+    /// Whether the plugin passes dictionary terms on to its engine. A value
+    /// this host cannot read counts as missing, so that the plugin stays
+    /// usable.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub dictionary_terms: Option<DictionaryTerms>,
     /// The options the host shows on the plugin's page, as written; see
     /// [`Manifest::settings`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Value>,
 }
 
+/// The `dictionaryTerms` member of a [`Manifest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictionaryTerms {
+    pub support: TermsSupport,
+    /// For [`TermsSupport::Setting`]: the boolean plugin value that turns
+    /// the terms on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
+    /// The longest `prompt` the engine takes, in characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TermsSupport {
+    /// The terms always go to the engine.
+    Supported,
+    /// The terms go to the engine while the user's setting allows it.
+    Setting,
+    /// A kind of support this host does not know; it sends no terms.
+    #[serde(other)]
+    Unknown,
+}
+
 impl Manifest {
+    /// The most characters of terms to send, or `None` for no terms. `values`
+    /// are the plugin's settings.
+    pub fn terms_limit(&self, values: &Map<String, Value>, host_limit: usize) -> Option<usize> {
+        let terms = self.dictionary_terms.as_ref()?;
+        let allowed = match terms.support {
+            TermsSupport::Supported => true,
+            TermsSupport::Setting => terms
+                .setting
+                .as_ref()
+                .is_some_and(|name| values.get(name).and_then(Value::as_bool) == Some(true)),
+            TermsSupport::Unknown => false,
+        };
+        allowed.then(|| {
+            terms
+                .max_chars
+                .map_or(host_limit, |max| max.min(host_limit))
+        })
+    }
+
     /// The settings the host can show, in their order. Settings of a type
     /// this host does not know, without a key or title, and choices without
     /// options are left out, so that a newer plugin still runs. So are keys
@@ -417,6 +488,16 @@ impl Manifest {
             )
             .collect()
     }
+}
+
+/// Reads an optional member, and treats one it cannot read as missing.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// An option of a plugin, from the `settings` of its manifest:
@@ -517,6 +598,41 @@ mod tests {
         assert!(read_frame(&mut unknown.as_slice()).is_err());
         let torn_pcm = [0, 0, 0, 4, KIND_PCM, 1, 2, 3];
         assert!(read_frame(&mut torn_pcm.as_slice()).is_err());
+    }
+
+    #[test]
+    fn manifests_say_whether_they_take_dictionary_terms() {
+        let manifest = |terms: Value| -> Manifest {
+            serde_json::from_value(json!({
+                "id": "com.typewhisper.groq", "name": "Groq", "version": "0.2.0",
+                "protocolVersion": 1, "minHostVersion": "0.1.0", "executable": "bin/x",
+                "categories": ["transcription"], "locality": "cloud", "architectures": ["x64"],
+                "dictionaryTerms": terms
+            }))
+            .unwrap()
+        };
+        let on = Map::from_iter([("sendDictionaryTerms".to_owned(), json!(true))]);
+        let off = Map::new();
+        let supported = manifest(json!({"support": "supported", "maxChars": 500}));
+        assert_eq!(supported.terms_limit(&off, 600), Some(500));
+        assert_eq!(supported.terms_limit(&off, 300), Some(300));
+        let setting = manifest(json!({"support": "setting", "setting": "sendDictionaryTerms"}));
+        assert_eq!(setting.terms_limit(&off, 600), None);
+        assert_eq!(setting.terms_limit(&on, 600), Some(600));
+        assert_eq!(
+            manifest(json!({"support": "boosting"})).terms_limit(&on, 600),
+            None
+        );
+        let broken = manifest(json!("yes"));
+        assert_eq!(broken.dictionary_terms, None);
+        assert_eq!(broken.terms_limit(&on, 600), None);
+        let text = serde_json::to_value(&broken).unwrap();
+        assert!(text.get("dictionaryTerms").is_none());
+        let text = serde_json::to_value(&setting).unwrap();
+        assert_eq!(
+            text["dictionaryTerms"],
+            json!({"support": "setting", "setting": "sendDictionaryTerms"})
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ gtk.workspace = true
 adw.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tw-formats.workspace = true
 tw-platform.workspace = true
 tw-plugin-host.workspace = true
 tw-plugin-protocol.workspace = true

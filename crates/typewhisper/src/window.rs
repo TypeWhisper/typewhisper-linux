@@ -22,6 +22,8 @@ pub const HISTORY: &str = "history";
 pub const STATISTICS: &str = "statistics";
 pub const ADVANCED: &str = "advanced";
 pub const DISCOVER_PLUGINS: &str = "discover-plugins";
+pub const DICTIONARY: &str = "dictionary";
+pub const SNIPPETS: &str = "snippets";
 
 /// The built-in pages in the macOS app's order: name, title and icon. A line
 /// separates the sections, without headings, as on macOS and Windows. The
@@ -62,11 +64,11 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
             "x-office-presentation-symbolic",
         ),
         (
-            "dictionary",
+            DICTIONARY,
             n_("Dictionary"),
             "tools-check-spelling-symbolic",
         ),
-        ("snippets", n_("Snippets"), "insert-text-symbolic"),
+        (SNIPPETS, n_("Snippets"), "insert-text-symbolic"),
         ("workflows", n_("Workflows"), "system-run-symbolic"),
         ("premium", n_("Premium"), "starred-symbolic"),
     ],
