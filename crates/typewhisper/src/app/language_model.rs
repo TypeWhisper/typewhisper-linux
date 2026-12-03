@@ -46,7 +46,8 @@ const NOT_WANTED: &str = "The request is no longer wanted.";
 /// Why a run that waits for its plugin stops when the plugin's settings,
 /// profiles or keys changed meanwhile, or the plugin was found again in
 /// another version. Its request starts over with the plugin and settings
-/// of the moment, so no text goes out with superseded ones. Not shown.
+/// of the moment, so no text goes out with superseded ones. Once the
+/// request went out, a change no longer stops the run. Not shown.
 const CHANGED: &str = "The plugin or its settings changed.";
 
 /// Counts the plugins' answers that list their providers. Each is counted
@@ -103,10 +104,43 @@ impl Talk for PluginProcess {
 
 type Slot = Arc<Mutex<Option<Started>>>;
 
-/// Why a run may no longer touch its plugin, once a change turned the
-/// plugin off or refused it while the run waited for it. `None` while it
-/// may.
-type Refused = Arc<Mutex<Option<String>>>;
+/// Whether a run may still touch its plugin, and whether its request went
+/// out.
+#[derive(Debug, Default)]
+struct Gate {
+    /// Why the run may no longer touch its plugin, once a change turned the
+    /// plugin off or refused it while the run waited for it. `None` while
+    /// it may.
+    why: Option<String>,
+    /// Whether the request was written to the plugin. Its answer is then
+    /// made with the settings of that moment, and sending the text again
+    /// would send it twice, so new settings or another version of the
+    /// plugin no longer make the request start over.
+    sent: bool,
+}
+
+impl Gate {
+    /// Notes why the run may not go on. The first reason counts, and one
+    /// that would make a request start over no longer does once the
+    /// request went out.
+    fn refuse(&mut self, why: String) {
+        if self.sent && why == CHANGED {
+            return;
+        }
+        self.why.get_or_insert(why);
+    }
+
+    /// Notes that the request goes out now, when the run may still go on.
+    /// False when it may not.
+    fn send(&mut self) -> bool {
+        self.sent = self.why.is_none();
+        self.sent
+    }
+}
+
+/// The gate of a run, which a change closes while the run waits for its
+/// plugin.
+type Refused = Arc<Mutex<Gate>>;
 
 /// What a plugin runs for, which decides whether it still may.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +164,7 @@ struct Waiting {
     /// What it runs for.
     purpose: Purpose,
     /// Where a change or a cancel says why it may not go on.
-    run: Weak<Mutex<Option<String>>>,
+    run: Weak<Mutex<Gate>>,
     /// For a workflow's text: whether it is still wanted.
     wanted: Option<Wanted>,
 }
@@ -305,7 +339,7 @@ fn offered_by(plugins: &[InstalledPlugin], id: &str) -> bool {
 
 /// Says in each waiting run for which `refusal` names a reason why it may
 /// not go on, and forgets the runs that are done. A run keeps the first
-/// reason it got.
+/// reason it got, see [`Gate::refuse`].
 fn refuse_waiting(waiting: &mut Vec<Waiting>, refusal: impl Fn(&Waiting) -> Option<String>) {
     waiting.retain(|waiting| {
         let Some(run) = waiting.run.upgrade() else {
@@ -314,7 +348,7 @@ fn refuse_waiting(waiting: &mut Vec<Waiting>, refusal: impl Fn(&Waiting) -> Opti
         if let Some(why) = refusal(waiting) {
             run.lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert(why);
+                .refuse(why);
         }
         true
     });
@@ -322,7 +356,25 @@ fn refuse_waiting(waiting: &mut Vec<Waiting>, refusal: impl Fn(&Waiting) -> Opti
 
 /// Whether a run may still touch its plugin: no change refused it.
 fn still_allowed(refused: &Refused) -> bool {
-    refused.lock().is_ok_and(|why| why.is_none())
+    refused.lock().is_ok_and(|gate| gate.why.is_none())
+}
+
+/// Whether a run's request may go out now, which the gate then notes, so
+/// that a change from now on keeps the request's answer.
+fn send_now(refused: &Refused) -> bool {
+    refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .send()
+}
+
+/// Why the run of `refused` stopped, which its gate forgets.
+fn take_gate(refused: &Refused) -> Option<String> {
+    refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .why
+        .take()
 }
 
 /// Counts the changes to the plugins, their settings and the managed
@@ -817,8 +869,9 @@ fn run_in<P: Talk>(
             // Right before the text goes out: while the plugin got its
             // settings, a change may have refused it, or the request may
             // have been cancelled. Nothing waits between this and writing
-            // the request.
-            Some((method, params, limit)) if still_allowed(refused) => {
+            // the request, and from here on new settings keep the answer
+            // instead of sending the text again.
+            Some((method, params, limit)) if send_now(refused) => {
                 process.call(method, params, limit)?
             }
             _ => Value::Null,
@@ -948,7 +1001,8 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
     // `run` may still wait for the plugin, such as while it lists its
     // providers or runs another request. A change meanwhile that refuses
     // the plugin, or a cancel, keeps the settings, keys and text here, and
-    // new settings make the request start over.
+    // new settings make the request start over. Once the text went out,
+    // new settings keep the answer, so the text goes out once.
     let (plugin, refused) = hold(
         app,
         &plugin.manifest.id,
@@ -958,12 +1012,7 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
     let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
     let result = run(app, &plugin, settings, Some(call), Arc::clone(&refused)).await;
-    gate_result(
-        refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take(),
-    )?;
+    gate_result(take_gate(&refused))?;
     match result {
         Ok((configured, answer)) => {
             remember(app, &plugin, &configured, generation);
@@ -1283,7 +1332,7 @@ mod tests {
         assert!(still_allowed(&allowed));
         assert!(!still_allowed(&refused));
         assert!(still_allowed(&listing));
-        assert_eq!(refused.lock().unwrap().as_deref(), Some("Refused."));
+        assert_eq!(refused.lock().unwrap().why.as_deref(), Some("Refused."));
         // Runs that are done are forgotten.
         assert_eq!(waiting.len(), 3);
     }
@@ -1415,24 +1464,138 @@ mod tests {
         let refused = Refused::default();
         let mut runs = vec![waiting("cloud", Purpose::Text, &refused, None)];
         stop_for_new_settings(&mut runs, "cloud");
-        assert_eq!(
-            gate_result(refused.lock().unwrap().take()),
-            Err(Stop::StartOver)
-        );
+        assert_eq!(gate_result(take_gate(&refused)), Err(Stop::StartOver));
         assert!(
             send_behind_a_slow_request(|_, runs| stop_for_new_settings(runs, "cloud")).is_empty()
         );
         // A run stopped for another reason keeps it and does not start
         // over.
         let cancelled = Refused::default();
-        *cancelled.lock().unwrap() = Some(NOT_WANTED.to_owned());
+        cancelled.lock().unwrap().refuse(NOT_WANTED.to_owned());
         let mut runs = vec![waiting("cloud", Purpose::Text, &cancelled, None)];
         stop_for_new_settings(&mut runs, "cloud");
         assert_eq!(
-            gate_result(cancelled.lock().unwrap().take()),
+            gate_result(take_gate(&cancelled)),
             Err(Stop::Failed(NOT_WANTED.to_owned()))
         );
         assert_eq!(gate_result(None), Ok(()));
+    }
+
+    /// A plugin's process that answers a request only once the test lets
+    /// it, and says when the request reached it.
+    struct Answering {
+        noting: Noting,
+        reached: std::sync::mpsc::Sender<()>,
+        answer: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Talk for Answering {
+        fn takes_settings(&self) -> bool {
+            true
+        }
+
+        fn configure(&mut self, settings: &PluginSettings) -> Result<Value, PluginError> {
+            self.noting.configure(settings)
+        }
+
+        fn call(
+            &mut self,
+            method: &str,
+            params: Value,
+            limit: Duration,
+        ) -> Result<Value, PluginError> {
+            let answer = self.noting.call(method, params, limit);
+            self.reached.send(()).unwrap();
+            self.answer.recv().unwrap();
+            answer
+        }
+    }
+
+    /// Runs a dictation's request off the main thread; `meanwhile` may
+    /// change or refuse the plugin after the text went out, while the plugin
+    /// answers. Returns what the plugin got, what the run's gate says and
+    /// the answer.
+    fn change_while_the_plugin_answers(
+        meanwhile: impl FnOnce(&mut Vec<Waiting>),
+    ) -> (Vec<String>, Result<(), Stop>, Value) {
+        let noting = Noting::default();
+        let (reached, reaches) = std::sync::mpsc::channel();
+        let (answers, answer) = std::sync::mpsc::channel();
+        let refused = Refused::default();
+        let mut runs = vec![waiting("cloud", Purpose::Text, &refused, None)];
+        let run = std::thread::spawn({
+            let process = Answering {
+                noting: noting.clone(),
+                reached,
+                answer,
+            };
+            let refused = Arc::clone(&refused);
+            move || {
+                let slot = Mutex::new(Some(Started {
+                    process,
+                    initialized: Value::Null,
+                }));
+                let call = (
+                    LLM_PROCESS,
+                    json!({"userText": "Dictation"}),
+                    Duration::ZERO,
+                );
+                let start = || -> Result<Started<Answering>, PluginError> { unreachable!() };
+                run_in(
+                    &slot,
+                    start,
+                    &PluginSettings::default(),
+                    Some(call),
+                    &refused,
+                )
+            }
+        });
+        // The text reached the plugin, which answers it.
+        reaches.recv().unwrap();
+        meanwhile(&mut runs);
+        answers.send(()).unwrap();
+        let (_, answer) = run.join().unwrap().unwrap();
+        (noting.noted(), gate_result(take_gate(&refused)), answer)
+    }
+
+    #[test]
+    fn text_that_went_out_is_not_sent_again_after_a_change() {
+        let sent = [
+            "settings".to_owned(),
+            format!("{LLM_PROCESS} {{\"userText\":\"Dictation\"}}"),
+        ];
+        // The server profile is saved while the plugin answers: the answer
+        // is kept, as it was made with the settings the text went out with,
+        // and the request does not start over and send the text again.
+        let (noted, gate, answer) =
+            change_while_the_plugin_answers(|runs| stop_for_new_settings(runs, "cloud"));
+        assert_eq!(noted, sent);
+        assert_eq!(gate, Ok(()));
+        assert_eq!(answer, json!({"text": "Done."}));
+        // So is a plugin found again in another version meanwhile.
+        let (noted, gate, _) = change_while_the_plugin_answers(|runs| {
+            refuse_waiting(runs, |run| {
+                let mut updated = installed("cloud");
+                updated.manifest.version = "0.2.0".to_owned();
+                after_change(&run.installed, Ok(updated))
+            });
+        });
+        assert_eq!(noted, sent);
+        assert_eq!(gate, Ok(()));
+        // A plugin turned off or refused meanwhile fails the run, without
+        // sending the text again.
+        let (noted, gate, _) = change_while_the_plugin_answers(|runs| {
+            refuse_waiting(runs, |_| Some("Turned off.".to_owned()));
+        });
+        assert_eq!(noted, sent);
+        assert_eq!(gate, Err(Stop::Failed("Turned off.".to_owned())));
+        // New settings and then a refusal: the refusal counts.
+        let (noted, gate, _) = change_while_the_plugin_answers(|runs| {
+            stop_for_new_settings(runs, "cloud");
+            refuse_waiting(runs, |_| Some("Turned off.".to_owned()));
+        });
+        assert_eq!(noted, sent);
+        assert_eq!(gate, Err(Stop::Failed("Turned off.".to_owned())));
     }
 
     /// Runs a request for a plugin that does not run yet; `while_it_starts`
@@ -1480,7 +1643,7 @@ mod tests {
         // Turned off while it initializes: neither its settings and keys
         // nor the text reach it.
         let turned_off = send_to_a_plugin_that_starts(|refused| {
-            *refused.lock().unwrap() = Some("Turned off.".to_owned());
+            refused.lock().unwrap().refuse("Turned off.".to_owned());
         });
         assert!(turned_off.is_empty());
     }

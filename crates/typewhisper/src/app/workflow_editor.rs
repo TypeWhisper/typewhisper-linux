@@ -1250,10 +1250,18 @@ impl Editor {
         self.testing.set(false);
         self.running.set_visible(false);
         // The sample, the settings or the language may have changed
-        // meanwhile: then the refresh hides the result.
-        let (success, text) = match answer {
-            Ok(text) => (true, draft.finished_result(&text)),
-            Err(error) => (false, error),
+        // meanwhile: then the refresh hides the result. A request starts
+        // over with new settings until its text goes out, and an answer to
+        // text that went out is kept, so an answer holds for the settings
+        // of the moment it came back. A failure, such as for a plugin that
+        // a change turned off, holds for those the test began with.
+        let (success, text, generation) = match answer {
+            Ok(text) => (
+                true,
+                draft.finished_result(&text),
+                language_model::generation(&app),
+            ),
+            Err(error) => (false, error, generation),
         };
         let tested = Tested {
             sample,
