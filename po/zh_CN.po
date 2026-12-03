@@ -2097,7 +2097,7 @@ msgstr "测试 口语标点"
 #. Leave {selection} as it is.
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Use these phrases with {selection} in any text field. If the native output already matches the expected result, keep Native. Otherwise use Fallback for this combination."
-msgstr "请在任意文本框中使用 {selection} 测试这些短语。如果系统原生输出符合预期，请保留“原生”；否则为此组合选择“备用”。"
+msgstr "请在任意文本框中使用 {selection} 测试这些短语。如果系统原生输出符合预期，请保留“原生”；否则为此组合选择“回退”。"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "No guided phrases are available for this language yet."
@@ -2118,7 +2118,7 @@ msgstr "使用回退"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native Works"
-msgstr "原生功能"
+msgstr "原生可用"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Managed Settings"
