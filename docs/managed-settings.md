@@ -5,7 +5,8 @@ The keys are the same as in the macOS app's configuration profiles and the
 Windows app's Group Policy, so one set of values works on all three.
 Advanced › Managed Settings in the app lists what it read and any problems.
 Export Diagnostics on Advanced adds the same to the support report, with
-`ManagedLicenseKey` only as set and texts other than IDs left out.
+`ManagedLicenseKey` only as set and texts other than IDs left out. A key set
+twice inside a value is listed only in the app.
 
 ## The policy file
 

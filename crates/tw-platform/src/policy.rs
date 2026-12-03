@@ -308,6 +308,9 @@ pub struct Issue {
     pub key: Option<String>,
     /// Where the key is set; `None` for the file as a whole.
     pub scope: Option<Scope>,
+    /// The key lies inside a value, below the keys that name settings: a
+    /// name an administrator chose, which macOS and Windows never report.
+    pub nested: bool,
     pub message: String,
 }
 
@@ -316,18 +319,29 @@ impl Issue {
         Self {
             key: key.map(str::to_owned),
             scope,
+            nested: false,
             message,
         }
     }
-}
 
-/// Where a key that is set more than once lies: `Recommended.Key` and
-/// `Recommended` itself are recommendations.
-fn scope_of_repeated(name: &str) -> Scope {
-    match name.split_once('.') {
-        Some((RECOMMENDED, _)) => Scope::Recommended,
-        None if name == RECOMMENDED => Scope::Recommended,
-        _ => Scope::Enforced,
+    /// The finding for a key set more than once, from the names that lead
+    /// to it. `Recommended` itself and the keys in it are recommendations;
+    /// a key below those, or below an enforced key, is nested.
+    fn repeated(path: &[String]) -> Self {
+        let name = path.join(".");
+        let recommended = path.first().is_some_and(|first| first == RECOMMENDED);
+        let scope = if recommended {
+            Scope::Recommended
+        } else {
+            Scope::Enforced
+        };
+        let mut issue = Issue::new(
+            Some(&name),
+            Some(scope),
+            format!("{name} is set more than once; only its last value is read."),
+        );
+        issue.nested = path.len() > if recommended { 2 } else { 1 };
+        issue
     }
 }
 
@@ -429,9 +443,10 @@ pub enum Reading {
     /// The user can change the file or a folder on its path, or it lies on
     /// FUSE, so it is no administrator's.
     UserWritable,
-    /// The object, and the keys set in it more than once, as `Key` or
-    /// `Recommended.Key`. JSON keeps the last value of each.
-    Object(Map<String, Json>, Vec<String>),
+    /// The object, and the keys set in it more than once, each as the names
+    /// that lead to it: `[Key]`, `[Recommended, Key]`, or deeper inside a
+    /// value. JSON keeps the last value of each.
+    Object(Map<String, Json>, Vec<Vec<String>>),
 }
 
 impl fmt::Debug for Reading {
@@ -531,10 +546,11 @@ fn parse(bytes: &[u8]) -> Reading {
     }
 }
 
-/// A JSON value, with the keys set more than once in its objects.
+/// A JSON value, with the keys set more than once in its objects, each as
+/// the names that lead to it.
 struct Checked {
     value: Json,
-    repeated: Vec<String>,
+    repeated: Vec<Vec<String>>,
 }
 
 impl Checked {
@@ -602,9 +618,21 @@ impl<'de> Visitor<'de> for CheckedVisitor {
         let mut repeated = Vec::new();
         while let Some(key) = map.next_key::<String>()? {
             let inner: Checked = map.next_value()?;
-            repeated.extend(inner.repeated.iter().map(|name| format!("{key}.{name}")));
-            if object.insert(key.clone(), inner.value).is_some() && !repeated.contains(&key) {
-                repeated.push(key);
+            let mut found: Vec<Vec<String>> = inner
+                .repeated
+                .into_iter()
+                .map(|mut path| {
+                    path.insert(0, key.clone());
+                    path
+                })
+                .collect();
+            if object.insert(key.clone(), inner.value).is_some() {
+                found.push(vec![key]);
+            }
+            for path in found {
+                if !repeated.contains(&path) {
+                    repeated.push(path);
+                }
             }
         }
         Ok(Checked {
@@ -1047,14 +1075,8 @@ pub fn validate(reading: Reading) -> Snapshot {
     // another.
     let mut issues: Vec<Issue> = repeated
         .iter()
-        .filter(|name| !name.split('.').any(is_metadata))
-        .map(|name| {
-            Issue::new(
-                Some(name),
-                Some(scope_of_repeated(name)),
-                format!("{name} is set more than once; only its last value is read."),
-            )
-        })
+        .filter(|path| !path.iter().any(|name| is_metadata(name)))
+        .map(|path| Issue::repeated(path))
         .collect();
     let mut root: Map<String, Json> = object
         .into_iter()
@@ -1303,11 +1325,56 @@ mod tests {
         let unreadable = validate(Reading::Unreadable("denied".to_owned()));
         assert_eq!(unreadable.issues[0].key, None);
         assert_eq!(unreadable.issues[0].scope, None);
-        assert_eq!(scope_of_repeated("AllowPluginDownloads"), Scope::Enforced);
-        assert_eq!(scope_of_repeated("Recommended"), Scope::Recommended);
+        let twice = validate(parse(br#"{"Recommended": {}, "Recommended": {}}"#));
+        assert_eq!(twice.issues[0].key.as_deref(), Some(RECOMMENDED));
+        assert_eq!(twice.issues[0].scope, Some(Scope::Recommended));
+    }
+
+    #[test]
+    fn keys_set_twice_inside_a_value_are_nested() {
+        let text = r#"{
+            "Contacts": {"jane.doe": "x", "jane.doe": "y"},
+            "Contacts": {"jane.doe": "x", "jane.doe": "y"},
+            "a.b": 1,
+            "a.b": 2,
+            "Recommended": {"X": {"a": 1, "a": 2}, "LaunchAtLogin": true, "LaunchAtLogin": false}
+        }"#;
+        let reading = parse(text.as_bytes());
+        let Reading::Object(_, repeated) = &reading else {
+            panic!("{reading:?}");
+        };
+        // Each path once, although the second `Contacts` repeats the first.
         assert_eq!(
-            scope_of_repeated("Recommended.LaunchAtLogin"),
-            Scope::Recommended
+            repeated,
+            &[
+                vec!["Contacts", "jane.doe"],
+                vec!["Contacts"],
+                vec!["a.b"],
+                vec!["Recommended", "X", "a"],
+                vec!["Recommended", "LaunchAtLogin"],
+            ]
+        );
+        let s = validate(reading);
+        let found: Vec<(&str, Scope, bool)> = s
+            .issues
+            .iter()
+            .filter(|i| i.message.contains("more than once"))
+            .map(|i| (i.key.as_deref().unwrap(), i.scope.unwrap(), i.nested))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Contacts.jane.doe", Scope::Enforced, true),
+                ("Contacts", Scope::Enforced, false),
+                ("a.b", Scope::Enforced, false),
+                ("Recommended.X.a", Scope::Recommended, true),
+                ("Recommended.LaunchAtLogin", Scope::Recommended, false),
+            ]
+        );
+        // Advanced › Managed Settings still names the nested key.
+        assert_eq!(
+            s.issues[0].message,
+            "Contacts.jane.doe is set more than once; only its last value is read."
         );
     }
 
@@ -2078,7 +2145,11 @@ mod tests {
         };
         assert_eq!(
             repeated,
-            &["_c", "AllowPluginDownloads", "Recommended.LaunchAtLogin"]
+            &[
+                vec!["_c"],
+                vec!["AllowPluginDownloads"],
+                vec!["Recommended", "LaunchAtLogin"]
+            ]
         );
         let s = validate(reading);
         // The last value counts.

@@ -87,7 +87,9 @@ pub fn settings(settings: &Settings) -> Value {
 /// Windows report's `policy` give them: the keys that are set, enforced or
 /// recommended, with their values; the enforced keys whose value is invalid;
 /// and the findings. Sensitive values, such as `ManagedLicenseKey`, are only
-/// `[set]`, and texts other than technical identifiers are `[omitted]`.
+/// `[set]`, and texts other than technical identifiers are `[omitted]`. A
+/// key set twice inside a value is left out, as macOS and Windows never
+/// report one: its name is the administrator's, not a setting's.
 /// `onLinux` says whether a key applies here, has no effect yet, or is
 /// ignored, as Advanced › Managed Settings does. `revision` counts the reads
 /// that changed the values, from 1 for the first; `readAt` is when the values
@@ -106,7 +108,12 @@ pub fn policy(snapshot: &Snapshot, revision: u64, read_at: Option<&str>, watchin
         "enforced": policy_values(&snapshot.enforced),
         "recommended": policy_values(&snapshot.recommended),
         "invalidEnforced": snapshot.invalid_enforced,
-        "issues": snapshot.issues.iter().map(policy_issue).collect::<Vec<_>>(),
+        "issues": snapshot
+            .issues
+            .iter()
+            .filter(|issue| !issue.nested)
+            .map(policy_issue)
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -477,6 +484,54 @@ mod tests {
         assert!(!text.contains("SECRET-LICENSE"));
         assert!(!text.contains("Alice"));
         assert!(!text.contains("someone"));
+    }
+
+    #[test]
+    fn leaves_out_keys_set_twice_inside_a_value() {
+        let Value::Object(object) = json!({
+            "AllowPluginDownloads": false,
+            "Contacts": {"jane.doe": "y"},
+            "Recommended": {"LaunchAtLogin": false, "Notes": {"call.alice": 2}},
+        }) else {
+            panic!("not an object");
+        };
+        let path = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let repeated = vec![
+            path(&["AllowPluginDownloads"]),
+            path(&["Contacts", "jane.doe"]),
+            path(&["Recommended", "LaunchAtLogin"]),
+            path(&["Recommended", "Notes", "call.alice"]),
+        ];
+        let snapshot = policy::validate(policy::Reading::Object(object, repeated));
+        let report = policy(&snapshot, 1, None, true);
+        assert_eq!(
+            report["issues"],
+            json!([
+                {
+                    "key": "AllowPluginDownloads",
+                    "scope": "enforced",
+                    "message": "AllowPluginDownloads is set more than once; only its last value is read.",
+                },
+                {
+                    "key": "Recommended.LaunchAtLogin",
+                    "scope": "recommended",
+                    "message": "Recommended.LaunchAtLogin is set more than once; only its last value is read.",
+                },
+                {
+                    "key": "Contacts",
+                    "scope": "enforced",
+                    "message": "Contacts is not a TypeWhisper managed setting and is not applied as one.",
+                },
+                {
+                    "key": "Notes",
+                    "scope": "recommended",
+                    "message": "Notes is not a TypeWhisper managed setting and is not applied as one.",
+                },
+            ])
+        );
+        let text = report.to_string();
+        assert!(!text.contains("jane"));
+        assert!(!text.contains("alice"));
     }
 
     #[test]
