@@ -277,6 +277,30 @@ async fn plugin_settings(app: &App, plugin: &InstalledPlugin, keys: bool) -> Plu
     }
 }
 
+/// The plugin with the ID `id` among the enabled plugins that run here, when
+/// it may get a workflow's text: the managed settings refuse neither the
+/// plugin nor its text. Why not, in the app's language.
+fn may_get_text(
+    enabled: Vec<InstalledPlugin>,
+    id: &str,
+    refused: impl Fn(&InstalledPlugin) -> Option<Refusal>,
+) -> Result<InstalledPlugin, String> {
+    let Some(plugin) = enabled.into_iter().find(|p| p.manifest.id == id) else {
+        return Err(tr(
+            "The plugin of the language model is turned off or no longer installed.",
+        ));
+    };
+    match refused(&plugin) {
+        Some(refusal) => Err(refusal.text()),
+        None => Ok(plugin),
+    }
+}
+
+/// [`may_get_text`] for the app's plugins and managed settings of the moment.
+fn plugin_for_text(app: &App, id: &str) -> Result<InstalledPlugin, String> {
+    may_get_text(llm_plugins(app), id, |plugin| app.text_refusal(plugin))
+}
+
 fn slot(app: &App, plugin_id: &str) -> Slot {
     Arc::clone(
         app.language_models
@@ -374,14 +398,7 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
         ),
         _ => (request.model, request.effort),
     };
-    let Some(plugin) = plugins(app)
-        .into_iter()
-        .find(|p| p.manifest.id == provider.plugin_id)
-    else {
-        return Err(tr(
-            "The plugin of the language model is no longer installed.",
-        ));
-    };
+    let plugin = plugin_for_text(app, &provider.plugin_id)?;
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
         model,
@@ -397,11 +414,11 @@ pub(super) async fn process(app: &Rc<App>, request: Request) -> Result<String, S
         .map_or(DEFAULT_TIMEOUT, |s| Duration::from_secs(u64::from(s)));
     let name = provider.info.name.clone();
     let settings = plugin_settings(app, &plugin, true).await;
-    // Right before the text is sent, as for audio: the managed settings may
-    // have changed while the keyring opened.
-    if let Some(refusal) = app.text_refusal(&plugin) {
-        return Err(refusal.text());
-    }
+    // Right before the text is sent, as for audio: while the keyring opened,
+    // the plugin may have been turned off, removed or updated, and the
+    // managed settings may have changed. Nothing runs between this check and
+    // the start of `run`, which takes the plugin's process.
+    let plugin = plugin_for_text(app, &plugin.manifest.id)?;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
     match run(app, &plugin, settings, Some(call)).await {
         Ok((configured, answer)) => {
@@ -551,6 +568,45 @@ mod tests {
         assert_eq!(
             id(choose(&providers, Some("cloud"), None, |_| None)),
             Ok("cloud".into())
+        );
+    }
+
+    fn installed(id: &str) -> InstalledPlugin {
+        let manifest = json!({
+            "id": id, "name": id, "version": "0.1.0", "protocolVersion": 1,
+            "minHostVersion": "0.1.0", "executable": "bin/plugin",
+            "categories": ["llm"], "locality": "cloud",
+            "architectures": ["x64", "arm64"]
+        });
+        InstalledPlugin {
+            manifest: serde_json::from_value(manifest).unwrap(),
+            dir: id.into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        }
+    }
+
+    #[test]
+    fn text_goes_only_to_a_plugin_that_is_on_and_allowed() {
+        let enabled = || vec![installed("on"), installed("refused")];
+        let refused = |plugin: &InstalledPlugin| {
+            (plugin.manifest.id == "refused").then_some(Refusal::CloudText)
+        };
+        assert_eq!(
+            may_get_text(enabled(), "on", refused).map(|p| p.manifest.id),
+            Ok("on".to_owned())
+        );
+        // Turned off or removed while the keyring opened: it is not in the
+        // list of enabled plugins any more.
+        assert_eq!(
+            may_get_text(enabled(), "off", refused).map(|p| p.manifest.id),
+            Err(
+                "The plugin of the language model is turned off or no longer installed.".to_owned()
+            )
+        );
+        assert_eq!(
+            may_get_text(enabled(), "refused", refused).map(|p| p.manifest.id),
+            Err(Refusal::CloudText.text())
         );
     }
 }
