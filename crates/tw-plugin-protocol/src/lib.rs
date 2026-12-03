@@ -147,7 +147,8 @@ pub struct LlmProvider {
     /// Takes a `temperature`.
     #[serde(default)]
     pub temperature: bool,
-    /// Set up for requests, such as a profile with a server URL.
+    /// Set up for requests that name no model, such as a profile with a
+    /// server URL and a language model.
     #[serde(default)]
     pub ready: bool,
     /// How long a request may take, which the host waits for.

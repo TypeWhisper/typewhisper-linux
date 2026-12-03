@@ -114,9 +114,11 @@ impl Plugin {
     }
 
     /// The profiles as language model providers, one for each, with the
-    /// profile's ID as on macOS. A profile without a server URL is listed
-    /// but not ready. Its models are those the server listed, or else the
-    /// LLM model entered; efforts come only with the Responses API.
+    /// profile's ID as on macOS. A profile without a server URL or an LLM
+    /// model is listed but not ready, so that a workflow without a language
+    /// model of its own skips a profile set up only for transcription. Its
+    /// models are those the server listed, or else the LLM model entered;
+    /// efforts come only with the Responses API.
     fn llm_providers(&self) -> Vec<LlmProvider> {
         self.profiles()
             .iter()
@@ -158,7 +160,7 @@ impl Plugin {
                     default_effort: (responses && effort != ReasoningEffort::ProviderDefault)
                         .then(|| effort.as_str().to_owned()),
                     temperature: true,
-                    ready: !profile.base_url.is_empty(),
+                    ready: !profile.base_url.is_empty() && !llm_model.is_empty(),
                     timeout_seconds: Some(profile.text_timeout_seconds()),
                 }
             })
@@ -605,11 +607,13 @@ mod tests {
             {"id": "openai-compatible-b", "name": "Cloud", "baseURL": "https://api.example.com",
              "fetchedModels": [{"id": "gpt-a"}, {"id": "gpt-b"}],
              "llmAPIModeRaw": "responses", "reasoningEffortRaw": "high"},
-            {"id": "openai-compatible-c", "name": "Empty"}
+            {"id": "openai-compatible-c", "name": "Empty"},
+            {"id": "openai-compatible-d", "name": "Whisper", "baseURL": "http://localhost:8000/v1",
+             "selectedModelId": "whisper-1"}
         ]}});
         let answer = plugin.handle(SETTINGS_UPDATE, &settings).unwrap();
         let providers = LlmProvider::list(&answer);
-        assert_eq!(providers.len(), 3);
+        assert_eq!(providers.len(), 4);
         let local = &providers[0];
         assert_eq!(
             (local.id.as_str(), local.name.as_str()),
@@ -626,7 +630,13 @@ mod tests {
         let efforts: Vec<&str> = cloud.efforts.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
         assert_eq!(cloud.default_effort.as_deref(), Some("high"));
+        // Without an LLM model a request that names none has no model, so
+        // these profiles are not ready, although a workflow can still pick
+        // one of the listed models.
+        assert!(!cloud.ready);
         assert!(!providers[2].ready);
+        let transcription_only = &providers[3];
+        assert!(transcription_only.models.is_empty() && !transcription_only.ready);
 
         // A language model request names its provider like a profile.
         let (profile, _) = plugin
