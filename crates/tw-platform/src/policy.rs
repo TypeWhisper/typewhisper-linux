@@ -16,11 +16,14 @@
 //! reported. Findings name keys, never values.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{File, Metadata};
-use std::io::Read;
+use std::io::{self, ErrorKind, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
@@ -32,17 +35,55 @@ pub const PATH: &str = "/etc/typewhisper/policy.json";
 /// `/etc` with the app (`flatpak override --system --filesystem=host-etc:ro`).
 /// Flatpak shares no single folder in `/etc`.
 pub const FLATPAK_PATH: &str = "/run/host/etc/typewhisper/policy.json";
+/// The host's `/etc` inside Flatpak.
+const FLATPAK_HOST_ETC: &str = "/run/host/etc";
 /// The file that exists only inside a Flatpak sandbox. Unlike `FLATPAK_ID`,
 /// which anyone may set, a user cannot make it outside one.
 const FLATPAK_INFO: &str = "/.flatpak-info";
 
 /// The file this installation reads.
 pub fn path() -> PathBuf {
-    path_for(Path::new(FLATPAK_INFO).exists())
+    Location::current().path
 }
 
-fn path_for(in_flatpak: bool) -> PathBuf {
-    PathBuf::from(if in_flatpak { FLATPAK_PATH } else { PATH })
+/// Where an installation reads the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Location {
+    path: PathBuf,
+    /// Inside Flatpak, the host's `/etc` as the sandbox shows it. The
+    /// folders above it are the sandbox's own, which belong to the user, so
+    /// only the folders from it down count. A link that leads out of it
+    /// leads into the sandbox, not to a file of the host.
+    host_etc: Option<PathBuf>,
+}
+
+impl Location {
+    fn current() -> Self {
+        Self::detect(Path::new(FLATPAK_INFO))
+    }
+
+    /// Flatpak's location where `info`, the file only a sandbox has, exists.
+    fn detect(info: &Path) -> Self {
+        if info.exists() {
+            Self::flatpak()
+        } else {
+            Self::native(PATH)
+        }
+    }
+
+    fn native(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            host_etc: None,
+        }
+    }
+
+    fn flatpak() -> Self {
+        Self {
+            path: PathBuf::from(FLATPAK_PATH),
+            host_etc: Some(PathBuf::from(FLATPAK_HOST_ETC)),
+        }
+    }
 }
 
 /// The object that holds recommendations instead of enforced values.
@@ -368,8 +409,8 @@ pub enum Reading {
     Missing,
     /// Why it could not be read, without its content.
     Unreadable(String),
-    /// The user can change the file or a folder on its path, so it is no
-    /// administrator's.
+    /// The user can change the file or a folder on its path, or it lies on
+    /// FUSE, so it is no administrator's.
     UserWritable,
     /// The object, and the keys set in it more than once, as `Key` or
     /// `Recommended.Key`. JSON keeps the last value of each.
@@ -391,32 +432,50 @@ impl fmt::Debug for Reading {
     }
 }
 
-/// Reads the file. It is opened once, and its rights and its content both
-/// come from what was opened, so a file put in its place meanwhile is not
-/// read.
-pub fn read(path: &Path) -> Reading {
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Reading::Missing,
-        Err(error) => return Reading::Unreadable(error.kind().to_string()),
-    };
-    let metadata = match file.metadata() {
-        Ok(metadata) => metadata,
-        Err(error) => return Reading::Unreadable(error.kind().to_string()),
-    };
-    if !metadata.is_file() {
-        return Reading::Unreadable("the policy is not a regular file".to_owned());
+/// How often the file is opened when the path leads to another file once it
+/// was opened, as when an administrator replaces it with `rename`, before it
+/// counts as unreadable.
+const ATTEMPTS: usize = 3;
+
+/// Reads the file. Its rights and its content both come from what was
+/// opened, so a file put in its place meanwhile is not read; the file is
+/// then opened again.
+fn read<F: FileSystem>(files: &F, location: &Location, user: &User) -> Reading {
+    let path = location.path.as_path();
+    let host_etc = location.host_etc.as_deref();
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let (mut file, opened) = match files.open(path) {
+            Ok(opened) => opened,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                // In Flatpak, a link that leaves the host's `/etc` leads
+                // nowhere, or into the sandbox; an administrator learns why.
+                let leaves = host_etc.is_some()
+                    && walk(files, path, user, host_etc) == Err(Problem::LeavesHost);
+                return if leaves {
+                    Reading::Unreadable(Problem::LeavesHost.to_string())
+                } else {
+                    Reading::Missing
+                };
+            }
+            Err(error) => return Reading::Unreadable(error.kind().to_string()),
+        };
+        if opened.kind != EntryKind::File {
+            return Reading::Unreadable("the policy is not a regular file".to_owned());
+        }
+        match user_can_change(files, path, &opened, user, host_etc) {
+            Ok(false) => {}
+            Ok(true) => return Reading::UserWritable,
+            Err(Problem::Changed) if attempts < ATTEMPTS => continue,
+            Err(problem) => return Reading::Unreadable(problem.to_string()),
+        }
+        let mut bytes = Vec::new();
+        if let Err(error) = file.read_to_end(&mut bytes) {
+            return Reading::Unreadable(error.kind().to_string());
+        }
+        return parse(&bytes);
     }
-    match user_can_change(path, &metadata, &User::current()) {
-        Ok(false) => {}
-        Ok(true) => return Reading::UserWritable,
-        Err(error) => return Reading::Unreadable(error),
-    }
-    let mut bytes = Vec::new();
-    if let Err(error) = file.read_to_end(&mut bytes) {
-        return Reading::Unreadable(error.kind().to_string());
-    }
-    parse(&bytes)
 }
 
 /// The object in the file. A UTF-8 byte order mark, which some editors
@@ -522,7 +581,9 @@ impl<'de> Visitor<'de> for CheckedVisitor {
 
 /// Reads and validates the file this installation uses.
 pub fn load() -> Snapshot {
-    validate(read(&path()))
+    let location = Location::current();
+    let user = User::current(location.host_etc.is_some());
+    validate(read(&System, &location, &user))
 }
 
 /// Who runs the app, for the rights on the file.
@@ -530,10 +591,14 @@ struct User {
     uid: u32,
     /// The effective group and the supplementary ones.
     groups: Vec<u32>,
+    /// Inside Flatpak, the user and the group that the host's users and
+    /// groups show as when the sandbox does not map them, root's included.
+    /// Only the user's own are mapped.
+    unmapped: Option<(u32, u32)>,
 }
 
 impl User {
-    fn current() -> Self {
+    fn current(sandboxed: bool) -> Self {
         // SAFETY: geteuid and getegid have no preconditions.
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
         let mut groups = vec![gid];
@@ -548,79 +613,358 @@ impl User {
             list.truncate(usize::try_from(count).unwrap_or(0));
             groups.extend(list);
         }
-        // In Flatpak, the host's groups that the sandbox does not map show as
-        // the overflow group, and so do the host's files of such groups, so
-        // that match says nothing.
-        let overflow = std::fs::read_to_string("/proc/sys/kernel/overflowgid")
-            .ok()
-            .and_then(|text| text.trim().parse().ok())
-            .unwrap_or(65534);
-        groups.retain(|&group| group != overflow);
-        Self { uid, groups }
+        let overflow = |kind: &str| {
+            std::fs::read_to_string(format!("/proc/sys/kernel/overflow{kind}"))
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+                .unwrap_or(65534)
+        };
+        let unmapped = sandboxed.then(|| (overflow("uid"), overflow("gid")));
+        // The user's own groups that the sandbox does not map say nothing.
+        if let Some((_, group)) = unmapped {
+            groups.retain(|&known| known != group);
+        }
+        Self {
+            uid,
+            groups,
+            unmapped,
+        }
     }
 
-    fn may_change(&self, metadata: &Metadata) -> bool {
-        self.may_change_rights(
-            metadata.uid(),
-            metadata.gid(),
-            metadata.permissions().mode(),
-            metadata.is_dir(),
-        )
+    /// root may write anywhere, and an app run as root has no user to keep
+    /// the settings from.
+    fn is_root(&self) -> bool {
+        self.uid == 0
+    }
+
+    /// Whether the user may change this file, folder or link, or what it
+    /// holds. On FUSE, which any user may mount, owners and rights say
+    /// nothing.
+    fn may_change(&self, entry: &Entry) -> bool {
+        !self.is_root()
+            && (entry.user_mounted
+                || self.may_change_rights(
+                    entry.owner,
+                    entry.group,
+                    entry.mode,
+                    entry.kind == EntryKind::Folder,
+                ))
     }
 
     /// Whether the user may change a file or folder with these rights: its
     /// owner may change the rights, and others may write as the rights let
     /// them. Writing to a folder lets them replace its entries, except where
     /// the sticky bit is set, as on `/tmp`, which keeps others' entries.
+    /// Inside Flatpak, a group the sandbox does not map may be one of the
+    /// user's, and access control lists show only as the group's right to
+    /// write, so that right counts as the user's.
     fn may_change_rights(&self, owner: u32, group: u32, mode: u32, folder: bool) -> bool {
         if owner == self.uid {
             return true;
         }
-        let writable = mode & 0o002 != 0 || (mode & 0o020 != 0 && self.groups.contains(&group));
+        let ours = self.groups.contains(&group) || self.unmapped.is_some_and(|(_, g)| g == group);
+        let writable = mode & 0o002 != 0 || (mode & 0o020 != 0 && ours);
         writable && !(folder && mode & 0o1000 != 0)
+    }
+
+    /// Whether the kernel lets the user write here.
+    fn may_write<F: FileSystem>(&self, files: &F, path: &Path) -> bool {
+        !self.is_root() && files.writable(path)
+    }
+
+    /// Whether root owns a link. Inside Flatpak, root shows as the user
+    /// that is not mapped.
+    fn is_roots(&self, owner: u32) -> bool {
+        owner == 0 || self.unmapped.is_some_and(|(user, _)| user == owner)
     }
 }
 
-/// Whether the kernel lets the user write here, access control lists
-/// included. Flatpak shows the host's files read-only, so inside it this is
-/// never so, and the rights decide.
-fn kernel_writable(path: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: the path is a valid C string for the call.
-    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::W_OK, libc::AT_EACCESS) == 0 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntryKind {
+    File,
+    Folder,
+    Link,
+    Other,
+}
+
+/// What the check of the rights needs to know about a file, folder or link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Entry {
+    kind: EntryKind,
+    owner: u32,
+    group: u32,
+    mode: u32,
+    dev: u64,
+    ino: u64,
+    /// It lies on FUSE, which any user may mount, with files that claim any
+    /// owner. Not known for a link, which its folder tells.
+    user_mounted: bool,
+}
+
+impl Entry {
+    fn new(metadata: &Metadata, user_mounted: bool) -> Self {
+        let kind = metadata.file_type();
+        Self {
+            kind: if kind.is_symlink() {
+                EntryKind::Link
+            } else if kind.is_dir() {
+                EntryKind::Folder
+            } else if kind.is_file() {
+                EntryKind::File
+            } else {
+                EntryKind::Other
+            },
+            owner: metadata.uid(),
+            group: metadata.gid(),
+            mode: metadata.permissions().mode(),
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            user_mounted,
+        }
+    }
+
+    fn is_same(&self, other: &Entry) -> bool {
+        self.dev == other.dev && self.ino == other.ino
+    }
+}
+
+/// The calls the check of the rights makes, so the tests can give it the
+/// folders of a Flatpak sandbox.
+trait FileSystem {
+    type File: Read;
+    /// Opens a file, with what `fstat` and `fstatfs` say about it.
+    fn open(&self, path: &Path) -> io::Result<(Self::File, Entry)>;
+    /// What `lstat` says about a file, folder or link, without following a
+    /// link.
+    fn entry(&self, path: &Path) -> io::Result<Entry>;
+    fn link_target(&self, path: &Path) -> io::Result<PathBuf>;
+    /// Whether the kernel lets the user write here, access control lists
+    /// included. Flatpak shows the host's files read-only, so inside it this
+    /// is never so, and the rights decide.
+    fn writable(&self, path: &Path) -> bool;
+}
+
+/// The file system itself.
+struct System;
+
+impl FileSystem for System {
+    type File = File;
+
+    fn open(&self, path: &Path) -> io::Result<(File, Entry)> {
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: the descriptor is open, and the buffer has room for the
+        // answer.
+        if unsafe { libc::fstatfs(file.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: fstatfs filled it.
+        let fuse = is_fuse(&unsafe { stats.assume_init() });
+        Ok((file, Entry::new(&metadata, fuse)))
+    }
+
+    fn entry(&self, path: &Path) -> io::Result<Entry> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if metadata.file_type().is_symlink() {
+            return Ok(Entry::new(&metadata, false));
+        }
+        let c_path = c_path(path)?;
+        let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: the path is a valid C string, and the buffer has room for
+        // the answer.
+        if unsafe { libc::statfs(c_path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: statfs filled it.
+        let fuse = is_fuse(&unsafe { stats.assume_init() });
+        Ok(Entry::new(&metadata, fuse))
+    }
+
+    fn link_target(&self, path: &Path) -> io::Result<PathBuf> {
+        std::fs::read_link(path)
+    }
+
+    fn writable(&self, path: &Path) -> bool {
+        let Ok(path) = c_path(path) else {
+            return false;
+        };
+        // SAFETY: the path is a valid C string for the call.
+        unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::W_OK, libc::AT_EACCESS) == 0 }
+    }
+}
+
+fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::from(ErrorKind::InvalidInput))
+}
+
+/// `FUSE_SUPER_MAGIC` from `linux/magic.h`.
+const FUSE_MAGIC: i64 = 0x6573_5546;
+
+// The type of `f_type` differs between platforms.
+#[allow(clippy::unnecessary_cast)]
+fn is_fuse(stats: &libc::statfs) -> bool {
+    stats.f_type as i64 == FUSE_MAGIC
+}
+
+/// Why the rights on the file cannot be told.
+#[derive(Debug, PartialEq, Eq)]
+enum Problem {
+    /// The path no longer leads to the file that was opened.
+    Changed,
+    /// In Flatpak, a link on the path leads out of the host's `/etc`.
+    LeavesHost,
+    /// A link on the path is not root's.
+    ForeignLink,
+    Failed(String),
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Problem::Changed => f.write_str("the file changed while it was read"),
+            Problem::LeavesHost => f.write_str(
+                "a link on its path leads out of the host's /etc, which Flatpak cannot follow",
+            ),
+            Problem::ForeignLink => f.write_str("a link on its path does not belong to root"),
+            Problem::Failed(error) => f.write_str(error),
+        }
+    }
+}
+
+impl From<io::Error> for Problem {
+    fn from(error: io::Error) -> Self {
+        Problem::Failed(error.kind().to_string())
+    }
 }
 
 /// Whether the user who runs the app may change the file that was opened
 /// or put another in its place: the file or a folder on its path is the
-/// user's, or the user may write to it. Both the path as given and the one
-/// its links lead to count. root may write anywhere, and an app run as root
-/// has no user to keep the settings from. An error means the path no longer
-/// leads to the file that was opened.
-fn user_can_change(path: &Path, file: &Metadata, user: &User) -> Result<bool, String> {
-    if user.uid == 0 {
-        return Ok(false);
-    }
-    if user.may_change(file) || kernel_writable(path) {
+/// user's, the user may write to it, or it lies on FUSE. See [`walk`] for
+/// the path.
+fn user_can_change<F: FileSystem>(
+    files: &F,
+    path: &Path,
+    opened: &Entry,
+    user: &User,
+    host_etc: Option<&Path>,
+) -> Result<bool, Problem> {
+    if user.may_change(opened) || user.may_write(files, path) {
         return Ok(true);
     }
-    let real = std::fs::canonicalize(path).map_err(|error| error.kind().to_string())?;
-    let same = std::fs::metadata(&real)
-        .is_ok_and(|found| found.dev() == file.dev() && found.ino() == file.ino());
-    if !same {
-        return Err("the file changed while it was read".to_owned());
+    match walk(files, path, user, host_etc)? {
+        Walked::Changeable => Ok(true),
+        Walked::To(found) if found.is_same(opened) => Ok(false),
+        Walked::To(_) | Walked::Missing => Err(Problem::Changed),
     }
-    let folders = path.ancestors().skip(1).chain(real.ancestors().skip(1));
-    for folder in folders.filter(|folder| !folder.as_os_str().is_empty()) {
-        let metadata = std::fs::metadata(folder).map_err(|error| error.kind().to_string())?;
-        let sticky = metadata.permissions().mode() & 0o1000 != 0;
-        if user.may_change(&metadata) || (!sticky && kernel_writable(folder)) {
-            return Ok(true);
+}
+
+/// Where a path leads.
+#[derive(Debug, PartialEq, Eq)]
+enum Walked {
+    /// To this file, and the user may change no folder on the way.
+    To(Entry),
+    /// Through a folder the user may change.
+    Changeable,
+    /// Nowhere: a name on it is missing.
+    Missing,
+}
+
+/// A name on a path still to follow.
+enum Name {
+    Parent,
+    Child(OsString),
+}
+
+/// The names of a path, the first one last.
+fn names(path: &Path) -> Vec<Name> {
+    path.components()
+        .rev()
+        .filter_map(|component| match component {
+            Component::Normal(name) => Some(Name::Child(name.to_owned())),
+            Component::ParentDir => Some(Name::Parent),
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => None,
+        })
+        .collect()
+}
+
+/// The links the kernel follows on one path at most.
+const MAX_LINKS: usize = 40;
+
+/// Follows the path one name at a time, as the kernel does, so every folder
+/// it passes counts, also those a link leads through, and every link on it
+/// must be root's. Inside Flatpak (`host_etc`), the folders above the host's
+/// `/etc` are the sandbox's and do not count, and the path must not leave
+/// that folder.
+fn walk<F: FileSystem>(
+    files: &F,
+    path: &Path,
+    user: &User,
+    host_etc: Option<&Path>,
+) -> Result<Walked, Problem> {
+    if !path.is_absolute() {
+        return Err(Problem::Failed("the path is not absolute".to_owned()));
+    }
+    let counts = |at: &Path| host_etc.is_none_or(|root| at.starts_with(root));
+    let changeable = |at: &Path, folder: &Entry| {
+        let sticky = folder.mode & 0o1000 != 0;
+        user.may_change(folder) || (!sticky && user.may_write(files, at))
+    };
+    let mut at = PathBuf::from("/");
+    if counts(&at) && changeable(&at, &files.entry(&at)?) {
+        return Ok(Walked::Changeable);
+    }
+    let mut pending = names(path);
+    let mut links = 0;
+    while let Some(name) = pending.pop() {
+        let name = match name {
+            Name::Parent => {
+                at.pop();
+                continue;
+            }
+            Name::Child(name) => name,
+        };
+        let next = at.join(name);
+        // Above the host's `/etc` the path may only lead down to it.
+        if !counts(&next) && !host_etc.is_some_and(|root| root.starts_with(&next)) {
+            return Err(Problem::LeavesHost);
+        }
+        let entry = match files.entry(&next) {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Walked::Missing),
+            Err(error) => return Err(error.into()),
+        };
+        match entry.kind {
+            EntryKind::Link => {
+                links += 1;
+                if links > MAX_LINKS {
+                    return Err(Problem::Failed("too many levels of links".to_owned()));
+                }
+                if counts(&next) && !user.is_roots(entry.owner) {
+                    return Err(Problem::ForeignLink);
+                }
+                let target = files.link_target(&next)?;
+                if target.is_absolute() {
+                    at = PathBuf::from("/");
+                }
+                pending.extend(names(&target));
+            }
+            EntryKind::Folder => {
+                if counts(&next) && changeable(&next, &entry) {
+                    return Ok(Walked::Changeable);
+                }
+                at = next;
+            }
+            EntryKind::File | EntryKind::Other if pending.is_empty() => {
+                return Ok(Walked::To(entry));
+            }
+            // A name follows a file: the path changed since it was opened.
+            EntryKind::File | EntryKind::Other => return Ok(Walked::Missing),
         }
     }
-    Ok(false)
+    // The path ends at a folder: it changed since the file was opened.
+    Ok(Walked::Missing)
 }
 
 /// Turns a read into a snapshot.
@@ -1055,20 +1399,40 @@ mod tests {
         unsafe { libc::geteuid() == 0 }
     }
 
+    /// Reads a file as the native app does.
+    fn read_here(path: &Path) -> Reading {
+        read(&System, &Location::native(path), &User::current(false))
+    }
+
     #[test]
     fn reads_the_file() {
         let dir = folder("read");
         let path = dir.join("policy.json");
-        assert_eq!(read(&path), Reading::Missing);
+        assert_eq!(read_here(&path), Reading::Missing);
         std::fs::write(&path, "{\"AllowModelDownloads\": false,}").unwrap();
         // The user owns the file in the test, unless the tests run as root.
-        let reading = read(&path);
+        let reading = read_here(&path);
         if as_root() {
             assert!(matches!(reading, Reading::Unreadable(_)), "{reading:?}");
         } else {
             assert_eq!(reading, Reading::UserWritable);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_of_roots_passes_the_check_through_roots_link() {
+        // Usually a link to /usr/lib/os-release. It is no JSON, so a
+        // reading that gets as far as its content passed the check.
+        let path = Path::new("/etc/os-release");
+        if !path.exists() {
+            return;
+        }
+        let reading = read_here(path);
+        assert!(
+            matches!(&reading, Reading::Unreadable(error) if error.starts_with("invalid JSON")),
+            "{reading:?}"
+        );
     }
 
     #[test]
@@ -1085,11 +1449,11 @@ mod tests {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         read_only(&dir, 0o555);
-        assert_eq!(read(&path), Reading::UserWritable);
+        assert_eq!(read_here(&path), Reading::UserWritable);
         // A link leads to the same file.
         let link = folder("link").join("policy.json");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert_eq!(read(&link), Reading::UserWritable);
+        assert_eq!(read_here(&link), Reading::UserWritable);
         read_only(&dir, 0o755);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(link.parent().unwrap()).unwrap();
@@ -1098,8 +1462,9 @@ mod tests {
     #[test]
     fn the_rights_that_let_a_user_change_a_file_or_folder() {
         let user = User {
-            uid: 1000,
-            groups: vec![1000, 10],
+            uid: ME,
+            groups: vec![ME, 10],
+            unmapped: None,
         };
         let changes =
             |owner, group, mode, folder| user.may_change_rights(owner, group, mode, folder);
@@ -1107,8 +1472,8 @@ mod tests {
         assert!(!changes(0, 0, 0o644, false));
         assert!(!changes(0, 0, 0o755, true));
         // The user's own, whatever its rights.
-        assert!(changes(1000, 0, 0o444, false));
-        assert!(changes(1000, 0, 0o555, true));
+        assert!(changes(ME, 0, 0o444, false));
+        assert!(changes(ME, 0, 0o555, true));
         // Writable by everyone, or by a group of the user's.
         assert!(changes(0, 0, 0o646, false));
         assert!(changes(0, 10, 0o664, false));
@@ -1117,22 +1482,360 @@ mod tests {
         // A folder with the sticky bit keeps root's entries.
         assert!(!changes(0, 0, 0o1777, true));
         assert!(changes(0, 0, 0o1777, false));
+        // Outside Flatpak, the group that Flatpak does not map is a group
+        // like any other, such as Debian's nogroup.
+        assert!(!changes(NOBODY, NOBODY, 0o664, false));
     }
 
     #[test]
-    fn only_the_sandbox_itself_makes_the_flatpak_path() {
-        assert_eq!(path_for(false), Path::new(PATH));
-        assert_eq!(path_for(true), Path::new(FLATPAK_PATH));
-        if Path::new(FLATPAK_INFO).exists() {
-            return;
+    fn in_flatpak_a_group_the_sandbox_does_not_map_may_be_the_users() {
+        // `root:admins 0775` on the host shows as `nobody:nobody 0775`, and
+        // a user who is in admins may write.
+        let user = flatpak_user();
+        assert!(user.may_change_rights(NOBODY, NOBODY, 0o775, true));
+        assert!(user.may_change_rights(NOBODY, NOBODY, 0o664, false));
+        assert!(!user.may_change_rights(NOBODY, NOBODY, 0o755, true));
+        assert!(!user.may_change_rights(NOBODY, NOBODY, 0o644, false));
+        // An access control list that lets someone write shows only as the
+        // group's right.
+        let file = "/run/host/etc/typewhisper/policy.json";
+        let acl = sandbox().with_file(file, entry(EntryKind::File, NOBODY, 0o664), POLICY);
+        assert_eq!(
+            read(&acl, &Location::flatpak(), &user),
+            Reading::UserWritable
+        );
+        let folder = sandbox().with(
+            "/run/host/etc/typewhisper",
+            entry(EntryKind::Folder, NOBODY, 0o775),
+        );
+        assert_eq!(
+            read(&folder, &Location::flatpak(), &user),
+            Reading::UserWritable
+        );
+    }
+
+    #[test]
+    fn the_flatpak_reads_its_path_only_inside_the_sandbox() {
+        let dir = folder("info");
+        let info = dir.join(".flatpak-info");
+        assert_eq!(Location::detect(&info), Location::native(PATH));
+        std::fs::write(&info, "[Application]\n").unwrap();
+        assert_eq!(Location::detect(&info), Location::flatpak());
+        assert!(Path::new(FLATPAK_PATH).starts_with(FLATPAK_HOST_ETC));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn in_flatpak_only_the_hosts_etc_counts() {
+        // The sandbox's `/`, `/run` and `/run/host` belong to the user.
+        let reading = read(&sandbox(), &Location::flatpak(), &flatpak_user());
+        assert!(matches!(reading, Reading::Object(..)), "{reading:?}");
+        // Judged like the native app, as before, the folders above the
+        // host's /etc made the user's settings ignored.
+        let native = Location::native(FLATPAK_PATH);
+        assert_eq!(
+            read(&sandbox(), &native, &flatpak_user()),
+            Reading::UserWritable
+        );
+        // The host's /etc itself counts.
+        let open_etc = sandbox().with("/run/host/etc", entry(EntryKind::Folder, NOBODY, 0o777));
+        assert_eq!(
+            read(&open_etc, &Location::flatpak(), &flatpak_user()),
+            Reading::UserWritable
+        );
+    }
+
+    #[test]
+    fn in_flatpak_a_link_must_stay_in_the_hosts_etc() {
+        let user = flatpak_user();
+        let file = "/run/host/etc/typewhisper/policy.json";
+        let leaves = Reading::Unreadable(Problem::LeavesHost.to_string());
+        // An absolute link of the host leads into the sandbox, where the
+        // file is missing or another one.
+        let absolute = sandbox().with_link(file, NOBODY, "/opt/typewhisper/policy.json");
+        assert_eq!(read(&absolute, &Location::flatpak(), &user), leaves);
+        let runtime = absolute
+            .with("/opt", entry(EntryKind::Folder, NOBODY, 0o755))
+            .with("/opt/typewhisper", entry(EntryKind::Folder, NOBODY, 0o755))
+            .with_file(
+                "/opt/typewhisper/policy.json",
+                entry(EntryKind::File, NOBODY, 0o644),
+                POLICY,
+            );
+        assert_eq!(read(&runtime, &Location::flatpak(), &user), leaves);
+        let up = sandbox().with_link(file, NOBODY, "../../../usr/policy.json");
+        assert_eq!(read(&up, &Location::flatpak(), &user), leaves);
+        // A relative link that stays in it is followed.
+        let inside = sandbox()
+            .with("/run/host/etc/tw", entry(EntryKind::Folder, NOBODY, 0o755))
+            .with_file(
+                "/run/host/etc/tw/policy.json",
+                entry(EntryKind::File, NOBODY, 0o644),
+                POLICY,
+            )
+            .with_link(file, NOBODY, "../tw/./policy.json");
+        let reading = read(&inside, &Location::flatpak(), &user);
+        assert!(matches!(reading, Reading::Object(..)), "{reading:?}");
+        // A missing file is no policy.
+        let missing = Fake::default()
+            .with("/", entry(EntryKind::Folder, ME, 0o755))
+            .with("/run", entry(EntryKind::Folder, ME, 0o700));
+        assert_eq!(
+            read(&missing, &Location::flatpak(), &user),
+            Reading::Missing
+        );
+    }
+
+    #[test]
+    fn follows_every_link_and_the_folders_it_leads_through() {
+        let user = native_user();
+        let file = "/etc/typewhisper/policy.json";
+        // root's link, through a folder the user owns, to root's file: the
+        // user could point the link in that folder elsewhere.
+        let through = host()
+            .with("/srv", entry(EntryKind::Folder, 0, 0o755))
+            .with("/srv/mine", entry(EntryKind::Folder, ME, 0o755))
+            .with_link("/srv/mine/policy.json", 0, "/etc/real/policy.json")
+            .with("/etc/real", entry(EntryKind::Folder, 0, 0o755))
+            .with_file(
+                "/etc/real/policy.json",
+                entry(EntryKind::File, 0, 0o644),
+                POLICY,
+            )
+            .with_link(file, 0, "/srv/mine/policy.json");
+        assert_eq!(
+            read(&through, &Location::native(file), &user),
+            Reading::UserWritable
+        );
+        // The same through root's folder is fine.
+        let roots = through.with("/srv/mine", entry(EntryKind::Folder, 0, 0o755));
+        let reading = read(&roots, &Location::native(file), &user);
+        assert!(matches!(reading, Reading::Object(..)), "{reading:?}");
+        // A link that is not root's is refused, the user's or another's.
+        for owner in [ME, 2000] {
+            let foreign = roots
+                .clone()
+                .with_link(file, owner, "/srv/mine/policy.json");
+            assert_eq!(
+                read(&foreign, &Location::native(file), &user),
+                Reading::Unreadable(Problem::ForeignLink.to_string())
+            );
         }
-        // Anyone may set FLATPAK_ID for the native app; it changes nothing.
-        // SAFETY: no other test reads or writes the variable.
-        unsafe { std::env::set_var("FLATPAK_ID", "com.typewhisper.TypeWhisper") };
-        let path = path();
-        // SAFETY: as above.
-        unsafe { std::env::remove_var("FLATPAK_ID") };
-        assert_eq!(path, Path::new(PATH));
+        // A loop ends.
+        let looped = host().with_link(file, 0, "policy.json");
+        assert!(matches!(
+            read(&looped, &Location::native(file), &user),
+            Reading::Unreadable(_) | Reading::Missing
+        ));
+    }
+
+    #[test]
+    fn a_file_on_fuse_counts_as_the_users() {
+        let user = native_user();
+        let file = "/etc/typewhisper/policy.json";
+        let fuse = |entry: Entry| Entry {
+            user_mounted: true,
+            ..entry
+        };
+        let on_fuse = host().with_file(file, fuse(entry(EntryKind::File, 0, 0o644)), POLICY);
+        assert_eq!(
+            read(&on_fuse, &Location::native(file), &user),
+            Reading::UserWritable
+        );
+        let folder = host().with("/etc/typewhisper", fuse(entry(EntryKind::Folder, 0, 0o755)));
+        assert_eq!(
+            read(&folder, &Location::native(file), &user),
+            Reading::UserWritable
+        );
+        // root keeps no settings from itself.
+        let root = User {
+            uid: 0,
+            groups: vec![0],
+            unmapped: None,
+        };
+        let reading = read(&on_fuse, &Location::native(file), &root);
+        assert!(matches!(reading, Reading::Object(..)), "{reading:?}");
+    }
+
+    #[test]
+    fn a_file_replaced_while_it_is_read_is_read_again() {
+        let user = native_user();
+        let file = Location::native("/etc/typewhisper/policy.json");
+        // Replaced twice, as by an editor that saves twice: read the third
+        // time.
+        let twice = host();
+        twice.replaced.set(2);
+        let reading = read(&twice, &file, &user);
+        assert!(matches!(reading, Reading::Object(..)), "{reading:?}");
+        assert_eq!(twice.opened.get(), 3);
+        let always = host();
+        always.replaced.set(3);
+        assert_eq!(
+            read(&always, &file, &user),
+            Reading::Unreadable(Problem::Changed.to_string())
+        );
+    }
+
+    const ME: u32 = 1000;
+    const NOBODY: u32 = 65534;
+    const POLICY: &[u8] = br#"{"AllowModelDownloads": false}"#;
+
+    fn native_user() -> User {
+        User {
+            uid: ME,
+            groups: vec![ME],
+            unmapped: None,
+        }
+    }
+
+    fn flatpak_user() -> User {
+        User {
+            uid: ME,
+            groups: vec![ME],
+            unmapped: Some((NOBODY, NOBODY)),
+        }
+    }
+
+    /// A file, folder or link of `owner` and the owner's group.
+    fn entry(kind: EntryKind, owner: u32, mode: u32) -> Entry {
+        Entry {
+            kind,
+            owner,
+            group: owner,
+            mode,
+            dev: 1,
+            ino: 0,
+            user_mounted: false,
+        }
+    }
+
+    /// Files, folders and links for a test.
+    #[derive(Clone, Default)]
+    struct Fake {
+        entries: BTreeMap<PathBuf, Entry>,
+        links: BTreeMap<PathBuf, PathBuf>,
+        contents: BTreeMap<PathBuf, Vec<u8>>,
+        /// How many more times the path leads to another file than the
+        /// one opened, as when it is replaced meanwhile.
+        replaced: std::cell::Cell<usize>,
+        opened: std::cell::Cell<usize>,
+    }
+
+    impl Fake {
+        fn with(mut self, path: &str, mut entry: Entry) -> Self {
+            let path = PathBuf::from(path);
+            entry.ino = self
+                .entries
+                .get(&path)
+                .map_or(self.entries.len() as u64 + 1, |e| e.ino);
+            self.links.remove(&path);
+            self.entries.insert(path, entry);
+            self
+        }
+
+        fn with_file(mut self, path: &str, entry: Entry, content: &[u8]) -> Self {
+            self.contents.insert(PathBuf::from(path), content.to_vec());
+            self.with(path, entry)
+        }
+
+        fn with_link(self, path: &str, owner: u32, target: &str) -> Self {
+            let mut fake = self.with(path, entry(EntryKind::Link, owner, 0o777));
+            fake.links
+                .insert(PathBuf::from(path), PathBuf::from(target));
+            fake
+        }
+
+        /// Where a path leads, as the kernel follows it.
+        fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
+            let mut at = PathBuf::from("/");
+            let mut pending = names(path);
+            let mut links = 0;
+            while let Some(name) = pending.pop() {
+                match name {
+                    Name::Parent => {
+                        at.pop();
+                    }
+                    Name::Child(name) => {
+                        let next = at.join(name);
+                        let Some(target) = self.links.get(&next) else {
+                            at = next;
+                            continue;
+                        };
+                        links += 1;
+                        if links > MAX_LINKS {
+                            return Err(io::Error::other("loop"));
+                        }
+                        if target.is_absolute() {
+                            at = PathBuf::from("/");
+                        }
+                        pending.extend(names(target));
+                    }
+                }
+            }
+            Ok(at)
+        }
+    }
+
+    impl FileSystem for Fake {
+        type File = io::Cursor<Vec<u8>>;
+
+        fn open(&self, path: &Path) -> io::Result<(Self::File, Entry)> {
+            let real = self.resolve(path)?;
+            let content = self.contents.get(&real).ok_or(ErrorKind::NotFound)?;
+            self.opened.set(self.opened.get() + 1);
+            Ok((io::Cursor::new(content.clone()), self.entries[&real]))
+        }
+
+        fn entry(&self, path: &Path) -> io::Result<Entry> {
+            let mut entry = *self.entries.get(path).ok_or(ErrorKind::NotFound)?;
+            if entry.kind == EntryKind::File && self.replaced.get() > 0 {
+                self.replaced.set(self.replaced.get() - 1);
+                entry.ino += 1000;
+            }
+            Ok(entry)
+        }
+
+        fn link_target(&self, path: &Path) -> io::Result<PathBuf> {
+            self.links
+                .get(path)
+                .cloned()
+                .ok_or_else(|| ErrorKind::InvalidInput.into())
+        }
+
+        fn writable(&self, _: &Path) -> bool {
+            false
+        }
+    }
+
+    /// A Flatpak sandbox with the host's /etc and a policy of root's.
+    fn sandbox() -> Fake {
+        Fake::default()
+            .with("/", entry(EntryKind::Folder, ME, 0o755))
+            .with("/run", entry(EntryKind::Folder, ME, 0o700))
+            .with("/run/host", entry(EntryKind::Folder, ME, 0o755))
+            .with("/run/host/etc", entry(EntryKind::Folder, NOBODY, 0o755))
+            .with(
+                "/run/host/etc/typewhisper",
+                entry(EntryKind::Folder, NOBODY, 0o755),
+            )
+            .with_file(
+                "/run/host/etc/typewhisper/policy.json",
+                entry(EntryKind::File, NOBODY, 0o644),
+                POLICY,
+            )
+    }
+
+    /// A computer with a policy of root's.
+    fn host() -> Fake {
+        Fake::default()
+            .with("/", entry(EntryKind::Folder, 0, 0o755))
+            .with("/etc", entry(EntryKind::Folder, 0, 0o755))
+            .with("/etc/typewhisper", entry(EntryKind::Folder, 0, 0o755))
+            .with_file(
+                "/etc/typewhisper/policy.json",
+                entry(EntryKind::File, 0, 0o644),
+                POLICY,
+            )
     }
 
     #[test]

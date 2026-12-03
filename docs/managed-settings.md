@@ -18,9 +18,21 @@ sudo install -m 644 policy.json /etc/typewhisper/policy.json
 A file that the user running TypeWhisper could change is ignored, and the
 app reports it. That is the case when the user owns the file or a folder on
 its path, even without write access, as an owner can change the rights, or
-may write to one of them. A folder with the sticky bit, such as `/tmp`, only
-counts when the user owns it. Links are followed, and the folders on both
-paths count.
+may write to one of them. It is also the case when the file or a folder lies
+on FUSE, which users can mount. A folder with the sticky bit, such as
+`/tmp`, only counts when the user owns it. Links are followed one at a time,
+and every folder the path passes counts. Every link on the path must belong
+to root; otherwise the file counts as unreadable, and everything the keys
+control waits until it is fixed.
+
+The native app checks the file as the user who runs it. A user who may
+create user namespaces can run TypeWhisper in a sandbox of their own, with
+another file in place of the policy or none, for example with `bwrap` or
+`unshare -Ur`, where they are root. The checks keep users from changing the
+managed settings of TypeWhisper as it is installed; they do not stop a user
+who builds such a sandbox. To close that, turn off user namespaces for users,
+for example with the sysctl `user.max_user_namespaces=0`. That also affects
+Flatpak and other software that uses them.
 
 ### Flatpak
 
@@ -33,6 +45,13 @@ sudo flatpak override --system --filesystem=host-etc:ro com.typewhisper.TypeWhis
 ```
 
 The app then reads the same file as `/run/host/etc/typewhisper/policy.json`.
+Only `/etc` and the folders below it count there, as the sandbox's own
+folders above it belong to the user. A link on the path must lead to a place
+inside `/etc` with a relative target: the sandbox cannot follow a link to
+another place on the host, so such a file counts as unreadable. The sandbox
+shows the host's groups other than the user's own as `nobody`, and access
+control lists only as the group's right to write. A file or folder there
+that a group may write therefore counts as one the user could change.
 
 A user can undo this for their own account with
 `flatpak override --user --nofilesystem=host-etc com.typewhisper.TypeWhisper`,
