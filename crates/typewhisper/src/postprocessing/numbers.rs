@@ -231,17 +231,20 @@ struct ParsedNumber {
     end_index: usize,
 }
 
-/// `3 point 6` in French, where the speech model wrote the digits already.
+/// `3 point 6` in French or `3 komma 5` in German, where the speech model
+/// wrote the digits already. The German spoken comma would otherwise make
+/// it "3, 5"; the macOS app reads only the French one.
 fn parse_digit_decimal(index: usize, tokens: &[Token], code: &str) -> Option<ParsedNumber> {
-    let separator = match code {
-        "fr" => ".",
+    let (word, separator) = match code {
+        "fr" => ("point", "."),
+        "de" => ("komma", ","),
         _ => return None,
     };
     let matches = index + 4 < tokens.len()
         && tokens[index].kind == TokenKind::Digit
         && is_word_connector(&tokens[index + 1].text)
         && tokens[index + 2].kind.is_word()
-        && fold_latin(&tokens[index + 2].text) == "point"
+        && fold_latin(&tokens[index + 2].text) == word
         && is_word_connector(&tokens[index + 3].text)
         && tokens[index + 4].kind == TokenKind::Digit;
     matches.then(|| ParsedNumber {

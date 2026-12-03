@@ -5,7 +5,7 @@ use super::{Kind, ParsedWords, Scales, fold_latin};
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
         "nul" => 0,
-        "een" => 1,
+        "een" | NUMERAL_ONE => 1,
         "twee" => 2,
         "drie" => 3,
         "vier" => 4,
@@ -308,10 +308,11 @@ fn direct_value(word: &str, allow_article_one: bool) -> Option<i64> {
         .or_else(|| tens_value(word))
 }
 
-/// "een" counts as 1 only where the article makes no sense.
+/// "een" counts as 1 only where the article makes no sense; "één" always
+/// does.
 fn unit_value(word: &str, allow_article_one: bool) -> Option<i64> {
     let value = unit_values(word)?;
-    if value == 1 && !allow_article_one {
+    if word == "een" && !allow_article_one {
         return None;
     }
     Some(value)
@@ -351,6 +352,15 @@ fn is_decimal_part(index: usize, words: &[String]) -> bool {
             .is_some_and(|word| unit_value(word, true).is_some())
 }
 
+/// "één", the numeral one, as `normalize_word` gives it.
+const NUMERAL_ONE: &str = "\u{e9}\u{e9}n";
+
+/// Folds accents, except those of "één", which tell the numeral from the
+/// article "een". The macOS app folds both, so "Ik heb er één" stays.
 pub(super) fn normalize_word(word: &str) -> String {
-    fold_latin(word)
+    let folded = fold_latin(word);
+    if folded == "een" && word.to_lowercase() != "een" {
+        return NUMERAL_ONE.to_owned();
+    }
+    folded
 }

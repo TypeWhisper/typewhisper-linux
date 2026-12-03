@@ -253,7 +253,17 @@ fn parse_digit_sequence(words: &[String]) -> Option<ParsedWords> {
             break;
         }
     }
-    let positions = last_real_digit? + 1;
+    let mut positions = last_real_digit? + 1;
+    // "one two three four hundred": the last digit counts the word after it,
+    // so it starts the next number. The macOS app writes "1234 hundred".
+    if words.get(positions).is_some_and(|next| {
+        next == "hundred" || scale_value(next).is_some() || is_multiplying_ordinal(next)
+    }) {
+        positions = words[..positions - 1]
+            .iter()
+            .rposition(|word| unit_value(word).is_some())?
+            + 1;
+    }
     if positions < MIN_DIGIT_SEQUENCE_LENGTH {
         return None;
     }

@@ -967,6 +967,19 @@ fn numbers_end_at_a_line_break() {
     assert_eq!(n("twenty \t three", "en"), "23");
 }
 
+// Linux addition: German "komma" between digits is a decimal comma, which
+// the spoken comma would otherwise split.
+#[test]
+fn german_digits_with_komma_are_a_decimal() {
+    assert_eq!(
+        at("Temperatur 3 komma 5 Grad", "de", 10),
+        "Temperatur 3,5 Grad"
+    );
+    assert_eq!(at("3 Komma 25", "de", 100), "3,25");
+    assert_eq!(at("hallo komma welt", "de", 10), "hallo komma welt");
+    assert_eq!(at("3 komma welt", "de", 10), "3 komma welt");
+}
+
 // Linux addition: a zero is a number of its own and counts no scale. The
 // macOS app writes 20 for "cero veinte" and 1000 for "null tausend".
 #[test]
@@ -1000,4 +1013,57 @@ fn a_zero_is_a_number_of_its_own() {
     ] {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }
+}
+
+// Linux addition: the macOS app joins "und" only to a number below ten and
+// writes "103 und 20".
+#[test]
+fn german_und_joins_the_unit_after_hundreds() {
+    for (spoken, expected) in [
+        ("hundert drei und zwanzig", "123"),
+        ("zweihundert drei und zwanzig", "223"),
+        ("tausend drei und zwanzig", "1023"),
+        ("drei und zwanzig", "23"),
+        ("hundert und zwanzig", "100 und 20"),
+        ("zwanzig drei und zwanzig", "23 und 20"),
+    ] {
+        assert_eq!(n(spoken, "de"), expected, "{spoken}");
+    }
+}
+
+// Linux addition: plural "quatre-vingts" ends the number. The macOS app
+// writes "81 ami".
+#[test]
+fn french_plural_vingts_ends_the_number() {
+    assert_eq!(
+        n("Il en a quatre-vingts et un ami en a dix", "fr"),
+        "Il en a 80 et un ami en a 10"
+    );
+    assert_eq!(n("quatre-vingt-un", "fr"), "81");
+    assert_eq!(n("quatre-vingts", "fr"), "80");
+    assert_eq!(n("quatre-vingt-dix-sept", "fr"), "97");
+}
+
+// Linux addition: the last digit of a sequence that counts a scale after it
+// starts the next number. The macOS app writes "1234 hundred".
+#[test]
+fn a_digit_sequence_leaves_the_count_of_a_scale() {
+    assert_eq!(n("one two three four five hundred", "en"), "1234 500");
+    assert_eq!(n("one two three oh four five thousand", "en"), "12304 5000");
+    assert_eq!(n("one two three four hundred", "en"), "1 2 3 400");
+    assert_eq!(n("one two three four", "en"), "1234");
+    assert_eq!(n("one two three four apples", "en"), "1234 apples");
+}
+
+// Linux addition: "één" with its accents is the numeral, "een" also the
+// article. The macOS app folds both and keeps "één" as a word.
+#[test]
+fn dutch_een_with_accents_is_the_numeral() {
+    assert_eq!(n("Ik heb er één", "nl"), "Ik heb er 1");
+    assert_eq!(n("Ik heb er e\u{301}e\u{301}n", "nl"), "Ik heb er 1");
+    assert_eq!(n("Één boek", "nl"), "1 boek");
+    assert_eq!(n("een boek", "nl"), "een boek");
+    assert_eq!(n("eenentwintig", "nl"), "21");
+    assert_eq!(n("één komma vijf", "nl"), "1,5");
+    assert_eq!(at("Ik heb er één", "nl", 10), "Ik heb er één");
 }

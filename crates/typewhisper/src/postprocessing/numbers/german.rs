@@ -95,13 +95,17 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let mut count: Option<(usize, i64)> = None;
     // Where the words after the last scale word start.
     let mut after_scale = None;
+    // Whether the last word was a unit with no tens before it, as "drei" in
+    // "hundert drei und zwanzig".
+    let mut unit_before_und = false;
 
     while index < words.len() {
         let word = words[index].as_str();
 
+        // The macOS app joins "und" only to a number below ten and writes
+        // "103 und 20" here.
         if word == "und"
-            && current > 0
-            && current < 10
+            && unit_before_und
             && index + 1 < words.len()
             && let Some(ten) = tens_value(&words[index + 1])
         {
@@ -109,6 +113,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             index += 2;
             consumed = true;
             last_was_plain_small_number = false;
+            unit_before_und = false;
             continue;
         }
 
@@ -126,6 +131,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            unit_before_und = false;
             count = None;
             continue;
         }
@@ -152,6 +158,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             after_scale = Some(index);
             consumed = true;
             last_was_plain_small_number = false;
+            unit_before_und = false;
             count = None;
             continue;
         }
@@ -178,6 +185,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         index += 1;
         consumed = true;
         last_was_plain_small_number = value < 10 && !allows_article_one;
+        unit_before_und = value < 10 && current % 100 < 10;
     }
 
     consumed.then_some((scales.value(current), index))

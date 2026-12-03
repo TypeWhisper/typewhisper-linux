@@ -188,12 +188,14 @@ fn parse_under_hundred(
 ) -> Option<(i64, usize)> {
     let word = words.get(start)?.as_str();
 
-    if word == "quatre"
-        && words
-            .get(start + 1)
-            .is_some_and(|next| matches!(next.as_str(), "vingt" | "vingts"))
-    {
-        return Some(append_remainder(80, words, start + 2));
+    if word == "quatre" {
+        match words.get(start + 1).map(String::as_str) {
+            Some("vingt") => return Some(append_remainder(80, words, start + 2)),
+            // The plural ends the number, so in "quatre-vingts et un ami"
+            // the "et un" stays. The macOS app writes "81 ami".
+            Some("vingts") => return Some((80, start + 2)),
+            _ => {}
+        }
     }
     if word == "dix"
         && let Some(unit) = words.get(start + 1).and_then(|next| unit_value(next, true))
