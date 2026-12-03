@@ -23,6 +23,21 @@ use super::language_code;
 
 const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "nl", "pl", "zh", "ja"];
 
+/// The most words one number takes. A candidate ends here at the latest, so
+/// the parsers see at most this many words for each word of a text, however
+/// long a run without punctuation is. The longest number words, as "nine
+/// hundred ninety nine million nine hundred ninety nine thousand nine
+/// hundred ninety nine", are far shorter; a longer run of spoken digits
+/// becomes two numbers.
+const MAX_NUMBER_WORDS: usize = 64;
+
+#[cfg(test)]
+thread_local! {
+    /// The words of the candidates handed to the parsers, for a test of the
+    /// work per word.
+    static CANDIDATE_WORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Words that follow 十分 ("very") and start like a counter, as 钟 in 十分钟情.
 const HAN_WORDS_AFTER_LEXICAL: &[&str] = &["钟情", "钟爱", "鐘情", "鐘愛"];
 /// Han words that start with a number character but are no number, such as
@@ -366,7 +381,9 @@ fn parse_number(
     parser: Option<LatinParser>,
 ) -> Option<ParsedNumber> {
     let index = words.tokens[word];
-    let run = word..words.run_ends[word];
+    let run = word..words.run_ends[word].min(word + MAX_NUMBER_WORDS);
+    #[cfg(test)]
+    CANDIDATE_WORDS.with(|count| count.set(count.get() + run.len()));
 
     if parser.is_none() && (code == "zh" || code == "ja") {
         let text = words.texts[word];

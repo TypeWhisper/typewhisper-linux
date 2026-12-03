@@ -640,9 +640,10 @@ fn german_article_one_is_preserved_outside_clear_number_constructs() {
 
 // Linux addition: a run of words without punctuation is read once, not once
 // per word. Building each candidate from the whole rest of the run took
-// minutes for this text.
+// minutes for this text. The parsers now see a bounded number of words for
+// each word of it, which the test counts instead of timing it.
 #[test]
-fn a_long_transcript_without_punctuation_stays_fast() {
+fn a_long_transcript_without_punctuation_takes_bounded_work() {
     let words = [
         "we", "talked", "about", "the", "plan", "for", "twenty", "minutes",
     ];
@@ -653,11 +654,24 @@ fn a_long_transcript_without_punctuation_stays_fast() {
         .copied()
         .collect::<Vec<_>>()
         .join(" ");
-    let started = std::time::Instant::now();
+    super::CANDIDATE_WORDS.with(|count| count.set(0));
     let normalized = n(&spoken, "en");
-    let elapsed = started.elapsed();
+    let candidate_words = super::CANDIDATE_WORDS.with(std::cell::Cell::get);
     assert_eq!(normalized.matches("for 20 minutes").count(), 5_000);
-    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+    assert!(
+        candidate_words <= 40_000 * super::MAX_NUMBER_WORDS,
+        "{candidate_words}"
+    );
+}
+
+// Linux addition: a number ends after `MAX_NUMBER_WORDS` words, so a longer
+// run of spoken digits becomes two numbers.
+#[test]
+fn a_number_takes_a_bounded_number_of_words() {
+    let digits = ["one", "two", "three", "four"].repeat(20).join(" ");
+    let first = "1234".repeat(16);
+    let second = "1234".repeat(4);
+    assert_eq!(n(&digits, "en"), format!("{first} {second}"));
 }
 
 // Linux addition: a word that repeats a scale is no number, however long it
