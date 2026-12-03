@@ -23,6 +23,21 @@ use super::language_code;
 
 const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "nl", "pl", "zh", "ja"];
 
+/// The most words one number takes. A candidate ends here at the latest, so
+/// the parsers see at most this many words for each word of a text, however
+/// long a run without punctuation is. The longest number words, as "nine
+/// hundred ninety nine million nine hundred ninety nine thousand nine
+/// hundred ninety nine", are far shorter; a longer run of spoken digits
+/// becomes two numbers.
+const MAX_NUMBER_WORDS: usize = 64;
+
+#[cfg(test)]
+thread_local! {
+    /// The words of the candidates handed to the parsers, for a test of the
+    /// work per word.
+    static CANDIDATE_WORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Words that follow 十分 ("very") and start like a counter, as 钟 in 十分钟情.
 const HAN_WORDS_AFTER_LEXICAL: &[&str] = &["钟情", "钟爱", "鐘情", "鐘愛"];
 /// Han words that start with a number character but are no number, such as
@@ -366,7 +381,9 @@ fn parse_number(
     parser: Option<LatinParser>,
 ) -> Option<ParsedNumber> {
     let index = words.tokens[word];
-    let run = word..words.run_ends[word];
+    let run = word..words.run_ends[word].min(word + MAX_NUMBER_WORDS);
+    #[cfg(test)]
+    CANDIDATE_WORDS.with(|count| count.set(count.get() + run.len()));
 
     if parser.is_none() && (code == "zh" || code == "ja") {
         let text = words.texts[word];
@@ -449,6 +466,35 @@ fn is_scale_after_digits(
     before.is_some_and(|token| token.kind == TokenKind::Digit)
         && parse_words(words, word..word + 1, code, parser)
             .is_some_and(|alone| is_scale_value(&alone))
+}
+
+/// The digits of a decimal part from `start`: zeros, then a number from ten
+/// to 99 said as one, as "fünfundzwanzig" in "zwei komma fünfundzwanzig",
+/// or digits said one by one, as "zwei fünf". `digit` reads a digit word and
+/// `below_hundred` a number below a hundred at a word index, with the index
+/// after it. The macOS app reads only digits said one by one, so "zwei komma
+/// fünfundzwanzig" is "2 komma 25" there.
+fn decimal_digits(
+    words: &[String],
+    start: usize,
+    digit: impl Fn(&str) -> Option<i64>,
+    below_hundred: impl Fn(usize) -> Option<(i64, usize)>,
+) -> (String, usize) {
+    let mut digits = String::new();
+    let mut index = start;
+    while words.get(index).and_then(|word| digit(word)) == Some(0) {
+        digits.push('0');
+        index += 1;
+    }
+    if let Some((value, next)) = below_hundred(index).filter(|(value, _)| (10..100).contains(value))
+    {
+        return (format!("{digits}{value}"), next);
+    }
+    while let Some(value) = words.get(index).and_then(|word| digit(word)) {
+        digits.push_str(&value.to_string());
+        index += 1;
+    }
+    (digits, index)
 }
 
 /// A whole number that is a power of ten from 100 on, as a scale word on its
@@ -709,7 +755,7 @@ fn is_word_connector(text: &str) -> bool {
             .all(|c| (c.is_whitespace() && !is_line_break(c)) || c == '-' || c == '\u{2011}')
 }
 
-fn is_line_break(character: char) -> bool {
+pub(super) fn is_line_break(character: char) -> bool {
     matches!(
         character,
         '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
@@ -749,6 +795,15 @@ impl Scales {
         self.last = scale;
         self.largest = self.largest.max(scale);
         true
+    }
+
+    /// A word that holds a thousand, as German "zweitausenddrei" or Dutch
+    /// "tweeduizenddrie" with its `value`, applied as "zwei tausend drei":
+    /// the thousand counts as a scale, so a "tausend" after it starts a new
+    /// number. Returns the group after the thousand, or `None` where the
+    /// number ends before the word, as after a group or another thousand.
+    fn push_thousands_word(&mut self, current: i64, value: i64) -> Option<i64> {
+        (current == 0 && self.push(value / 1_000, 1_000, true)).then_some(value % 1_000)
     }
 
     /// Whether `value`, said after the group `current`, fills a lower place

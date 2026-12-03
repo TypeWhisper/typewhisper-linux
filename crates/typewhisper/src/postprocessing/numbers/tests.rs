@@ -638,11 +638,42 @@ fn german_article_one_is_preserved_outside_clear_number_constructs() {
     assert_eq!(n("ein hundert Euro", "de"), "100 Euro");
 }
 
+// Linux addition: a word with a thousand in it counts that scale, so a
+// thousand after it starts a new number, as after "zwei tausend". The macOS
+// app adds the words and writes 2003000 and 2000000.
+#[test]
+fn a_word_with_a_thousand_counts_that_scale() {
+    for (spoken, language, expected) in [
+        ("zweitausend drei tausend", "de", "2000 3000"),
+        ("zweitausend tausend", "de", "2000 1000"),
+        ("zweitausend dreitausend", "de", "2000 3000"),
+        ("drei zweitausend", "de", "3 2000"),
+        ("zweitausend drei hundert", "de", "2300"),
+        ("zweitausend dreihundert vier", "de", "2304"),
+        ("zweitausend Millionen", "de", "2000000000"),
+        ("drei Millionen zweitausend", "de", "3002000"),
+        ("tausendneunzehnhundert", "de", "tausendneunzehnhundert"),
+        ("tweeduizend drie duizend", "nl", "2000 3000"),
+        ("tweeduizend duizend", "nl", "2000 1000"),
+        ("tweeduizend en een", "nl", "2001"),
+        ("tweeduizend drie honderd", "nl", "2300"),
+        ("drie miljoen tweeduizend", "nl", "3002000"),
+        // A thousand after such a word ends the number after the word,
+        // which keeps what it holds after its thousand.
+        ("zweitausenddreihundert tausend", "de", "2300 1000"),
+        ("zweitausenddrei tausend", "de", "2003 1000"),
+        ("tweeduizenddriehonderd duizend", "nl", "2300 1000"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
 // Linux addition: a run of words without punctuation is read once, not once
 // per word. Building each candidate from the whole rest of the run took
-// minutes for this text.
+// minutes for this text. The parsers now see a bounded number of words for
+// each word of it, which the test counts instead of timing it.
 #[test]
-fn a_long_transcript_without_punctuation_stays_fast() {
+fn a_long_transcript_without_punctuation_takes_bounded_work() {
     let words = [
         "we", "talked", "about", "the", "plan", "for", "twenty", "minutes",
     ];
@@ -653,11 +684,60 @@ fn a_long_transcript_without_punctuation_stays_fast() {
         .copied()
         .collect::<Vec<_>>()
         .join(" ");
-    let started = std::time::Instant::now();
+    super::CANDIDATE_WORDS.with(|count| count.set(0));
     let normalized = n(&spoken, "en");
-    let elapsed = started.elapsed();
+    let candidate_words = super::CANDIDATE_WORDS.with(std::cell::Cell::get);
     assert_eq!(normalized.matches("for 20 minutes").count(), 5_000);
-    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+    assert!(
+        candidate_words <= 40_000 * super::MAX_NUMBER_WORDS,
+        "{candidate_words}"
+    );
+}
+
+// Linux addition: a number ends after `MAX_NUMBER_WORDS` words, so a longer
+// run of spoken digits becomes two numbers.
+#[test]
+fn a_number_takes_a_bounded_number_of_words() {
+    let digits = ["one", "two", "three", "four"].repeat(20).join(" ");
+    let first = "1234".repeat(16);
+    let second = "1234".repeat(4);
+    assert_eq!(n(&digits, "en"), format!("{first} {second}"));
+}
+
+// Linux addition: a word that repeats a scale is no number, however long it
+// is. The macOS app reads the part after each "tausend" as a number of its
+// own, one call deeper each time, so a long enough word overflows the stack.
+#[test]
+fn words_that_repeat_a_scale_stay_words_at_any_length() {
+    for (scale, language) in [
+        ("tausend", "de"),
+        ("zweitausenddrei", "de"),
+        ("hundert", "de"),
+        ("duizend", "nl"),
+        ("tweeduizenddrie", "nl"),
+        ("honderd", "nl"),
+    ] {
+        let word = scale.repeat(20_000);
+        assert_eq!(n(&word, language), word, "{language}: {scale}");
+        let words = [scale; 5_000].join(" ");
+        assert!(!n(&words, language).is_empty(), "{language}: {scale}");
+    }
+    assert_eq!(n("tausendtausend", "de"), "tausendtausend");
+    assert_eq!(n("zweitausenddreitausend", "de"), "zweitausenddreitausend");
+    assert_eq!(n("honderdtweehonderd", "nl"), "honderdtweehonderd");
+    assert_eq!(n("duizendtweeduizend", "nl"), "duizendtweeduizend");
+    // Words with one scale of each kind stay numbers.
+    for (spoken, language, expected) in [
+        ("zweitausenddreihundertvierundzwanzig", "de", "2324"),
+        ("dreihunderttausend", "de", "300000"),
+        ("tausendeins", "de", "1001"),
+        ("tweeduizenddriehonderdvierentwintig", "nl", "2324"),
+        ("driehonderdduizend", "nl", "300000"),
+        ("duizendeneen", "nl", "1001"),
+        ("honderdeneen", "nl", "101"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
 }
 
 // Linux addition: the macOS app adds an ascending scale, so "mil millones"
@@ -1116,4 +1196,127 @@ fn han_large_units_repeat_only_inside_a_larger_one() {
     assert_eq!(n("一萬億二萬", "zh"), "1000000020000");
     assert_eq!(n("一萬億", "zh"), "1000000000000");
     assert_eq!(n("一億二萬", "zh"), "100020000");
+}
+
+// Linux addition: a zero before a unit counts no unit, so the numeral stays
+// as said. The macOS app reads the unit on its own and writes 10000 and
+// 1000.
+#[test]
+fn han_zero_counts_no_unit() {
+    for (spoken, language, expected) in [
+        ("0万", "zh", "0万"),
+        ("0千", "zh", "0千"),
+        ("零万", "zh", "零万"),
+        ("0万元", "zh", "0万元"),
+        ("〇千円", "ja", "〇千円"),
+        // A zero that holds a place or ends a number still counts.
+        ("一千零五十", "zh", "1050"),
+        ("一萬零五", "zh", "10005"),
+        ("10万", "zh", "100000"),
+        ("零点五", "zh", "0.5"),
+        ("万", "zh", "10000"),
+        ("一万", "zh", "10000"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: "cien" is a hundred on its own or before a scale; only
+// "ciento" takes the rest. The macOS app reads both alike and writes 101
+// for "cien una".
+#[test]
+fn spanish_cien_takes_only_a_scale_after_it() {
+    for (spoken, expected) in [
+        ("cien una", "100 una"),
+        ("cien dos", "100 2"),
+        ("cien veinte", "100 20"),
+        ("ciento una", "101"),
+        ("ciento veinte", "120"),
+        ("cien", "100"),
+        ("cien mil", "100000"),
+        ("cien mil una", "100001"),
+        ("cien millones", "100000000"),
+        ("mil cien", "1100"),
+    ] {
+        assert_eq!(n(spoken, "es"), expected, "{spoken}");
+    }
+}
+
+// Linux addition: "first" that starts "first aid" is no part of the number
+// before it. The macOS app writes "21st aid".
+#[test]
+fn english_first_aid_keeps_its_first() {
+    for (spoken, expected) in [
+        ("twenty first aid", "20 first aid"),
+        (
+            "we bought twenty first aid kits",
+            "we bought 20 first aid kits",
+        ),
+        ("one hundred first aid stations", "100 first aid stations"),
+        ("first aid", "first aid"),
+        ("twenty first", "21st"),
+        ("the twenty first century", "the 21st century"),
+        ("the twenty first of May", "the 21st of May"),
+    ] {
+        assert_eq!(n(spoken, "en"), expected, "{spoken}");
+    }
+}
+
+// Linux addition: a decimal part said as a number below a hundred, as is
+// usual in these languages. The macOS app reads only digits said one by
+// one and writes "een komma 25" and "2 komma 25".
+#[test]
+fn decimal_parts_said_as_a_number() {
+    for (spoken, language, expected) in [
+        ("een komma vijfentwintig", "nl", "1,25"),
+        ("twee komma vijf en twintig", "nl", "2,25"),
+        ("twee komma vijf twee", "nl", "2,52"),
+        ("nul komma nul vijfentwintig", "nl", "0,025"),
+        ("zwei komma fünfundzwanzig", "de", "2,25"),
+        ("eins komma zwölf Meter", "de", "1,12 Meter"),
+        ("drei komma eins vier", "de", "3,14"),
+        ("null komma null fünf", "de", "0,05"),
+        ("deux virgule vingt-cinq", "fr", "2,25"),
+        ("un virgule quatre-vingt-dix", "fr", "1,90"),
+        ("trois virgule quatorze", "fr", "3,14"),
+        ("dos coma veinticinco", "es", "2,25"),
+        ("uno coma treinta y cinco", "es", "1,35"),
+        // Without a number after the separator, the one stays an article.
+        ("zet hier een komma", "nl", "zet hier een komma"),
+        ("pon una coma aquí", "es", "pon una coma aquí"),
+    ] {
+        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+}
+
+// Linux addition: English reads a decimal part said as a number below a
+// hundred too, and "oh" before a digit as a zero. The macOS app reads only
+// "zero" to "nine" and writes "2 point 25" and "1 point oh 5".
+#[test]
+fn english_decimal_parts_said_as_a_number() {
+    for (spoken, expected) in [
+        ("two point twenty five", "2.25"),
+        ("three point fourteen", "3.14"),
+        ("one point twenty one", "1.21"),
+        ("nine point ninety nine percent", "9.99 percent"),
+        ("minus four point seventy five", "-4.75"),
+        ("one hundred point twenty five", "100.25"),
+        ("one point zero five", "1.05"),
+        ("zero point zero twenty five", "0.025"),
+        ("one point oh five", "1.05"),
+        ("one point oh oh five", "1.005"),
+        ("two point oh twenty five", "2.025"),
+        // Digits said one by one still read as before.
+        ("two point two five", "2.25"),
+        ("three point one four one five nine", "3.14159"),
+        ("two point five thousand", "2.5 thousand"),
+        // Without a number before it or a digit after it, "point" stays.
+        ("the point is twenty five", "the point is 25"),
+        ("a point twenty five times", "a point 25 times"),
+        ("two points", "2 points"),
+        ("version two point oh", "version 2 point oh"),
+        ("two point five oh", "2.5 oh"),
+    ] {
+        assert_eq!(n(spoken, "en"), expected, "{spoken}");
+    }
 }

@@ -1,6 +1,6 @@
 //! `EnglishNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_value(word: &str) -> Option<i64> {
     Some(match word {
@@ -106,6 +106,11 @@ fn ordinal_cardinal(word: &str) -> Option<&'static str> {
     })
 }
 
+/// An ordinal word and the word after it that make a word of their own, as
+/// "first aid": a count before them stays a cardinal, so "twenty first aid
+/// kits" are 20 kits. The macOS app writes "21st aid kits".
+const ORDINAL_COMPOUNDS: &[(&str, &str)] = &[("first", "aid")];
+
 /// Ordinals that multiply the count before them, as in "two hundredth".
 fn is_multiplying_ordinal(word: &str) -> bool {
     matches!(word, "hundredth" | "thousandth" | "millionth")
@@ -133,6 +138,12 @@ fn parse_compound_ordinal(
         cardinal_end + usize::from(words.get(cardinal_end).is_some_and(|word| word == "and"));
     let ordinal = words.get(ordinal_index)?;
     let cardinal = ordinal_cardinal(ordinal)?;
+    if words
+        .get(ordinal_index + 1)
+        .is_some_and(|next| ORDINAL_COMPOUNDS.contains(&(ordinal.as_str(), next.as_str())))
+    {
+        return None;
+    }
     let mut spoken = words[start..ordinal_index].to_vec();
     spoken.push(cardinal.to_owned());
     let multiplying = is_multiplying_ordinal(ordinal) && ordinal_index == cardinal_end;
@@ -382,14 +393,21 @@ fn is_and_before_group(words: &[String], index: usize) -> bool {
             .is_some_and(|next| tens_value(next).is_some() || small_number_value(next).is_some())
 }
 
+/// The decimal part after "point": "twenty five" in "two point twenty five"
+/// as 25, or digits said one by one, as "two five". An "oh" is a zero only
+/// before another digit, as in "one point oh five", so "two point oh" stays.
+/// The macOS app reads only "zero" to "nine" and writes "2 point 25" and "1
+/// point oh 5".
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while index < words.len()
-        && let Some(digit) = unit_value(&words[index])
-    {
-        digits.push_str(&digit.to_string());
-        index += 1;
+    let (mut digits, mut index) = decimal_digits(
+        words,
+        start,
+        |word| unit_value(word).or_else(|| is_sequence_zero(word).then_some(0)),
+        |index| parse_tens(words, index),
+    );
+    while index > start && is_sequence_zero(&words[index - 1]) {
+        digits.pop();
+        index -= 1;
     }
     (digits, index)
 }
