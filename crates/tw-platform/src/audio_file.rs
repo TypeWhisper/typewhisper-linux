@@ -16,6 +16,9 @@ use crate::sound::SoundFile;
 
 /// Frames read at a time.
 const BLOCK_FRAMES: usize = 4096;
+/// The bytes of a WAV format chunk that are read: those of the extensible
+/// format, the longest. The size the file gives is not trusted.
+const FORMAT_BYTES: usize = 40;
 
 /// Reads the audio of `path` as mono samples at [`SAMPLE_RATE`].
 pub fn read_for_transcription(path: &Path) -> Result<Vec<f32>, String> {
@@ -42,14 +45,14 @@ fn read_wav(mut reader: impl Read) -> Result<Vec<f32>, String> {
         let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
         match &header[..4] {
             b"fmt " => {
-                let mut body = vec![0u8; size as usize];
-                if read_full(&mut reader, &mut body).map_err(|e| e.to_string())? < body.len() {
+                let mut body = [0u8; FORMAT_BYTES];
+                let body = &mut body[..FORMAT_BYTES.min(size as usize)];
+                if read_full(&mut reader, body).map_err(|e| e.to_string())? < body.len() {
                     return Err("the WAV file is cut off".into());
                 }
-                format = Some(WavFormat::parse(&body)?);
-                if size % 2 == 1 {
-                    skip(&mut reader, 1)?;
-                }
+                format = Some(WavFormat::parse(body)?);
+                let rest = u64::from(size) - body.len() as u64;
+                skip(&mut reader, rest + u64::from(size % 2))?;
             }
             b"data" => {
                 let format = format.ok_or("the WAV file has no format")?;
@@ -438,6 +441,23 @@ mod tests {
         assert!(read(&wav(1, 16, 0, 16_000, &[0; 4])).is_err());
         assert!(read(&wav(1, 16, 1, 10, &[0; 4])).is_err());
         assert!(read(b"RIFF\0\0\0\0WAVE").is_err());
+    }
+
+    #[test]
+    fn reads_only_the_format_fields_it_needs() {
+        let data: Vec<u8> = [16384i16, -16384]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        // A format chunk with 2 extra bytes after its 16, and an odd one.
+        let mut bytes = wav(1, 16, 1, 16_000, &data);
+        bytes[16..20].copy_from_slice(&19u32.to_le_bytes());
+        bytes.splice(36..36, [0u8; 4]);
+        assert_eq!(read(&bytes).unwrap(), [0.5, -0.5]);
+        // A size far beyond the file is not read into memory.
+        let mut huge = wav(1, 16, 1, 16_000, &data);
+        huge[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read(&huge).is_err());
     }
 
     #[test]
