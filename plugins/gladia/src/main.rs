@@ -3,12 +3,13 @@
 //! As the macOS and Windows plugins do without live text, the plugin uploads
 //! a recording as a 16 kHz WAV file, starts a pre-recorded job with it and asks
 //! for the result once a second. Two or more spoken languages let Gladia
-//! switch between them; dictionary terms go as custom vocabulary.
+//! switch between them; dictionary terms go as custom vocabulary. Gladia's
+//! utterances, with their times, become the segments.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Transcript};
+use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Segment, Transcript};
 use tw_openai_transcription as openai;
 
 const PLUGIN_ID: &str = "com.typewhisper.gladia";
@@ -157,7 +158,8 @@ fn job_body(audio_url: &str, model: &Model, languages: &[String], terms: &[&str]
 }
 
 /// The text of a finished job, the first language Gladia detected or else
-/// the first requested one, and the length of the audio.
+/// the first requested one, the length of the audio and a segment per
+/// utterance.
 fn parse_result(json: &Value, requested: Option<&str>) -> Result<Transcript, Error> {
     let transcription = &json["result"]["transcription"];
     let text = transcription["full_transcript"]
@@ -167,11 +169,28 @@ fn parse_result(json: &Value, requested: Option<&str>) -> Result<Transcript, Err
         .as_str()
         .filter(|l| !l.trim().is_empty())
         .or(requested);
+    let segments = transcription["utterances"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|utterance| {
+            let text = utterance["text"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())?;
+            Some(Segment {
+                text: text.to_owned(),
+                start: utterance["start"].as_f64()?,
+                end: utterance["end"].as_f64()?,
+                no_speech_probability: None,
+            })
+        })
+        .collect();
     Ok(Transcript {
         text: text.trim().to_owned(),
         language: language.map(str::to_owned),
         duration: json["result"]["metadata"]["audio_duration"].as_f64(),
-        segments: Vec::new(),
+        segments,
     })
 }
 
@@ -225,9 +244,12 @@ mod tests {
     }
 
     fn done(text: &str, languages: Value) -> (&'static str, String) {
+        let utterances =
+            json!([{"text": text, "start": 0.2, "end": 2.1, "language": languages[0]}]);
         ok(json!({"id": JOB, "status": "done", "result": {
             "metadata": {"audio_duration": 2.5},
-            "transcription": {"full_transcript": text, "languages": languages}}}))
+            "transcription": {"full_transcript": text, "languages": languages,
+                              "utterances": utterances}}}))
     }
 
     #[test]
@@ -263,6 +285,10 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hallo Welt.");
         assert_eq!(reply["result"]["language"], "de");
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hallo Welt.", "start": 0.2, "end": 2.1}])
+        );
         let upload = received.recv().unwrap();
         assert!(upload.head.starts_with("POST /v2/upload "));
         assert_eq!(upload.header("x-gladia-key"), Some("gladia-test"));
@@ -306,6 +332,32 @@ mod tests {
             start,
             json!({"audio_url": "https://api.gladia.io/file/abc", "model": "solaria-1"})
         );
+    }
+
+    #[test]
+    fn each_utterance_with_times_is_a_segment() {
+        let utterances = json!([
+            {"text": " Hello there. ", "start": 0.21, "end": 1.4, "language": "en"},
+            {"text": "How are you?", "start": 1.9, "end": 3.1, "language": "en"},
+            {"text": "Fine.", "language": "en"},
+            {"text": " ", "start": 3.2, "end": 3.3}
+        ]);
+        let result = json!({"result": {"transcription": {
+            "full_transcript": "Hello there. How are you? Fine.",
+            "languages": ["en"],
+            "utterances": utterances}}});
+        let transcript = parse_result(&result, None).unwrap();
+        let segments: Vec<(&str, f64, f64)> = transcript
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(
+            segments,
+            [("Hello there.", 0.21, 1.4), ("How are you?", 1.9, 3.1)]
+        );
+        let without = json!({"result": {"transcription": {"full_transcript": "Hi."}}});
+        assert!(parse_result(&without, None).unwrap().segments.is_empty());
     }
 
     #[test]

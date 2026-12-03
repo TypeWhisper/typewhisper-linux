@@ -1,7 +1,7 @@
 //! AssemblyAI's speech to text as a TypeWhisper plugin process.
 //!
-//! Every recording on Linux is a dictation. As the macOS and Windows plugins
-//! do without live text, the plugin sends it to AssemblyAI's Sync API, which
+//! As the macOS and Windows plugins do without live text, the plugin sends a
+//! recording, dictated or from a file, to AssemblyAI's Sync API, which
 //! answers in the same request, or with the Dictation mode to the Dictation
 //! API, which also cleans the text up. A recording these APIs do not take
 //! (Universal-2, over 20 minutes or with more than 100 dictionary terms), the
@@ -606,6 +606,11 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hallo Welt.");
         assert_eq!(reply["result"]["language"], "de");
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hallo", "start": 0.12, "end": 0.48},
+                   {"text": "Welt.", "start": 0.52, "end": 0.9}])
+        );
         let request = received.recv().unwrap();
         assert!(request.head.starts_with("POST /sync "));
         assert_eq!(request.header("Authorization"), Some("aai-test"));
@@ -659,6 +664,11 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hello there.");
         assert_eq!(reply["result"]["language"], "en");
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hello", "start": 0.0, "end": 0.4},
+                   {"text": "there.", "start": 0.45, "end": 0.8}])
+        );
         let upload = received.recv().unwrap();
         assert!(upload.head.starts_with("POST /v2/upload "));
         assert_eq!(

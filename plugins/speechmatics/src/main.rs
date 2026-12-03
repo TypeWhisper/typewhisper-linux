@@ -4,12 +4,12 @@
 //! recording as a 16 kHz WAV file with a job config to the chosen region,
 //! asks for the job once a second and then fetches its transcript. Without a
 //! spoken language Speechmatics identifies it. Dictionary terms go as
-//! additional vocabulary.
+//! additional vocabulary. The words' times give a segment per sentence.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Transcript};
+use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Segment, Transcript};
 use tw_openai_transcription::{self as openai, Method};
 
 const PLUGIN_ID: &str = "com.typewhisper.speechmatics";
@@ -160,13 +160,17 @@ fn job_config(job: &Job<'_>, language: Option<&str>) -> Value {
 /// The text of a JSON-v2 transcript, as the Windows plugin joins it: words
 /// with the language's delimiter, punctuation attached to the word it belongs
 /// to. The language is the one of the first word, which Speechmatics
-/// identified, or else the requested one.
+/// identified, or else the requested one. A sentence, which ends at
+/// punctuation Speechmatics marks as its end, is a segment from the start of
+/// its first item to the end of its last.
 fn parse_transcript(json: &Value, requested: Option<&str>) -> Result<Transcript, Error> {
     let results = json["results"].as_array().ok_or_else(invalid_response)?;
     let delimiter = json["metadata"]["language_pack_info"]["word_delimiter"]
         .as_str()
         .unwrap_or(" ");
     let mut text = String::new();
+    let mut sentence = Sentence::default();
+    let mut segments: Vec<Segment> = Vec::new();
     let mut detected: Option<&str> = None;
     let mut previous_attaches_next = false;
     for item in results {
@@ -180,12 +184,18 @@ fn parse_transcript(json: &Value, requested: Option<&str>) -> Result<Transcript,
         }
         let attaches_to = item["attaches_to"].as_str();
         let attaches_previous = punctuation && !matches!(attaches_to, Some("next" | "none"));
-        if !text.is_empty() && !previous_attaches_next && !attaches_previous {
+        let separate = !previous_attaches_next && !attaches_previous;
+        if !text.is_empty() && separate {
             text.push_str(delimiter);
         }
         text.push_str(word);
+        sentence.add(item, word, if separate { delimiter } else { "" });
+        if punctuation && item["is_eos"] == true {
+            segments.extend(sentence.finish());
+        }
         previous_attaches_next = punctuation && matches!(attaches_to, Some("next" | "both"));
     }
+    segments.extend(sentence.finish());
     let configured = json["metadata"]["transcription_config"]["language"]
         .as_str()
         .filter(|l| *l != "auto");
@@ -200,8 +210,45 @@ fn parse_transcript(json: &Value, requested: Option<&str>) -> Result<Transcript,
         text: text.trim().to_owned(),
         language,
         duration: None,
-        segments: Vec::new(),
+        segments,
     })
+}
+
+/// The sentence being read, with the times of its items.
+#[derive(Default)]
+struct Sentence {
+    text: String,
+    start: Option<f64>,
+    end: Option<f64>,
+}
+
+impl Sentence {
+    /// Adds an item's content after `delimiter`, which a sentence does not
+    /// start with.
+    fn add(&mut self, item: &Value, content: &str, delimiter: &str) {
+        if !self.text.is_empty() {
+            self.text.push_str(delimiter);
+        }
+        self.text.push_str(content);
+        let time = |name: &str| item[name].as_f64().filter(|t| t.is_finite() && *t >= 0.0);
+        if let (Some(start), Some(end)) = (time("start_time"), time("end_time")) {
+            self.start = Some(self.start.map_or(start, |s| s.min(start)));
+            self.end = Some(self.end.map_or(end, |e| e.max(end)));
+        }
+    }
+
+    /// The sentence as a segment, when it has text and times, and a new
+    /// sentence after it.
+    fn finish(&mut self) -> Option<Segment> {
+        let Sentence { text, start, end } = std::mem::take(self);
+        let text = text.trim();
+        Some(Segment {
+            text: (!text.is_empty()).then(|| text.to_owned())?,
+            start: start?,
+            end: end?,
+            no_speech_probability: None,
+        })
+    }
 }
 
 fn parse(body: &str) -> Result<Value, Error> {
@@ -253,6 +300,19 @@ mod tests {
                "alternatives": [{"content": content}]})
     }
 
+    /// An item at a time; a sentence's last punctuation gets `is_eos`.
+    fn timed(mut item: Value, start: f64, end: f64) -> Value {
+        item["start_time"] = json!(start);
+        item["end_time"] = json!(end);
+        item
+    }
+
+    fn end_of_sentence(content: &str, at: f64) -> Value {
+        let mut item = timed(mark(content, "previous"), at, at);
+        item["is_eos"] = json!(true);
+        item
+    }
+
     /// The job config of the form.
     fn config(request: &Received) -> Value {
         let text = request.text();
@@ -273,8 +333,8 @@ mod tests {
     #[test]
     fn submits_a_job_asks_until_it_is_done_and_fetches_the_transcript() {
         let transcript = json!({"metadata": {"transcription_config": {"language": "de"}},
-            "results": [word("Hallo", "de"), mark(",", "previous"), word("Welt", "de"),
-                        mark(".", "previous")]});
+            "results": [timed(word("Hallo", "de"), 0.3, 0.7), timed(mark(",", "previous"), 0.7, 0.7),
+                        timed(word("Welt", "de"), 0.8, 1.2), end_of_sentence(".", 1.2)]});
         let (url, received) = fake_service(vec![
             ("201 Created", json!({"id": "dbq0qg2u85"}).to_string()),
             ok(json!({"job": {"id": "dbq0qg2u85", "status": "running"}})),
@@ -289,6 +349,10 @@ mod tests {
         );
         assert_eq!(reply["result"]["text"], "Hallo, Welt.");
         assert_eq!(reply["result"]["language"], "de");
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hallo, Welt.", "start": 0.3, "end": 1.2}])
+        );
         let submit = received.recv().unwrap();
         assert!(submit.head.starts_with("POST /eu/v2/jobs "));
         assert_eq!(submit.header("Authorization"), Some("Bearer sm-test"));
@@ -374,6 +438,40 @@ mod tests {
         let transcript = parse_transcript(&json, None).unwrap();
         assert_eq!(transcript.text, "¿Qué? Sí");
         assert_eq!(transcript.language.as_deref(), Some("es"));
+    }
+
+    #[test]
+    fn each_sentence_with_times_is_a_segment() {
+        let json = json!({"results": [
+            timed(word("Hello", "en"), 0.5, 0.9), timed(word("there", "en"), 1.0, 1.3),
+            end_of_sentence(".", 1.3),
+            timed(mark("¿", "next"), 1.8, 1.8), timed(word("Qué", "es"), 1.8, 2.2),
+            end_of_sentence("?", 2.2),
+            word("untimed", "en"), end_of_sentence(".", 3.0),
+            timed(word("Last", "en"), 3.5, 3.9)]});
+        let transcript = parse_transcript(&json, None).unwrap();
+        assert_eq!(transcript.text, "Hello there. ¿Qué? untimed. Last");
+        let segments: Vec<(&str, f64, f64)> = transcript
+            .segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.start, s.end))
+            .collect();
+        assert_eq!(
+            segments,
+            [
+                ("Hello there.", 0.5, 1.3),
+                ("¿Qué?", 1.8, 2.2),
+                ("untimed.", 3.0, 3.0),
+                ("Last", 3.5, 3.9)
+            ]
+        );
+        let untimed = json!({"results": [word("Hi", "en"), mark(".", "previous")]});
+        assert!(
+            parse_transcript(&untimed, None)
+                .unwrap()
+                .segments
+                .is_empty()
+        );
     }
 
     #[test]
