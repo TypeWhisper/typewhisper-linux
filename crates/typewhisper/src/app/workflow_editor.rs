@@ -109,6 +109,10 @@ pub(super) struct Editor {
     /// What the result shown was made with; the result goes once it
     /// changes.
     tested: RefCell<Option<Tested>>,
+    /// The workflow as the editor showed it when it opened, which may
+    /// write the stored one in its own way, such as an output format of
+    /// "JSON" as `json`. Only a change from this asks before Cancel.
+    unchanged: RefCell<Option<Workflow>>,
     _apps: RefCell<Option<(Rc<TerminalApps>, Rc<TerminalApps>)>>,
 }
 
@@ -377,38 +381,12 @@ impl Editor {
             model_group.add(row);
         }
 
-        let mut formats: Vec<Option<String>> = vec![None];
-        formats.extend(
-            wf::output_formats()
-                .iter()
-                .map(|(v, _)| Some((*v).to_owned())),
-        );
-        let stored_format = w
-            .output
-            .format
-            .as_deref()
-            .map(str::trim)
-            .filter(|f| !f.is_empty());
-        if let Some(stored) = stored_format
-            && !formats
-                .iter()
-                .flatten()
-                .any(|f| f.eq_ignore_ascii_case(stored))
-        {
-            formats.push(Some(stored.to_owned()));
-        }
+        let (formats, selected) = format_choices(w.output.format.as_deref());
         let format = combo(&tr("Output Format"), "");
         let titles: Vec<String> = formats
             .iter()
             .map(|f| f.as_deref().map_or_else(|| tr("None"), format_title))
             .collect();
-        let selected = stored_format
-            .and_then(|s| {
-                formats
-                    .iter()
-                    .position(|f| f.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(s)))
-            })
-            .unwrap_or(0);
         crate::pages::set_choices(&format, &titles, selected as u32);
         let output = adw::PreferencesGroup::builder()
             .title(tr("Output"))
@@ -679,6 +657,7 @@ impl Editor {
             testing: Cell::new(false),
             closed: Cell::new(false),
             tested: RefCell::default(),
+            unchanged: RefCell::default(),
             _apps: RefCell::default(),
         });
 
@@ -819,6 +798,7 @@ impl Editor {
 
         editor.show_providers();
         editor.refresh();
+        *editor.unchanged.borrow_mut() = Some(editor.draft());
         // The language models may not be known yet, or a plugin did not
         // answer a while ago.
         workflows::shown(app);
@@ -1286,9 +1266,7 @@ impl Editor {
     }
 
     fn is_dirty(&self) -> bool {
-        let mut draft = self.draft();
-        draft.updated_at = self.original.updated_at.clone();
-        self.is_new || draft != self.original
+        unsaved(self.is_new, self.unchanged.borrow().as_ref(), &self.draft())
     }
 
     fn save(&self) {
@@ -1343,6 +1321,41 @@ impl Editor {
             Err(error) => self.toast(&error),
         }
     }
+}
+
+/// The output formats the editor offers, `None` first, with the stored one
+/// at the end when it is none of them, and the index of the stored one,
+/// found without regard to case.
+fn format_choices(stored: Option<&str>) -> (Vec<Option<String>>, usize) {
+    let mut formats: Vec<Option<String>> = vec![None];
+    formats.extend(
+        wf::output_formats()
+            .iter()
+            .map(|(v, _)| Some((*v).to_owned())),
+    );
+    let stored = stored.map(str::trim).filter(|f| !f.is_empty());
+    let position = |formats: &[Option<String>], stored: &str| {
+        formats
+            .iter()
+            .position(|f| f.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(stored)))
+    };
+    let Some(stored) = stored else {
+        return (formats, 0);
+    };
+    let selected = match position(&formats, stored) {
+        Some(index) => index,
+        None => {
+            formats.push(Some(stored.to_owned()));
+            formats.len() - 1
+        }
+    };
+    (formats, selected)
+}
+
+/// Whether Cancel asks before it drops the editor's `draft`: for a new
+/// workflow, and for one that changed since the editor opened, `unchanged`.
+fn unsaved(is_new: bool, unchanged: Option<&Workflow>, draft: &Workflow) -> bool {
+    is_new || unchanged.is_none_or(|unchanged| unchanged != draft)
 }
 
 /// The apps the editor starts with for an Automatic trigger: those of the
@@ -1401,6 +1414,41 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_untouched_workflow_with_a_format_in_capitals_closes_without_asking() {
+        let mut stored = Workflow::new(
+            "A".to_owned(),
+            "Export".to_owned(),
+            Template::Json,
+            Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]),
+            "2026-12-04T09:00:00.000Z",
+        );
+        stored.output.format = Some("JSON".to_owned());
+        // The editor selects `json` for it.
+        let (formats, selected) = format_choices(stored.output.format.as_deref());
+        assert_eq!(formats[selected].as_deref(), Some("json"));
+        assert!(!formats.iter().flatten().any(|f| f == "JSON"));
+        let mut opened = stored.clone();
+        opened.output.format = formats[selected].clone();
+        assert_ne!(opened, stored);
+        // Untouched, Cancel closes without asking.
+        assert!(!unsaved(false, Some(&opened), &opened.clone()));
+        // A new name or format asks.
+        let mut renamed = opened.clone();
+        renamed.name = "JSON Export".to_owned();
+        assert!(unsaved(false, Some(&opened), &renamed));
+        let mut markdown = opened.clone();
+        markdown.output.format = Some("markdown".to_owned());
+        assert!(unsaved(false, Some(&opened), &markdown));
+        // A new workflow always asks.
+        assert!(unsaved(true, Some(&opened), &opened.clone()));
+        // A format the editor does not know is offered as it is.
+        let (formats, selected) = format_choices(Some(" yaml "));
+        assert_eq!(formats[selected].as_deref(), Some("yaml"));
+        assert_eq!(format_choices(None).1, 0);
+        assert_eq!(format_choices(Some("  ")).1, 0);
+    }
 
     #[test]
     fn a_test_result_goes_once_the_dictation_language_changes() {
