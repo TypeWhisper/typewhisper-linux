@@ -249,11 +249,18 @@ fn spoken_punctuation(text: &str, source: &Source, options: &Options) -> String 
     if options.native_punctuation {
         return text;
     }
+    // A translation is in English, whatever was spoken. The macOS app picks
+    // the rules of the spoken language.
+    let (language, detected_language) = if source.translate {
+        (Some("en"), None)
+    } else {
+        (source.language, source.detected_language)
+    };
     let Some(resolved) = options.punctuation.resolve(
         source.engine_id,
         source.model_id,
-        source.language,
-        source.detected_language,
+        language,
+        detected_language,
     ) else {
         return text;
     };
@@ -482,6 +489,28 @@ mod tests {
             normalize_transcription("twenty three", &source, &options()),
             "23"
         );
+    }
+
+    #[test]
+    fn translation_takes_the_english_punctuation_rules() {
+        for language in ["de", "fr"] {
+            let source = Source {
+                translate: true,
+                detected_language: Some(language),
+                ..source(Some(language))
+            };
+            assert_eq!(
+                process("hello comma world", &source, &options()),
+                "hello, world",
+                "{language}"
+            );
+            // The German word stays, as it is no English command.
+            assert_eq!(
+                process("hallo komma welt", &source, &options()),
+                "hallo komma welt",
+                "{language}"
+            );
+        }
     }
 
     #[test]
