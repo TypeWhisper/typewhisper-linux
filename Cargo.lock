@@ -2564,6 +2564,7 @@ dependencies = [
  "libpulse-binding",
  "oo7",
  "serde_json",
+ "tw-plugin-protocol",
  "wl-clipboard-rs",
 ]
 
