@@ -13,10 +13,13 @@
 //! along where Deepgram takes them, unlike on macOS and Windows: Nova-3 gets
 //! them as `language_hint`, Nova-2 detects only among them. The dictionary
 //! terms go as `keyterm` to Nova-3 and as `keywords` to Nova-2.
+//!
+//! With `smart_format`, the answer has the text in sentences with their times,
+//! which the host gets as segments for subtitles.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
-use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Transcript};
+use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Segment, Transcript};
 use tw_openai_transcription as openai;
 
 const PLUGIN_ID: &str = "com.typewhisper.deepgram";
@@ -185,8 +188,9 @@ fn encoded(value: &str) -> String {
     utf8_percent_encode(value, QUERY_VALUE).to_string()
 }
 
-/// The text of the first channel's best alternative. The language is the
-/// requested one, or else the one Deepgram detected.
+/// The text of the first channel's best alternative, with its sentences as
+/// segments. The language is the requested one, or else the one Deepgram
+/// detected.
 fn parse_answer(body: &str, requested: Option<&str>) -> Result<Transcript, Error> {
     let json: Value = serde_json::from_str(body).map_err(|_| {
         Error::new(
@@ -206,8 +210,29 @@ fn parse_answer(body: &str, requested: Option<&str>) -> Result<Transcript, Error
         text: text.trim().to_owned(),
         language: requested.or(detected).map(str::to_owned),
         duration: json["metadata"]["duration"].as_f64(),
-        segments: Vec::new(),
+        segments: sentences(alternative),
     })
+}
+
+/// The sentences of the paragraphs that `smart_format` adds to an
+/// alternative, with their times in seconds. Sentences without text or times
+/// are left out.
+fn sentences(alternative: &Value) -> Vec<Segment> {
+    let paragraphs = alternative["paragraphs"]["paragraphs"].as_array();
+    paragraphs
+        .into_iter()
+        .flatten()
+        .filter_map(|paragraph| paragraph["sentences"].as_array())
+        .flatten()
+        .filter_map(|sentence| {
+            Some(Segment {
+                text: sentence["text"].as_str()?.to_owned(),
+                start: sentence["start"].as_f64()?,
+                end: sentence["end"].as_f64()?,
+                no_speech_probability: None,
+            })
+        })
+        .collect()
 }
 
 fn main() -> std::io::Result<()> {
@@ -343,6 +368,43 @@ mod tests {
     }
 
     #[test]
+    fn hands_the_sentences_with_their_times_to_the_host() {
+        let paragraphs = json!({"paragraphs": [
+            {"sentences": [{"text": "Hallo Welt.", "start": 0.08, "end": 0.9},
+                           {"text": "Wie geht's?", "start": 1.1, "end": 1.94}]},
+            {"sentences": [{"text": "Gut.", "start": 2.5, "end": 2.8},
+                           {"text": "Ohne Zeit."}]}
+        ]});
+        let body = json!({"results": {"channels": [{"alternatives": [{
+            "transcript": "Hallo Welt. Wie geht's? Gut. Ohne Zeit.",
+            "paragraphs": paragraphs}]}]}});
+        let (url, _received) = fake_service(vec![("200 OK", body.to_string())]);
+        let mut plugin = plugin(&url, "nova-3");
+        let reply = dictate(
+            &mut plugin,
+            json!({"requestId": "dictation"}),
+            &[0.1; 48000],
+        );
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([
+                {"text": "Hallo Welt.", "start": 0.08, "end": 0.9},
+                {"text": "Wie geht's?", "start": 1.1, "end": 1.94},
+                {"text": "Gut.", "start": 2.5, "end": 2.8}
+            ])
+        );
+        // An answer without paragraphs has no segments.
+        let plain =
+            json!({"results": {"channels": [{"alternatives": [{"transcript": "Hallo."}]}]}});
+        assert!(
+            parse_answer(&plain.to_string(), None)
+                .unwrap()
+                .segments
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn reads_the_language_of_a_multilingual_answer() {
         let body = json!({"results": {"channels": [{"alternatives": [
             {"transcript": "Guten Morgen", "languages": ["de", "en"]}]}]}});
@@ -381,9 +443,11 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_names_the_plugin() {
+    fn the_manifest_names_the_plugin_and_takes_dictionary_terms() {
         let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["executable"], "bin/tw-plugin-deepgram");
+        // Without it, the host sends no terms for keyterm and keywords.
+        assert_eq!(manifest["dictionaryTerms"], json!({"support": "supported"}));
     }
 }

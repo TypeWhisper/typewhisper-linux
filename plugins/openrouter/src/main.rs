@@ -227,7 +227,8 @@ mod tests {
 
     #[test]
     fn posts_the_wav_as_base64_json_with_the_language() {
-        let answer = json!({"text": " Hallo Welt. ", "language": "de",
+        // Whisper names the language, as on OpenAI.
+        let answer = json!({"text": " Hallo Welt. ", "language": "german",
                             "segments": [{"text": "Hallo Welt.", "start": 0, "end": 1,
                                           "no_speech_prob": 0.05}]});
         let (url, received) = fake_service(vec![ok(answer)]);
@@ -240,6 +241,10 @@ mod tests {
         assert_eq!(reply["result"]["text"], "Hallo Welt.");
         assert_eq!(reply["result"]["language"], "de");
         assert_eq!(reply["result"]["noSpeechProbability"], 0.05);
+        assert_eq!(
+            reply["result"]["segments"],
+            json!([{"text": "Hallo Welt.", "start": 0.0, "end": 1.0}])
+        );
         let request = received.recv().unwrap();
         assert!(
             request
