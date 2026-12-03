@@ -133,7 +133,7 @@ fn change_layout(app: &App, change: impl FnOnce(Layout) -> Layout) {
 fn save(app: &App, values: Vec<(&'static str, serde_json::Value)>) {
     let saved = app.settings.borrow_mut().set_values(values);
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -556,7 +556,8 @@ fn refresh_support(app: &App) {
 }
 
 /// Shows `text` in the notice card while the window is not in front, where
-/// its toast would go unseen.
+/// its toast would go unseen. Only for what the user did, see
+/// [`App::notice`].
 pub(super) fn notice(app: &App, text: &str, long: bool) {
     if app.ui.window.window.is_active() {
         return;

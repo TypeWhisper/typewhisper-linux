@@ -95,7 +95,7 @@ fn choose_language(app: &Rc<App>) {
         .borrow_mut()
         .set_values(vec![(settings::PREFERRED_APP_LANGUAGE, stored(code))]);
     if let Err(error) = &saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -168,7 +168,7 @@ fn ask_to_restart(app: &Rc<App>) {
 /// Quits, and starts again on General.
 fn restart(app: &App) {
     if let Err(error) = restart::request(window::GENERAL) {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "TypeWhisper could not restart: {error}",
             &[("error", &error.to_string())],
         ));
@@ -203,7 +203,7 @@ fn change_launch_at_login(app: &Rc<App>, enable: bool) {
         }
     });
     if let Err(error) = changed {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "Launch at Login could not be changed: {error}",
             &[("error", &error.to_string())],
         ));
@@ -282,13 +282,13 @@ async fn ask_portal(app: Rc<App>, enable: bool) {
     let (enabled, notice) = portal_outcome(confirmed, enable, answer);
     match notice {
         None => {}
-        Some(PortalNotice::NotStarted) => app.toast_long(&tr(
+        Some(PortalNotice::NotStarted) => app.notice_long(&tr(
             "The desktop did not allow TypeWhisper to start at login.",
         )),
-        Some(PortalNotice::StillStarts) => app.toast_long(&tr(
+        Some(PortalNotice::StillStarts) => app.notice_long(&tr(
             "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings.",
         )),
-        Some(PortalNotice::Failed(error)) => app.toast_long(&tr_with(
+        Some(PortalNotice::Failed(error)) => app.notice_long(&tr_with(
             "Launch at Login could not be changed: {error}",
             &[("error", &error)],
         )),
@@ -299,7 +299,7 @@ async fn ask_portal(app: Rc<App>, enable: bool) {
             .borrow_mut()
             .set_bool(settings::LAUNCH_AT_LOGIN_USER_CHOICE, enabled);
         if let Err(error) = saved {
-            app.toast(&tr_with(
+            app.notice(&tr_with(
                 "The setting could not be saved: {error}",
                 &[("error", &error.to_string())],
             ));

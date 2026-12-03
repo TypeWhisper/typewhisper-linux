@@ -497,7 +497,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
                 .borrow_mut()
                 .set_integer(settings::MODEL_AUTO_UNLOAD_SECONDS, choice.value());
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -613,7 +613,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             let mode = app.ui.dictation.output_mode();
             let saved = Preferences::save_mode(&mut app.settings.borrow_mut(), mode);
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -649,7 +649,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
                     .borrow_mut()
                     .set_strings(settings::TERMINAL_APPS, app_ids);
                 if let Err(error) = saved {
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "The setting could not be saved: {error}",
                         &[("error", &error.to_string())],
                     ));
@@ -767,7 +767,7 @@ fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default:
         move |row| {
             let saved = app.settings.borrow_mut().set_bool(key, row.is_active());
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -895,14 +895,27 @@ impl App {
         }
     }
 
-    /// A toast in the window, and the notice card while the window is not
-    /// in front.
+    /// A toast in the window, for news of work the app does on its own, such
+    /// as installing a plugin or recovering a recording. It waits in the
+    /// window until the user looks.
     fn toast(&self, text: &str) {
+        self.ui.window.toast(text);
+    }
+
+    fn toast_long(&self, text: &str) {
+        self.ui.window.toast_long(text);
+    }
+
+    /// A toast in the window, and the notice card while the window is not
+    /// in front: for what the user just did, such as a dictation, a copy or
+    /// a file transcription, and for what failed of it. The user may be
+    /// elsewhere then, as with a hotkey or the status menu.
+    fn notice(&self, text: &str) {
         self.ui.window.toast(text);
         appearance::notice(self, text, false);
     }
 
-    fn toast_long(&self, text: &str) {
+    fn notice_long(&self, text: &str) {
         self.ui.window.toast_long(text);
         appearance::notice(self, text, true);
     }
@@ -1069,7 +1082,7 @@ impl App {
                 .borrow_mut()
                 .set_bool(settings::DICTATION_HOTKEYS_PAUSED, paused);
             if let Err(error) = result {
-                self.toast(&tr_with(
+                self.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -1511,7 +1524,7 @@ impl App {
             json!(model),
         );
         if let Err(error) = saved {
-            self.toast(&tr_with(
+            self.notice(&tr_with(
                 "The setting could not be saved: {error}",
                 &[("error", &error.to_string())],
             ));
@@ -2614,7 +2627,7 @@ fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
         Value::Bool(enabled),
     );
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -2725,7 +2738,7 @@ fn read_api_key(app: &Rc<App>, engine: &str) {
                             group.read_failed();
                         }
                     }
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "The keyring could not be read: {error}",
                         &[("error", &error.to_string())],
                     ));
@@ -2965,7 +2978,7 @@ fn configure_hotkeys(app: &Rc<App>) {
         app,
         async move {
             if let Err(error) = session.configure(token).await {
-                app.toast(&error.to_string());
+                app.notice(&error.to_string());
             }
             glib::timeout_add_local_once(CONFIGURE_PAUSE, move || {
                 app.configuring.set(false);
@@ -3091,7 +3104,7 @@ async fn approve_typing(app: Rc<App>) {
         access.button.set_sensitive(false);
     }
     if let Err(error) = inserter.approve().await {
-        app.toast(&error.to_string());
+        app.notice(&error.to_string());
     }
     for access in app.access_rows() {
         access.button.set_sensitive(true);
@@ -3162,7 +3175,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
                     tr("API key removed.")
                 });
             }
-            Effect::KeyFailed(error) => app.toast(&error),
+            Effect::KeyFailed(error) => app.notice(&error),
         }
     }
     if pickers {
@@ -3290,7 +3303,7 @@ async fn start_plugin(app: &App, engine: InstalledPlugin) -> Result<Started<Plug
 fn save_choice(app: &App, key: &str, value: &str) {
     let saved = app.settings.borrow_mut().set_string(key, value);
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -3572,7 +3585,7 @@ fn start_recording(app: &Rc<App>) {
         if busy {
             // The indicator already shows the running dictation. Error feedback
             // would replace it and hide it before the text is inserted.
-            app.toast(&text);
+            app.notice(&text);
         } else {
             app.dictation_failed(&text);
         }
@@ -4070,7 +4083,7 @@ fn start_recovery(app: &Rc<App>) {
                     previous.value(),
                 );
                 app.ui.recovery.show_retention(previous);
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -4277,7 +4290,7 @@ fn bind_silence_stop(app: &Rc<App>) {
                     .borrow_mut()
                     .set_number(settings::TOGGLE_SILENCE_STOP_DURATION, duration);
                 if let Err(error) = saved {
-                    app.toast(&tr_with(
+                    app.notice(&tr_with(
                         "The setting could not be saved: {error}",
                         &[("error", &error.to_string())],
                     ));

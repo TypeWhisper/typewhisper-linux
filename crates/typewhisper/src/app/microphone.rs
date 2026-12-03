@@ -227,7 +227,7 @@ fn set_gain(app: &Rc<App>, setting: GainSetting) {
     app.microphone.borrow().gain.set(setting);
     let saved = app.settings.borrow_mut().set_values(stored_gain(setting));
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
