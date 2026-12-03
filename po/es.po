@@ -4183,6 +4183,10 @@ msgstr "Reconocimiento de voz local para 99 idiomas"
 msgid "Cloud speech recognition with Cohere"
 msgstr "Reconocimiento de voz en la nube con Cohere"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr "Reconocimiento de voz en la nube con Deepgram"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
 msgid "Cloud speech recognition with Whisper on Groq"
 msgstr "Reconocimiento de voz en la nube con Whisper en Groq"
@@ -4194,3 +4198,7 @@ msgstr "Reconocimiento de voz en la nube con OpenAI"
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "Reconocimiento de voz y modelos de lenguaje de servidores compatibles con OpenAI"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr "Reconocimiento de voz en la nube con OpenRouter"

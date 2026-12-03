@@ -189,15 +189,52 @@
       }
     },
     {
+      "id": "com.typewhisper.openrouter",
+      "name": "OpenRouter",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with OpenRouter",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit OpenRouter"
+      },
+      "categories": ["transcription"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/openrouter/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.OpenRouter",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openrouter-v0.1.0/com.typewhisper.openrouter-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "99843e6e7e1f5e4477bd4c2b14bbfa2b6fd127893581df24590d035aeeeaa928",
+            "size": 3528113
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openrouter-v0.1.0/com.typewhisper.openrouter-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "dc1cf82b2d49a10b243b39821cc3daad16dc38ad135d3f00c041734fae931f55",
+            "size": 3377046
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-openrouter",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
       "id": "com.typewhisper.deepgram",
       "name": "Deepgram",
       "version": "0.1.0",
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Fast cloud transcription with live streaming. Requires an API key.",
+      "description": "Cloud speech recognition with Deepgram",
       "descriptions": {
-        "de": "Schnelle Cloud-Transkription mit Live-Streaming. Erfordert einen API-Key."
+        "de": "Cloud-Spracherkennung mit Deepgram"
       },
       "categories": ["transcription"],
       "locality": "cloud",
