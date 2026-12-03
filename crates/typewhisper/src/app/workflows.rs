@@ -361,11 +361,14 @@ pub(super) async fn confirm_delete(
     .map(|()| true)
 }
 
-/// The language model that workflows use when they choose none.
+/// The language model that workflows use when they choose none; `None` for
+/// Automatic.
 pub(super) fn default_model(app: &App) -> Option<ModelChoice> {
-    wf::default_models(app.settings.borrow().value(wf::DEFAULT_MODELS))
-        .into_iter()
-        .next()
+    let settings = app.settings.borrow();
+    wf::default_model(
+        settings.value(wf::DEFAULT_MODELS),
+        settings.value(wf::DEFAULT_MODEL_AUTOMATIC),
+    )
 }
 
 /// The providers as the default model rows list them: the known ones, and a
@@ -476,7 +479,11 @@ fn choose_default(app: &Rc<App>, model: bool) {
     }
     let page = &app.ui.workflows;
     let providers = listed_providers(app);
-    let previous = default_model(app);
+    // The entry a choice replaces, also while Automatic is chosen: picking
+    // its provider again keeps its model and effort.
+    let previous = wf::default_models(app.settings.borrow().value(wf::DEFAULT_MODELS))
+        .into_iter()
+        .next();
     let choice = (page.default_provider.selected() as usize)
         .checked_sub(1)
         .and_then(|i| providers.get(i))
@@ -510,14 +517,22 @@ fn choose_default(app: &Rc<App>, model: bool) {
                     .and_then(|p| p.effort_id.clone()),
             }
         });
-    let value = {
-        let settings = app.settings.borrow();
-        wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice)
+    // Automatic keeps the macOS entries, so that the next one does not
+    // become the default.
+    let values = match choice {
+        Some(choice) => {
+            let list = {
+                let settings = app.settings.borrow();
+                wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice)
+            };
+            vec![
+                (wf::DEFAULT_MODELS, list),
+                (wf::DEFAULT_MODEL_AUTOMATIC, serde_json::Value::Null),
+            ]
+        }
+        None => vec![(wf::DEFAULT_MODEL_AUTOMATIC, serde_json::Value::Bool(true))],
     };
-    let saved = app
-        .settings
-        .borrow_mut()
-        .set_values(vec![(wf::DEFAULT_MODELS, value)]);
+    let saved = app.settings.borrow_mut().set_values(values);
     if let Err(error) = saved {
         app.notice(&tr_with(
             "The setting could not be saved: {error}",

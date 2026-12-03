@@ -448,24 +448,36 @@ fn replaces_only_the_first_default_language_model() {
         {"id": "2", "providerId": "Gemini"}
     ]);
     assert_eq!(
-        with_default_model(Some(&stored), Some(choice("Groq", None))),
+        with_default_model(Some(&stored), choice("Groq", None)),
         json!([
             {"id": "1", "providerId": "Groq", "future": 1},
             {"id": "2", "providerId": "Gemini"}
         ])
     );
     assert_eq!(
-        with_default_model(Some(&stored), Some(choice("lm-studio", Some("gemma"))))[0],
+        with_default_model(Some(&stored), choice("lm-studio", Some("gemma")))[0],
         json!({"id": "NEW", "providerId": "lm-studio", "modelId": "gemma", "future": 1})
     );
     assert_eq!(
-        with_default_model(Some(&stored), None),
-        json!([{"id": "2", "providerId": "Gemini"}])
-    );
-    assert_eq!(
-        with_default_model(None, Some(choice("lm-studio", None))),
+        with_default_model(None, choice("lm-studio", None)),
         json!([{"id": "NEW", "providerId": "lm-studio"}])
     );
+}
+
+#[test]
+fn automatic_leaves_the_macos_fallbacks_alone() {
+    let stored = json!([
+        {"id": "1", "providerId": "Groq"},
+        {"id": "2", "providerId": "Gemini"}
+    ]);
+    let provider = |automatic: Option<Value>| {
+        default_model(Some(&stored), automatic.as_ref()).map(|m| m.provider_id)
+    };
+    assert_eq!(provider(None).as_deref(), Some("Groq"));
+    assert_eq!(provider(Some(json!(false))).as_deref(), Some("Groq"));
+    // Automatic does not make the next macOS fallback the default.
+    assert_eq!(provider(Some(json!(true))), None);
+    assert_eq!(default_model(None, None), None);
 }
 
 #[test]

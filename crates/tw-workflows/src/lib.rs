@@ -28,8 +28,13 @@ pub const INSTRUCTION: &str = "instruction";
 pub const INPUT_LANGUAGE: &str = "inputLanguage";
 
 /// The settings key of the language models workflows use when they choose
-/// none, in order. Linux uses the first one, see [`default_models`].
+/// none, in order. Linux uses the first one, see [`default_model`].
 pub const DEFAULT_MODELS: &str = "llmFallbackPriorityList";
+/// The settings key, Linux only, that is true while workflows that choose no
+/// language model use the first provider that is set up ("Automatic"). The
+/// entries of [`DEFAULT_MODELS`] stay as macOS wrote them meanwhile, so
+/// that none of them becomes the default.
+pub const DEFAULT_MODEL_AUTOMATIC: &str = "workflowDefaultModelAutomatic";
 /// The settings key of the word count below which a dictation skips the
 /// language model, as on macOS. 0 never skips it.
 pub const SHORT_DICTATION_WORDS: &str = "workflowShortTranscriptionMinimumWords";
@@ -707,21 +712,26 @@ pub fn default_models(value: Option<&Value>) -> Vec<ModelChoice> {
         .collect()
 }
 
-/// [`DEFAULT_MODELS`] with its first entry set to `choice`, or removed
-/// without one. Linux shows only the first entry; the others stay as macOS
-/// wrote them, and so do fields of the first one that this version does not
-/// know. A new entry gets `id`.
-pub fn with_default_model(value: Option<&Value>, choice: Option<ModelChoice>) -> Value {
+/// The language model workflows use when they choose none: the first entry
+/// of [`DEFAULT_MODELS`], the value of that key, unless `automatic`, the
+/// value of [`DEFAULT_MODEL_AUTOMATIC`], is set. `None` for Automatic.
+pub fn default_model(value: Option<&Value>, automatic: Option<&Value>) -> Option<ModelChoice> {
+    if automatic.and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    default_models(value).into_iter().next()
+}
+
+/// [`DEFAULT_MODELS`] with its first entry set to `choice`. Linux shows only
+/// the first entry; the others stay as macOS wrote them, and so do fields
+/// of the first one that this version does not know. A new entry gets `id`.
+/// Automatic is [`DEFAULT_MODEL_AUTOMATIC`] instead, which leaves the
+/// entries as they are.
+pub fn with_default_model(value: Option<&Value>, choice: ModelChoice) -> Value {
     let mut entries: Vec<Value> = value.and_then(Value::as_array).cloned().unwrap_or_default();
     let first = entries
         .iter()
         .position(|entry| default_models(Some(&Value::Array(vec![entry.clone()]))).len() == 1);
-    let Some(choice) = choice else {
-        if let Some(first) = first {
-            entries.remove(first);
-        }
-        return Value::Array(entries);
-    };
     let mut entry = first
         .map(|i| entries[i].clone())
         .and_then(|e| match e {
