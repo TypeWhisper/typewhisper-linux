@@ -662,6 +662,11 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         #[weak]
         app,
         move |application| {
+            // A recording that runs stops, so that its recovery file gets
+            // what the recorder still holds and is closed. The next start
+            // keeps it as after a crash.
+            let recording = app.state.borrow_mut().recorder.take();
+            drop(recording);
             feedback::quit(&app);
             if app.state.borrow().kwin_script
                 && let Some(connection) = application.dbus_connection()
