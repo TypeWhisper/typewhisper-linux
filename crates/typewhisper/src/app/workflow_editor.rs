@@ -278,7 +278,16 @@ pub(super) fn language_changed(app: &App) {
 
 /// The dictation language a test names in its prompt, as a dictation would.
 fn dictation_language(app: &App) -> Option<String> {
-    app.transcription_options().text_languages.language
+    let asked = app.transcription_options();
+    tested_language(asked.options.translate, asked.text_languages.language)
+}
+
+/// The language a test's prompt names for a dictation in `language`, as
+/// for a dictation: English when the dictation translates.
+fn tested_language(translate: bool, language: Option<String>) -> Option<String> {
+    super::workflow_languages(translate, None, language.as_deref())
+        .1
+        .map(str::to_owned)
 }
 
 /// The language models changed: the open editor lists them anew.
@@ -1501,6 +1510,16 @@ mod tests {
         assert!(!tested.holds_for("Hello", &draft, 3, None));
         assert!(!tested.holds_for("Hello!", &draft, 3, Some("de")));
         assert!(!tested.holds_for("Hello", &draft, 4, Some("de")));
+    }
+
+    #[test]
+    fn a_test_names_english_for_a_dictation_that_translates() {
+        let german = || Some("de".to_owned());
+        assert_eq!(tested_language(false, german()).as_deref(), Some("de"));
+        assert_eq!(tested_language(false, None), None);
+        // As a dictation tells the workflow, whatever language was chosen.
+        assert_eq!(tested_language(true, german()).as_deref(), Some("en"));
+        assert_eq!(tested_language(true, None).as_deref(), Some("en"));
     }
 
     #[test]
