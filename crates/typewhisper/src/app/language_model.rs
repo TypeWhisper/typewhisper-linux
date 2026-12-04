@@ -723,6 +723,19 @@ fn choose(
     Err(refusal)
 }
 
+/// Why the managed settings leave none of the enabled plugins with language
+/// models, `plugins`, to list its providers: the reason `refused` names for
+/// the first, when it names one for each. `None` without such plugins or
+/// when one may list its providers.
+fn all_refused(
+    plugins: &[InstalledPlugin],
+    refused: impl Fn(&InstalledPlugin) -> Option<Refusal>,
+) -> Option<Refusal> {
+    let mut refusals = plugins.iter().map(refused);
+    let first = refusals.next()??;
+    refusals.all(|refusal| refusal.is_some()).then_some(first)
+}
+
 /// The settings and keys the plugin gets before each request: those of the
 /// server profiles for OpenAI Compatible, else its saved settings and the
 /// keys in the keyring. Without `keys`, as for listing the providers, the
@@ -1003,9 +1016,15 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
                     "The language model “{provider}” is not available. Choose another one for the workflow.",
                     &[("provider", id)],
                 ),
-                None => tr(
-                    "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page.",
-                ),
+                // The managed settings may leave no plugin to list any.
+                None => match all_refused(&llm_plugins(app), |plugin| {
+                    app.plugin_refusal(&plugin.manifest.id)
+                }) {
+                    Some(refusal) => refusal.text(),
+                    None => tr(
+                        "No language model is set up. Set up a server profile with a language model on the OpenAI Compatible page.",
+                    ),
+                },
             }
             .into());
         }
@@ -1278,6 +1297,27 @@ mod tests {
             id(choose(&providers, Some("cloud"), None, |_| None)),
             Ok("cloud".into())
         );
+    }
+
+    #[test]
+    fn names_the_managed_settings_when_they_leave_no_plugin_to_list() {
+        let plugins = [installed("local"), installed("cloud")];
+        let refusing = |ids: &'static [&'static str]| {
+            move |plugin: &InstalledPlugin| {
+                ids.contains(&plugin.manifest.id.as_str())
+                    .then_some(Refusal::Plugin)
+            }
+        };
+        // Each enabled plugin is refused, so none lists a provider.
+        assert_eq!(
+            all_refused(&plugins, refusing(&["local", "cloud"])),
+            Some(Refusal::Plugin)
+        );
+        // One may list its providers: it has none set up.
+        assert_eq!(all_refused(&plugins, refusing(&["cloud"])), None);
+        assert_eq!(all_refused(&plugins, refusing(&[])), None);
+        // Without plugins, nothing is set up.
+        assert_eq!(all_refused(&[], refusing(&["cloud"])), None);
     }
 
     #[test]
