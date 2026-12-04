@@ -730,6 +730,8 @@ pub(super) async fn process(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
 
@@ -754,11 +756,39 @@ mod tests {
         assert!(!is_code(None));
     }
 
+    /// A folder of its own for a test: made only where no folder is, and
+    /// removed once the test ends, also when it fails.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            loop {
+                let count = COUNT.fetch_add(1, Ordering::Relaxed);
+                let dir = std::env::temp_dir().join(format!(
+                    "tw-workflows-{name}-{}-{count}",
+                    std::process::id()
+                ));
+                match fs::create_dir(&dir) {
+                    Ok(()) => return Self(dir),
+                    // Another test run's: the next name.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => panic!("{}: {error}", dir.display()),
+                }
+            }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn a_damaged_file_is_kept_beside_earlier_ones() {
-        let dir = std::env::temp_dir().join(format!("tw-workflows-damaged-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = TempDir::new("damaged");
+        let dir = temp.0.clone();
         let file = dir.join(wf::FILE);
         fs::write(&file, "{ first").unwrap();
         let (_, first) = open(Ok(dir.clone()));
@@ -767,7 +797,6 @@ mod tests {
         let earlier = fs::read_to_string(dir.join("workflows.json.damaged"));
         let later = fs::read_to_string(dir.join("workflows.json.damaged-2"));
         let saved = storage.write(&Workflows::default().to_json());
-        let _ = fs::remove_dir_all(&dir);
         assert!(first.all().is_empty() && second.all().is_empty());
         assert_eq!(earlier.unwrap(), "{ first");
         assert_eq!(later.unwrap(), "{ second");
@@ -776,16 +805,14 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_is_not_written_over() {
-        let dir = std::env::temp_dir().join(format!("tw-workflows-unread-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = TempDir::new("unread");
+        let dir = temp.0.clone();
         // A folder in the file's place cannot be read, by root either.
         let file = dir.join(wf::FILE);
         fs::create_dir(&file).unwrap();
         let (storage, workflows) = open(Ok(dir.clone()));
         let saved = storage.write(&workflows.to_json());
         let kept = file.is_dir();
-        let _ = fs::remove_dir_all(&dir);
         assert_eq!(
             saved.map_err(|error| error.to_string()),
             Err(format!(
