@@ -1113,6 +1113,40 @@ pub(super) fn choose(
         .or_else(|| providers.iter().find_map(&refused)))
 }
 
+/// The provider, model and effort a workflow's request uses among
+/// `providers`: the provider as [`choose`] picks it for the workflow's own
+/// choice `chosen` and the default language model `default`, and the model
+/// and effort as [`model_and_effort`] takes them from the workflow's `own`
+/// or from the default.
+pub(super) fn pick(
+    providers: &[Provider],
+    chosen: Option<&str>,
+    own: (Option<String>, Option<String>),
+    default: Option<&ModelChoice>,
+    refused: impl Fn(&Provider) -> Option<Refusal>,
+) -> Result<(Provider, Option<String>, Option<String>), Option<Refusal>> {
+    let default_id = default.map(|d| d.provider_id.as_str());
+    let provider = choose(providers, chosen, default_id, refused)?;
+    let (model, effort) = model_and_effort(providers, chosen, own, default.cloned(), &provider);
+    Ok((provider, model, effort))
+}
+
+/// The provider and model a request of a workflow without a language model
+/// of its own would use with `default` as the default language model, among
+/// the providers as last listed, as [`pick`] picks them. `None` while the
+/// providers are not known, and when it would use none.
+pub(super) fn picked_by_default(
+    app: &App,
+    default: &ModelChoice,
+) -> Option<(Provider, Option<String>)> {
+    let providers = listed_providers(app)?;
+    pick(&providers, None, (None, None), Some(default), |p| {
+        refusal(app, p)
+    })
+    .ok()
+    .map(|(provider, model, _)| (provider, model))
+}
+
 /// Why the managed settings leave none of the enabled plugins with language
 /// models, `plugins`, to list its providers: the reason `refused` names for
 /// the first, when it names one for each. `None` without such plugins or
@@ -1621,8 +1655,8 @@ async fn choose_for(
     let mut default = super::workflows::default_model(app);
     let chosen = request.provider_id.as_deref();
     let choice = |providers: &[Provider], default: Option<&ModelChoice>| {
-        let default = default.map(|d| d.provider_id.as_str());
-        choose(providers, chosen, default, |p| refusal(app, p))
+        let own = (request.model.clone(), request.effort.clone());
+        pick(providers, chosen, own, default, |p| refusal(app, p))
     };
     let mut found = choice(providers, default.as_ref());
     // Listed without the keyring, a provider that needs a key does not know
@@ -1640,8 +1674,8 @@ async fn choose_for(
         found = choice(providers, default.as_ref());
     }
     let default_id = default.as_ref().map(|d| d.provider_id.as_str());
-    let provider = match found {
-        Ok(provider) => provider,
+    let found = match found {
+        Ok(found) => found,
         Err(Some(refusal)) => return Err(refusal.text().into()),
         Err(None) => {
             return Err(match chosen {
@@ -1668,14 +1702,7 @@ async fn choose_for(
             .into());
         }
     };
-    let (model, effort) = model_and_effort(
-        providers,
-        chosen,
-        (request.model.clone(), request.effort.clone()),
-        default,
-        &provider,
-    );
-    Ok((provider, model, effort))
+    Ok(found)
 }
 
 /// The plugin a request was made for, `listed`, whose providers named its
@@ -1887,10 +1914,7 @@ pub(super) mod tests {
         );
         // A refused default counts as gone: the first offered provider that
         // is ready, not the second plugin's because of the ID.
-        assert_eq!(
-            picked(&providers, None, Some("shared")),
-            Ok(ids(&local))
-        );
+        assert_eq!(picked(&providers, None, Some("shared")), Ok(ids(&local)));
         // When that is the second plugin's, it gets neither the default's
         // model nor its effort.
         let both = [first.clone(), second.clone()];

@@ -510,7 +510,11 @@ fn apply_recommendation(app: &App) -> bool {
         return false;
     }
     let recommended = language_model::recommended(app);
-    let Some(values) = recommendation_values(&app.settings.borrow(), recommended, new_id()) else {
+    let Some(values) =
+        recommendation_values(&app.settings.borrow(), recommended, new_id(), |default| {
+            language_model::picked_by_default(app, default)
+        })
+    else {
         return false;
     };
     match app.settings.borrow_mut().set_values(values) {
@@ -537,12 +541,18 @@ fn recommendation_pending(settings: &Settings) -> bool {
 /// it resolves among the providers listed, the default one with the entry
 /// ID `id`, as on macOS: once, for a user who kept the app's own default,
 /// and once its provider is set up, as one that is not would fail every
-/// request. The user can change it then. `None` when it does not apply now;
-/// a later list of the language models tries again.
+/// request. The user can change it then. The default names its provider
+/// only by the provider's ID, which another plugin's provider may have
+/// too, so it is saved only when a request would use the recommended
+/// provider and model with it: `picks` tells which provider, of which
+/// plugin, and model a request would use with a default language model.
+/// `None` when it does not apply now; a later list of the language models
+/// tries again.
 fn recommendation_values(
     settings: &Settings,
     recommended: Option<Result<(Provider, String), crate::managed::Refusal>>,
     id: String,
+    picks: impl Fn(&ModelChoice) -> Option<(Provider, Option<String>)>,
 ) -> Option<Vec<(&'static str, serde_json::Value)>> {
     if !recommendation_pending(settings) {
         return None;
@@ -553,10 +563,17 @@ fn recommendation_values(
     }
     let choice = ModelChoice {
         id,
-        provider_id: provider.info.id,
+        provider_id: provider.info.id.clone(),
         model_id: Some(model),
         effort_id: None,
     };
+    let (picked, picked_model) = picks(&choice)?;
+    if picked.plugin_id != provider.plugin_id
+        || picked.info.id != provider.info.id
+        || picked_model != choice.model_id
+    {
+        return None;
+    }
     Some(vec![
         (
             wf::DEFAULT_MODELS,
@@ -886,6 +903,83 @@ mod tests {
         }
     }
 
+    /// [`recommendation_values`] with the providers a request picks from,
+    /// `providers`, none of them refused.
+    fn values_among(
+        providers: &[Provider],
+        settings: &Settings,
+        recommended: Option<Result<(Provider, String), crate::managed::Refusal>>,
+        id: String,
+    ) -> Option<Vec<(&'static str, serde_json::Value)>> {
+        values_refusing(providers, settings, recommended, id, |_| None)
+    }
+
+    /// [`recommendation_values`] with the providers a request picks from,
+    /// `providers`, of which the managed settings refuse those `refused`
+    /// names a reason for.
+    fn values_refusing(
+        providers: &[Provider],
+        settings: &Settings,
+        recommended: Option<Result<(Provider, String), crate::managed::Refusal>>,
+        id: String,
+        refused: impl Fn(&Provider) -> Option<crate::managed::Refusal> + Copy,
+    ) -> Option<Vec<(&'static str, serde_json::Value)>> {
+        recommendation_values(settings, recommended, id, |default| {
+            language_model::pick(providers, None, (None, None), Some(default), refused)
+                .ok()
+                .map(|(provider, model, _)| (provider, model))
+        })
+    }
+
+    #[test]
+    fn a_recommendation_another_provider_would_take_is_not_saved() {
+        use super::language_model::tests::of_plugin;
+        use crate::managed::Refusal;
+        let temp = TempDir::new("ambiguous");
+        let settings = Settings::load_from(temp.0.join("settings.json"));
+        // Two plugins list a provider with the same ID, and the managed
+        // settings recommend the second plugin's. A saved default names the
+        // first one listed.
+        let first = of_plugin("shared", "com.example.first");
+        let second = of_plugin("shared", "com.example.second");
+        let providers = [first.clone(), second.clone()];
+        let recommended = Some(Ok((second.clone(), "second-model".to_owned())));
+        assert_eq!(
+            values_among(&providers, &settings, recommended.clone(), "1".into()),
+            None
+        );
+        // Also when the first is refused: the default then falls back to the
+        // second one, but without the recommended model.
+        let refused =
+            |p: &Provider| (p.plugin_id == "com.example.first").then_some(Refusal::LlmProvider);
+        assert_eq!(
+            values_refusing(
+                &providers,
+                &settings,
+                recommended.clone(),
+                "1".into(),
+                refused
+            ),
+            None
+        );
+        // Neither saved nor marked applied, so a later list tries again.
+        assert!(recommendation_pending(&settings));
+        assert_eq!(settings.value(wf::DEFAULT_MODELS), None);
+        // Once the second plugin's provider is the one the ID names, it is.
+        let values = values_among(&[second], &settings, recommended, "1".into()).unwrap();
+        assert!(values.iter().any(|(key, value)| {
+            *key == settings::MANAGED_LLM_RECOMMENDATION_APPLIED && *value == true
+        }));
+        // The first plugin's recommended provider is the one the ID names.
+        let values = values_among(
+            &providers,
+            &settings,
+            Some(Ok((first, "first-model".to_owned()))),
+            "2".into(),
+        );
+        assert!(values.is_some());
+    }
+
     #[test]
     fn the_recommended_language_model_is_saved_before_a_request_picks_one() {
         use super::language_model::tests::of_plugin;
@@ -916,7 +1010,7 @@ mod tests {
         assert_eq!(picked(&fresh), Some("Claude".to_owned()));
         // Once the providers are listed, the recommendation is saved, so
         // the request picks it, with its model.
-        let values = recommendation_values(&fresh, recommended(&groq), "1".to_owned()).unwrap();
+        let values = values_among(&providers, &fresh, recommended(&groq), "1".to_owned()).unwrap();
         fresh.set_values(values).unwrap();
         assert_eq!(picked(&fresh), Some("Groq".to_owned()));
         let default = default_of(&fresh).unwrap();
@@ -931,7 +1025,7 @@ mod tests {
             .set_values(vec![(wf::DEFAULT_MODELS, serde_json::json!([]))])
             .unwrap();
         assert_eq!(
-            recommendation_values(&fresh, recommended(&groq), "2".to_owned()),
+            values_among(&providers, &fresh, recommended(&groq), "2".to_owned()),
             None
         );
         // Not while its provider is not set up, nor for a pair that cannot
@@ -941,18 +1035,22 @@ mod tests {
         let mut unready = groq.clone();
         unready.info.ready = false;
         assert_eq!(
-            recommendation_values(&waiting, recommended(&unready), "3".to_owned()),
+            values_among(&providers, &waiting, recommended(&unready), "3".to_owned()),
             None
         );
         assert_eq!(
-            recommendation_values(
+            values_among(
+                &providers,
                 &waiting,
                 Some(Err(Refusal::LlmModelMissing)),
                 "3".to_owned()
             ),
             None
         );
-        assert_eq!(recommendation_values(&waiting, None, "3".to_owned()), None);
+        assert_eq!(
+            values_among(&providers, &waiting, None, "3".to_owned()),
+            None
+        );
         assert!(recommendation_pending(&waiting));
         // Not for a user who chose Automatic.
         let mut automatic = open_settings("automatic.json");
@@ -963,7 +1061,7 @@ mod tests {
             )])
             .unwrap();
         assert_eq!(
-            recommendation_values(&automatic, recommended(&groq), "4".to_owned()),
+            values_among(&providers, &automatic, recommended(&groq), "4".to_owned()),
             None
         );
     }
