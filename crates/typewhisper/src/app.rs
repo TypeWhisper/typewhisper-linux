@@ -2673,15 +2673,19 @@ async fn insert_text(
         return Err(tr("No connection to the desktop portals."));
     };
     let target = paste_target(app).await;
-    paste(app, text, &inserter, target, None).await.map(drop)
+    paste(app, text, false, &inserter, target, None)
+        .await
+        .map(drop)
 }
 
 /// Pastes, copies or shows a dictation's text, as the output settings from
 /// the start of its recording and since say. `original` is where a locked
-/// paste must still have the focus, while it is looked up.
+/// paste must still have the focus, while it is looked up. Text
+/// `as_written` is pasted without app-aware formatting.
 async fn deliver(
     app: &Rc<App>,
     text: &str,
+    as_written: bool,
     inserter: Option<Rc<TextInserter>>,
     at_start: Preferences,
     original: Option<glib::JoinHandle<Target>>,
@@ -2716,7 +2720,7 @@ async fn deliver(
                 None
             };
             Ok(
-                match paste(app, text, &inserter, target, original.as_ref()).await? {
+                match paste(app, text, as_written, &inserter, target, original.as_ref()).await? {
                     Paste::Sent => Delivered::Inserted,
                     Paste::Withheld => Delivered::Review(ReviewReason::PasteBlocked),
                 },
@@ -2743,13 +2747,14 @@ async fn deliver(
 }
 
 /// Pastes `text` where `target` says: fitted to the text around the cursor,
-/// with the paste keys of a terminal where one has the focus. With
-/// `locked_to`, the field or window must still have the focus right before
-/// the paste keys go down, after the desktop's approval, which may have
-/// waited for the user.
+/// unless `as_written`, with the paste keys of a terminal where one has the
+/// focus. With `locked_to`, the field or window must still have the focus
+/// right before the paste keys go down, after the desktop's approval, which
+/// may have waited for the user.
 async fn paste(
     app: &Rc<App>,
     text: &str,
+    as_written: bool,
     inserter: &TextInserter,
     target: PasteTarget,
     locked_to: Option<&Target>,
@@ -2758,7 +2763,7 @@ async fn paste(
         let stored = app.settings.borrow();
         (
             stored.bool(settings::PRESERVE_CLIPBOARD, false),
-            stored.bool(settings::APP_FORMATTING, true),
+            stored.bool(settings::APP_FORMATTING, true) && !as_written,
             stored.bool(settings::STRIP_STANDALONE_VALUE_PERIOD, true),
         )
     };
@@ -4654,6 +4659,8 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         // Whether a workflow's language model failed, so that the text went
         // on without it.
         let workflow_failed = processing.as_ref().is_some_and(|p| p.workflow_failed);
+        // Code from a workflow goes in without app-aware formatting.
+        let as_written = processing.as_ref().is_some_and(|p| p.as_written);
         // The snippets and corrections first: a correction that removes
         // every word leaves no speech, and the recording is kept as failed.
         let transcribed = match processing {
@@ -4703,7 +4710,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 );
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
-                deliver(&app, &text, inserter, output, target)
+                deliver(&app, &text, as_written, inserter, output, target)
                     .await
                     .map(|delivered| (delivered, text))
             }
@@ -4934,6 +4941,7 @@ async fn transcribe_dictation(
         translate: options.translate,
         previewed: Vec::new(),
         workflow_failed: false,
+        as_written: false,
     };
     let transcribed = gio::spawn_blocking(move || {
         let heard = heard_with_rules(&plugin, &samples, &options, &source, &processing);
@@ -4957,6 +4965,7 @@ async fn transcribe_dictation(
                 workflows::process(app, text, destination, detected_language, language, run).await;
             processing.previewed = done.previewed;
             processing.workflow_failed = done.failed;
+            processing.as_written = done.as_written;
             Ok(Heard::Text(done.text, detected))
         }
         (heard, _) => heard,
@@ -5019,6 +5028,8 @@ struct Processing {
     previewed: Vec<String>,
     /// The workflow's language model failed, so the text went on without it.
     workflow_failed: bool,
+    /// The workflow's language model wrote code, which goes in as it is.
+    as_written: bool,
 }
 
 impl Processing {

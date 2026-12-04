@@ -49,6 +49,10 @@ pub(super) struct Processed {
     /// The IDs of the dictionary corrections that changed the text before
     /// the language model, which count once the dictation is done.
     pub previewed: Vec<String>,
+    /// The language model wrote code, which goes into the field as it is:
+    /// app-aware formatting would change the case of its first word or
+    /// drop a final period to fit the text around the cursor.
+    pub as_written: bool,
 }
 
 /// The saved workflows in `dir`, the app's data folder or why there is
@@ -607,6 +611,11 @@ pub(super) fn configured_language<'a>(
         .or(dictation)
 }
 
+/// Whether a workflow's output format, as resolved for the app, is code.
+fn is_code(format: Option<&str>) -> bool {
+    format.is_some_and(|format| format.trim().eq_ignore_ascii_case("code"))
+}
+
 /// Runs the workflow for a dictation into `destination` on its text, as
 /// macOS does after its steps before the language model: the first enabled
 /// workflow for the app, else the first that runs always. A workflow with a
@@ -629,6 +638,7 @@ pub(super) async fn process(
         text,
         failed: false,
         previewed: Vec::new(),
+        as_written: false,
     };
     if text.trim().is_empty() {
         return unchanged(text);
@@ -668,6 +678,7 @@ pub(super) async fn process(
             text: corrected,
             failed: false,
             previewed,
+            as_written: false,
         };
     }
     let wanted: language_model::Wanted = {
@@ -687,6 +698,7 @@ pub(super) async fn process(
             text: workflow.finished_result(&result),
             failed: false,
             previewed,
+            as_written: is_code(format.as_deref()),
         },
         // Cancelled meanwhile: the dictation goes nowhere.
         Err(_) if !wanted() => unchanged(text),
@@ -709,6 +721,7 @@ pub(super) async fn process(
                 text,
                 failed: true,
                 previewed: Vec::new(),
+                as_written: false,
             }
         }
     }
@@ -727,6 +740,18 @@ mod tests {
         assert!(skips_model("Thanks", 3));
         assert!(!skips_model("Thanks", 0));
         assert!(!skips_model("Thanks for the files", 3));
+    }
+
+    #[test]
+    fn only_code_goes_in_as_the_model_wrote_it() {
+        assert!(is_code(Some("code")));
+        assert!(is_code(Some("Code")));
+        // As a terminal or a code editor resolves "auto".
+        let resolved = wf::resolved_output_format(Some("auto"), None, true);
+        assert!(is_code(resolved.as_deref()));
+        assert!(!is_code(Some("plainText")));
+        assert!(!is_code(Some("markdown")));
+        assert!(!is_code(None));
     }
 
     #[test]
