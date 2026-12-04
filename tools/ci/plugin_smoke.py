@@ -71,9 +71,12 @@ def check(manifest, executable):
 def check_language_models(result):
     if "llm" not in result.get("capabilities", []):
         sys.exit(f"initialize: the manifest names language models, but the plugin offers none: {result}")
+    # The list may be empty: OpenAI Compatible offers its providers only once the app has sent
+    # its server profiles. A provider it lists must name its models.
     providers = result.get("llmProviders")
     if not isinstance(providers, list) or not all(
-            isinstance(p, dict) and p.get("id") and isinstance(p.get("models", []), list) for p in providers):
+            isinstance(p, dict) and p.get("id") and isinstance(p.get("models"), list) and p["models"]
+            and all(isinstance(m, dict) and m.get("id") for m in p["models"]) for p in providers):
         sys.exit(f"initialize: no valid list of language model providers: {result}")
 
 
