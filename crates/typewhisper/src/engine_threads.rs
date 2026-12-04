@@ -20,17 +20,21 @@ const FALLBACK_THREADS: usize = 4;
 
 /// The threads for `transcription.loadModel`: one per core this process may
 /// run on, from 1 to [`MAX_THREADS`].
+///
+/// `available_parallelism` reads the affinity of the calling thread, so the
+/// cores come from that thread's status too. A thread's affinity can differ
+/// from the main thread's, which `/proc/self/status` shows.
 pub fn for_local_engine() -> usize {
     let logical = std::thread::available_parallelism().map(NonZeroUsize::get);
     threads_for(
         logical.ok(),
-        Path::new("/proc/self/status"),
+        Path::new("/proc/thread-self/status"),
         Path::new("/sys/devices/system/cpu"),
     )
 }
 
 /// [`threads`] with the cores read from `status`, in the shape of
-/// `/proc/self/status`, and `cpu_dir`, in the shape of
+/// `/proc/thread-self/status`, and `cpu_dir`, in the shape of
 /// `/sys/devices/system/cpu`.
 fn threads_for(logical: Option<usize>, status: &Path, cpu_dir: &Path) -> usize {
     threads(logical, usable_cores(status, cpu_dir))
@@ -88,8 +92,8 @@ fn usable_cores(status: &Path, cpu_dir: &Path) -> Option<usize> {
     (!siblings.is_empty()).then_some(siblings.len())
 }
 
-/// The CPUs this process may run on, from the `Cpus_allowed_list` line of
-/// `/proc/self/status`.
+/// The CPUs this thread may run on, from the `Cpus_allowed_list` line of
+/// `/proc/thread-self/status`.
 fn allowed_cpus(status: &str) -> Option<Vec<usize>> {
     let list = status
         .lines()
@@ -167,7 +171,7 @@ mod tests {
         assert_eq!(allowed_cpus("Name:\ttypewhisper\n"), None);
     }
 
-    /// A folder with `status` in the shape of `/proc/self/status` and `cpu`
+    /// A folder with `status` in the shape of `/proc/thread-self/status` and `cpu`
     /// in the shape of `/sys/devices/system/cpu`, removed on drop.
     struct Fake(PathBuf);
 
