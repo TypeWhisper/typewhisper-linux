@@ -996,8 +996,15 @@ impl Waiting {
         // A thread ready to run that has not run since the last reading.
         let mut queued = false;
         // A reading that fails says nothing. The next one counts from the last
-        // that worked, so that no wait counts twice.
-        if let Some(threads) = (self.read)(self.pid) {
+        // that worked, so that no wait counts twice. Nor does a reading of
+        // zeros from a kernel that does not count: a looping thread would
+        // look queued at every reading.
+        let counted = |threads: &HashMap<u32, ThreadTimes>| {
+            threads
+                .values()
+                .any(|thread| !thread.ran.is_zero() || !thread.waited.is_zero())
+        };
+        if let Some(threads) = (self.read)(self.pid).filter(counted) {
             if let Some(last) = &self.last {
                 // A thread started since the last reading has waited only since then.
                 let longest = threads
@@ -1909,6 +1916,20 @@ mod tests {
     fn stops_a_sleeping_plugin_at_its_deadline() {
         let slept = || thread(seconds(1), Duration::ZERO, false);
         let mut waiting = scripted(seconds(1), vec![slept(), slept(), slept()]);
+        let start = Instant::now();
+        let at = |s| start + seconds(s);
+        let mut armed = armed_at(start, seconds(2));
+        assert_eq!(waiting.check(&mut armed, at(0)), at(1));
+        assert_eq!(waiting.check(&mut armed, at(1)), at(2));
+        assert_eq!(waiting.check(&mut armed, at(2)), at(2));
+    }
+
+    #[test]
+    fn stops_a_looping_plugin_at_its_deadline_where_the_kernel_counts_nothing() {
+        // A kernel without schedstats or delay accounting before 5.14 writes
+        // zeros, also for a thread that loops.
+        let zeros = || thread(Duration::ZERO, Duration::ZERO, true);
+        let mut waiting = scripted(seconds(1), vec![zeros(), zeros(), zeros(), zeros()]);
         let start = Instant::now();
         let at = |s| start + seconds(s);
         let mut armed = armed_at(start, seconds(2));
