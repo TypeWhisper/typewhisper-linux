@@ -1,10 +1,17 @@
-//! Google's Gemini Transcribe as a TypeWhisper plugin process.
+//! Google's Gemini Transcribe as a TypeWhisper plugin process, and Gemini's
+//! language models for workflows.
 //!
 //! As the macOS and Windows plugins do with a finished recording, the plugin
 //! uploads it as a 16 kHz WAV file to the Files API in a resumable upload,
 //! asks the Interactions API for its transcript and deletes the file again.
 //! The spoken languages go as BCP-47 codes, the dictionary terms as custom
 //! vocabulary. Recordings over 30 minutes go in parts, as on macOS.
+//!
+//! A workflow's text goes to the model the macOS plugin would use, see
+//! [`language_models`]; the plugin keeps Google's model list in its data
+//! folder.
+
+mod language_models;
 
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{Duration, Instant};
@@ -419,7 +426,10 @@ fn random_file_name() -> String {
 }
 
 fn main() -> std::io::Result<()> {
-    cloud::run(Gemini::new(BASE_URL))
+    cloud::run_plugin(cloud::Plugin::with_language_models(
+        Gemini::new(BASE_URL),
+        tw_cloud_llm::LanguageModels::new(language_models::GeminiModels::default()),
+    ))
 }
 
 #[cfg(test)]
@@ -746,5 +756,174 @@ mod tests {
         let mode = &manifest["settings"][0];
         assert_eq!(mode["key"], MODE);
         assert_eq!(mode["default"], "verbatim");
+        assert_eq!(manifest["categories"], json!(["transcription", "llm"]));
+    }
+
+    /// The plugin with its language models at `url`, as `main` builds it.
+    fn with_language_models(url: &str) -> Plugin<Gemini> {
+        Plugin::with_language_models(
+            Gemini::new(url),
+            tw_cloud_llm::LanguageModels::new(language_models::GeminiModels::at(&format!(
+                "{url}/v1beta"
+            ))),
+        )
+    }
+
+    #[test]
+    fn offers_geminis_language_models_to_workflows() {
+        let mut plugin = with_language_models("http://127.0.0.1:9");
+        let info = initialize(&mut plugin);
+        assert_eq!(
+            info["capabilities"],
+            json!(["transcription", "llm", "settings"])
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&info)[0];
+        assert_eq!(
+            (provider.id.as_str(), provider.name.as_str()),
+            ("Gemini", "Gemini")
+        );
+        assert!(!provider.ready && provider.temperature);
+        assert_eq!(
+            provider.default_model.as_deref(),
+            Some("gemini-flash-latest")
+        );
+        assert_eq!(provider.timeout_seconds, Some(30));
+        let ids: Vec<&str> = provider.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "gemini-flash-latest",
+                "gemini-pro-latest",
+                "gemini-flash-lite-latest"
+            ]
+        );
+        assert!(
+            provider
+                .models
+                .iter()
+                .all(|m| m.efforts.as_ref().is_some_and(Vec::is_empty))
+        );
+        let answer = configure(
+            &mut plugin,
+            json!({"values": {"selectedLLMModel": "gemini-pro-latest"},
+                   "secrets": {"api-key": "gemini-test"}}),
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&answer)[0];
+        assert!(provider.ready);
+        assert_eq!(provider.default_model.as_deref(), Some("gemini-pro-latest"));
+    }
+
+    #[test]
+    fn sends_a_workflows_text_to_geminis_chat_endpoint() {
+        let refusal = json!([{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.",
+                                        "status": "INVALID_ARGUMENT",
+                                        "details": [{"reason": "API_KEY_INVALID"}]}}]);
+        let (url, received) = fake_service(vec![
+            answered(json!({"choices": [{"message": {"content": " Hallo Welt. "}, "finish_reason": "stop"}]})),
+            answered(json!({"choices": [{"message": {"content": "Hal"}, "finish_reason": "length"}]})),
+            ("400 Bad Request", refusal.to_string()),
+            (
+                "400 Bad Request",
+                json!([{"error": {"code": 400, "message": "Model not found", "status": "INVALID_ARGUMENT"}}])
+                    .to_string(),
+            ),
+        ]);
+        let mut plugin = with_language_models(&url);
+        let process = |params: Value| (tw_plugin_protocol::LLM_PROCESS, params);
+        let replies = cloud::testing::exchange(
+            &mut plugin,
+            &[
+                ("initialize", json!({"protocolVersion": 1})),
+                (
+                    tw_plugin_protocol::SETTINGS_UPDATE,
+                    json!({"values": {"llmTemperatureMode": "custom", "llmTemperatureValue": 0.4},
+                           "secrets": {"api-key": "gemini-test"}}),
+                ),
+                process(
+                    json!({"providerId": "Gemini", "systemPrompt": "Translate into German.",
+                               "userText": "Hello world.", "effort": "high"}),
+                ),
+                process(json!({"providerId": "Gemini", "model": "gemini-pro-latest",
+                               "temperature": {"mode": "custom", "value": 3.5},
+                               "systemPrompt": "Fix it.", "userText": "hallo"})),
+                process(
+                    json!({"providerId": "com.typewhisper.gemini", "systemPrompt": "",
+                               "temperature": {"mode": "providerDefault"}, "userText": "again"}),
+                ),
+                process(json!({"providerId": "Gemini", "model": "gemini-gone",
+                               "systemPrompt": "", "userText": "again"})),
+            ],
+        );
+        assert_eq!(replies[2]["result"], json!({"text": "Hallo Welt."}));
+        let sent = received.recv().unwrap();
+        assert!(
+            sent.head
+                .starts_with("POST /v1beta/openai/chat/completions ")
+        );
+        assert_eq!(sent.header("authorization"), Some("Bearer gemini-test"));
+        // Gemini takes no effort.
+        assert_eq!(
+            body(&sent),
+            json!({"model": "gemini-flash-latest",
+                   "messages": [{"role": "system", "content": "Translate into German."},
+                                {"role": "user", "content": "Hello world."}],
+                   "temperature": 0.4, "max_tokens": 4096})
+        );
+        // A cut-off answer fails; the workflow's temperature stops at 2.
+        assert_eq!(replies[3]["error"]["data"]["kind"], "outputTruncated");
+        let sent = body(&received.recv().unwrap());
+        assert_eq!(
+            (sent["model"].as_str(), sent["temperature"].as_f64()),
+            (Some("gemini-pro-latest"), Some(2.0))
+        );
+        assert_eq!(replies[4]["error"]["data"]["kind"], "authentication");
+        assert!(body(&received.recv().unwrap()).get("temperature").is_none());
+        let error = &replies[5]["error"];
+        assert_eq!(error["data"]["kind"], "invalidRequest");
+        assert_eq!(error["data"]["detail"], "Model not found");
+    }
+
+    #[test]
+    fn reads_all_pages_of_the_model_list() {
+        let page = |models: Value, token: Option<&str>| {
+            answered(json!({"models": models, "nextPageToken": token}))
+        };
+        let generate = json!(["generateContent"]);
+        let (url, received) = fake_service(vec![
+            page(
+                json!([{"name": "models/gemini-3-flash", "displayName": "Gemini 3 Flash",
+                        "supportedGenerationMethods": generate}]),
+                Some("next/page=="),
+            ),
+            page(
+                json!([{"name": "models/gemini-2.5-pro", "displayName": "Gemini 2.5 Pro",
+                        "supportedGenerationMethods": generate},
+                       {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]}]),
+                None,
+            ),
+            page(json!([]), Some("again")),
+            page(json!([]), Some("again")),
+        ]);
+        let models = language_models::GeminiModels::at(&format!("{url}/v1beta"));
+        let listed = tw_cloud_llm::Service::fetch_models(&models, "gemini-test")
+            .unwrap()
+            .unwrap();
+        let ids: Vec<&str> = listed.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gemini-2.5-pro", "gemini-3-flash"]);
+        let first = received.recv().unwrap();
+        assert!(first.head.starts_with("GET /v1beta/models?pageSize=1000 "));
+        assert_eq!(first.header("x-goog-api-key"), Some("gemini-test"));
+        let second = received.recv().unwrap();
+        assert!(
+            second
+                .head
+                .starts_with("GET /v1beta/models?pageSize=1000&pageToken=next%2Fpage%3D%3D ")
+        );
+        // A list that names the same page again fails.
+        assert!(
+            tw_cloud_llm::Service::fetch_models(&models, "gemini-test")
+                .unwrap()
+                .is_err()
+        );
     }
 }

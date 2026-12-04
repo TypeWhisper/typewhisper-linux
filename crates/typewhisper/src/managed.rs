@@ -774,10 +774,26 @@ mod tests {
         let claude = manifest(include_str!("../../../plugins/claude/manifest.json"));
         let cerebras = manifest(include_str!("../../../plugins/cerebras/manifest.json"));
         let groq = manifest(include_str!("../../../plugins/groq/manifest.json"));
+        let openai = manifest(include_str!("../../../plugins/openai/manifest.json"));
+        let gemini = manifest(include_str!("../../../plugins/gemini/manifest.json"));
+        let mistral = manifest(include_str!("../../../plugins/mistral/manifest.json"));
+        let openrouter = manifest(include_str!("../../../plugins/openrouter/manifest.json"));
+        let xai = manifest(include_str!("../../../plugins/xai/manifest.json"));
         let compatible = manifest(include_str!(
             "../../../plugins/openai-compatible/manifest.json"
         ));
-        let all = [&claude, &cerebras, &groq, &compatible];
+        let transcribing = [&groq, &openai, &gemini, &mistral, &openrouter, &xai];
+        let all = [
+            &claude,
+            &cerebras,
+            &groq,
+            &openai,
+            &gemini,
+            &mistral,
+            &openrouter,
+            &xai,
+            &compatible,
+        ];
         let text = |r: &Restrictions, m: &tw_plugin_protocol::Manifest| {
             r.text(&m.id, &m.locality, &m.categories)
         };
@@ -795,10 +811,12 @@ mod tests {
             assert_eq!(text(&r, m), Some(Refusal::CloudText), "{}", m.id);
         }
         // Claude and Cerebras do nothing else, so they are refused as a
-        // whole; Groq and OpenAI Compatible still transcribe.
+        // whole; the others and OpenAI Compatible still transcribe.
         assert_eq!(plugin(&r, &claude), Some(Refusal::CloudText));
         assert_eq!(plugin(&r, &cerebras), Some(Refusal::CloudText));
-        assert_eq!(plugin(&r, &groq), None);
+        for m in transcribing {
+            assert_eq!(plugin(&r, m), None, "{}", m.id);
+        }
         assert_eq!(plugin(&r, &compatible), None);
         // A list of plugins without them refuses them.
         let listed = restrictions(json!({"AllowedPlugins": ["com.typewhisper.parakeet"]}));

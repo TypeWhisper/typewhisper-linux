@@ -5592,7 +5592,7 @@ msgid "Cloud speech recognition with ElevenLabs"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
-msgid "Cloud speech recognition with Gemini"
+msgid "Cloud speech recognition and language models with Gemini"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
@@ -5604,11 +5604,11 @@ msgid "Cloud speech recognition and language models on Groq"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Mistral.metainfo.xml.in
-msgid "Cloud speech recognition with Mistral"
+msgid "Cloud speech recognition and language models with Mistral"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
-msgid "Cloud speech recognition with OpenAI"
+msgid "Cloud speech recognition and language models with OpenAI"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
@@ -5616,7 +5616,7 @@ msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
-msgid "Cloud speech recognition with OpenRouter"
+msgid "Cloud speech recognition and language models with OpenRouter"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
@@ -5624,5 +5624,5 @@ msgid "Cloud speech recognition with Speechmatics"
 msgstr ""
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
-msgid "Cloud speech recognition with xAI"
+msgid "Cloud speech recognition and language models with xAI"
 msgstr ""

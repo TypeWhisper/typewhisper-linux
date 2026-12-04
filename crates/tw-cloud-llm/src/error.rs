@@ -111,9 +111,14 @@ impl std::error::Error for Error {}
 const MAX_DETAIL: usize = 200;
 
 /// `error.message`, `error` as a string, `detail` or `message` from a JSON
-/// error body, else the body, at most 200 characters of it.
+/// error body, else the body, at most 200 characters of it. Google's
+/// OpenAI-style endpoint puts the error object in an array.
 pub fn error_detail(body: &str) -> String {
     let found = serde_json::from_str::<Value>(body).ok().and_then(|json| {
+        let json = match json {
+            Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
+            other => other,
+        };
         match &json["error"] {
             Value::Object(error) => error.get("message").and_then(Value::as_str),
             Value::String(error) => Some(error.as_str()),
@@ -163,5 +168,12 @@ mod tests {
         assert_eq!(error_detail(&json), "x".repeat(200));
         let detail = json!({"detail": "ü".repeat(300)}).to_string();
         assert_eq!(error_detail(&detail), "ü".repeat(200));
+    }
+
+    #[test]
+    fn reads_an_error_object_in_an_array() {
+        let google = r#"[{"error": {"code": 404, "message": "models/gemini-9 is not found", "status": "NOT_FOUND"}}]"#;
+        assert_eq!(error_detail(google), "models/gemini-9 is not found");
+        assert_eq!(error_detail("[]"), "[]");
     }
 }

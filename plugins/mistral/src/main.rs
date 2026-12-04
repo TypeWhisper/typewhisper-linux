@@ -1,4 +1,5 @@
-//! Mistral's Voxtral transcription models as a TypeWhisper plugin process.
+//! Mistral's Voxtral transcription models as a TypeWhisper plugin process,
+//! and Mistral's chat models for workflows.
 //!
 //! As the Windows plugin does for complete recordings, the plugin sends a
 //! 16 kHz WAV file to `/v1/audio/transcriptions` in a multipart form. Mistral
@@ -6,6 +7,12 @@
 //! language and `return_language` together, so the plugin sends the base code
 //! of a listed language, or else asks for the detected one. Dictionary terms
 //! go as `context_bias`, one field per term.
+//!
+//! A workflow's text goes to the model the macOS plugin would use, see
+//! [`language_models`]; the plugin keeps Mistral's model list in its data
+//! folder.
+
+mod language_models;
 
 use tw_cloud_plugin::{self as cloud, Engine, Error, Job, Model, Transcript};
 use tw_openai_transcription as openai;
@@ -131,7 +138,10 @@ fn terms<'a>(job: &'a Job<'_>) -> Vec<&'a str> {
 }
 
 fn main() -> std::io::Result<()> {
-    cloud::run(Mistral::new(BASE_URL))
+    cloud::run_plugin(cloud::Plugin::with_language_models(
+        Mistral::new(BASE_URL),
+        tw_cloud_llm::LanguageModels::new(language_models::MistralModels::default()),
+    ))
 }
 
 #[cfg(test)]
@@ -315,5 +325,161 @@ mod tests {
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["executable"], "bin/tw-plugin-mistral");
         assert_eq!(manifest["dictionaryTerms"]["support"], "supported");
+        assert_eq!(manifest["categories"], json!(["transcription", "llm"]));
+    }
+
+    fn json_of(request: &Received) -> Value {
+        serde_json::from_slice(&request.body).unwrap()
+    }
+
+    /// The plugin with its language models at `url`, as `main` builds it.
+    fn with_language_models(url: &str) -> Plugin<Mistral> {
+        Plugin::with_language_models(
+            Mistral::new(url),
+            tw_cloud_llm::LanguageModels::new(language_models::MistralModels::at(&format!(
+                "{url}/v1"
+            ))),
+        )
+    }
+
+    fn effort_ids(provider: &tw_plugin_protocol::LlmProvider, model: &str) -> Vec<String> {
+        provider
+            .efforts_for(Some(model))
+            .unwrap()
+            .iter()
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn offers_mistrals_chat_models_to_workflows() {
+        let mut plugin = with_language_models("http://127.0.0.1:9");
+        let info = initialize(&mut plugin);
+        assert_eq!(
+            info["capabilities"],
+            json!(["transcription", "llm", "settings"])
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&info)[0];
+        // The ID the macOS plugin saves in workflows.
+        assert_eq!(
+            (provider.id.as_str(), provider.name.as_str()),
+            ("mistral", "Mistral AI")
+        );
+        assert!(!provider.ready && provider.temperature);
+        assert_eq!(
+            provider.default_model.as_deref(),
+            Some("mistral-small-2603")
+        );
+        assert_eq!(provider.timeout_seconds, Some(120));
+        let names: Vec<&str> = provider.models.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Mistral Large 4",
+                "Mistral Small 4",
+                "Ministral 3 14B",
+                "Ministral 3 8B",
+                "Ministral 3 3B"
+            ]
+        );
+        assert_eq!(
+            effort_ids(provider, "mistral-large-4"),
+            ["low", "medium", "high"]
+        );
+        assert_eq!(effort_ids(provider, "mistral-small-2603"), ["none", "high"]);
+        assert!(effort_ids(provider, "ministral-8b-2512").is_empty());
+        // Without a saved effort, the fastest.
+        assert_eq!(provider.models[0].default_effort.as_deref(), Some("low"));
+        assert_eq!(provider.models[1].default_effort.as_deref(), Some("none"));
+        let answer = configure(
+            &mut plugin,
+            json!({"values": {"selectedLLMModel": "mistral-large-latest",
+                              "reasoningEfforts": {"mistral-large-4": "medium"}},
+                   "secrets": {"api-key": "mi-test"}}),
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&answer)[0];
+        assert!(provider.ready);
+        // A retired model the macOS plugin saved gives way to its successor.
+        assert_eq!(provider.default_model.as_deref(), Some("mistral-large-4"));
+        assert_eq!(provider.models[0].default_effort.as_deref(), Some("medium"));
+        // Transcription keeps its own model.
+        assert_eq!(plugin.model().id, "voxtral-mini-transcribe-3-0");
+    }
+
+    #[test]
+    fn sends_a_workflows_text_with_the_effort_the_model_takes() {
+        let (url, received) = fake_service(vec![
+            answer(
+                json!({"choices": [{"message": {"content": "Hallo Welt."}, "finish_reason": "stop"}]}),
+            ),
+            answer(json!({"choices": [{"message": {"content": [
+                {"type": "thinking", "thinking": [{"type": "text", "text": "Hmm."}]},
+                {"type": "text", "text": "Hallo "}, {"type": "text", "text": "Welt."}
+            ]}, "finish_reason": "stop"}]})),
+            answer(json!({"choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}]})),
+            answer(json!({"choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}]})),
+            (
+                "401 Unauthorized",
+                json!({"detail": "Unauthorized"}).to_string(),
+            ),
+        ]);
+        let mut plugin = with_language_models(&url);
+        let process = |params: Value| (tw_plugin_protocol::LLM_PROCESS, params);
+        let replies = cloud::testing::exchange(
+            &mut plugin,
+            &[
+                ("initialize", json!({"protocolVersion": 1})),
+                (
+                    tw_plugin_protocol::SETTINGS_UPDATE,
+                    json!({"values": {"reasoningEfforts": {"mistral-large-4": "medium"}},
+                           "secrets": {"api-key": "mi-test"}}),
+                ),
+                process(
+                    json!({"providerId": "mistral", "systemPrompt": "Translate into German.",
+                               "userText": "Hello world."}),
+                ),
+                process(
+                    json!({"providerId": "mistral", "model": "mistral-large-4", "effort": "none",
+                               "temperature": {"mode": "custom", "value": 0.7},
+                               "systemPrompt": "Translate into German.", "userText": "Hello world."}),
+                ),
+                process(
+                    json!({"providerId": "mistral", "model": "mistral-small-latest", "effort": "high",
+                               "systemPrompt": "Fix it.", "userText": "hi"}),
+                ),
+                process(
+                    json!({"providerId": "mistral", "model": "ministral-3b-2512", "effort": "high",
+                               "systemPrompt": "Fix it.", "userText": "hi"}),
+                ),
+                process(
+                    json!({"providerId": "com.typewhisper.voxtral", "systemPrompt": "", "userText": "x"}),
+                ),
+            ],
+        );
+        assert_eq!(replies[2]["result"], json!({"text": "Hallo Welt."}));
+        let sent = received.recv().unwrap();
+        assert!(sent.head.starts_with("POST /v1/chat/completions "));
+        assert_eq!(sent.header("authorization"), Some("Bearer mi-test"));
+        // Small 4 at its fastest effort, `none`, which the request leaves out.
+        assert_eq!(
+            json_of(&sent),
+            json!({"model": "mistral-small-2603",
+                   "messages": [{"role": "system", "content": "Translate into German."},
+                                {"role": "user", "content": "Hello world."}],
+                   "max_tokens": 4096 + 25_000})
+        );
+        // Large 4 takes no `none`, so the saved effort goes instead.
+        assert_eq!(replies[3]["result"], json!({"text": "Hallo Welt."}));
+        let sent = json_of(&received.recv().unwrap());
+        assert_eq!(sent["reasoning_effort"], "medium");
+        assert_eq!(sent["temperature"], 0.7);
+        let sent = json_of(&received.recv().unwrap());
+        assert_eq!(sent["model"], "mistral-small-2603");
+        assert_eq!(sent["reasoning_effort"], "high");
+        let sent = json_of(&received.recv().unwrap());
+        assert!(sent.get("reasoning_effort").is_none());
+        let error = &replies[6]["error"];
+        assert_eq!(error["data"]["kind"], "authentication");
+        assert_eq!(error["data"]["detail"], "Unauthorized");
     }
 }

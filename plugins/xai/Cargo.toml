@@ -1,6 +1,6 @@
 [package]
 name = "tw-plugin-xai"
-description = "xAI cloud transcription plugin for TypeWhisper, with Grok Voice Transcribe"
+description = "xAI cloud plugin for TypeWhisper: transcription with Grok Voice Transcribe, and Grok language models for workflows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,4 +11,8 @@ publish.workspace = true
 [dependencies]
 tw-cloud-plugin.workspace = true
 tw-openai-transcription.workspace = true
+tw-cloud-llm.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tw-plugin-protocol.workspace = true

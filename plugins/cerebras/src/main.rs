@@ -134,10 +134,7 @@ impl Service for Cerebras {
                 .into_iter()
                 .flatten()
                 .filter_map(|model| model["id"].as_str())
-                .map(|id| FetchedModel {
-                    id: id.to_owned(),
-                    name: id.to_owned(),
-                })
+                .map(|id| FetchedModel::new(id, id))
                 .collect();
             models.sort_by(|a, b| a.id.cmp(&b.id));
             models

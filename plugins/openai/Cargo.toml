@@ -1,6 +1,6 @@
 [package]
 name = "tw-plugin-openai"
-description = "OpenAI cloud transcription plugin for TypeWhisper, with GPT Transcribe, Whisper 1 and the GPT-4o transcription models"
+description = "OpenAI cloud plugin for TypeWhisper: transcription with GPT Transcribe, Whisper 1 and the GPT-4o transcription models, and language models for workflows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,4 +11,8 @@ publish.workspace = true
 [dependencies]
 tw-cloud-plugin.workspace = true
 tw-openai-transcription.workspace = true
+tw-cloud-llm.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tw-plugin-protocol.workspace = true

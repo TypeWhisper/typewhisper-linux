@@ -1,4 +1,5 @@
-//! Speech to text through OpenRouter as a TypeWhisper plugin process.
+//! Speech to text through OpenRouter as a TypeWhisper plugin process, and
+//! the language models OpenRouter passes on, for workflows.
 //!
 //! OpenRouter passes a recording on to the provider of the chosen model. As
 //! the macOS and Windows plugins do, the plugin posts JSON to OpenRouter's
@@ -9,6 +10,12 @@
 //! OpenRouter gives a provider 60 seconds per request, so recordings longer
 //! than five minutes go in parts, as on macOS. Google's Chirp 3 takes less
 //! than a minute per request and gets parts of 55 seconds.
+//!
+//! A workflow's text goes to the model the macOS plugin would use, see
+//! [`language_models`]; the plugin keeps OpenRouter's model list in its data
+//! folder.
+
+mod language_models;
 
 use std::time::Duration;
 
@@ -171,7 +178,10 @@ fn parse_answer(body: &str) -> Result<Transcript, Error> {
 }
 
 fn main() -> std::io::Result<()> {
-    cloud::run(OpenRouter::new(URL))
+    cloud::run_plugin(cloud::Plugin::with_language_models(
+        OpenRouter::new(URL),
+        tw_cloud_llm::LanguageModels::new(language_models::OpenRouterModels::default()),
+    ))
 }
 
 #[cfg(test)]
@@ -348,5 +358,150 @@ mod tests {
         let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["executable"], "bin/tw-plugin-openrouter");
+        assert_eq!(manifest["categories"], json!(["transcription", "llm"]));
+    }
+
+    /// The plugin with its language models at `url`, as `main` builds it.
+    fn with_language_models(url: &str) -> Plugin<OpenRouter> {
+        Plugin::with_language_models(
+            OpenRouter::new(&format!("{url}/api/v1/audio/transcriptions")),
+            tw_cloud_llm::LanguageModels::new(language_models::OpenRouterModels::at(&format!(
+                "{url}/api/v1"
+            ))),
+        )
+    }
+
+    /// A data folder with a model list fetched just now.
+    fn data_dir(name: &str, models: Value) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tw-openrouter-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let kept = json!({"fetchedAt": now, "models": models});
+        std::fs::write(dir.join("llm-models.json"), kept.to_string()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn offers_openrouters_language_models_to_workflows() {
+        let mut plugin = with_language_models("http://127.0.0.1:9");
+        let info = initialize(&mut plugin);
+        assert_eq!(
+            info["capabilities"],
+            json!(["transcription", "llm", "settings"])
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&info)[0];
+        assert_eq!(
+            (provider.id.as_str(), provider.name.as_str()),
+            ("OpenRouter", "OpenRouter")
+        );
+        assert!(!provider.ready && provider.temperature);
+        assert_eq!(provider.default_model.as_deref(), Some("openai/gpt-4o"));
+        assert_eq!(provider.timeout_seconds, Some(30));
+        let names: Vec<&str> = provider.models.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "OpenAI: GPT-4o",
+                "Anthropic: Claude Sonnet 4",
+                "Google: Gemini 2.5 Flash",
+                "Meta: Llama 3.3 70B"
+            ]
+        );
+        // Transcription keeps its own model.
+        assert_eq!(plugin.model().id, "openai/whisper-large-v3-turbo");
+    }
+
+    #[test]
+    fn sends_the_effort_the_model_list_names() {
+        let dir = data_dir(
+            "efforts",
+            json!([
+                {"id": "openai/gpt-5.5", "name": "OpenAI: GPT-5.5",
+                 "efforts": ["none", "low", "medium", "high"], "defaultEffort": "medium"},
+                {"id": "z-ai/glm-5", "name": "Z.ai: GLM 5"}
+            ]),
+        );
+        let (url, received) = fake_service(vec![
+            ok(
+                json!({"choices": [{"message": {"content": "Hallo Welt.", "reasoning": "…"},
+                                   "finish_reason": "stop"}]}),
+            ),
+            ok(json!({"choices": [{"message": {"content": "Hallo."}, "finish_reason": "stop"}]})),
+            ok(json!({"choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}]})),
+            (
+                "402 Payment Required",
+                json!({"error": {"code": 402, "message": "Insufficient credits"}}).to_string(),
+            ),
+        ]);
+        let mut plugin = with_language_models(&url);
+        let process = |params: Value| (tw_plugin_protocol::LLM_PROCESS, params);
+        let replies = cloud::testing::exchange(
+            &mut plugin,
+            &[
+                (
+                    "initialize",
+                    json!({"protocolVersion": 1, "dataDir": dir.to_str().unwrap()}),
+                ),
+                (
+                    tw_plugin_protocol::SETTINGS_UPDATE,
+                    json!({"values": {"selectedLLMModel": "openai/gpt-5.5",
+                                      "reasoningEfforts": {"openai/gpt-5.5": "low"},
+                                      "llmTemperatureMode": "custom", "llmTemperatureValue": 0.5},
+                           "secrets": {"api-key": "sk-or-test"}}),
+                ),
+                process(json!({"providerId": "OpenRouter", "effort": "high",
+                               "temperature": {"mode": "custom", "value": 1.1},
+                               "systemPrompt": "Translate into German.", "userText": "Hello world."})),
+                process(json!({"providerId": "OpenRouter", "effort": "xhigh",
+                               "systemPrompt": "Fix it.", "userText": "hallo"})),
+                process(
+                    json!({"providerId": "OpenRouter", "model": "z-ai/glm-5", "effort": "high",
+                               "systemPrompt": "Fix it.", "userText": "hi"}),
+                ),
+                process(
+                    json!({"providerId": "com.typewhisper.openrouter", "systemPrompt": "",
+                               "userText": "again"}),
+                ),
+            ],
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&replies[0]["result"])[0];
+        let efforts: Vec<&str> = provider
+            .efforts_for(Some("openai/gpt-5.5"))
+            .unwrap()
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(efforts, ["none", "low", "medium", "high"]);
+        assert_eq!(provider.models[0].default_effort.as_deref(), Some("medium"));
+        let provider = &tw_plugin_protocol::LlmProvider::list(&replies[1]["result"])[0];
+        assert_eq!(provider.default_model.as_deref(), Some("openai/gpt-5.5"));
+        assert_eq!(provider.models[0].default_effort.as_deref(), Some("low"));
+        assert!(provider.efforts_for(Some("z-ai/glm-5")).unwrap().is_empty());
+
+        assert_eq!(replies[2]["result"], json!({"text": "Hallo Welt."}));
+        let request = received.recv().unwrap();
+        assert!(request.head.starts_with("POST /api/v1/chat/completions "));
+        assert_eq!(request.header("authorization"), Some("Bearer sk-or-test"));
+        assert_eq!(
+            sent(&request),
+            json!({"model": "openai/gpt-5.5",
+                   "messages": [{"role": "system", "content": "Translate into German."},
+                                {"role": "user", "content": "Hello world."}],
+                   "max_tokens": 4096, "temperature": 1.1, "reasoning": {"effort": "high"}})
+        );
+        // An effort the model does not take gives way to the saved one.
+        let request = sent(&received.recv().unwrap());
+        assert_eq!(request["reasoning"], json!({"effort": "low"}));
+        assert_eq!(request["temperature"], 0.5);
+        // A model without efforts gets none.
+        let request = sent(&received.recv().unwrap());
+        assert!(request.get("reasoning").is_none());
+        let error = &replies[5]["error"];
+        assert_eq!(error["data"]["kind"], "invalidRequest");
+        assert_eq!(error["data"]["detail"], "Insufficient credits");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

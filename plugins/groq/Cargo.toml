@@ -13,3 +13,6 @@ tw-plugin-protocol.workspace = true
 tw-openai-transcription.workspace = true
 tw-cloud-llm.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tw-cloud-llm = { workspace = true, features = ["testing"] }

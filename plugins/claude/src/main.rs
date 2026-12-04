@@ -384,13 +384,7 @@ impl Service for Claude {
                 };
                 let name = model["display_name"].as_str().unwrap_or(id);
                 let created = model["created_at"].as_str().unwrap_or_default();
-                listed.push((
-                    created.to_owned(),
-                    FetchedModel {
-                        id: id.to_owned(),
-                        name: name.to_owned(),
-                    },
-                ));
+                listed.push((created.to_owned(), FetchedModel::new(id, name)));
             }
             match page["last_id"].as_str() {
                 Some(last) if page["has_more"] == true => after = Some(last.to_owned()),

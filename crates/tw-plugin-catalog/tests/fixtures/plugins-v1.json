@@ -157,11 +157,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Cloud speech recognition with OpenAI",
+      "description": "Cloud speech recognition and language models with OpenAI",
       "descriptions": {
-        "de": "Cloud-Spracherkennung mit OpenAI"
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit OpenAI"
       },
-      "categories": ["transcription"],
+      "categories": ["transcription", "llm"],
       "locality": "cloud",
       "iconURL": "https://www.typewhisper.com/brand-logos/openai/logo-light.svg",
       "detailsURL": "https://www.typewhisper.com/addons/openai/",
@@ -195,11 +195,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Cloud speech recognition with OpenRouter",
+      "description": "Cloud speech recognition and language models with OpenRouter",
       "descriptions": {
-        "de": "Cloud-Spracherkennung mit OpenRouter"
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit OpenRouter"
       },
-      "categories": ["transcription"],
+      "categories": ["transcription", "llm"],
       "locality": "cloud",
       "detailsURL": "https://www.typewhisper.com/addons/openrouter/",
       "platforms": ["linux"],
@@ -416,11 +416,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Cloud speech recognition with Mistral",
+      "description": "Cloud speech recognition and language models with Mistral",
       "descriptions": {
-        "de": "Cloud-Spracherkennung mit Mistral"
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit Mistral"
       },
-      "categories": ["transcription"],
+      "categories": ["transcription", "llm"],
       "locality": "cloud",
       "detailsURL": "https://www.typewhisper.com/addons/mistral/",
       "platforms": ["linux"],
@@ -453,11 +453,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Cloud speech recognition with xAI",
+      "description": "Cloud speech recognition and language models with xAI",
       "descriptions": {
-        "de": "Cloud-Spracherkennung mit xAI"
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit xAI"
       },
-      "categories": ["transcription"],
+      "categories": ["transcription", "llm"],
       "locality": "cloud",
       "detailsURL": "https://www.typewhisper.com/addons/xai-grok/",
       "platforms": ["linux"],
@@ -602,11 +602,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Cloud speech recognition with Gemini",
+      "description": "Cloud speech recognition and language models with Gemini",
       "descriptions": {
-        "de": "Cloud-Spracherkennung mit Gemini"
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit Gemini"
       },
-      "categories": ["transcription"],
+      "categories": ["transcription", "llm"],
       "locality": "cloud",
       "iconURL": "https://www.typewhisper.com/brand-logos/gemini/logo.svg",
       "detailsURL": "https://www.typewhisper.com/addons/gemini/",

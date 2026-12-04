@@ -1,4 +1,5 @@
-//! xAI's Grok speech to text as a TypeWhisper plugin process.
+//! xAI's Grok speech to text as a TypeWhisper plugin process, and its Grok
+//! language models for workflows.
 //!
 //! As the macOS and Windows plugins do without live text, the plugin sends a
 //! recording to `/v1/stt` as a 16 kHz WAV file in a multipart form. xAI needs
@@ -6,6 +7,11 @@
 //! asks for written numbers and units (`format`), which xAI does only with a
 //! language. Dictionary terms go as `keyterm`, one field per term. The word
 //! timings become segments, one per word, as on both platforms.
+//!
+//! A workflow's text goes to the model the macOS plugin would use, see
+//! [`language_models`]; the plugin keeps xAI's model list in its data folder.
+
+mod language_models;
 
 use serde_json::Value;
 use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Segment, Transcript};
@@ -157,7 +163,10 @@ fn parse_answer(body: &str, requested: Option<&str>) -> Result<Transcript, Error
 }
 
 fn main() -> std::io::Result<()> {
-    cloud::run(Xai::new(BASE_URL))
+    cloud::run_plugin(cloud::Plugin::with_language_models(
+        Xai::new(BASE_URL),
+        tw_cloud_llm::LanguageModels::new(language_models::XaiModels::default()),
+    ))
 }
 
 #[cfg(test)]
@@ -320,5 +329,98 @@ mod tests {
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["executable"], "bin/tw-plugin-xai");
         assert_eq!(manifest["dictionaryTerms"]["support"], "supported");
+        assert_eq!(manifest["categories"], json!(["transcription", "llm"]));
+    }
+
+    fn json_of(request: &Received) -> Value {
+        serde_json::from_slice(&request.body).unwrap()
+    }
+
+    /// The plugin with its language models at `url`, as `main` builds it.
+    fn with_language_models(url: &str) -> Plugin<Xai> {
+        Plugin::with_language_models(
+            Xai::new(url),
+            tw_cloud_llm::LanguageModels::new(language_models::XaiModels::at(&format!("{url}/v1"))),
+        )
+    }
+
+    #[test]
+    fn offers_grok_language_models_to_workflows() {
+        let mut plugin = with_language_models("http://127.0.0.1:9");
+        let info = initialize(&mut plugin);
+        assert_eq!(
+            info["capabilities"],
+            json!(["transcription", "llm", "settings"])
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&info)[0];
+        assert_eq!(provider.id, "xAI / Grok");
+        // xAI takes neither a temperature nor an effort, as on macOS.
+        assert!(!provider.ready && !provider.temperature);
+        assert_eq!(provider.default_model.as_deref(), Some("grok-4.3"));
+        assert_eq!(provider.timeout_seconds, Some(120));
+        assert_eq!(provider.models.len(), 1);
+        assert_eq!(provider.models[0].name, "Grok 4.3");
+        assert_eq!(
+            provider.models[0].efforts.as_deref().map(<[_]>::len),
+            Some(0)
+        );
+        let answer = configure(&mut plugin, json!({"secrets": {"api-key": "xai-test"}}));
+        assert!(tw_plugin_protocol::LlmProvider::list(&answer)[0].ready);
+    }
+
+    #[test]
+    fn sends_a_workflows_text_to_the_responses_api() {
+        let (url, received) = fake_service(vec![
+            answer(json!({"status": "completed", "output": [
+                {"type": "reasoning", "summary": []},
+                {"type": "message", "content": [{"type": "output_text", "text": "Hallo Welt."}]}
+            ]})),
+            answer(json!({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}})),
+            (
+                "401 Unauthorized",
+                json!({"code": "Client specified an invalid argument", "error": "Incorrect API key provided"})
+                    .to_string(),
+            ),
+        ]);
+        let mut plugin = with_language_models(&url);
+        let process = |params: Value| (tw_plugin_protocol::LLM_PROCESS, params);
+        let replies = cloud::testing::exchange(
+            &mut plugin,
+            &[
+                ("initialize", json!({"protocolVersion": 1})),
+                (
+                    tw_plugin_protocol::SETTINGS_UPDATE,
+                    json!({"values": {"llmTemperatureMode": "custom"}, "secrets": {"api-key": "xai-test"}}),
+                ),
+                process(json!({"providerId": "xAI / Grok", "effort": "high",
+                               "temperature": {"mode": "custom", "value": 0.2},
+                               "systemPrompt": "Translate into German.", "userText": "Hello world."})),
+                process(
+                    json!({"providerId": "xAI / Grok", "model": "grok-4-fast-non-reasoning",
+                               "systemPrompt": "Fix it.", "userText": "hallo"}),
+                ),
+                process(
+                    json!({"providerId": "com.typewhisper.xai", "systemPrompt": "", "userText": "again"}),
+                ),
+            ],
+        );
+        assert_eq!(replies[2]["result"], json!({"text": "Hallo Welt."}));
+        let sent = received.recv().unwrap();
+        assert!(sent.head.starts_with("POST /v1/responses "));
+        assert_eq!(sent.header("authorization"), Some("Bearer xai-test"));
+        assert_eq!(
+            json_of(&sent),
+            json!({"model": "grok-4.3", "store": false, "max_output_tokens": 4096 + 25_000,
+                   "input": [{"role": "system", "content": "Translate into German."},
+                             {"role": "user", "content": "Hello world."}]})
+        );
+        assert_eq!(replies[3]["error"]["data"]["kind"], "outputTruncated");
+        assert_eq!(
+            json_of(&received.recv().unwrap())["model"],
+            "grok-4-fast-non-reasoning"
+        );
+        let error = &replies[4]["error"];
+        assert_eq!(error["data"]["kind"], "authentication");
+        assert_eq!(error["data"]["detail"], "Incorrect API key provided");
     }
 }

@@ -155,10 +155,7 @@ fn chat_models(json: &serde_json::Value) -> Vec<FetchedModel> {
             let id = id.to_lowercase();
             !NOT_CHAT.iter().any(|word| id.contains(word))
         })
-        .map(|id| FetchedModel {
-            id: id.to_owned(),
-            name: id.to_owned(),
-        })
+        .map(|id| FetchedModel::new(id, id))
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     models

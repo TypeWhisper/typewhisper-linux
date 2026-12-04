@@ -1,4 +1,5 @@
-//! OpenAI's transcription models as a TypeWhisper plugin process.
+//! OpenAI's transcription models as a TypeWhisper plugin process, and its
+//! language models for workflows.
 //!
 //! The models and their requests are those of the macOS plugin. GPT
 //! Transcribe takes the spoken languages, the dictionary terms as keywords and
@@ -11,6 +12,12 @@
 //! Each request carries a 16 kHz WAV file, as in the Windows app. Recordings
 //! longer than ten minutes, or five for the GPT-4o models, go in parts, as on
 //! macOS, since OpenAI takes at most 25 MB in one request.
+//!
+//! A workflow's text goes to the model the macOS plugin would use, see
+//! [`language_models`]; the plugin keeps OpenAI's model list in its data
+//! folder.
+
+mod language_models;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -174,7 +181,10 @@ fn clip_context(context: &str) -> &str {
 }
 
 fn main() -> std::io::Result<()> {
-    cloud::run(OpenAi::new(BASE_URL))
+    cloud::run_plugin(cloud::Plugin::with_language_models(
+        OpenAi::new(BASE_URL),
+        tw_cloud_llm::LanguageModels::new(language_models::OpenAiModels::default()),
+    ))
 }
 
 #[cfg(test)]
@@ -428,5 +438,150 @@ mod tests {
         assert_eq!(manifest["id"], PLUGIN_ID);
         assert_eq!(manifest["settings"][0]["key"], TRANSCRIPTION_CONTEXT);
         assert_eq!(manifest["settings"][0]["maxLength"], MAXIMUM_CONTEXT);
+        assert_eq!(manifest["categories"], json!(["transcription", "llm"]));
+    }
+
+    fn json_of(request: &Received) -> Value {
+        serde_json::from_slice(&request.body).unwrap()
+    }
+
+    /// The plugin with its language models at `url`, as `main` builds it.
+    fn with_language_models(url: &str) -> Plugin<OpenAi> {
+        Plugin::with_language_models(
+            OpenAi::new(&format!("{url}/v1")),
+            tw_cloud_llm::LanguageModels::new(language_models::OpenAiModels::at(&format!(
+                "{url}/v1"
+            ))),
+        )
+    }
+
+    #[test]
+    fn offers_openais_language_models_to_workflows() {
+        let mut plugin = with_language_models("http://127.0.0.1:9");
+        let info = initialize(&mut plugin);
+        assert_eq!(
+            info["capabilities"],
+            json!(["transcription", "llm", "settings"])
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&info)[0];
+        assert_eq!(
+            (provider.id.as_str(), provider.name.as_str()),
+            ("OpenAI", "OpenAI")
+        );
+        // Workflows set no temperature for OpenAI, as on macOS.
+        assert!(!provider.ready && !provider.temperature);
+        assert_eq!(provider.default_model.as_deref(), Some("gpt-5.5"));
+        assert_eq!(provider.timeout_seconds, Some(120));
+        let ids: Vec<&str> = provider.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "gpt-5.5",
+                "gpt-4.1-mini",
+                "gpt-4.1",
+                "gpt-4o",
+                "gpt-4o-mini"
+            ]
+        );
+        let efforts: Vec<&str> = provider
+            .efforts_for(Some("gpt-5.5"))
+            .unwrap()
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(efforts, ["none", "low", "medium", "high", "xhigh"]);
+        assert_eq!(provider.models[0].default_effort.as_deref(), Some("medium"));
+        assert!(provider.efforts_for(Some("gpt-4.1")).unwrap().is_empty());
+        // The macOS setting's effort, where the model takes it.
+        let answer = configure(
+            &mut plugin,
+            json!({"values": {"reasoningEffort": "xhigh", "selectedLLMModel": "gpt-4.1"},
+                   "secrets": {"api-key": "sk-test"}}),
+        );
+        let provider = &tw_plugin_protocol::LlmProvider::list(&answer)[0];
+        assert!(provider.ready);
+        assert_eq!(provider.default_model.as_deref(), Some("gpt-4.1"));
+        assert_eq!(provider.models[0].default_effort.as_deref(), Some("xhigh"));
+        // Transcription keeps its own model.
+        assert_eq!(plugin.model().id, "gpt-transcribe");
+    }
+
+    #[test]
+    fn sends_a_workflows_text_to_the_responses_api_or_chat() {
+        let (url, received) = fake_service(vec![
+            ok(json!({"status": "completed", "output": [
+                {"type": "reasoning", "summary": []},
+                {"type": "message", "content": [{"type": "output_text", "text": " Hallo Welt. "}]}
+            ]})),
+            ok(json!({"choices": [{"message": {"content": "Hallo."}, "finish_reason": "stop"}]})),
+            ok(json!({"choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}]})),
+            (
+                "429 Too Many Requests",
+                json!({"error": {"message": "You exceeded your current quota", "type": "insufficient_quota"}})
+                    .to_string(),
+            ),
+        ]);
+        let mut plugin = with_language_models(&url);
+        let process = |params: Value| (tw_plugin_protocol::LLM_PROCESS, params);
+        let replies = cloud::testing::exchange(
+            &mut plugin,
+            &[
+                ("initialize", json!({"protocolVersion": 1})),
+                (
+                    tw_plugin_protocol::SETTINGS_UPDATE,
+                    json!({"values": {"llmTemperatureMode": "custom", "llmTemperatureValue": 0.7},
+                           "secrets": {"api-key": "sk-test"}}),
+                ),
+                process(
+                    json!({"providerId": "OpenAI", "model": "gpt-5.5", "effort": "high",
+                               "temperature": {"mode": "custom", "value": 1.2},
+                               "systemPrompt": "Translate into German.", "userText": "Hello world."}),
+                ),
+                process(
+                    json!({"providerId": "OpenAI", "model": "gpt-4.1", "effort": "high",
+                               "systemPrompt": "Fix it.", "userText": "hallo"}),
+                ),
+                process(json!({"providerId": "OpenAI", "model": "o3-mini",
+                               "systemPrompt": "Fix it.", "userText": "hi"})),
+                process(
+                    json!({"providerId": "com.typewhisper.openai", "systemPrompt": "",
+                               "userText": "again"}),
+                ),
+            ],
+        );
+        assert_eq!(replies[2]["result"], json!({"text": "Hallo Welt."}));
+        let sent = received.recv().unwrap();
+        assert_eq!(path(&sent), "/v1/responses");
+        assert_eq!(sent.header("authorization"), Some("Bearer sk-test"));
+        // GPT-5.5 takes no temperature, so neither the workflow's nor the
+        // plugin's goes out.
+        assert_eq!(
+            json_of(&sent),
+            json!({"model": "gpt-5.5", "instructions": "Translate into German.",
+                   "input": [{"role": "user", "content": [{"type": "input_text", "text": "Hello world."}]}],
+                   "store": false, "max_output_tokens": 4096 + 25_000, "reasoning": {"effort": "high"}})
+        );
+        assert_eq!(replies[3]["result"], json!({"text": "Hallo."}));
+        let sent = received.recv().unwrap();
+        assert_eq!(path(&sent), "/v1/chat/completions");
+        assert_eq!(
+            json_of(&sent),
+            json!({"model": "gpt-4.1",
+                   "messages": [{"role": "system", "content": "Fix it."}, {"role": "user", "content": "hallo"}],
+                   "temperature": 0.7, "max_tokens": 4096})
+        );
+        let sent = json_of(&received.recv().unwrap());
+        assert_eq!(sent["model"], "o3-mini");
+        assert_eq!(sent["reasoning_effort"], "medium");
+        assert_eq!(sent["max_completion_tokens"], 4096 + 25_000);
+        assert!(sent.get("temperature").is_none());
+        // The default model, without a system prompt.
+        let error = &replies[5]["error"];
+        assert_eq!(error["data"]["kind"], "rateLimit");
+        assert_eq!(error["data"]["detail"], "You exceeded your current quota");
+        let sent = json_of(&received.recv().unwrap());
+        assert_eq!(sent["model"], "gpt-5.5");
+        assert_eq!(sent["instructions"], "You are a helpful assistant.");
+        assert_eq!(sent["reasoning"], json!({"effort": "medium"}));
     }
 }

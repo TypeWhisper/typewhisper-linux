@@ -491,7 +491,17 @@ mod tests {
         };
         assert_eq!(
             shown(&cloud_llm, "en"),
-            ["Cerebras", "Claude", "Groq", "OpenAI Compatible"]
+            [
+                "Cerebras",
+                "Claude",
+                "Gemini",
+                "Groq",
+                "Mistral",
+                "OpenAI",
+                "OpenAI Compatible",
+                "OpenRouter",
+                "xAI / Grok"
+            ]
         );
         let search = |query: &str| Filter {
             query: query.into(),

@@ -7,8 +7,13 @@
 //! and `transcription.end`, the time limit and the reply. [`chunks`] splits
 //! long recordings for services with an upload limit.
 //!
-//! The plugin keeps nothing on disk. The host gives it the key, the chosen
-//! model and its other settings after `initialize` and whenever they change.
+//! A plugin whose service also has language models for workflows hands them
+//! to [`Plugin::with_language_models`]; the loop then answers `llm.process`
+//! with them and lists them in `llmProviders`, as the Groq plugin does.
+//!
+//! The transcription keeps nothing on disk. The host gives the plugin the
+//! key, the chosen model and its other settings after `initialize` and
+//! whenever they change.
 
 pub mod chunks;
 
@@ -18,8 +23,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 pub use tw_openai_transcription::{Error, ErrorKind, SAMPLE_RATE, Segment, Transcript};
 use tw_plugin_protocol::{
-    CAPABILITY_SETTINGS, ErrorData, Frame, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE,
-    TranscriptionOptions, error_kind, read_frame, write_frame,
+    CAPABILITY_LLM, CAPABILITY_SETTINGS, ErrorData, Frame, LLM_PROCESS, PROTOCOL_VERSION,
+    PluginSettings, SETTINGS_UPDATE, TranscriptionOptions, error_kind, read_frame, write_frame,
 };
 
 /// The secret that holds the API key, as the macOS plugins name it.
@@ -233,6 +238,8 @@ pub struct Plugin<E> {
     settings: Map<String, Value>,
     /// The request ID, language and prompt of the open request, and its audio.
     pending: Option<Pending>,
+    /// The service's language models, with the same key.
+    language_models: Option<Box<dyn tw_cloud_llm::Part>>,
 }
 
 struct Pending {
@@ -250,6 +257,16 @@ impl<E: Engine> Plugin<E> {
             model,
             settings: Map::new(),
             pending: None,
+            language_models: None,
+        }
+    }
+
+    /// A plugin that also offers the service's language models to
+    /// workflows, such as `tw_cloud_llm::LanguageModels`.
+    pub fn with_language_models(engine: E, models: impl tw_cloud_llm::Part + 'static) -> Self {
+        Self {
+            language_models: Some(Box::new(models)),
+            ..Self::new(engine)
         }
     }
 
@@ -266,11 +283,25 @@ impl<E: Engine> Plugin<E> {
         self.api_key.as_deref()
     }
 
+    /// Answers a request: a workflow's text through the language models,
+    /// with the service's own reason in a failure, or any other request.
+    fn answer(&mut self, method: &str, params: &Value) -> Result<Value, Value> {
+        if method == LLM_PROCESS
+            && let Some(models) = &self.language_models
+        {
+            return models.answer(params);
+        }
+        self.handle(method, params).map_err(error_member)
+    }
+
     fn handle(&mut self, method: &str, params: &Value) -> RpcResult {
         match method {
             "initialize" => {
                 if params["protocolVersion"].as_u64() != Some(u64::from(PROTOCOL_VERSION)) {
                     return Err(rpc_error(-32000, "unsupported protocol version"));
+                }
+                if let Some(models) = &mut self.language_models {
+                    models.initialize(params);
                 }
                 Ok(self.info())
             }
@@ -282,8 +313,13 @@ impl<E: Engine> Plugin<E> {
                 if let Some(model) = selected.and_then(|id| self.engine.model(id)) {
                     self.model = model;
                 }
+                let mut answer = json!({"configured": self.api_key.is_some()});
+                if let Some(models) = &mut self.language_models {
+                    models.configure(&settings);
+                    answer["llmProviders"] = json!([models.provider()]);
+                }
                 self.settings = settings.values;
-                Ok(json!({"configured": self.api_key.is_some()}))
+                Ok(answer)
             }
             // Cloud models are always there.
             "models.download" => Ok(json!({"installed": true})),
@@ -352,6 +388,10 @@ impl<E: Engine> Plugin<E> {
             "supportsTranslation": models.iter().any(|m| m.translates),
             "models": listed
         });
+        if let Some(language_models) = &self.language_models {
+            info["capabilities"] = json!(["transcription", CAPABILITY_LLM, CAPABILITY_SETTINGS]);
+            info["llmProviders"] = json!([language_models.provider()]);
+        }
         let request_time = self.engine.request_time();
         if request_time > REQUEST_TIME {
             let host = (request_time + HOST_MARGIN).as_secs_f64().ceil() as u64;
@@ -448,19 +488,22 @@ fn not_configured() -> RpcError {
     )
 }
 
-fn reply(id: Value, result: RpcResult) -> Value {
+/// The JSON-RPC `error` member.
+fn error_member((code, message, kind, detail): RpcError) -> Value {
+    let mut error = json!({"code": code, "message": message});
+    if let Some(kind) = kind {
+        error["data"] = json!(ErrorData {
+            kind: kind.into(),
+            detail,
+        });
+    }
+    error
+}
+
+fn reply(id: Value, result: Result<Value, Value>) -> Value {
     match result {
         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-        Err((code, message, kind, detail)) => {
-            let mut error = json!({"code": code, "message": message});
-            if let Some(kind) = kind {
-                error["data"] = json!(ErrorData {
-                    kind: kind.into(),
-                    detail,
-                });
-            }
-            json!({"jsonrpc": "2.0", "id": id, "error": error})
-        }
+        Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
     }
 }
 
@@ -482,7 +525,7 @@ pub fn serve<E: Engine>(
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
-        let result = plugin.handle(&method, &params);
+        let result = plugin.answer(&method, &params);
         write_frame(output, &Frame::Json(reply(id, result)))?;
         if method == "shutdown" {
             break;
@@ -493,10 +536,15 @@ pub fn serve<E: Engine>(
 
 /// The plugin's `main`: serves the host over stdin and stdout.
 pub fn run(engine: impl Engine) -> io::Result<()> {
+    run_plugin(Plugin::new(engine))
+}
+
+/// The `main` of a plugin built with [`Plugin::with_language_models`].
+pub fn run_plugin<E: Engine>(mut plugin: Plugin<E>) -> io::Result<()> {
     serve(
         &mut io::stdin().lock(),
         &mut io::stdout().lock(),
-        &mut Plugin::new(engine),
+        &mut plugin,
     )
 }
 
@@ -595,6 +643,24 @@ pub mod testing {
 
     pub fn configure<E: Engine>(plugin: &mut Plugin<E>, settings: Value) -> Value {
         plugin.handle(SETTINGS_UPDATE, &settings).unwrap()
+    }
+
+    /// Sends `requests` (method and params) through the plugin's own loop,
+    /// as the host would, and returns the replies.
+    pub fn exchange<E: Engine>(plugin: &mut Plugin<E>, requests: &[(&str, Value)]) -> Vec<Value> {
+        let mut input = Vec::new();
+        for (id, (method, params)) in requests.iter().enumerate() {
+            let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            write_frame(&mut input, &Frame::Json(message)).unwrap();
+        }
+        let mut output = Vec::new();
+        serve(&mut input.as_slice(), &mut output, plugin).unwrap();
+        let mut reader = output.as_slice();
+        let mut replies = Vec::new();
+        while let Some(Frame::Json(reply)) = read_frame(&mut reader).unwrap() {
+            replies.push(reply);
+        }
+        replies
     }
 
     /// Runs one dictation of `samples` with the params of
@@ -974,6 +1040,104 @@ mod tests {
         assert_eq!(detected(), "ht");
         assert_eq!(detected(), "de-CH");
         assert_eq!(detected(), Value::Null);
+    }
+
+    /// Language models that echo the request.
+    #[derive(Clone)]
+    struct Echo;
+
+    impl tw_cloud_llm::Service for Echo {
+        fn plugin_id(&self) -> &'static str {
+            "com.typewhisper.fake"
+        }
+        fn provider_id(&self) -> &'static str {
+            "Fake"
+        }
+        fn name(&self) -> &'static str {
+            "Fake AI"
+        }
+        fn models(&self) -> &'static [tw_cloud_llm::Model] {
+            &[tw_cloud_llm::Model {
+                id: "echo",
+                name: "Echo",
+            }]
+        }
+        fn default_model(&self) -> &'static str {
+            "echo"
+        }
+        fn send(&self, request: &tw_cloud_llm::Request<'_>) -> Result<String, tw_cloud_llm::Error> {
+            if request.user_text == "fail" {
+                return Err(tw_cloud_llm::Error::from_status(401, "{}"));
+            }
+            Ok(format!(
+                "{} {}: {}",
+                request.api_key, request.model, request.user_text
+            ))
+        }
+    }
+
+    #[test]
+    fn offers_the_language_models_next_to_the_transcription() {
+        use super::testing::exchange;
+        use tw_plugin_protocol::{LLM_PROCESS, LlmProvider};
+
+        let fake = Fake::default();
+        fake.answers.lock().unwrap().push(said("Hallo."));
+        let mut plugin =
+            Plugin::with_language_models(fake, tw_cloud_llm::LanguageModels::new(Echo));
+        let process = |text: &str| {
+            (
+                LLM_PROCESS,
+                json!({"providerId": "Fake", "systemPrompt": "", "userText": text}),
+            )
+        };
+        let replies = exchange(
+            &mut plugin,
+            &[
+                ("initialize", json!({"protocolVersion": PROTOCOL_VERSION})),
+                (
+                    SETTINGS_UPDATE,
+                    json!({"values": {"selectedModel": "wide"}, "secrets": {"api-key": "k"}}),
+                ),
+                process("hello"),
+                process("fail"),
+            ],
+        );
+        let info = &replies[0]["result"];
+        assert_eq!(
+            info["capabilities"],
+            json!(["transcription", "llm", "settings"])
+        );
+        assert_eq!(info["models"][0]["id"], "fast");
+        let providers = LlmProvider::list(info);
+        assert_eq!(
+            (providers[0].id.as_str(), providers[0].ready),
+            ("Fake", false)
+        );
+        let configured = &replies[1]["result"];
+        assert_eq!(configured["configured"], true);
+        assert!(LlmProvider::list(configured)[0].ready);
+        assert_eq!(replies[2]["result"], json!({"text": "k echo: hello"}));
+        assert_eq!(replies[3]["error"]["code"], TRANSCRIPTION_FAILED);
+        assert_eq!(replies[3]["error"]["data"]["kind"], "authentication");
+        // The transcription goes on as before.
+        assert_eq!(plugin.model().id, "wide");
+        let reply = dictate(&mut plugin, json!({"requestId": "a"}), &[0.1; 10]);
+        assert_eq!(reply["result"]["text"], "Hallo.");
+
+        // Without language models, there are none to list or ask.
+        let mut plain = Plugin::new(Fake::default());
+        let replies = exchange(
+            &mut plain,
+            &[
+                ("initialize", json!({"protocolVersion": PROTOCOL_VERSION})),
+                (SETTINGS_UPDATE, json!({"secrets": {"api-key": "k"}})),
+                process("hello"),
+            ],
+        );
+        assert!(replies[0]["result"].get("llmProviders").is_none());
+        assert_eq!(replies[1]["result"], json!({"configured": true}));
+        assert_eq!(replies[2]["error"]["code"], -32601);
     }
 
     #[test]

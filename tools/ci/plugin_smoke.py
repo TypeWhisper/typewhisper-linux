@@ -3,7 +3,8 @@
 
     plugin_smoke.py <plugin-folder> [<executable>...]
 
-The folder holds the plugin's manifest.json. CI runs this inside the Flatpak sandbox: it
+The folder holds the plugin's manifest.json. A plugin whose manifest names language models
+(`llm`) must offer them in its answer, so that a manifest and a build that disagree fail. CI runs this inside the Flatpak sandbox: it
 passes only if the add-on is mounted where the app looks for it and the executable finds
 its libraries there. Executables given after the folder run instead of the manifest's, for
 an add-on with several builds of a plugin that its executable chooses from.
@@ -53,6 +54,8 @@ def check(manifest, executable):
                       {"protocolVersion": manifest["protocolVersion"], "hostVersion": manifest["minHostVersion"]})
         if result.get("pluginId") != manifest["id"]:
             sys.exit(f"initialize: expected plugin {manifest['id']}, got {result}")
+        if "llm" in manifest.get("categories", []):
+            check_language_models(result)
         call(process, 2, "shutdown", {})
         code = process.wait()
     finally:
@@ -63,6 +66,15 @@ def check(manifest, executable):
         sys.exit(f"the plugin exited with code {code}")
     print(f"{manifest['id']} {manifest['version']} ({os.path.basename(executable)}) answers initialize "
           "and shuts down")
+
+
+def check_language_models(result):
+    if "llm" not in result.get("capabilities", []):
+        sys.exit(f"initialize: the manifest names language models, but the plugin offers none: {result}")
+    providers = result.get("llmProviders")
+    if not isinstance(providers, list) or not all(
+            isinstance(p, dict) and p.get("id") and isinstance(p.get("models", []), list) for p in providers):
+        sys.exit(f"initialize: no valid list of language model providers: {result}")
 
 
 if __name__ == "__main__":

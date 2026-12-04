@@ -1,6 +1,6 @@
 [package]
 name = "tw-plugin-mistral"
-description = "Mistral cloud transcription plugin for TypeWhisper, with the Voxtral Mini Transcribe 3 and Voxtral Small Transcribe 3 models"
+description = "Mistral cloud plugin for TypeWhisper: transcription with the Voxtral Mini Transcribe 3 and Voxtral Small Transcribe 3 models, and chat models for workflows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 tw-cloud-plugin.workspace = true
 tw-openai-transcription.workspace = true
+tw-cloud-llm.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+tw-plugin-protocol.workspace = true

@@ -8,6 +8,11 @@ use crate::testing::exchange;
 struct Fake {
     sent: Arc<Mutex<Vec<String>>>,
     fetched: Arc<Mutex<u32>>,
+    /// Like OpenAI: workflows set no temperature, the plugin's setting does,
+    /// and the model and effort decide what goes out.
+    own_temperature: bool,
+    /// What the list names, instead of the usual one.
+    listed: Option<Vec<FetchedModel>>,
 }
 
 const FAKE_MODELS: &[Model] = &[
@@ -55,6 +60,18 @@ impl Service for Fake {
     fn max_temperature(&self) -> f64 {
         1.0
     }
+    fn takes_temperature(&self) -> bool {
+        !self.own_temperature
+    }
+    fn temperature(&self, _model: &str, effort: Option<&str>, chosen: Option<f64>) -> Option<f64> {
+        if !self.own_temperature {
+            return chosen;
+        }
+        match chosen {
+            Some(value) => (effort != Some("high")).then_some(value),
+            None => Some(0.3),
+        }
+    }
     fn request_timeout(&self, _model: &str, effort: Option<&str>) -> Duration {
         Duration::from_secs(if effort == Some("high") { 120 } else { 60 })
     }
@@ -64,15 +81,12 @@ impl Service for Fake {
     fn fetch_models(&self, api_key: &str) -> Option<Result<Vec<FetchedModel>, Error>> {
         assert_eq!(api_key, "secret");
         *self.fetched.lock().unwrap() += 1;
+        if let Some(listed) = &self.listed {
+            return Some(Ok(listed.clone()));
+        }
         Some(Ok(vec![
-            FetchedModel {
-                id: "new".into(),
-                name: "New".into(),
-            },
-            FetchedModel {
-                id: "thinker".into(),
-                name: "Thinker 2".into(),
-            },
+            FetchedModel::new("new", "New"),
+            FetchedModel::new("thinker", "Thinker 2"),
         ]))
     }
     fn send(&self, request: &Request<'_>) -> Result<String, Error> {
@@ -219,6 +233,108 @@ fn falls_back_on_the_plugin_settings() {
     // A saved model the list no longer offers counts no more.
     let gone = configured(json!({"selectedLLMModel": "gone"}));
     assert_eq!(gone.provider().default_model.as_deref(), Some("thinker"));
+}
+
+#[test]
+fn lets_the_service_decide_the_temperature_it_sends() {
+    let configure = |values: Value| {
+        let mut models = LanguageModels::new(Fake {
+            own_temperature: true,
+            ..Fake::default()
+        });
+        let settings = json!({"values": values, "secrets": {"api-key": "secret"}});
+        models.configure(&serde_json::from_value(settings).unwrap());
+        models
+    };
+    let models = configure(json!({}));
+    assert!(!models.provider().temperature);
+    // The workflow's temperature counts not; the service's choice does.
+    let custom = json!({"model": "thinker", "temperature": {"mode": "custom", "value": 0.9}});
+    process(&models, custom.clone()).unwrap();
+    assert_eq!(last_sent(&models), "thinker Some(0.3) None 60s hello");
+    // The plugin's setting goes to the service, which drops it for a high effort.
+    let models = configure(json!({"llmTemperatureMode": "custom", "llmTemperatureValue": 1.5}));
+    process(&models, custom).unwrap();
+    assert_eq!(last_sent(&models), "thinker Some(1.0) None 60s hello");
+    process(&models, json!({"model": "thinker", "effort": "high"})).unwrap();
+    assert_eq!(last_sent(&models), "thinker None Some(\"high\") 120s hello");
+}
+
+#[test]
+fn offers_the_efforts_a_fetched_list_names() {
+    let dir = std::env::temp_dir().join(format!("tw-cloud-llm-listed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let listed = vec![
+        FetchedModel {
+            efforts: vec!["minimal".into(), "low".into(), "high".into()],
+            default_effort: Some("low".into()),
+            ..FetchedModel::new("router/reasoner", "Reasoner")
+        },
+        FetchedModel {
+            // A default the model does not list counts as none.
+            efforts: vec!["high".into()],
+            default_effort: Some("max".into()),
+            ..FetchedModel::new("router/odd", "Odd")
+        },
+        FetchedModel::new("router/plain", "Plain"),
+        // The plugin's own efforts win over the list's.
+        FetchedModel {
+            efforts: vec!["max".into()],
+            ..FetchedModel::new("thinker", "Thinker")
+        },
+    ];
+    let mut models = LanguageModels::new(Fake {
+        listed: Some(listed),
+        ..Fake::default()
+    });
+    models.initialize(&json!({"dataDir": dir}));
+    let settings = json!({"values": {"reasoningEfforts": {"router/odd": "high", "router/plain": "high"}},
+                          "secrets": {"api-key": "secret"}});
+    models.configure(&serde_json::from_value(settings).unwrap());
+    models.refresh_models();
+    models.models.wait();
+    let provider = models.provider();
+    let efforts = |i: usize| -> Vec<String> {
+        provider.models[i]
+            .efforts
+            .iter()
+            .flatten()
+            .map(|e| e.id.clone())
+            .collect()
+    };
+    assert_eq!(efforts(0), ["minimal", "low", "high"]);
+    assert_eq!(provider.models[0].default_effort.as_deref(), Some("low"));
+    assert_eq!(efforts(1), ["high"]);
+    assert_eq!(provider.models[1].default_effort.as_deref(), Some("high"));
+    assert!(efforts(2).is_empty());
+    assert_eq!(provider.models[2].default_effort, None);
+    assert_eq!(efforts(3), ["none", "low", "high"]);
+
+    // A listed effort goes out; one the model does not list stays out, and
+    // without one the request leaves the model's default to the service.
+    process(
+        &models,
+        json!({"model": "router/reasoner", "effort": "minimal"}),
+    )
+    .unwrap();
+    assert_eq!(
+        last_sent(&models),
+        "router/reasoner None Some(\"minimal\") 60s hello"
+    );
+    process(
+        &models,
+        json!({"model": "router/reasoner", "effort": "max"}),
+    )
+    .unwrap();
+    assert_eq!(last_sent(&models), "router/reasoner None None 60s hello");
+    process(&models, json!({"model": "router/odd"})).unwrap();
+    assert_eq!(
+        last_sent(&models),
+        "router/odd None Some(\"high\") 120s hello"
+    );
+    process(&models, json!({"model": "router/plain", "effort": "high"})).unwrap();
+    assert_eq!(last_sent(&models), "router/plain None None 60s hello");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

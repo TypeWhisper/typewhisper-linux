@@ -3,7 +3,7 @@
   <id>com.typewhisper.TypeWhisper.Plugin.OpenAI</id>
   <extends>com.typewhisper.TypeWhisper</extends>
   <name translate="no">OpenAI</name>
-  <summary>Cloud speech recognition with OpenAI</summary>
+  <summary>Cloud speech recognition and language models with OpenAI</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <developer id="com.typewhisper">

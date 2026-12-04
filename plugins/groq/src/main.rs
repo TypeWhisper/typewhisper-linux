@@ -102,12 +102,7 @@ impl Plugin {
     /// in a failure, or any other request.
     fn answer(&mut self, method: &str, params: &Value) -> Result<Value, Value> {
         if method == LLM_PROCESS {
-            let answer = self.llm.process(params).map_err(|error| {
-                eprintln!("Groq: {error}");
-                error.to_rpc()
-            });
-            self.llm.refresh_models();
-            return answer;
+            return self.llm.answer(params);
         }
         self.handle(method, params).map_err(rpc_error)
     }

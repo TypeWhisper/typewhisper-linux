@@ -10,12 +10,17 @@
 //!
 //! As on macOS, a service may list its models: the plugin then keeps the
 //! list in its data folder, fetches it after the first request with a key
-//! and again once a day, and offers it in place of its own list.
+//! and again once a day, and offers it in place of its own list. A list can
+//! name each model's efforts, as OpenRouter's does.
+//!
+//! A plugin that also transcribes hands its [`LanguageModels`] to its own
+//! loop as a [`Part`].
 
 pub mod chat;
 mod error;
 mod http;
 mod models;
+pub mod responses;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -136,14 +141,24 @@ pub trait Service {
     }
 
     /// The effort chosen for `model` in the macOS plugin's settings: by
-    /// model in [`REASONING_EFFORTS`], as Groq and Cerebras keep it.
+    /// model in [`REASONING_EFFORTS`], as Groq and Cerebras keep it. One
+    /// the model does not take counts as none.
     fn saved_effort<'a>(&self, settings: &'a Values, model: &str) -> Option<&'a str> {
         settings.get(REASONING_EFFORTS)?.get(model)?.as_str()
     }
 
-    /// Whether requests take a temperature.
+    /// Whether a workflow may set the temperature. The plugin's own setting
+    /// still reaches [`Service::temperature`] when it may not.
     fn takes_temperature(&self) -> bool {
         true
+    }
+
+    /// The temperature a request with `model` and `effort` sends, from the
+    /// one `chosen` by the workflow or the plugin's settings, if any, within
+    /// 0 and [`Service::max_temperature`]. `None` leaves the service's own.
+    fn temperature(&self, model: &str, effort: Option<&str>, chosen: Option<f64>) -> Option<f64> {
+        let _ = (model, effort);
+        chosen.filter(|_| self.takes_temperature())
     }
 
     /// The highest temperature the service takes.
@@ -205,6 +220,13 @@ pub fn effort_name(effort: &str) -> &str {
     }
 }
 
+/// The efforts of a model the provider lists: the plugin's own, else those
+/// of the fetched list.
+struct ModelEfforts {
+    ids: Vec<String>,
+    service_default: Option<String>,
+}
+
 /// The plugin's side of the language model requests, around a [`Service`].
 pub struct LanguageModels<S> {
     service: S,
@@ -247,27 +269,52 @@ impl<S: Service> LanguageModels<S> {
     /// The models on offer: the fetched list, else the plugin's own. A list
     /// fetched before the service retired a model can still hold it; it
     /// offers the successor in its place, once, as macOS does.
-    fn model_list(&self) -> Vec<(String, String)> {
+    fn model_list(&self) -> Vec<FetchedModel> {
         let fetched = self.models.models();
         if fetched.is_empty() {
             return self
                 .service
                 .models()
                 .iter()
-                .map(|m| (m.id.to_owned(), m.name.to_owned()))
+                .map(|m| FetchedModel::new(m.id, m.name))
                 .collect();
         }
-        let mut listed: Vec<(String, String)> = Vec::with_capacity(fetched.len());
+        let mut listed: Vec<FetchedModel> = Vec::with_capacity(fetched.len());
         for model in fetched {
-            let (id, name) = match self.service.successor(&model.id) {
-                Some(successor) => (successor.to_owned(), self.model_name(successor)),
-                None => (model.id, model.name),
+            let model = match self.service.successor(&model.id) {
+                Some(successor) => FetchedModel::new(successor, self.model_name(successor)),
+                None => model,
             };
-            if !listed.iter().any(|(listed, _)| *listed == id) {
-                listed.push((id, name));
+            if !listed.iter().any(|listed| listed.id == model.id) {
+                listed.push(model);
             }
         }
         listed
+    }
+
+    /// The efforts `model` takes: the plugin's own, else those its entry in
+    /// the list names.
+    fn efforts(&self, model: &str, listed: Option<&FetchedModel>) -> ModelEfforts {
+        let own = self.service.efforts(model);
+        if !own.ids.is_empty() {
+            return ModelEfforts {
+                ids: own.ids.iter().map(|e| (*e).to_owned()).collect(),
+                service_default: own.service_default.map(str::to_owned),
+            };
+        }
+        match listed {
+            Some(listed) if !listed.efforts.is_empty() => ModelEfforts {
+                ids: listed.efforts.clone(),
+                service_default: listed
+                    .default_effort
+                    .clone()
+                    .filter(|e| listed.efforts.contains(e)),
+            },
+            _ => ModelEfforts {
+                ids: Vec::new(),
+                service_default: None,
+            },
+        }
     }
 
     /// The name the plugin gives a model it knows, else its ID.
@@ -282,9 +329,8 @@ impl<S: Service> LanguageModels<S> {
 
     /// The model a request without one uses: the one chosen in the settings
     /// while the list still offers it, as on macOS, else the default.
-    fn default_model(&self) -> String {
-        let models = self.model_list();
-        let offered = |id: &str| models.iter().any(|(m, _)| m == id);
+    fn default_model(&self, models: &[FetchedModel]) -> String {
+        let offered = |id: &str| models.iter().any(|m| m.id == id);
         if let Some(saved) = self.setting(SELECTED_LLM_MODEL) {
             let saved = self.service.successor(saved).unwrap_or(saved);
             if offered(saved) {
@@ -295,7 +341,7 @@ impl<S: Service> LanguageModels<S> {
         if offered(default) || models.is_empty() {
             default.to_owned()
         } else {
-            models[0].0.clone()
+            models[0].id.clone()
         }
     }
 
@@ -309,19 +355,15 @@ impl<S: Service> LanguageModels<S> {
 
     /// The effort chosen for `model` in the plugin's settings, if the
     /// model takes it.
-    fn saved_effort(&self, model: &str) -> Option<&str> {
+    fn saved_effort(&self, model: &str, efforts: &ModelEfforts) -> Option<&str> {
         let saved = self.service.saved_effort(&self.values, model)?.trim();
-        self.service
-            .efforts(model)
-            .ids
-            .contains(&saved)
-            .then_some(saved)
+        efforts.ids.iter().any(|e| e == saved).then_some(saved)
     }
 
-    fn choices(&self, ids: &[&str]) -> Vec<LlmChoice> {
+    fn choices(&self, ids: &[String]) -> Vec<LlmChoice> {
         ids.iter()
             .map(|id| LlmChoice {
-                id: (*id).to_owned(),
+                id: id.clone(),
                 name: self.service.effort_name(id),
             })
             .collect()
@@ -329,19 +371,20 @@ impl<S: Service> LanguageModels<S> {
 
     /// The provider as `llmProviders` lists it.
     pub fn provider(&self) -> LlmProvider {
-        let models = self
-            .model_list()
+        let listed = self.model_list();
+        let default_model = self.default_model(&listed);
+        let models = listed
             .into_iter()
-            .map(|(id, name)| {
-                let efforts = self.service.efforts(&id);
+            .map(|model| {
+                let efforts = self.efforts(&model.id, Some(&model));
                 LlmModel {
-                    efforts: Some(self.choices(efforts.ids)),
+                    efforts: Some(self.choices(&efforts.ids)),
                     default_effort: self
-                        .saved_effort(&id)
-                        .or(efforts.service_default)
-                        .map(str::to_owned),
-                    id,
-                    name,
+                        .saved_effort(&model.id, &efforts)
+                        .map(str::to_owned)
+                        .or(efforts.service_default),
+                    id: model.id,
+                    name: model.name,
                 }
             })
             .collect();
@@ -349,7 +392,7 @@ impl<S: Service> LanguageModels<S> {
             id: self.service.provider_id().to_owned(),
             name: self.service.name().to_owned(),
             models,
-            default_model: Some(self.default_model()),
+            default_model: Some(default_model),
             efforts: Vec::new(),
             default_effort: None,
             temperature: self.service.takes_temperature(),
@@ -358,13 +401,18 @@ impl<S: Service> LanguageModels<S> {
         }
     }
 
-    /// The temperature a request sends: the request's, else the one in the
-    /// plugin's settings, which by default leaves the service's own.
-    fn temperature(&self, requested: Option<Temperature>) -> Option<f64> {
-        if !self.service.takes_temperature() {
-            return None;
-        }
-        let value = match requested {
+    /// The temperature a request sends: the workflow's, where the service
+    /// lets workflows set it, else the one in the plugin's settings, which by
+    /// default leaves the service's own; then as [`Service::temperature`]
+    /// decides for the model and effort.
+    fn temperature(
+        &self,
+        model: &str,
+        effort: Option<&str>,
+        requested: Option<Temperature>,
+    ) -> Option<f64> {
+        let requested = requested.filter(|_| self.service.takes_temperature());
+        let chosen = match requested {
             Some(Temperature::Custom { value }) => Some(value),
             Some(Temperature::ProviderDefault) => None,
             None => match self.setting(TEMPERATURE_MODE) {
@@ -377,9 +425,10 @@ impl<S: Service> LanguageModels<S> {
                 _ => None,
             },
         };
-        value
+        let chosen = chosen
             .filter(|v| v.is_finite())
-            .map(|v| v.clamp(0.0, self.service.max_temperature()))
+            .map(|v| v.clamp(0.0, self.service.max_temperature()));
+        self.service.temperature(model, effort, chosen)
     }
 
     /// Answers `llm.process`.
@@ -388,32 +437,47 @@ impl<S: Service> LanguageModels<S> {
             Error::new(error_kind::INVALID_REQUEST, format!("invalid request: {e}"))
         })?;
         let api_key = self.api_key.as_deref().ok_or_else(Error::no_api_key)?;
+        let listed = self.model_list();
         let model = match request.model.as_deref().map(str::trim) {
             Some(model) if !model.is_empty() => self
                 .service
                 .successor(model)
                 .map_or_else(|| model.to_owned(), str::to_owned),
-            _ => self.default_model(),
+            _ => self.default_model(&listed),
         };
         // An effort the model does not take is left out, as on macOS; so is
         // none at all, unless the settings chose one.
-        let efforts = self.service.efforts(&model);
+        let efforts = self.efforts(&model, listed.iter().find(|m| m.id == model));
         let effort = request
             .effort
             .as_deref()
-            .filter(|e| efforts.ids.contains(e))
-            .or_else(|| self.saved_effort(&model));
+            .filter(|e| efforts.ids.iter().any(|id| id == e))
+            .or_else(|| self.saved_effort(&model, &efforts));
         let text = self.service.send(&Request {
             api_key,
             model: &model,
             system_prompt: &request.system_prompt,
             user_text: &request.user_text,
-            temperature: self.temperature(request.temperature),
+            temperature: self.temperature(&model, effort, request.temperature),
             effort,
             timeout: self.service.request_timeout(&model, effort),
             settings: &self.values,
         })?;
         Ok(json!({"text": text}))
+    }
+
+    /// Answers `llm.process` in a plugin's loop: the text, or the JSON-RPC
+    /// error, which the log gets too. Then refreshes the model list.
+    pub fn answer(&self, params: &Value) -> Result<Value, Value>
+    where
+        S: Clone + Send + 'static,
+    {
+        let answer = self.process(params).map_err(|error| {
+            eprintln!("{}: {error}", self.service.name());
+            error.to_rpc()
+        });
+        self.refresh_models();
+        answer
     }
 
     /// Fetches the service's model list in the background when the plugin
@@ -429,6 +493,38 @@ impl<S: Service> LanguageModels<S> {
         let service = self.service.clone();
         self.models
             .refresh_if_stale(move || service.fetch_models(&key));
+    }
+}
+
+/// The language models of a plugin that also transcribes, as its own loop
+/// calls them: `initialize`, `settings.update`, `llmProviders` in their
+/// answers, and `llm.process`.
+pub trait Part {
+    /// Takes the params of `initialize`.
+    fn initialize(&mut self, params: &Value);
+    /// Takes the settings of `settings.update`.
+    fn configure(&mut self, settings: &PluginSettings);
+    /// The provider for `llmProviders`.
+    fn provider(&self) -> LlmProvider;
+    /// Answers `llm.process` with the result or the JSON-RPC error.
+    fn answer(&self, params: &Value) -> Result<Value, Value>;
+}
+
+impl<S: Service + Clone + Send + 'static> Part for LanguageModels<S> {
+    fn initialize(&mut self, params: &Value) {
+        LanguageModels::initialize(self, params);
+    }
+
+    fn configure(&mut self, settings: &PluginSettings) {
+        LanguageModels::configure(self, settings);
+    }
+
+    fn provider(&self) -> LlmProvider {
+        LanguageModels::provider(self)
+    }
+
+    fn answer(&self, params: &Value) -> Result<Value, Value> {
+        LanguageModels::answer(self, params)
     }
 }
 
@@ -467,14 +563,7 @@ impl<S: Service + Clone + Send + 'static> Plugin<S> {
                     "llmProviders": [self.models.provider()]
                 }))
             }
-            LLM_PROCESS => {
-                let answer = self.models.process(params).map_err(|error| {
-                    eprintln!("{}: {error}", self.models.service().name());
-                    error.to_rpc()
-                });
-                self.models.refresh_models();
-                answer
-            }
+            LLM_PROCESS => self.models.answer(params),
             "shutdown" => Ok(json!({})),
             other => Err(rpc_error(-32601, &format!("unknown method {other}"))),
         }
@@ -528,7 +617,9 @@ pub fn error_data(error: &Error) -> ErrorData {
     }
 }
 
-/// A stand-in for a service, for the plugins' tests.
+/// A stand-in for a service, for the plugins' tests, which turn on the
+/// `testing` feature in their dev-dependencies.
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 #[cfg(test)]

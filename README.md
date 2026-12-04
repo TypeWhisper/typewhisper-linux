@@ -80,7 +80,7 @@ runs it as `flatpak run com.typewhisper.TypeWhisper <command>`.
 | `crates/tw-plugin-host` | Finds installed plugins, starts them and calls them |
 | `crates/tw-plugin-catalog` | Reads and checks the plugin catalog and picks how this installation gets each plugin; the format is in [docs/plugin-catalog.md](docs/plugin-catalog.md) |
 | `crates/tw-openai-transcription` | Speech to text over OpenAI-style `/audio/transcriptions` endpoints, shared by the cloud plugins |
-| `crates/tw-cloud-plugin` | The plugin process of the cloud transcription plugins: settings, recording, long recordings in parts |
+| `crates/tw-cloud-plugin` | The plugin process of the cloud transcription plugins: settings, recording, long recordings in parts, and the language models of those that also offer them |
 | `crates/tw-cloud-llm` | The language models of the cloud plugins: requests to their services, model lists and the plugin process of a plugin that has only language models |
 | `crates/tw-openai-compatible` | Server profiles of the OpenAI-compatible engine and the rules its requests follow, shared by the app and the plugin |
 | `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |
@@ -91,15 +91,15 @@ runs it as `flatpak run com.typewhisper.TypeWhisper <command>`.
 | `plugins/cohere` | Cohere Transcribe, as a plugin process |
 | `plugins/deepgram` | Deepgram's Nova models, as a plugin process |
 | `plugins/elevenlabs` | ElevenLabs' Scribe models, as a plugin process |
-| `plugins/gemini` | Google's Gemini Transcribe, as a plugin process |
+| `plugins/gemini` | Google's Gemini Transcribe and Gemini's language models, as a plugin process |
 | `plugins/gladia` | Gladia's speech to text, as a plugin process |
 | `plugins/groq` | Groq's hosted Whisper models and language models, as a plugin process |
-| `plugins/mistral` | Mistral's Voxtral transcription models, as a plugin process |
-| `plugins/openai` | OpenAI's transcription models, such as GPT Transcribe, as a plugin process |
-| `plugins/openrouter` | Speech to text models of OpenRouter's providers, such as Whisper and Chirp, as a plugin process |
+| `plugins/mistral` | Mistral's Voxtral transcription models and chat models, as a plugin process |
+| `plugins/openai` | OpenAI's transcription models, such as GPT Transcribe, and its language models, as a plugin process |
+| `plugins/openrouter` | Speech to text and language models of OpenRouter's providers, such as Whisper and Chirp, as a plugin process |
 | `plugins/openai-compatible` | Any server with OpenAI's API (LM Studio, Ollama, vLLM, OpenAI, Azure): transcription in batch or over the Realtime WebSocket, and language models |
 | `plugins/speechmatics` | Speechmatics' batch speech to text, as a plugin process |
-| `plugins/xai` | xAI's Grok speech to text, as a plugin process |
+| `plugins/xai` | xAI's Grok speech to text and Grok language models, as a plugin process |
 | `gnome-shell-extension` | Indicator overlay, status menu and focused-app reporting on GNOME |
 | `packaging` | Flatpak manifests, `.deb` and `.rpm` packages, desktop file, AppStream metadata |
 | `tools` | Headless VM sessions, probes for portal behaviour, Flatpak helpers |
@@ -174,8 +174,9 @@ dictate with it instead of Parakeet, or a cloud service such as Groq or OpenAI
 with your API key. For a
 server with OpenAI's API, such as LM Studio, Ollama or vLLM, add a profile
 under OpenAI Compatible, then pick OpenAI Compatible and the profile under
-Engine. Workflows use the language models of Claude, Cerebras, Groq or an
-OpenAI Compatible profile once their plugin has an API key.
+Engine. Workflows use the language models of Claude, Cerebras, Gemini, Groq,
+Mistral, OpenAI, OpenRouter, xAI or an OpenAI Compatible profile once their
+plugin has an API key.
 
 Flatpak:
 
@@ -207,7 +208,7 @@ manifests in `packaging/flatpak/`:
 | `com.typewhisper.TypeWhisper.Plugin.Mistral` | Mistral's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.OpenAI` | OpenAI's cloud |
 | `com.typewhisper.TypeWhisper.Plugin.OpenAICompatible` | A server with OpenAI's API, such as LM Studio |
-| `com.typewhisper.TypeWhisper.Plugin.OpenRouter` | The speech to text models on OpenRouter |
+| `com.typewhisper.TypeWhisper.Plugin.OpenRouter` | The speech to text and language models on OpenRouter |
 | `com.typewhisper.TypeWhisper.Plugin.Speechmatics` | Speechmatics' cloud |
 | `com.typewhisper.TypeWhisper.Plugin.XAI` | xAI's cloud |
 

@@ -2612,6 +2612,7 @@ name = "tw-cloud-plugin"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tw-cloud-llm",
  "tw-openai-transcription",
  "tw-plugin-protocol",
 ]
@@ -2740,8 +2741,10 @@ name = "tw-plugin-gemini"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tw-cloud-llm",
  "tw-cloud-plugin",
  "tw-openai-transcription",
+ "tw-plugin-protocol",
 ]
 
 [[package]]
@@ -2776,8 +2779,10 @@ name = "tw-plugin-mistral"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tw-cloud-llm",
  "tw-cloud-plugin",
  "tw-openai-transcription",
+ "tw-plugin-protocol",
 ]
 
 [[package]]
@@ -2785,8 +2790,10 @@ name = "tw-plugin-openai"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tw-cloud-llm",
  "tw-cloud-plugin",
  "tw-openai-transcription",
+ "tw-plugin-protocol",
 ]
 
 [[package]]
@@ -2808,8 +2815,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "serde_json",
+ "tw-cloud-llm",
  "tw-cloud-plugin",
  "tw-openai-transcription",
+ "tw-plugin-protocol",
 ]
 
 [[package]]
@@ -2860,8 +2869,10 @@ name = "tw-plugin-xai"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tw-cloud-llm",
  "tw-cloud-plugin",
  "tw-openai-transcription",
+ "tw-plugin-protocol",
 ]
 
 [[package]]
