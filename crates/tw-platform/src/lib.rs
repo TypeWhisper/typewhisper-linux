@@ -5,7 +5,6 @@
 
 pub mod accessibility;
 pub mod audio;
-pub mod audio_file;
 pub mod autostart;
 pub mod data_control;
 pub mod decode;

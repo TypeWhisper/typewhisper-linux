@@ -89,8 +89,10 @@ Where this app differs from the others:
   accepted and has no effect yet.
 - As on macOS, transcriptions are not saved to History; dictations started
   through the API are, as those of the hotkeys.
-- WAV files are read directly; other formats (FLAC, Ogg, MP3 and what else
-  libsndfile reads) go through libsndfile.
+- GStreamer reads the audio, as on File Transcription: every audio and video
+  format its installed plugins read, whatever the file's extension. macOS
+  refuses a local file whose extension it does not list. Audio that cannot be
+  read gets 500 "Transcription failed: …", as on macOS.
 - `workflow_id` on `/v1/dictation/start` gets 404, as no workflows exist yet.
 
 ## Managed settings

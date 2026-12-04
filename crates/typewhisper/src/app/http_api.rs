@@ -10,11 +10,13 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Map, Value, json};
+use tw_platform::decode;
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::settings::{self, Settings};
 use tw_plugin_protocol::TranscriptionOptions;
@@ -1159,18 +1161,33 @@ async fn await_model(app: &Rc<App>) {
     }
 }
 
+/// Reads the audio of a file as the engines take it, through GStreamer as on
+/// File Transcription. It blocks until the whole file is read, so it runs on
+/// a worker thread. Audio it cannot read gets the answer of the macOS app.
+fn read_audio(path: &Path) -> Result<Vec<f32>, Response> {
+    match decode::decode(path, &AtomicBool::new(false), |_| {}) {
+        Ok(samples) if samples.is_empty() => Err(Response::error(400, "Empty audio data")),
+        Ok(samples) => Ok(samples),
+        Err(error) => Err(Response::error(
+            500,
+            &format!("Transcription failed: {error}"),
+        )),
+    }
+}
+
 async fn transcribe_held(app: &Rc<App>, source: Source, options: &Options) -> Response {
     let path = source.path().to_owned();
-    let samples =
-        gio::spawn_blocking(move || tw_platform::audio_file::read_for_transcription(&path))
-            .await
-            .unwrap_or_else(|_| Err("the audio could not be read".into()));
+    let samples = gio::spawn_blocking(move || read_audio(&path))
+        .await
+        .unwrap_or_else(|_| {
+            Err(Response::error(
+                500,
+                "Transcription failed: the audio could not be read",
+            ))
+        });
     let samples = match samples {
-        Ok(samples) if samples.is_empty() => return Response::error(400, "Empty audio data"),
         Ok(samples) => samples,
-        Err(error) => {
-            return Response::error(422, &format!("The audio could not be read: {error}"));
-        }
+        Err(refusal) => return refusal,
     };
     // The engine may have changed while the file was read.
     if !app.setup.borrow().can_dictate() {
@@ -1664,6 +1681,158 @@ mod tests {
         assert_eq!(size_description(0), "");
         assert_eq!(size_description(75_000_000), "75 MB");
         assert_eq!(size_description(1_600_000_000), "1.6 GB");
+    }
+
+    /// A WAV file with a format chunk in `code` and `bits`, as the macOS and
+    /// Windows apps write them, with a list chunk before the samples.
+    fn wav(code: u16, bits: u16, channels: u16, rate: u32, data: &[u8]) -> Vec<u8> {
+        let block = channels * bits / 8;
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend((4 + 24 + 12 + 8 + data.len() as u32).to_le_bytes());
+        bytes.extend(b"WAVEfmt \x10\0\0\0");
+        bytes.extend(code.to_le_bytes());
+        bytes.extend(channels.to_le_bytes());
+        bytes.extend(rate.to_le_bytes());
+        bytes.extend((rate * u32::from(block)).to_le_bytes());
+        bytes.extend(block.to_le_bytes());
+        bytes.extend(bits.to_le_bytes());
+        bytes.extend(b"LIST\x04\0\0\0abcd");
+        bytes.extend(b"data");
+        bytes.extend((data.len() as u32).to_le_bytes());
+        bytes.extend(data);
+        bytes
+    }
+
+    fn le<const N: usize>(samples: impl IntoIterator<Item = [u8; N]>) -> Vec<u8> {
+        samples.into_iter().flatten().collect()
+    }
+
+    /// Reads `bytes` as an upload named `name`.
+    fn read_upload(name: &str, bytes: &[u8]) -> Result<Vec<f32>, Response> {
+        let dir = std::env::temp_dir().join(format!("tw-api-audio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let read = read_audio(&path);
+        let _ = std::fs::remove_file(&path);
+        read
+    }
+
+    #[track_caller]
+    fn assert_samples(read: Result<Vec<f32>, Response>, expected: &[f32]) {
+        let Ok(samples) = read else {
+            panic!("not read");
+        };
+        assert_eq!(samples.len(), expected.len(), "{samples:?}");
+        for (sample, expected) in samples.iter().zip(expected) {
+            assert!((sample - expected).abs() < 1e-4, "{samples:?}");
+        }
+    }
+
+    #[test]
+    fn reads_the_files_and_sample_formats_it_read_before_gstreamer() {
+        let i16s = |s: &[i16]| le(s.iter().map(|s| s.to_le_bytes()));
+        assert_samples(
+            read_upload("16.wav", &wav(1, 16, 1, 16_000, &i16s(&[0, 16384, -16384]))),
+            &[0.0, 0.5, -0.5],
+        );
+        // 8-bit samples are unsigned.
+        assert_samples(
+            read_upload("8.wav", &wav(1, 8, 1, 16_000, &[128, 192])),
+            &[0.0, 0.5],
+        );
+        let s24 = [0x00, 0x00, 0x40, 0x00, 0x00, 0xC0];
+        assert_samples(
+            read_upload("24.wav", &wav(1, 24, 1, 16_000, &s24)),
+            &[0.5, -0.5],
+        );
+        let s32 = le([1i32 << 30, -(1 << 30)].map(i32::to_le_bytes));
+        assert_samples(
+            read_upload("32.wav", &wav(1, 32, 1, 16_000, &s32)),
+            &[0.5, -0.5],
+        );
+        let f64s = le([0.25f64, -0.25].map(f64::to_le_bytes));
+        assert_samples(
+            read_upload("f64.wav", &wav(3, 64, 1, 16_000, &f64s)),
+            &[0.25, -0.25],
+        );
+        // Stereo is mixed down: left 0.5, right 0.25.
+        let stereo = le([0.5f32, 0.25, 0.5, 0.25].map(f32::to_le_bytes));
+        assert_samples(
+            read_upload("stereo.wav", &wav(3, 32, 2, 16_000, &stereo)),
+            &[0.375, 0.375],
+        );
+
+        // The extensible format names the real one at the start of its
+        // subformat GUID.
+        let mut extensible = b"RIFF\x3e\0\0\0WAVEfmt \x28\0\0\0".to_vec();
+        extensible.extend(0xFFFEu16.to_le_bytes());
+        extensible.extend(1u16.to_le_bytes());
+        extensible.extend(16_000u32.to_le_bytes());
+        extensible.extend(32_000u32.to_le_bytes());
+        extensible.extend(2u16.to_le_bytes());
+        extensible.extend(16u16.to_le_bytes());
+        extensible.extend(22u16.to_le_bytes());
+        extensible.extend(16u16.to_le_bytes());
+        extensible.extend(4u32.to_le_bytes());
+        extensible.extend(b"\x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71");
+        extensible.extend(b"data\x02\0\0\0");
+        extensible.extend(16384i16.to_le_bytes());
+        assert_samples(read_upload("extensible.wav", &extensible), &[0.5]);
+
+        // Files written while recording may give no size for their samples,
+        // or a wrong one; the samples run to the end of the file.
+        let halves = le([16384i16; 2].map(i16::to_le_bytes));
+        for size in [0, u32::MAX] {
+            let mut unknown = wav(1, 16, 1, 16_000, &halves);
+            let at = unknown.len() - halves.len() - 4;
+            unknown[at..at + 4].copy_from_slice(&size.to_le_bytes());
+            assert_samples(read_upload("recording.wav", &unknown), &[0.5, 0.5]);
+        }
+
+        // A Sun AU file, as libsndfile read it: 16-bit big-endian samples.
+        let mut au = b".snd".to_vec();
+        for field in [24u32, 8, 3, 16_000, 1] {
+            au.extend(field.to_be_bytes());
+        }
+        for sample in [0i16, 16384, -16384, 16384] {
+            au.extend(sample.to_be_bytes());
+        }
+        assert_samples(read_upload("tone.au", &au), &[0.0, 0.5, -0.5, 0.5]);
+    }
+
+    #[track_caller]
+    fn assert_refused(read: Result<Vec<f32>, Response>, status: u16, message: &str) {
+        let Err(response) = read else {
+            panic!("read");
+        };
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(response.status, status, "{body}");
+        let text = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(text.starts_with(message), "{text}");
+    }
+
+    #[test]
+    fn answers_audio_it_cannot_read_as_the_macos_app_does() {
+        let failed = "Transcription failed: ";
+        let words = "These are no sounds, only words in a file.\n".repeat(50);
+        assert_refused(read_upload("words.wav", words.as_bytes()), 500, failed);
+        assert_refused(read_upload("cut.wav", b"RIFF\x04\0\0\0WAVE"), 500, failed);
+        // A WAV file cut off in its samples keeps what is there.
+        let mut cut = wav(1, 16, 1, 16_000, &le([16384i16; 4].map(i16::to_le_bytes)));
+        cut.truncate(cut.len() - 3);
+        assert_samples(read_upload("short.wav", &cut), &[0.5, 0.5]);
+        // A format chunk that claims 4 GiB is not read into memory.
+        let mut huge = wav(1, 16, 1, 16_000, &[0; 8]);
+        huge[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_refused(read_upload("huge.wav", &huge), 500, failed);
+        assert_refused(
+            read_upload("silent.wav", &wav(1, 16, 1, 16_000, &[])),
+            400,
+            "Empty audio data",
+        );
+        assert_refused(read_upload("empty.wav", &[]), 500, failed);
+        assert_refused(read_audio(Path::new("/nonexistent/gone.wav")), 500, failed);
     }
 
     #[test]
