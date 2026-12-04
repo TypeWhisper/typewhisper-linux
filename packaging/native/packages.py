@@ -78,9 +78,14 @@ GSTREAMER_DEPENDS = {
         "(gstreamer1-plugins-good or gstreamer-plugins-good)",
     ],
 }
+# Bad reads W64, NIST, IRCAM, PAF and SDS through libsndfile, AIFF-C with
+# float samples and WAV with IMA ADPCM samples.
 GSTREAMER_RECOMMENDS = {
-    "deb": ["gstreamer1.0-libav"],
-    "rpm": ["(gstreamer1-plugin-libav or gstreamer-plugins-libav)"],
+    "deb": ["gstreamer1.0-libav", "gstreamer1.0-plugins-bad"],
+    "rpm": [
+        "(gstreamer1-plugin-libav or gstreamer-plugins-libav)",
+        "(gstreamer1-plugins-bad-free or gstreamer-plugins-bad)",
+    ],
 }
 
 

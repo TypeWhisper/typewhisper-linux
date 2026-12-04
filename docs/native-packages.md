@@ -47,6 +47,11 @@ and openSUSE's package names. Leap 16.0 has no gtk4-layer-shell, so the
 GStreamer's plugins, which no soname names: both packages depend on its base
 and good plugins and recommend libav, for AAC and WMA.
 
+Both packages also recommend GStreamer's bad plugins
+(`gstreamer1.0-plugins-bad` on Debian and Ubuntu, `gstreamer1-plugins-bad-free`
+on Fedora, `gstreamer-plugins-bad` on openSUSE). They read W64, NIST, IRCAM,
+PAF and SDS files, AIFF-C with float samples and WAV with IMA ADPCM samples.
+
 The GNOME Shell extension lands in `/usr/share/gnome-shell/extensions/`,
 where GNOME Shell lists it among the system's extensions; users turn it on in
 Extensions. It runs on GNOME 48 to 51, which covers Debian 13 and Leap 16.0
