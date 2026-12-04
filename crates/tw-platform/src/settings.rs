@@ -434,6 +434,26 @@ impl Settings {
         self.save()
     }
 
+    /// Changes several values as [`Self::set_values`] does, but only if the
+    /// file can be written. If it cannot, every value keeps what it had,
+    /// also in memory, so that nothing counts as changed that was not saved.
+    pub fn set_values_if_saved(&mut self, values: Vec<(&str, Value)>) -> std::io::Result<()> {
+        let before: Vec<(String, Option<Value>)> = values
+            .iter()
+            .map(|(key, _)| ((*key).to_owned(), self.values.get(*key).cloned()))
+            .collect();
+        let saved = self.set_values(values);
+        if saved.is_err() {
+            for (key, value) in before {
+                match value {
+                    Some(value) => self.values.insert(key, value),
+                    None => self.values.remove(&key),
+                };
+            }
+        }
+        saved
+    }
+
     /// Changes a list of strings and writes the file right away.
     pub fn set_strings(&mut self, key: &str, values: &[String]) -> std::io::Result<()> {
         let list = values.iter().cloned().map(Value::String).collect();
@@ -705,6 +725,42 @@ mod tests {
         let again = Settings::load_from(path);
         assert_eq!(again.value(INPUT_DEVICE_PRIORITY_LIST), Some(&list));
         assert_eq!(again.value(SELECTED_INPUT_DEVICE_UID), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keeps_values_that_could_not_be_written_together() {
+        let dir =
+            std::env::temp_dir().join(format!("tw-settings-values-unsaved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file where the settings' folder should be, which fails even for root.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let mut settings = Settings::load_from(blocker.join("settings.json"));
+        settings
+            .values
+            .insert(SELECTED_INPUT_DEVICE_UID.to_owned(), "a".into());
+
+        let changed = settings.set_values_if_saved(vec![
+            (INPUT_DEVICE_PRIORITY_LIST, serde_json::json!(["b"])),
+            (SELECTED_INPUT_DEVICE_UID, Value::Null),
+            (PRESERVE_CLIPBOARD, Value::Bool(true)),
+            (PRESERVE_CLIPBOARD, Value::Bool(false)),
+        ]);
+        assert!(changed.is_err());
+        assert_eq!(settings.value(INPUT_DEVICE_PRIORITY_LIST), None);
+        assert_eq!(
+            settings.string(SELECTED_INPUT_DEVICE_UID).as_deref(),
+            Some("a")
+        );
+        assert_eq!(settings.value(PRESERVE_CLIPBOARD), None);
+        // `set_values` keeps what it changed in memory, as its callers expect.
+        assert!(
+            settings
+                .set_values(vec![(PRESERVE_CLIPBOARD, Value::Bool(true))])
+                .is_err()
+        );
+        assert!(settings.bool(PRESERVE_CLIPBOARD, false));
         let _ = std::fs::remove_dir_all(dir);
     }
 

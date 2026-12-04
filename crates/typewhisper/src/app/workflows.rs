@@ -517,7 +517,16 @@ fn apply_recommendation(app: &App) -> bool {
     else {
         return false;
     };
-    match app.settings.borrow_mut().set_values(values) {
+    save_recommendation(&mut app.settings.borrow_mut(), values)
+}
+
+/// Saves `values`, which make the recommended language model the default
+/// one. If the file cannot be written, the settings keep what they had,
+/// also in memory: the recommendation is neither used until the app quits
+/// nor marked applied, so a later list of the language models tries again.
+/// True when it was saved.
+fn save_recommendation(settings: &mut Settings, values: Vec<(&str, serde_json::Value)>) -> bool {
+    match settings.set_values_if_saved(values) {
         Ok(()) => true,
         Err(error) => {
             eprintln!("typewhisper: the recommended language model could not be saved: {error}");
@@ -978,6 +987,25 @@ mod tests {
             "2".into(),
         );
         assert!(values.is_some());
+    }
+
+    #[test]
+    fn a_recommendation_that_could_not_be_saved_is_tried_again() {
+        use super::language_model::tests::of_plugin;
+        let temp = TempDir::new("unsaved");
+        // A file where the settings' folder should be.
+        let blocker = temp.0.join("blocker");
+        fs::write(&blocker, "").unwrap();
+        let mut settings = Settings::load_from(blocker.join("settings.json"));
+        let groq = of_plugin("Groq", "com.typewhisper.groq");
+        let providers = [of_plugin("Claude", "com.typewhisper.claude"), groq.clone()];
+        let recommended = Some(Ok((groq, "llama-3.3-70b-versatile".to_owned())));
+        let values = values_among(&providers, &settings, recommended.clone(), "1".into());
+        assert!(!save_recommendation(&mut settings, values.unwrap()));
+        // Not used until the app quits, nor marked applied.
+        assert_eq!(settings.value(wf::DEFAULT_MODELS), None);
+        assert!(recommendation_pending(&settings));
+        assert!(values_among(&providers, &settings, recommended, "2".into()).is_some());
     }
 
     #[test]
