@@ -21,9 +21,20 @@ const MODELS: &[Model] = &[Model {
     name: "Grok 4.3",
 }];
 
-/// Words in the IDs of xAI's models that do not write text, as the macOS
-/// plugin leaves them out.
-const NOT_CHAT: &[&str] = &["stt", "tts", "voice", "image", "embedding"];
+/// Words in the IDs of xAI's models that do not write text: the macOS
+/// plugin's, and those the Windows plugin adds for its video and audio
+/// models.
+const NOT_CHAT: &[&str] = &[
+    "stt",
+    "tts",
+    "voice",
+    "image",
+    "embedding",
+    "video",
+    "audio",
+    "transcribe",
+    "imagine",
+];
 
 /// xAI's language models; tests point them at a local stand-in.
 #[derive(Clone)]
@@ -135,7 +146,8 @@ mod tests {
         let listed = json!({"data": [
             {"id": "grok-4.3"}, {"id": "grok-stt"}, {"id": "grok-tts-1"},
             {"id": "grok-voice-transcribe-2.0"}, {"id": "grok-imagine-image"},
-            {"id": "grok-4-fast-non-reasoning"}, {"id": "v1-embedding"}, {"id": "grok-4.3"}
+            {"id": "grok-4-fast-non-reasoning"}, {"id": "v1-embedding"}, {"id": "grok-4.3"},
+            {"id": "grok-imagine-video"}, {"id": "grok-audio-1"}, {"id": "grok-imagine"}
         ]});
         let ids: Vec<String> = chat_models(&listed).into_iter().map(|m| m.id).collect();
         assert_eq!(ids, ["grok-4-fast-non-reasoning", "grok-4.3"]);
