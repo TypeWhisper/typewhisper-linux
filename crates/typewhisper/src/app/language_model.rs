@@ -104,6 +104,12 @@ impl Talk for PluginProcess {
 
 type Slot = Arc<Mutex<Option<Started>>>;
 
+/// What a run got from its plugin: the answer to the settings, and the
+/// answer to its request or why there is none. A request that fails keeps
+/// the answer to the settings, which may say why, such as a provider that
+/// is no longer ready.
+type Ran = (Observation, Result<Value, PluginError>);
+
 /// Whether a run may still touch its plugin, and whether its request went
 /// out.
 #[derive(Debug, Default)]
@@ -830,19 +836,19 @@ fn slot(app: &App, plugin_id: &str) -> Slot {
 }
 
 /// Gives the plugin its `settings` and, with `call`, sends it a request off
-/// the main thread. Returns the answer to the settings and to the request.
-/// A run that `refused` stops by the time the plugin is free does not
-/// start the plugin or give it anything, and both answers are `null`, the
-/// first counted 0. A
-/// request it stops while the plugin gets its settings is not sent, and
-/// its answer is `null`.
+/// the main thread. Returns the answer to the settings and to the request,
+/// or why the plugin did not take its settings. A run that `refused` stops
+/// by the time the plugin is free does not start the plugin or give it
+/// anything, and both answers are `null`, the first counted 0. A request
+/// it stops while the plugin gets its settings is not sent, and its answer
+/// is `null`.
 async fn run(
     app: &App,
     plugin: &InstalledPlugin,
     settings: PluginSettings,
     call: Option<(&'static str, Value, Duration)>,
     refused: Refused,
-) -> Result<(Observation, Value), PluginError> {
+) -> Result<Ran, PluginError> {
     let slot = slot(app, &plugin.manifest.id);
     let installed = plugin.clone();
     gio::spawn_blocking(move || {
@@ -871,14 +877,14 @@ fn run_in<P: Talk>(
     settings: &PluginSettings,
     call: Option<(&str, Value, Duration)>,
     refused: &Refused,
-) -> Result<(Observation, Value), PluginError> {
+) -> Result<Ran, PluginError> {
     let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    let result = (|| -> Result<(Observation, Value), PluginError> {
+    let result = (|| -> Result<Ran, PluginError> {
         // While this waited for the plugin, such as for a request that ran,
         // a change may have turned it off or refused it, or the request may
         // have been cancelled.
         if !still_allowed(refused) {
-            return Ok((Observation::default(), Value::Null));
+            return Ok((Observation::default(), Ok(Value::Null)));
         }
         if slot.is_none() {
             *slot = Some(start()?);
@@ -887,7 +893,7 @@ fn run_in<P: Talk>(
             // have been cancelled. The process stays for the next run, and
             // a change that turned the plugin off stops it.
             if !still_allowed(refused) {
-                return Ok((Observation::default(), Value::Null));
+                return Ok((Observation::default(), Ok(Value::Null)));
             }
         }
         let started = slot.as_mut().expect("started above");
@@ -908,15 +914,19 @@ fn run_in<P: Talk>(
             // the request, and from here on new settings keep the answer
             // instead of sending the text again.
             Some((method, params, limit)) if send_now(refused) => {
-                process.call(method, params, limit)?
+                process.call(method, params, limit)
             }
-            _ => Value::Null,
+            _ => Ok(Value::Null),
         };
         Ok((configured, answer))
     })();
+    let error = match &result {
+        Err(error) | Ok((_, Err(error))) => Some(error),
+        Ok((_, Ok(_))) => None,
+    };
     if matches!(
-        result,
-        Err(PluginError::Io(_) | PluginError::Protocol(_) | PluginError::TimedOut(_))
+        error,
+        Some(PluginError::Io(_) | PluginError::Protocol(_) | PluginError::TimedOut(_))
     ) {
         // A new process for the next request.
         *slot = None;
@@ -1050,9 +1060,14 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
     let result = run(app, &plugin, settings, Some(call), Arc::clone(&refused)).await;
     gate_result(take_gate(&refused))?;
-    match result {
-        Ok((configured, answer)) => {
-            remember(app, &plugin, &configured, generation);
+    // The plugin's answer to its settings counts also when the request
+    // then fails, such as for a provider that is no longer ready.
+    let answer = result.and_then(|(configured, answer)| {
+        remember(app, &plugin, &configured, generation);
+        answer
+    });
+    match answer {
+        Ok(answer) => {
             let text = answer["text"]
                 .as_str()
                 .unwrap_or_default()
@@ -1460,7 +1475,9 @@ mod tests {
         let result = run.join().unwrap();
         let noted = plugin.noted();
         if noted.is_empty() {
-            assert_eq!(result.unwrap(), (Observation::default(), Value::Null));
+            let (configured, answer) = result.unwrap();
+            assert_eq!(configured, Observation::default());
+            assert_eq!(answer.unwrap(), Value::Null);
         }
         noted
     }
@@ -1629,7 +1646,11 @@ mod tests {
         meanwhile(&mut runs);
         answers.send(()).unwrap();
         let (_, answer) = run.join().unwrap().unwrap();
-        (noting.noted(), gate_result(take_gate(&refused)), answer)
+        (
+            noting.noted(),
+            gate_result(take_gate(&refused)),
+            answer.unwrap(),
+        )
     }
 
     #[test]
@@ -1700,9 +1721,67 @@ mod tests {
         );
         let noted = plugin.noted();
         if noted.is_empty() {
-            assert_eq!(result.unwrap(), (Observation::default(), Value::Null));
+            let (configured, answer) = result.unwrap();
+            assert_eq!(configured, Observation::default());
+            assert_eq!(answer.unwrap(), Value::Null);
         }
         noted
+    }
+
+    /// A plugin whose provider is no longer ready: its settings say so, and
+    /// its request fails with `error`.
+    struct NotReady(Option<PluginError>);
+
+    impl Talk for NotReady {
+        fn takes_settings(&self) -> bool {
+            true
+        }
+
+        fn configure(&mut self, _: &PluginSettings) -> Result<Value, PluginError> {
+            Ok(json!({"llmProviders": [{"id": "cloud", "ready": false}]}))
+        }
+
+        fn call(&mut self, _: &str, _: Value, _: Duration) -> Result<Value, PluginError> {
+            Err(self.0.take().expect("one request"))
+        }
+    }
+
+    #[test]
+    fn a_failed_request_keeps_what_the_settings_said() {
+        let send = |error: PluginError| {
+            let slot = Mutex::new(Some(Started {
+                process: NotReady(Some(error)),
+                initialized: Value::Null,
+            }));
+            let call = (LLM_PROCESS, json!({}), Duration::ZERO);
+            let start = || -> Result<Started<NotReady>, PluginError> { unreachable!() };
+            let ran = run_in(
+                &slot,
+                start,
+                &PluginSettings::default(),
+                Some(call),
+                &Refused::default(),
+            );
+            let (configured, answer) = ran.unwrap();
+            let listed = LlmProvider::list(&configured.listing);
+            assert_eq!(listed.len(), 1);
+            assert!(!listed[0].ready);
+            assert!(configured.order > 0);
+            (answer.unwrap_err(), slot.lock().unwrap().is_some())
+        };
+        // The plugin says the provider has no model: the process stays.
+        let (error, kept) = send(PluginError::Plugin {
+            code: -32000,
+            message: "No model.".to_owned(),
+            kind: Some(error_kind::NOT_CONFIGURED.to_owned()),
+            detail: None,
+        });
+        assert!(matches!(error, PluginError::Plugin { .. }));
+        assert!(kept);
+        // The plugin timed out: a new process for the next request.
+        let (error, kept) = send(PluginError::TimedOut(LLM_PROCESS.to_owned()));
+        assert!(matches!(error, PluginError::TimedOut(_)));
+        assert!(!kept);
     }
 
     #[test]
