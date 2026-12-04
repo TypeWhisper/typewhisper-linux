@@ -522,15 +522,15 @@ msgstr "{provider} (no disponible)"
 msgid "The plugin of the language model is turned off or no longer installed."
 msgstr "El plugin del modelo de lenguaje está desactivado o ya no está instalado."
 
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The language model “{provider}” is not available. Choose another one for the workflow."
-msgstr "El modelo de lenguaje «{provider}» no está disponible. Elige otro para el flujo de trabajo."
-
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} respondió sin texto."
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
+msgstr "El modelo de lenguaje «{provider}» no está disponible. Elige otro para el flujo de trabajo."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
@@ -1112,6 +1112,10 @@ msgstr "Se ejecuta en todas las apps excepto en estas."
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Run Test"
 msgstr "Ejecutar prueba"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Cancel Test"
+msgstr "Cancelar prueba"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Insert Example"
@@ -1928,6 +1932,11 @@ msgstr "Selecciona una entrada"
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr "Elige una entrada para leer y editar su texto o ver sus detalles."
 
+#. Leave {id} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "No History entry has the ID {id}."
+msgstr "Ninguna entrada del historial tiene el ID {id}."
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
 msgstr "¿Guardar los cambios?"
@@ -2607,6 +2616,46 @@ msgid "Chinese"
 msgstr "chino"
 
 #: crates/typewhisper/src/launch.rs
+msgid "Open the settings window"
+msgstr "Abrir la ventana de ajustes"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Home"
+msgstr "Abrir Inicio"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Statistics"
+msgstr "Abrir Estadísticas"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Dictionary"
+msgstr "Abrir Diccionario"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Snippets"
+msgstr "Abrir Fragmentos"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr "Abrir Historial y sincronización"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History, or the entry with the ID that follows"
+msgstr "Abrir el historial o la entrada con el ID que sigue"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the setup wizard"
+msgstr "Abrir el asistente de configuración"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show About TypeWhisper"
+msgstr "Mostrar Acerca de TypeWhisper"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open File Transcription"
+msgstr "Abrir Transcripción de archivos"
+
+#: crates/typewhisper/src/launch.rs
 msgid "[FILE…]"
 msgstr "[ARCHIVO…]"
 
@@ -2615,16 +2664,17 @@ msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr "Abrir la página con este nombre, como dictation o hotkeys"
 
 #: crates/typewhisper/src/launch.rs
-msgid "Open History & Sync"
-msgstr "Abrir Historial y sincronización"
-
-#: crates/typewhisper/src/launch.rs
-msgid "Show the setup steps"
-msgstr "Mostrar los pasos de configuración"
+msgid "Open File Transcription with this file"
+msgstr "Abrir Transcripción de archivos con este archivo"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Files open on File Transcription and cannot be combined with another page."
 msgstr "Los archivos se abren en Transcripción de archivos y no se pueden combinar con otra página."
+
+#. Leave {id} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Not a History entry ID: {id}"
+msgstr "No es un ID de entrada del historial: {id}"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Choose one page to open."
@@ -2638,10 +2688,6 @@ msgstr "Página desconocida: {name}. Páginas: {pages}."
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
 msgstr "Iniciar sin abrir la ventana, como al iniciar sesión"
-
-#: crates/typewhisper/src/main.rs
-msgid "Open File Transcription"
-msgstr "Abrir Transcripción de archivos"
 
 #: crates/typewhisper/src/managed.rs
 msgid "Managed by your organization."
@@ -2686,6 +2732,26 @@ msgstr "El proveedor de transcripción que exige tu organización está desactiv
 #: crates/typewhisper/src/managed.rs
 msgid "The transcription model your organization requires is not offered by this provider."
 msgstr "Este proveedor no ofrece el modelo de transcripción que exige tu organización."
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this language model provider."
+msgstr "Tu organización no permite este proveedor de modelos de lenguaje."
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is not installed."
+msgstr "El proveedor de modelos de lenguaje que exige tu organización no está instalado."
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is turned off."
+msgstr "El proveedor de modelos de lenguaje que exige tu organización está desactivado."
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization's language model provider does not name one of this plugin's providers."
+msgstr "El proveedor de modelos de lenguaje de tu organización no corresponde a ninguno de los proveedores de este plugin."
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model your organization requires is not offered by this provider."
+msgstr "Este proveedor no ofrece el modelo de lenguaje que exige tu organización."
 
 #: crates/typewhisper/src/managed.rs
 msgid "The managed settings could not be read. Managed features wait until they can be read again."

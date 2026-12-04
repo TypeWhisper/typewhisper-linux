@@ -89,8 +89,10 @@ Where this app differs from the others:
   accepted and has no effect yet.
 - As on macOS, transcriptions are not saved to History; dictations started
   through the API are, as those of the hotkeys.
-- WAV files are read directly; other formats (FLAC, Ogg, MP3 and what else
-  libsndfile reads) go through libsndfile.
+- GStreamer reads the audio, as on File Transcription: every audio and video
+  format its installed plugins read, whatever the file's extension. macOS
+  refuses a local file whose extension it does not list. Audio that cannot be
+  read gets 500 "Transcription failed: …", as on macOS.
 - `workflow_id` on `/v1/dictation/start` gets 404, as no workflows exist yet.
 
 ## Managed settings
@@ -131,6 +133,13 @@ Transcription: a first word that is a command runs it, and another word that
 names an existing file, has a `/` or is not UTF-8 goes to the app. A file named like a
 command needs a path, such as `./status`. `typewhisper --help` lists the commands and the
 app's options.
+
+The app's options are those of the Windows app: `--page <name>` with the
+Windows page names, `--settings`, `--dashboard`, `--statistics`,
+`--dictionary`, `--snippets`, `--sync-backup`, `--account` (About),
+`--setup` (the setup wizard), `--files`, `--transcribe-file <file>` and
+`--history`, which opens the History window, or the entry whose ID follows
+it. A start while the app runs opens the page or window there and ends.
 
 ```
 typewhisper status

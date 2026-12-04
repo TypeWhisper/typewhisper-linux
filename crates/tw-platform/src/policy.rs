@@ -193,12 +193,14 @@ pub const DEFINITIONS: &[Definition] = &[
         recommendable(key(TRANSCRIPTION_MODEL_ID, Kind::Text, OnLinux::Applies)),
         TRANSCRIPTION_PROVIDER_ID,
     ),
+    // The language model of every workflow, or of a user who has not
+    // chosen one.
     paired(
-        recommendable(key(LLM_PROVIDER_ID, Kind::Text, OnLinux::NotYet)),
+        recommendable(key(LLM_PROVIDER_ID, Kind::Text, OnLinux::Applies)),
         LLM_MODEL_ID,
     ),
     paired(
-        recommendable(key(LLM_MODEL_ID, Kind::Text, OnLinux::NotYet)),
+        recommendable(key(LLM_MODEL_ID, Kind::Text, OnLinux::Applies)),
         LLM_PROVIDER_ID,
     ),
     key(
@@ -206,7 +208,7 @@ pub const DEFINITIONS: &[Definition] = &[
         Kind::List,
         OnLinux::Applies,
     ),
-    key(ALLOWED_LLM_PROVIDERS, Kind::List, OnLinux::NotYet),
+    key(ALLOWED_LLM_PROVIDERS, Kind::List, OnLinux::Applies),
     key(ALLOWED_PLUGINS, Kind::List, OnLinux::Applies),
     key(ALLOW_CLOUD_TRANSCRIPTION, Kind::Boolean, OnLinux::Applies),
     // Keeps dictations from the language models of workflows that do not
@@ -305,15 +307,72 @@ pub enum Scope {
 /// macOS. It names keys, never values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
+    /// The key it is about; `None` for the file as a whole.
     pub key: Option<String>,
+    /// Where the key is set; `None` for the file as a whole.
+    pub scope: Option<Scope>,
+    /// The key lies inside a value, below the keys that name settings: a
+    /// name an administrator chose, which macOS and Windows never report.
+    pub nested: bool,
     pub message: String,
+    /// The text of the message before and after the key, for a finding
+    /// about one.
+    around: Option<(String, String)>,
 }
 
 impl Issue {
-    fn new(key: Option<&str>, message: String) -> Self {
+    /// A finding about the file as a whole.
+    fn general(message: String) -> Self {
         Self {
-            key: key.map(str::to_owned),
+            key: None,
+            scope: None,
+            nested: false,
             message,
+            around: None,
+        }
+    }
+
+    /// A finding about `key` at `scope`, whose message is `before`, the key
+    /// and `after`.
+    fn about(key: &str, scope: Scope, before: &str, after: &str) -> Self {
+        Self {
+            key: Some(key.to_owned()),
+            scope: Some(scope),
+            nested: false,
+            message: format!("{before}{key}{after}"),
+            around: Some((before.to_owned(), after.to_owned())),
+        }
+    }
+
+    /// The finding for a key set more than once, from the names that lead
+    /// to it. `Recommended` itself and the keys in it are recommendations;
+    /// a key below those, or below an enforced key, is nested.
+    fn repeated(path: &[String]) -> Self {
+        let name = path.join(".");
+        let recommended = path.first().is_some_and(|first| first == RECOMMENDED);
+        let scope = if recommended {
+            Scope::Recommended
+        } else {
+            Scope::Enforced
+        };
+        let mut issue = Issue::about(
+            &name,
+            scope,
+            "",
+            " is set more than once; only its last value is read.",
+        );
+        issue.nested = path.len() > if recommended { 2 } else { 1 };
+        issue
+    }
+
+    /// The message with `key` where the key it is about stands, for a report
+    /// that must not name that key as it is. The message is put together
+    /// anew rather than searched for the key, which may be empty or a word
+    /// of the message.
+    pub fn message_naming(&self, key: &str) -> String {
+        match &self.around {
+            Some((before, after)) => format!("{before}{key}{after}"),
+            None => self.message.clone(),
         }
     }
 }
@@ -416,9 +475,10 @@ pub enum Reading {
     /// The user can change the file or a folder on its path, or it lies on
     /// FUSE, so it is no administrator's.
     UserWritable,
-    /// The object, and the keys set in it more than once, as `Key` or
-    /// `Recommended.Key`. JSON keeps the last value of each.
-    Object(Map<String, Json>, Vec<String>),
+    /// The object, and the keys set in it more than once, each as the names
+    /// that lead to it: `[Key]`, `[Recommended, Key]`, or deeper inside a
+    /// value. JSON keeps the last value of each.
+    Object(Map<String, Json>, Vec<Vec<String>>),
 }
 
 impl fmt::Debug for Reading {
@@ -518,10 +578,11 @@ fn parse(bytes: &[u8]) -> Reading {
     }
 }
 
-/// A JSON value, with the keys set more than once in its objects.
+/// A JSON value, with the keys set more than once in its objects, each as
+/// the names that lead to it.
 struct Checked {
     value: Json,
-    repeated: Vec<String>,
+    repeated: Vec<Vec<String>>,
 }
 
 impl Checked {
@@ -589,9 +650,21 @@ impl<'de> Visitor<'de> for CheckedVisitor {
         let mut repeated = Vec::new();
         while let Some(key) = map.next_key::<String>()? {
             let inner: Checked = map.next_value()?;
-            repeated.extend(inner.repeated.iter().map(|name| format!("{key}.{name}")));
-            if object.insert(key.clone(), inner.value).is_some() && !repeated.contains(&key) {
-                repeated.push(key);
+            let mut found: Vec<Vec<String>> = inner
+                .repeated
+                .into_iter()
+                .map(|mut path| {
+                    path.insert(0, key.clone());
+                    path
+                })
+                .collect();
+            if object.insert(key.clone(), inner.value).is_some() {
+                found.push(vec![key]);
+            }
+            for path in found {
+                if !repeated.contains(&path) {
+                    repeated.push(path);
+                }
             }
         }
         Ok(Checked {
@@ -1009,17 +1082,15 @@ pub fn validate(reading: Reading) -> Snapshot {
         Reading::Unreadable(error) => {
             return Snapshot {
                 status: Status::Unreadable,
-                issues: vec![Issue::new(
-                    None,
-                    format!("The managed settings could not be read ({error})."),
-                )],
+                issues: vec![Issue::general(format!(
+                    "The managed settings could not be read ({error})."
+                ))],
                 ..Snapshot::default()
             };
         }
         Reading::UserWritable => {
             return Snapshot {
-                issues: vec![Issue::new(
-                    None,
+                issues: vec![Issue::general(
                     "The policy file can be changed by this user, so its settings are ignored."
                         .to_owned(),
                 )],
@@ -1032,13 +1103,8 @@ pub fn validate(reading: Reading) -> Snapshot {
     // another.
     let mut issues: Vec<Issue> = repeated
         .iter()
-        .filter(|name| !name.split('.').any(is_metadata))
-        .map(|name| {
-            Issue::new(
-                Some(name),
-                format!("{name} is set more than once; only its last value is read."),
-            )
-        })
+        .filter(|path| !path.iter().any(|name| is_metadata(name)))
+        .map(|path| Issue::repeated(path))
         .collect();
     let mut root: Map<String, Json> = object
         .into_iter()
@@ -1074,9 +1140,11 @@ pub fn validate(reading: Reading) -> Snapshot {
                 &mut issues,
             );
         }
-        Some(_) => issues.push(Issue::new(
-            Some(RECOMMENDED),
-            format!("{RECOMMENDED} must be an object; the recommendations are ignored."),
+        Some(_) => issues.push(Issue::about(
+            RECOMMENDED,
+            Scope::Recommended,
+            "",
+            " must be an object; the recommendations are ignored.",
         )),
     }
 
@@ -1106,9 +1174,11 @@ fn validate_scope(
             continue;
         };
         if scope == Scope::Recommended && !definition.recommendable {
-            issues.push(Issue::new(
-                Some(name),
-                format!("{name} can only be enforced, not recommended; it is ignored."),
+            issues.push(Issue::about(
+                name,
+                scope,
+                "",
+                " can only be enforced, not recommended; it is ignored.",
             ));
             continue;
         }
@@ -1118,32 +1188,31 @@ fn validate_scope(
             }
             Err(problem) => {
                 invalid.insert(name.to_owned());
-                issues.push(Issue::new(Some(name), format!("{name} {problem}.")));
+                issues.push(Issue::about(name, scope, "", &format!(" {problem}.")));
             }
         }
     }
-    validate_pairs(values, invalid, issues);
+    validate_pairs(scope, values, invalid, issues);
     let mut unknown: Vec<&String> = section.keys().collect();
     unknown.sort();
     for name in unknown {
         if definition(name).is_some() {
             continue;
         }
-        let message = match case_match(name) {
+        let after = match case_match(name) {
             Some(known) => format!(
-                "{name} is not a TypeWhisper managed setting; keys are case-sensitive (did you mean {known}?)."
+                " is not a TypeWhisper managed setting; keys are case-sensitive (did you mean {known}?)."
             ),
-            None => {
-                format!("{name} is not a TypeWhisper managed setting and is not applied as one.")
-            }
+            None => " is not a TypeWhisper managed setting and is not applied as one.".to_owned(),
         };
-        issues.push(Issue::new(Some(name), message));
+        issues.push(Issue::about(name, scope, "", &after));
     }
 }
 
 /// Both keys of a pair must be valid at the same scope; otherwise neither
 /// applies there, and an enforced pair blocks its setting.
 fn validate_pairs(
+    scope: Scope,
     values: &mut BTreeMap<String, Value>,
     invalid: &mut BTreeSet<String>,
     issues: &mut Vec<Issue>,
@@ -1168,13 +1237,12 @@ fn validate_pairs(
         }
         // An invalid key has its own finding; only a missing one is reported.
         if !any_invalid {
-            let missing = if first_valid { partner } else { first };
-            issues.push(Issue::new(
-                Some(missing),
-                format!(
-                    "{first} and {partner} must both be set at the same scope; the pair is ignored."
-                ),
-            ));
+            let rest = " must both be set at the same scope; the pair is ignored.";
+            issues.push(if first_valid {
+                Issue::about(partner, scope, &format!("{first} and "), rest)
+            } else {
+                Issue::about(first, scope, "", &format!(" and {partner}{rest}"))
+            });
         }
         values.remove(first);
         values.remove(partner);
@@ -1250,6 +1318,126 @@ mod tests {
 
     fn messages(snapshot: &Snapshot) -> Vec<&str> {
         snapshot.issues.iter().map(|i| i.message.as_str()).collect()
+    }
+
+    #[test]
+    fn findings_name_the_scope_of_their_key() {
+        let s = snapshot(json!({
+            "AllowCloudTranscription": "no",
+            "TranscriptionProviderId": "com.typewhisper.parakeet",
+            "Recommended": {"AllowPluginDownloads": false, "Unknown": 1, "UpdateChannel": 7},
+        }));
+        let scopes: Vec<(Option<&str>, Option<Scope>)> = s
+            .issues
+            .iter()
+            .map(|i| (i.key.as_deref(), i.scope))
+            .collect();
+        assert_eq!(
+            scopes,
+            [
+                (Some(ALLOW_CLOUD_TRANSCRIPTION), Some(Scope::Enforced)),
+                (Some(TRANSCRIPTION_MODEL_ID), Some(Scope::Enforced)),
+                (Some(ALLOW_PLUGIN_DOWNLOADS), Some(Scope::Recommended)),
+                (Some(UPDATE_CHANNEL), Some(Scope::Recommended)),
+                (Some("Unknown"), Some(Scope::Recommended)),
+            ]
+        );
+        let not_an_object = snapshot(json!({"Recommended": 1}));
+        assert_eq!(not_an_object.issues[0].scope, Some(Scope::Recommended));
+        let unreadable = validate(Reading::Unreadable("denied".to_owned()));
+        assert_eq!(unreadable.issues[0].key, None);
+        assert_eq!(unreadable.issues[0].scope, None);
+        let twice = validate(parse(br#"{"Recommended": {}, "Recommended": {}}"#));
+        assert_eq!(twice.issues[0].key.as_deref(), Some(RECOMMENDED));
+        assert_eq!(twice.issues[0].scope, Some(Scope::Recommended));
+    }
+
+    #[test]
+    fn a_message_can_name_its_key_otherwise() {
+        let first_missing =
+            snapshot(json!({"TranscriptionProviderId": "com.typewhisper.parakeet"}));
+        let partner_missing = snapshot(json!({"TranscriptionModelId": "parakeet-tdt-0.6b-v3"}));
+        let unknown =
+            snapshot(json!({"": 1, "a ": 2, "Recommended": {"allowplugindownloads": true}}));
+        let named: Vec<String> = [&first_missing, &partner_missing, &unknown]
+            .iter()
+            .flat_map(|s| s.issues.iter())
+            .map(|i| i.message_naming("[omitted]"))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                "[omitted] and TranscriptionProviderId must both be set at the same scope; the pair is ignored.",
+                "TranscriptionModelId and [omitted] must both be set at the same scope; the pair is ignored.",
+                "[omitted] is not a TypeWhisper managed setting and is not applied as one.",
+                "[omitted] is not a TypeWhisper managed setting and is not applied as one.",
+                "[omitted] is not a TypeWhisper managed setting; keys are case-sensitive (did you mean AllowPluginDownloads?).",
+            ]
+        );
+        // The messages themselves still name the keys as they are.
+        assert_eq!(
+            messages(&unknown)[1],
+            "a  is not a TypeWhisper managed setting and is not applied as one."
+        );
+        for issue in first_missing.issues.iter().chain(&unknown.issues) {
+            assert_eq!(
+                issue.message_naming(issue.key.as_deref().unwrap()),
+                issue.message
+            );
+        }
+        let unreadable = validate(Reading::Unreadable("denied".to_owned()));
+        assert_eq!(
+            unreadable.issues[0].message_naming("[omitted]"),
+            unreadable.issues[0].message
+        );
+    }
+
+    #[test]
+    fn keys_set_twice_inside_a_value_are_nested() {
+        let text = r#"{
+            "Contacts": {"jane.doe": "x", "jane.doe": "y"},
+            "Contacts": {"jane.doe": "x", "jane.doe": "y"},
+            "a.b": 1,
+            "a.b": 2,
+            "Recommended": {"X": {"a": 1, "a": 2}, "LaunchAtLogin": true, "LaunchAtLogin": false}
+        }"#;
+        let reading = parse(text.as_bytes());
+        let Reading::Object(_, repeated) = &reading else {
+            panic!("{reading:?}");
+        };
+        // Each path once, although the second `Contacts` repeats the first.
+        assert_eq!(
+            repeated,
+            &[
+                vec!["Contacts", "jane.doe"],
+                vec!["Contacts"],
+                vec!["a.b"],
+                vec!["Recommended", "X", "a"],
+                vec!["Recommended", "LaunchAtLogin"],
+            ]
+        );
+        let s = validate(reading);
+        let found: Vec<(&str, Scope, bool)> = s
+            .issues
+            .iter()
+            .filter(|i| i.message.contains("more than once"))
+            .map(|i| (i.key.as_deref().unwrap(), i.scope.unwrap(), i.nested))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Contacts.jane.doe", Scope::Enforced, true),
+                ("Contacts", Scope::Enforced, false),
+                ("a.b", Scope::Enforced, false),
+                ("Recommended.X.a", Scope::Recommended, true),
+                ("Recommended.LaunchAtLogin", Scope::Recommended, false),
+            ]
+        );
+        // Advanced › Managed Settings still names the nested key.
+        assert_eq!(
+            s.issues[0].message,
+            "Contacts.jane.doe is set more than once; only its last value is read."
+        );
     }
 
     #[test]
@@ -2019,7 +2207,11 @@ mod tests {
         };
         assert_eq!(
             repeated,
-            &["_c", "AllowPluginDownloads", "Recommended.LaunchAtLogin"]
+            &[
+                vec!["_c"],
+                vec!["AllowPluginDownloads"],
+                vec!["Recommended", "LaunchAtLogin"]
+            ]
         );
         let s = validate(reading);
         // The last value counts.

@@ -1,12 +1,14 @@
 //! What the managed settings of `tw_platform::policy` mean for the app: which
-//! plugins, engines and downloads they refuse, the engine and model they
-//! enforce or recommend, Launch at Login, and what Advanced › Managed
-//! Settings lists. The rules and texts are those of the macOS app.
+//! plugins, engines, language models and downloads they refuse, the engine
+//! and model and the language model they enforce or recommend, Launch at
+//! Login, and what Advanced › Managed Settings lists. The rules and texts are
+//! those of the macOS app.
 
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::policy::{self, Definition, OnLinux, Snapshot, Status, Value};
 use tw_platform::settings::{self, Settings};
 use tw_plugin_host::InstalledPlugin;
+use tw_plugin_protocol::TranscriptionOptions;
 
 use crate::engine_setup::{EngineSetup, ModelInfo, ModelState};
 
@@ -66,6 +68,17 @@ pub enum Refusal {
     ProviderOff,
     /// The enforced engine does not list the enforced model.
     ModelMissing,
+    /// `AllowedLlmProviders`, or a language model other than the enforced
+    /// one.
+    LlmProvider,
+    /// The plugin of the enforced language model is not installed.
+    LlmProviderMissing,
+    /// The user switched the plugin of the enforced language model off.
+    LlmProviderOff,
+    /// The enforced language model names none of its plugin's providers.
+    LlmProviderUnnamed,
+    /// The enforced provider does not list the enforced model.
+    LlmModelMissing,
 }
 
 impl Refusal {
@@ -94,6 +107,21 @@ impl Refusal {
             Refusal::ModelMissing => tr(
                 "The transcription model your organization requires is not offered by this provider.",
             ),
+            Refusal::LlmProvider => {
+                tr("Your organization does not allow this language model provider.")
+            }
+            Refusal::LlmProviderMissing => {
+                tr("The language model provider your organization requires is not installed.")
+            }
+            Refusal::LlmProviderOff => {
+                tr("The language model provider your organization requires is turned off.")
+            }
+            Refusal::LlmProviderUnnamed => tr(
+                "Your organization's language model provider does not name one of this plugin's providers.",
+            ),
+            Refusal::LlmModelMissing => {
+                tr("The language model your organization requires is not offered by this provider.")
+            }
         }
     }
 }
@@ -134,6 +162,15 @@ impl Pair {
         }
         models.iter().find(|m| self.names_model(&m.id))
     }
+
+    /// For a language model: the plugin ID, and the provider for
+    /// `<plugin ID>:<provider ID>`, as macOS splits `LlmProviderId`.
+    pub fn components(&self) -> (&str, Option<&str>) {
+        match self.provider.split_once(':') {
+            Some((plugin, provider)) => (plugin, Some(provider).filter(|p| !p.is_empty())),
+            None => (&self.provider, None),
+        }
+    }
 }
 
 /// What the managed settings of one snapshot allow.
@@ -143,6 +180,7 @@ pub struct Restrictions {
     allows_cloud_text: bool,
     /// `None` leaves the list open; an empty list allows nothing.
     allowed_transcription_providers: Option<Vec<String>>,
+    allowed_llm_providers: Option<Vec<String>>,
     allowed_plugins: Option<Vec<String>>,
     allows_plugin_downloads: bool,
     allows_model_downloads: bool,
@@ -152,6 +190,12 @@ pub struct Restrictions {
     /// The enforced pair is incomplete or invalid, or the file unreadable.
     pair_blocked: bool,
     recommended: Option<Pair>,
+    /// The language model enforced for every workflow.
+    llm_enforced: Option<Pair>,
+    /// The enforced language model pair is incomplete or invalid, or the
+    /// file unreadable.
+    llm_pair_blocked: bool,
+    llm_recommended: Option<Pair>,
 }
 
 impl Default for Restrictions {
@@ -164,6 +208,7 @@ const GOVERNED: &[&str] = &[
     policy::ALLOW_CLOUD_TRANSCRIPTION,
     policy::ALLOW_CLOUD_TEXT_PROCESSING,
     policy::ALLOWED_TRANSCRIPTION_PROVIDERS,
+    policy::ALLOWED_LLM_PROVIDERS,
     policy::ALLOWED_PLUGINS,
     policy::ALLOW_PLUGIN_DOWNLOADS,
     policy::ALLOW_MODEL_DOWNLOADS,
@@ -183,17 +228,28 @@ impl Restrictions {
                 .and_then(Value::list)
                 .map(<[String]>::to_vec)
         };
-        let pair = |values: &std::collections::BTreeMap<String, Value>| {
+        let pair_of = |values: &std::collections::BTreeMap<String, Value>, (provider, model)| {
             let text = |key| values.get(key).and_then(Value::text).map(str::to_owned);
             Some(Pair {
-                provider: text(policy::TRANSCRIPTION_PROVIDER_ID)?,
-                model: text(policy::TRANSCRIPTION_MODEL_ID)?,
+                provider: text(provider)?,
+                model: text(model)?,
             })
         };
+        let pair = |values| {
+            pair_of(
+                values,
+                (
+                    policy::TRANSCRIPTION_PROVIDER_ID,
+                    policy::TRANSCRIPTION_MODEL_ID,
+                ),
+            )
+        };
+        let llm = |values| pair_of(values, (policy::LLM_PROVIDER_ID, policy::LLM_MODEL_ID));
         Self {
             allows_cloud_transcription: allows(policy::ALLOW_CLOUD_TRANSCRIPTION),
             allows_cloud_text: allows(policy::ALLOW_CLOUD_TEXT_PROCESSING),
             allowed_transcription_providers: list(policy::ALLOWED_TRANSCRIPTION_PROVIDERS),
+            allowed_llm_providers: list(policy::ALLOWED_LLM_PROVIDERS),
             allowed_plugins: list(policy::ALLOWED_PLUGINS),
             allows_plugin_downloads: allows(policy::ALLOW_PLUGIN_DOWNLOADS),
             allows_model_downloads: allows(policy::ALLOW_MODEL_DOWNLOADS),
@@ -206,6 +262,10 @@ impl Restrictions {
             pair_blocked: snapshot.is_blocked(policy::TRANSCRIPTION_PROVIDER_ID)
                 || snapshot.is_blocked(policy::TRANSCRIPTION_MODEL_ID),
             recommended: pair(&snapshot.recommended),
+            llm_enforced: llm(&snapshot.enforced),
+            llm_pair_blocked: snapshot.is_blocked(policy::LLM_PROVIDER_ID)
+                || snapshot.is_blocked(policy::LLM_MODEL_ID),
+            llm_recommended: llm(&snapshot.recommended),
         }
     }
 
@@ -214,11 +274,13 @@ impl Restrictions {
     }
 
     /// Whether these restrictions offer, enforce or recommend other engines
-    /// than `other` does. The download keys alone change none.
+    /// than `other` does. The download keys and the language model keys
+    /// alone change none.
     pub fn engines_differ(&self, other: &Self) -> bool {
         let engines = |r: &Self| Self {
             allows_plugin_downloads: true,
             allows_model_downloads: true,
+            allowed_llm_providers: None,
             blocked: r
                 .blocked
                 .iter()
@@ -227,10 +289,14 @@ impl Restrictions {
                     ![
                         policy::ALLOW_PLUGIN_DOWNLOADS,
                         policy::ALLOW_MODEL_DOWNLOADS,
+                        policy::ALLOWED_LLM_PROVIDERS,
                     ]
                     .contains(key)
                 })
                 .collect(),
+            llm_enforced: None,
+            llm_pair_blocked: false,
+            llm_recommended: None,
             ..r.clone()
         };
         engines(self) != engines(other)
@@ -377,14 +443,76 @@ impl Restrictions {
         self.cloud_audio(locality)
     }
 
-    /// Why text may not go to this plugin, such as a dictation to the
-    /// language model of a workflow: its plugin, and the cloud key for text
-    /// while it does not run locally. As `textRefusal` on macOS, which also
-    /// checks `AllowedLlmProviders` for a language model; Linux does not
-    /// apply that key yet.
+    /// Why text may not go to this plugin: its plugin, and the cloud key
+    /// for text while it does not run locally. As `textRefusal` on macOS.
     pub fn text(&self, id: &str, locality: &str, categories: &[String]) -> Option<Refusal> {
         self.plugin(id, locality, categories)
             .or_else(|| self.cloud_text(locality))
+    }
+
+    /// Why text may not go to the language model provider `provider` of
+    /// this plugin: [`Self::text`], and `AllowedLlmProviders`. As
+    /// `llmRefusal` on macOS, for a plugin that may run. Without the
+    /// enforced pair, which takes the place of a workflow's choice.
+    pub fn llm(
+        &self,
+        id: &str,
+        provider: &str,
+        locality: &str,
+        categories: &[String],
+    ) -> Option<Refusal> {
+        self.plugin(id, locality, categories)
+            .or_else(|| self.llm_list(id, Some(provider)))
+            .or_else(|| self.cloud_text(locality))
+    }
+
+    /// Why none of this plugin's language models may get text, for its
+    /// page: [`Self::text`], or `AllowedLlmProviders` names neither the
+    /// plugin nor one of its providers.
+    pub fn llm_plugin(&self, id: &str, locality: &str, categories: &[String]) -> Option<Refusal> {
+        self.plugin(id, locality, categories)
+            .or_else(|| self.llm_list(id, None))
+            .or_else(|| self.cloud_text(locality))
+    }
+
+    /// Why a workflow's text may not go to the language model provider
+    /// `provider` of this plugin right before it is sent: [`Self::llm`],
+    /// and a blocked pair refuses every request. An enforced pair lets text
+    /// go only to the provider and model it resolves to among the providers
+    /// listed, which the app checks, as macOS checks a request against the
+    /// resolved pair and not against its text.
+    pub fn llm_request(
+        &self,
+        id: &str,
+        provider: &str,
+        locality: &str,
+        categories: &[String],
+    ) -> Option<Refusal> {
+        if self.llm_pair_blocked {
+            return Some(Refusal::Blocked);
+        }
+        self.llm(id, provider, locality, categories)
+    }
+
+    /// The language model enforced for every workflow, and why it cannot be
+    /// applied: a blocked pair.
+    pub fn llm_pair(&self) -> Option<Result<&Pair, Refusal>> {
+        if self.llm_pair_blocked {
+            return Some(Err(Refusal::Blocked));
+        }
+        self.llm_enforced.as_ref().map(Ok)
+    }
+
+    /// The language model of a user who has not chosen a default one.
+    pub fn llm_recommended(&self) -> Option<&Pair> {
+        self.llm_recommended.as_ref()
+    }
+
+    /// Whether the language model is the policy's, so the pickers of
+    /// workflows are locked. They keep the user's choices, which count
+    /// again once the pair is gone, as on macOS.
+    pub fn locks_llm(&self) -> bool {
+        self.llm_enforced.is_some() || self.llm_pair_blocked
     }
 
     /// Why an engine is not offered: [`Self::transcription`], and with an
@@ -443,6 +571,50 @@ impl Restrictions {
         }
     }
 
+    /// `options` as they may go with audio to an engine of this locality:
+    /// without the dictionary terms where the cloud key for text keeps text
+    /// on the computer and the engine does not run on it. The terms are
+    /// text, so `AllowCloudTextProcessing` decides, not
+    /// `AllowCloudTranscription`. As `allowsPromptText` on macOS, which
+    /// leaves out the prompt and the term hints.
+    pub fn sendable_options(
+        &self,
+        locality: &str,
+        mut options: TranscriptionOptions,
+    ) -> TranscriptionOptions {
+        if self.cloud_text(locality).is_some() {
+            options.prompt = None;
+        }
+        options
+    }
+
+    /// What a dictation may send to `running`, the engine that runs and the
+    /// model it has loaded, checked right before its audio goes: why
+    /// [`Self::audio`] refuses it, else `options` as
+    /// [`Self::sendable_options`] leaves them for the engine. Without an
+    /// engine that runs, nothing is refused and the engine counts as not
+    /// local. Recovered recordings and the API's transcriptions go the same
+    /// way.
+    pub fn dictation_options(
+        &self,
+        running: Option<(&InstalledPlugin, Option<&str>)>,
+        options: TranscriptionOptions,
+    ) -> Result<TranscriptionOptions, Refusal> {
+        let Some((engine, model)) = running else {
+            return Ok(self.sendable_options("", options));
+        };
+        let manifest = &engine.manifest;
+        match self.audio(
+            &manifest.id,
+            &manifest.locality,
+            &manifest.categories,
+            model,
+        ) {
+            Some(refusal) => Err(refusal),
+            None => Ok(self.sendable_options(&manifest.locality, options)),
+        }
+    }
+
     /// Why the enforced pair cannot be used, from what is installed: each
     /// engine's ID, locality and whether the user has its plugin on. The
     /// model is checked once the engine lists its models, see
@@ -493,6 +665,31 @@ impl Restrictions {
         } else {
             (!self.allows_model_downloads).then_some(Refusal::ModelDownloads)
         }
+    }
+
+    /// `AllowedLlmProviders`, as on macOS: an entry names a plugin, which
+    /// covers each of its providers, or one provider as
+    /// `<plugin ID>:<provider ID>`, in any letter case. Without `provider`,
+    /// whether an entry names the plugin or one of its providers.
+    fn llm_list(&self, id: &str, provider: Option<&str>) -> Option<Refusal> {
+        if self.blocks(policy::ALLOWED_LLM_PROVIDERS) {
+            return Some(Refusal::Blocked);
+        }
+        let allowed = self.allowed_llm_providers.as_ref()?;
+        let names = |entry: &str| {
+            if entry.eq_ignore_ascii_case(id) {
+                return true;
+            }
+            let Some((plugin, named)) = entry.split_once(':') else {
+                return false;
+            };
+            plugin.eq_ignore_ascii_case(id)
+                && match provider {
+                    Some(provider) => named.eq_ignore_ascii_case(provider),
+                    None => !named.is_empty(),
+                }
+        };
+        (!allowed.iter().any(|entry| names(entry))).then_some(Refusal::LlmProvider)
     }
 
     fn plugin_list(&self, id: &str) -> Option<Refusal> {
@@ -901,6 +1098,98 @@ mod tests {
         assert_eq!(
             unreadable.audio("com.typewhisper.parakeet", "local", &transcription, None),
             Some(Refusal::Blocked)
+        );
+    }
+
+    #[test]
+    fn dictionary_terms_stay_on_the_computer_without_cloud_text() {
+        let asked = TranscriptionOptions {
+            language: Some("de".to_owned()),
+            translate: true,
+            prompt: Some("TypeWhisper, Parakeet".to_owned()),
+            ..TranscriptionOptions::default()
+        };
+        let sent = |r: &Restrictions, locality: &str| r.sendable_options(locality, asked.clone());
+        let without_terms = TranscriptionOptions {
+            prompt: None,
+            ..asked.clone()
+        };
+        let open = Restrictions::default();
+        for locality in ["local", "cloud", "configurable", ""] {
+            assert_eq!(sent(&open, locality), asked, "{locality}");
+        }
+        let text = restrictions(json!({"AllowCloudTextProcessing": false}));
+        assert_eq!(sent(&text, "local"), asked);
+        // As on macOS, only `local` counts as on the computer. The audio
+        // still goes, with the language and the task.
+        for locality in ["cloud", "configurable", ""] {
+            assert_eq!(sent(&text, locality), without_terms, "{locality}");
+        }
+        assert_eq!(text.engine("com.typewhisper.groq", "cloud"), None);
+        // Only the cloud key for text decides.
+        let audio = restrictions(json!({"AllowCloudTranscription": false}));
+        assert_eq!(sent(&audio, "cloud"), asked);
+        // A value that cannot be read keeps them until it can, also locally.
+        let broken = restrictions(json!({"AllowCloudTextProcessing": "no"}));
+        assert_eq!(sent(&broken, "local"), without_terms);
+        let unreadable = Restrictions::new(&validate(Reading::Unreadable("x".to_owned())));
+        assert_eq!(sent(&unreadable, "local"), without_terms);
+    }
+
+    #[test]
+    fn a_dictation_sends_the_terms_only_where_text_may_go() {
+        let asked = TranscriptionOptions {
+            language: Some("en".to_owned()),
+            prompt: Some("TypeWhisper".to_owned()),
+            ..TranscriptionOptions::default()
+        };
+        let without_terms = TranscriptionOptions {
+            prompt: None,
+            ..asked.clone()
+        };
+        let groq = engine("com.typewhisper.groq", "cloud");
+        let whisper = engine("com.typewhisper.whisper-cpp", "local");
+        let cloud = Some((&groq, Some("whisper-large-v3")));
+        let local = Some((&whisper, Some("small")));
+        // Dictations, recovered recordings and the API's transcriptions
+        // send the terms only to an engine that may get text.
+        let text = restrictions(json!({"AllowCloudTextProcessing": false}));
+        assert_eq!(
+            text.dictation_options(cloud, asked.clone()),
+            Ok(without_terms.clone())
+        );
+        assert_eq!(
+            text.dictation_options(local, asked.clone()),
+            Ok(asked.clone())
+        );
+        // Without an engine that runs, it is not known to be local.
+        assert_eq!(
+            text.dictation_options(None, asked.clone()),
+            Ok(without_terms)
+        );
+        let open = Restrictions::default();
+        assert_eq!(
+            open.dictation_options(cloud, asked.clone()),
+            Ok(asked.clone())
+        );
+        // Where the audio may not go, nothing goes.
+        let audio = restrictions(json!({"AllowCloudTranscription": false}));
+        assert_eq!(
+            audio.dictation_options(cloud, asked.clone()),
+            Err(Refusal::CloudAudio)
+        );
+        assert_eq!(
+            audio.dictation_options(local, asked.clone()),
+            Ok(asked.clone())
+        );
+        let enforced = restrictions(json!({
+            "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
+            "TranscriptionModelId": "small",
+        }));
+        let tiny = Some((&whisper, Some("tiny")));
+        assert_eq!(
+            enforced.dictation_options(tiny, asked.clone()),
+            Err(Refusal::Managed)
         );
     }
 
@@ -1399,6 +1688,184 @@ mod tests {
         assert_eq!(
             summary(&Snapshot::default()),
             "No settings are managed on this computer."
+        );
+    }
+
+    #[test]
+    fn a_language_model_pair_names_a_plugin_or_one_of_its_providers() {
+        let pair = |provider: &str| Pair {
+            provider: provider.to_owned(),
+            model: "m".to_owned(),
+        };
+        assert_eq!(
+            pair("com.typewhisper.claude").components(),
+            ("com.typewhisper.claude", None)
+        );
+        assert_eq!(
+            pair("com.typewhisper.openai-compatible:p1").components(),
+            ("com.typewhisper.openai-compatible", Some("p1"))
+        );
+        assert_eq!(
+            pair("com.typewhisper.claude:").components(),
+            ("com.typewhisper.claude", None)
+        );
+        assert_eq!(
+            pair("com.typewhisper.openai-compatible:LM Studio").components(),
+            ("com.typewhisper.openai-compatible", Some("LM Studio"))
+        );
+    }
+
+    #[test]
+    fn allowed_language_models_are_named_by_plugin_or_by_provider() {
+        let llm = strings(&["llm"]);
+        let both = strings(&["transcription", "llm"]);
+        let claude = "com.typewhisper.claude";
+        let groq = "com.typewhisper.groq";
+        let compatible = "com.typewhisper.openai-compatible";
+        let open = Restrictions::default();
+        assert_eq!(open.llm(claude, "Claude", "cloud", &llm), None);
+        // A plugin's ID covers each of its providers, in any letter case.
+        let r = restrictions(json!({"AllowedLlmProviders": ["COM.TYPEWHISPER.CLAUDE"]}));
+        assert_eq!(r.llm(claude, "Claude", "cloud", &llm), None);
+        assert_eq!(
+            r.llm(groq, "Groq", "cloud", &both),
+            Some(Refusal::LlmProvider)
+        );
+        assert_eq!(
+            r.llm(compatible, "p1", "configurable", &both),
+            Some(Refusal::LlmProvider)
+        );
+        // `<plugin ID>:<provider ID>` names one provider, such as a server
+        // profile.
+        let r =
+            restrictions(json!({"AllowedLlmProviders": ["com.typewhisper.openai-compatible:P1"]}));
+        assert_eq!(r.llm(compatible, "p1", "configurable", &both), None);
+        assert_eq!(
+            r.llm(compatible, "p2", "configurable", &both),
+            Some(Refusal::LlmProvider)
+        );
+        assert_eq!(r.llm_plugin(compatible, "configurable", &both), None);
+        assert_eq!(
+            r.llm_plugin(claude, "cloud", &llm),
+            Some(Refusal::LlmProvider)
+        );
+        // The plugin still runs and transcribes; only its language models
+        // are refused.
+        assert_eq!(r.plugin(groq, "cloud", &both), None);
+        assert_eq!(r.engine(groq, "cloud"), None);
+        assert_eq!(r.plugin(claude, "cloud", &llm), None);
+        // A provider's name alone names nothing, as on macOS.
+        let r = restrictions(json!({"AllowedLlmProviders": ["Claude"]}));
+        assert_eq!(
+            r.llm(claude, "Claude", "cloud", &llm),
+            Some(Refusal::LlmProvider)
+        );
+        // An empty list allows none; an invalid one waits.
+        let none = restrictions(json!({"AllowedLlmProviders": []}));
+        assert_eq!(
+            none.llm(claude, "Claude", "cloud", &llm),
+            Some(Refusal::LlmProvider)
+        );
+        let broken = restrictions(json!({"AllowedLlmProviders": "com.typewhisper.claude"}));
+        assert_eq!(
+            broken.llm(claude, "Claude", "cloud", &llm),
+            Some(Refusal::Blocked)
+        );
+        assert_eq!(broken.engine(groq, "cloud"), None);
+        // The plugin list and the cloud key still count.
+        let r = restrictions(json!({
+            "AllowedLlmProviders": [claude],
+            "AllowedPlugins": ["com.typewhisper.parakeet"],
+        }));
+        assert_eq!(
+            r.llm(claude, "Claude", "cloud", &llm),
+            Some(Refusal::Plugin)
+        );
+        let r = restrictions(json!({
+            "AllowedLlmProviders": [compatible],
+            "AllowCloudTextProcessing": false,
+        }));
+        assert_eq!(
+            r.llm(compatible, "p1", "configurable", &both),
+            Some(Refusal::CloudText)
+        );
+    }
+
+    #[test]
+    fn an_enforced_language_model_locks_the_choice() {
+        let llm = strings(&["llm"]);
+        let both = strings(&["transcription", "llm"]);
+        let claude = "com.typewhisper.claude";
+        let r = restrictions(json!({
+            "LlmProviderId": claude,
+            "LlmModelId": "claude-sonnet-4-6",
+        }));
+        assert!(r.locks_llm());
+        assert!(matches!(r.llm_pair(), Some(Ok(pair)) if pair.model == "claude-sonnet-4-6"));
+        // Other providers stay offered; the pair takes their place, and the
+        // app holds each request to the pair as it resolves.
+        assert_eq!(r.llm("com.typewhisper.groq", "Groq", "cloud", &both), None);
+        assert_eq!(
+            r.llm_request("com.typewhisper.groq", "Groq", "cloud", &both),
+            None
+        );
+        // The engine is not the pair's.
+        assert!(!r.locks_engine());
+        assert!(!r.engines_differ(&Restrictions::default()));
+        // The pair does not get past the other keys.
+        let r = restrictions(json!({
+            "LlmProviderId": claude,
+            "LlmModelId": "claude-sonnet-4-6",
+            "AllowCloudTextProcessing": false,
+        }));
+        assert_eq!(
+            r.llm_request(claude, "Claude", "cloud", &llm),
+            Some(Refusal::CloudText)
+        );
+    }
+
+    #[test]
+    fn an_incomplete_language_model_pair_refuses_every_request() {
+        let both = strings(&["transcription", "llm"]);
+        for broken in [
+            json!({"LlmProviderId": "com.typewhisper.groq"}),
+            json!({"LlmProviderId": "com.typewhisper.groq", "LlmModelId": 1}),
+        ] {
+            let r = restrictions(broken);
+            assert!(r.locks_llm());
+            assert_eq!(r.llm_pair(), Some(Err(Refusal::Blocked)));
+            assert_eq!(
+                r.llm_request("com.typewhisper.groq", "Groq", "cloud", &both),
+                Some(Refusal::Blocked)
+            );
+        }
+        let unreadable = Restrictions::new(&validate(Reading::Unreadable("x".to_owned())));
+        assert_eq!(
+            unreadable.llm_request("local.llm", "L", "local", &strings(&["llm"])),
+            Some(Refusal::Blocked)
+        );
+    }
+
+    #[test]
+    fn a_recommended_language_model_locks_nothing() {
+        let r = restrictions(json!({"Recommended": {
+            "LlmProviderId": "com.typewhisper.groq",
+            "LlmModelId": "llama-3.3-70b-versatile",
+        }}));
+        assert!(!r.locks_llm());
+        assert_eq!(r.llm_pair(), None);
+        assert_eq!(
+            r.llm_recommended().map(|p| p.provider.as_str()),
+            Some("com.typewhisper.groq")
+        );
+        assert_eq!(
+            r.llm_request(
+                "com.typewhisper.claude",
+                "Claude",
+                "cloud",
+                &strings(&["llm"])
+            ),
+            None
         );
     }
 }

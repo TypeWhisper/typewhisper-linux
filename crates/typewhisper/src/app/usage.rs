@@ -164,6 +164,11 @@ fn enabled(app: &App) -> bool {
     app.settings.borrow().bool(settings::HISTORY_ENABLED, true)
 }
 
+/// How many entries History holds, for the support report.
+pub fn history_records(app: &App) -> usize {
+    app.usage.history.borrow().records().len()
+}
+
 /// Whether History keeps a dictation's recording with it.
 pub fn keeps_audio(app: &App) -> bool {
     let settings = app.settings.borrow();

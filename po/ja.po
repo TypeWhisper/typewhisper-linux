@@ -519,15 +519,15 @@ msgstr "{provider}（利用不可）"
 msgid "The plugin of the language model is turned off or no longer installed."
 msgstr "言語モデルのプラグインがオフになっているか、インストールされていません。"
 
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The language model “{provider}” is not available. Choose another one for the workflow."
-msgstr "言語モデル「{provider}」は利用できません。ワークフローに別のモデルを選んでください。"
-
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} がテキストなしで応答しました。"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
+msgstr "言語モデル「{provider}」は利用できません。ワークフローに別のモデルを選んでください。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
@@ -1109,6 +1109,10 @@ msgstr "これら以外のすべてのアプリで実行します。"
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Run Test"
 msgstr "テストを実行"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Cancel Test"
+msgstr "テストをキャンセル"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Insert Example"
@@ -1925,6 +1929,11 @@ msgstr "項目を選択"
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr "項目を選択してテキストを読んだり編集したり、詳細を確認したりできます。"
 
+#. Leave {id} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "No History entry has the ID {id}."
+msgstr "ID {id} の履歴項目はありません。"
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
 msgstr "変更を保存しますか？"
@@ -2604,6 +2613,46 @@ msgid "Chinese"
 msgstr "中国語"
 
 #: crates/typewhisper/src/launch.rs
+msgid "Open the settings window"
+msgstr "設定ウィンドウを開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Home"
+msgstr "ホームを開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Statistics"
+msgstr "統計を開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Dictionary"
+msgstr "辞書を開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Snippets"
+msgstr "スニペットを開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr "履歴と同期を開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History, or the entry with the ID that follows"
+msgstr "履歴、または後に続く ID の項目を開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the setup wizard"
+msgstr "セットアップウィザードを開く"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show About TypeWhisper"
+msgstr "「TypeWhisperについて」を表示"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open File Transcription"
+msgstr "ファイル文字起こしを開く"
+
+#: crates/typewhisper/src/launch.rs
 msgid "[FILE…]"
 msgstr "[ファイル…]"
 
@@ -2612,16 +2661,17 @@ msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr "この名前のページを開く（例: dictation、hotkeys）"
 
 #: crates/typewhisper/src/launch.rs
-msgid "Open History & Sync"
-msgstr "履歴と同期を開く"
-
-#: crates/typewhisper/src/launch.rs
-msgid "Show the setup steps"
-msgstr "セットアップの手順を表示"
+msgid "Open File Transcription with this file"
+msgstr "このファイルでファイル文字起こしを開く"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Files open on File Transcription and cannot be combined with another page."
 msgstr "ファイルはファイル文字起こしで開くため、ほかのページと組み合わせることはできません。"
+
+#. Leave {id} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Not a History entry ID: {id}"
+msgstr "履歴項目の ID ではありません: {id}"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Choose one page to open."
@@ -2635,10 +2685,6 @@ msgstr "不明なページ: {name}。ページ: {pages}。"
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
 msgstr "ログイン時と同じく、ウィンドウを開かずに起動します"
-
-#: crates/typewhisper/src/main.rs
-msgid "Open File Transcription"
-msgstr "ファイル文字起こしを開く"
 
 #: crates/typewhisper/src/managed.rs
 msgid "Managed by your organization."
@@ -2683,6 +2729,26 @@ msgstr "組織が指定した文字起こしプロバイダーがオフになっ
 #: crates/typewhisper/src/managed.rs
 msgid "The transcription model your organization requires is not offered by this provider."
 msgstr "組織が指定した文字起こしモデルは、このプロバイダーでは提供されていません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this language model provider."
+msgstr "組織はこの言語モデルプロバイダーを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is not installed."
+msgstr "組織が指定した言語モデルプロバイダーがインストールされていません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is turned off."
+msgstr "組織が指定した言語モデルプロバイダーがオフになっています。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization's language model provider does not name one of this plugin's providers."
+msgstr "組織が指定した言語モデルプロバイダーは、このプラグインのプロバイダーを指定していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model your organization requires is not offered by this provider."
+msgstr "組織が指定した言語モデルは、このプロバイダーでは提供されていません。"
 
 #: crates/typewhisper/src/managed.rs
 msgid "The managed settings could not be read. Managed features wait until they can be read again."

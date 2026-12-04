@@ -43,9 +43,9 @@ The `.rpm` also names GTK 4.18 and libadwaita 1.7 as minimums, in Fedora's
 and openSUSE's package names. Leap 16.0 has no gtk4-layer-shell, so the
 `.rpm` brings the version of the Flatpak manifest along in
 `/usr/lib/typewhisper/lib`, which the app finds through its run path. The
-`.deb` uses Debian's. File Transcription reads files through GStreamer's
-plugins, which no soname names: both packages depend on its base and good
-plugins and recommend libav, for AAC and WMA.
+`.deb` uses Debian's. File Transcription and the HTTP API read files through
+GStreamer's plugins, which no soname names: both packages depend on its base
+and good plugins and recommend libav, for AAC and WMA.
 
 The GNOME Shell extension lands in `/usr/share/gnome-shell/extensions/`,
 where GNOME Shell lists it among the system's extensions; users turn it on in

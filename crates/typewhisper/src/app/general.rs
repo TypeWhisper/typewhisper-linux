@@ -954,6 +954,34 @@ mod tests {
     }
 
     #[test]
+    fn a_recommendation_applies_before_setup_is_completed_and_not_after() {
+        let recommended = policy(serde_json::json!({"Recommended": {"LaunchAtLogin": true}}));
+        // The first start applies it before the wizard opens, as on macOS.
+        let (mut first, dir) = stored("recommended-first");
+        assert_eq!(
+            start(&mut first, &recommended, Answer::Confirmed(true)),
+            Some(true)
+        );
+        assert_eq!(
+            start(&mut first, &recommended, Answer::Confirmed(true)),
+            None
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+        // Finishing the wizard does not apply it: macOS applies Launch at
+        // Login at the start and when the managed settings change, and only
+        // to a user who has not completed setup.
+        let (mut finished, dir) = stored("recommended-finished");
+        finished
+            .set_values(vec![(settings::SETUP_WIZARD_COMPLETED, Value::Bool(true))])
+            .unwrap();
+        assert_eq!(
+            start(&mut finished, &recommended, Answer::Confirmed(true)),
+            None
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn offers_a_restart_only_for_a_saved_new_language() {
         assert_eq!(after_pick(true, Some("de"), None), AfterPick::AskToRestart);
         assert_eq!(after_pick(true, None, Some("de")), AfterPick::AskToRestart);

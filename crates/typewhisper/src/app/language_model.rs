@@ -5,9 +5,11 @@
 //! transcription. It gets its settings and keys before every request, so a
 //! changed server profile counts at once, and answers with its providers.
 //!
-//! As on macOS, the providers of a plugin that the managed settings do not
-//! let text go to, see `AllowCloudTextProcessing`, are not offered, and a
-//! request to one is refused right before it would be sent.
+//! As on macOS, the providers that the managed settings do not let text go
+//! to, see `AllowCloudTextProcessing` and `AllowedLlmProviders`, are not
+//! offered, and a request to one is refused right before it would be sent.
+//! An enforced language model, `LlmProviderId` and `LlmModelId`, takes the
+//! place of every workflow's choice, without falling back to another.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
@@ -27,7 +29,7 @@ use tw_plugin_protocol::{
 use tw_workflows::ModelChoice;
 
 use super::{App, secret_store};
-use crate::managed::Refusal;
+use crate::managed::{Pair, Refusal, Restrictions};
 
 /// The category of plugins with language models.
 const CATEGORY: &str = "llm";
@@ -57,6 +59,13 @@ const NOT_WANTED: &str = "The request is no longer wanted.";
 /// of the moment, so no text goes out with superseded ones. Once the
 /// request went out, a change no longer stops the run. Not shown.
 const CHANGED: &str = "The plugin or its settings changed.";
+/// Why a run stops whose provider or model is no longer the one the
+/// enforced language model resolves to, such as after the managed settings
+/// enforced another: a request that has not gone out starts over, as
+/// [`CHANGED`], and goes where a new one would. Once it went out, its answer
+/// is not used, as macOS refuses a request to another than the enforced
+/// pair. Not shown.
+const OTHER_PAIR: &str = "The enforced language model changed.";
 
 /// Counts the plugins' answers that list their providers. Each is counted
 /// while its plugin's process is held, so per plugin the count follows the
@@ -143,6 +152,11 @@ impl Gate {
         if self.sent && why == CHANGED {
             return;
         }
+        let why = match why.as_str() {
+            OTHER_PAIR if self.sent => Refusal::LlmProvider.text(),
+            OTHER_PAIR => CHANGED.to_owned(),
+            _ => why,
+        };
         self.why.get_or_insert(why);
     }
 
@@ -164,8 +178,17 @@ enum Purpose {
     /// Listing its providers: the plugin is enabled, runs here and the
     /// managed settings do not refuse it.
     List,
-    /// A workflow's text: the managed settings also let text go to it.
+    /// A workflow's text: the managed settings also let text go to it, and
+    /// to the provider and model of its [`Target`].
     Text,
+}
+
+/// The provider and model a workflow's text goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Target {
+    provider: String,
+    /// `None` leaves it to the provider.
+    model: Option<String>,
 }
 
 /// Whether a workflow's request is still wanted, such as a dictation that
@@ -179,6 +202,8 @@ struct Waiting {
     installed: InstalledPlugin,
     /// What it runs for.
     purpose: Purpose,
+    /// For a workflow's text: its provider and model.
+    target: Option<Target>,
     /// Where a change or a cancel says why it may not go on.
     run: Weak<Mutex<Gate>>,
     /// For a workflow's text: whether it is still wanted.
@@ -295,7 +320,10 @@ pub(super) fn changed(app: &Rc<App>) {
     // changed.
     let mut waiting = std::mem::take(&mut app.language_models.borrow_mut().waiting);
     refuse_waiting(&mut waiting, |run| {
-        after_change(&run.installed, eligible(app, &run.plugin_id, run.purpose))
+        after_change(
+            &run.installed,
+            eligible(app, &run.plugin_id, run.purpose, run.target.as_ref()),
+        )
     });
     app.language_models.borrow_mut().waiting = waiting;
     let ids: Vec<String> = plugins(app).into_iter().map(|p| p.manifest.id).collect();
@@ -481,33 +509,214 @@ pub(super) fn out_of_date(app: &App) -> bool {
             .is_some_and(|since| since.elapsed() >= RETRY_AFTER)
 }
 
-/// Why the managed settings do not let text go to the plugin with the ID
-/// `id`, such as `AllowCloudTextProcessing` for one that is not local.
-fn refusal(app: &App, id: &str) -> Option<Refusal> {
-    let plugin = app
-        .state
-        .borrow()
-        .plugins
+/// Why the managed settings do not let text go to `provider`, such as
+/// `AllowCloudTextProcessing` for one whose plugin is not local, or
+/// `AllowedLlmProviders`.
+fn refusal(app: &App, provider: &Provider) -> Option<Refusal> {
+    let plugins = &app.state.borrow().plugins;
+    let manifest = &plugins
         .iter()
-        .find(|p| p.manifest.id == id)
-        .cloned()?;
-    app.text_refusal(&plugin)
+        .find(|p| p.manifest.id == provider.plugin_id)?
+        .manifest;
+    app.restrictions().llm(
+        &manifest.id,
+        &provider.info.id,
+        &manifest.locality,
+        &manifest.categories,
+    )
 }
 
 /// The providers as last listed that the managed settings offer, without
 /// asking the plugins.
 pub(super) fn known_providers(app: &App) -> Option<Vec<Provider>> {
     let mut providers = listed_providers(app)?;
-    providers.retain(|p| refusal(app, &p.plugin_id).is_none());
+    providers.retain(|p| refusal(app, p).is_none());
     Some(providers)
 }
 
 /// Whether the managed settings refuse the language models of a plugin
-/// that offers some: why, for Workflows.
+/// that offers some, or one of its providers: why, for Workflows.
 pub(super) fn managed_refusal(app: &App) -> Option<Refusal> {
+    let restrictions = app.restrictions();
     llm_plugins(app)
         .iter()
-        .find_map(|plugin| app.text_refusal(plugin))
+        .find_map(|plugin| {
+            let m = &plugin.manifest;
+            restrictions.llm_plugin(&m.id, &m.locality, &m.categories)
+        })
+        .or_else(|| {
+            listed_providers(app)?
+                .iter()
+                .find_map(|provider| refusal(app, provider))
+        })
+}
+
+/// Whether the managed settings lock the language model of workflows: they
+/// enforce one, or its pair waits until it can be applied.
+pub(super) fn locked(app: &App) -> bool {
+    app.restrictions().locks_llm()
+}
+
+/// The provider and model of the enforced language model, or why it cannot
+/// be used: [`pair_choice`] for the app's plugins and the providers as
+/// last listed. `None` without an enforced pair, and while the providers it
+/// needs are not known yet.
+pub(super) fn enforced(app: &App) -> Option<Result<(Provider, String), Refusal>> {
+    enforced_among(app, listed_providers(app).as_deref())
+}
+
+/// The enforced language model among `providers`, as [`enforced`].
+fn enforced_among(
+    app: &App,
+    providers: Option<&[Provider]>,
+) -> Option<Result<(Provider, String), Refusal>> {
+    let restrictions = app.restrictions();
+    let pair = restrictions.llm_pair()?;
+    pair_of(app, &restrictions, pair, providers)
+}
+
+/// The provider and model of the recommended language model among the
+/// providers as last listed, or why it cannot be used. `None` without a
+/// recommendation, and while the providers are not known yet.
+pub(super) fn recommended(app: &App) -> Option<Result<(Provider, String), Refusal>> {
+    let restrictions = app.restrictions();
+    let pair = restrictions.llm_recommended()?;
+    pair_of(
+        app,
+        &restrictions,
+        Ok(pair),
+        listed_providers(app).as_deref(),
+    )
+}
+
+/// [`pair_choice`] for the app's plugins.
+fn pair_of(
+    app: &App,
+    restrictions: &Restrictions,
+    pair: Result<&Pair, Refusal>,
+    providers: Option<&[Provider]>,
+) -> Option<Result<(Provider, String), Refusal>> {
+    let settings = app.settings.borrow();
+    pair_choice(
+        restrictions,
+        pair,
+        &app.state.borrow().plugins,
+        |p| p.is_compatible() && settings.plugin_enabled(&p.manifest.id),
+        providers,
+    )
+}
+
+/// The provider and model the pair `pair`, enforced or recommended, names,
+/// as macOS resolves `LlmProviderId` and `LlmModelId`, or why it cannot be
+/// used. A blocked pair (`Err` in `pair`) waits. The pair names a plugin of
+/// `installed`, which `enabled` says the user has on, and one of its
+/// providers in `providers`, as listed, also those refused: by
+/// `<plugin ID>:<provider ID>`, where the provider is its ID or its name,
+/// or by the plugin's ID when it has one provider. The model is one the
+/// provider lists, in any letter case, which comes back in its spelling;
+/// a provider that lists none takes it as named. `None` when it takes
+/// `providers`, which are not known yet.
+fn pair_choice(
+    restrictions: &Restrictions,
+    pair: Result<&Pair, Refusal>,
+    installed: &[InstalledPlugin],
+    enabled: impl Fn(&InstalledPlugin) -> bool,
+    providers: Option<&[Provider]>,
+) -> Option<Result<(Provider, String), Refusal>> {
+    let pair = match pair {
+        Ok(pair) => pair,
+        Err(refusal) => return Some(Err(refusal)),
+    };
+    let (plugin_id, named) = pair.components();
+    let Some(plugin) = installed
+        .iter()
+        .find(|p| p.manifest.id.eq_ignore_ascii_case(plugin_id))
+    else {
+        return Some(Err(Refusal::LlmProviderMissing));
+    };
+    let m = &plugin.manifest;
+    if let Some(refusal) = restrictions.plugin(&m.id, &m.locality, &m.categories) {
+        return Some(Err(refusal));
+    }
+    if !enabled(plugin) {
+        return Some(Err(Refusal::LlmProviderOff));
+    }
+    let own: Vec<&Provider> = providers?.iter().filter(|p| p.plugin_id == m.id).collect();
+    let provider = match named {
+        Some(named) => own.iter().find(|p| {
+            p.info.id.eq_ignore_ascii_case(named) || p.info.name.eq_ignore_ascii_case(named)
+        }),
+        None => own.first().filter(|_| own.len() == 1),
+    };
+    let Some(provider) = provider else {
+        return Some(Err(Refusal::LlmProviderUnnamed));
+    };
+    if let Some(refusal) = restrictions.llm(&m.id, &provider.info.id, &m.locality, &m.categories) {
+        return Some(Err(refusal));
+    }
+    let models = &provider.info.models;
+    let model = if models.is_empty() {
+        Some(pair.model.clone())
+    } else {
+        models
+            .iter()
+            .find(|model| model.id.eq_ignore_ascii_case(&pair.model))
+            .map(|model| model.id.clone())
+    };
+    Some(
+        model
+            .map(|model| ((*provider).clone(), model))
+            .ok_or(Refusal::LlmModelMissing),
+    )
+}
+
+/// Why the managed settings refuse the provider a workflow names by `id`
+/// when it is not offered: a provider they refuse, else a plugin they
+/// refuse as a whole, which is never asked for its providers. As macOS
+/// remembers the IDs of a refused plugin's providers, such a plugin is
+/// found by its ID, its name, which is the ID of the provider of Claude,
+/// Cerebras and Groq, or for OpenAI Compatible the ID of a server profile.
+pub(super) fn chosen_refusal(app: &App, id: &str) -> Option<Refusal> {
+    if let Some(refusal) = listed_providers(app)
+        .as_deref()
+        .and_then(|providers| find(providers, id))
+        .and_then(|provider| refusal(app, provider))
+    {
+        return Some(refusal);
+    }
+    let profiles: Vec<String> = app
+        .state
+        .borrow()
+        .server_profiles
+        .as_ref()
+        .map(|profiles| profiles.ids())
+        .unwrap_or_default();
+    named_by_refused(&llm_plugins(app), &profiles, id, |plugin| {
+        app.plugin_refusal(&plugin.manifest.id)
+    })
+}
+
+/// Why `refused` refuses the plugin among `plugins` that a workflow's
+/// provider `id` names: by the plugin's ID or name, or, for OpenAI
+/// Compatible, by one of its server `profiles`, in any letter case.
+fn named_by_refused(
+    plugins: &[InstalledPlugin],
+    profiles: &[String],
+    id: &str,
+    refused: impl Fn(&InstalledPlugin) -> Option<Refusal>,
+) -> Option<Refusal> {
+    plugins
+        .iter()
+        .filter(|plugin| {
+            let m = &plugin.manifest;
+            m.id.eq_ignore_ascii_case(id)
+                || m.name.eq_ignore_ascii_case(id)
+                || (m.id == tw_openai_compatible::PLUGIN_ID
+                    && profiles
+                        .iter()
+                        .any(|profile| profile.eq_ignore_ascii_case(id)))
+        })
+        .find_map(refused)
 }
 
 /// Asks the plugins for their providers again, without unlocking the
@@ -564,20 +773,30 @@ async fn relist(app: &Rc<App>, keys: bool) -> (Vec<Provider>, Option<String>) {
         let found = list(app.as_ref(), generation, keys).await;
         keyring = keyring.or_else(|| found.keyring.clone());
         let failed = found.failed();
-        let mut models = app.language_models.borrow_mut();
-        if models.generation == generation {
+        let kept = {
+            let mut models = app.language_models.borrow_mut();
             let models = &mut *models;
-            providers = merge_listing(
-                models.providers.as_deref(),
-                &mut models.observed,
-                found,
-                began,
-            );
-            models.providers = Some(providers.clone());
-            models.incomplete = failed.then(Instant::now);
+            if models.generation == generation {
+                providers = merge_listing(
+                    models.providers.as_deref(),
+                    &mut models.observed,
+                    found,
+                    began,
+                );
+                models.providers = Some(providers.clone());
+                models.incomplete = failed.then(Instant::now);
+                true
+            } else {
+                providers = found.providers();
+                false
+            }
+        };
+        if kept {
+            // Before a request that asked for the list picks its language
+            // model.
+            super::workflows::providers_listed(app);
             break;
         }
-        providers = found.providers();
     }
     (providers, keyring)
 }
@@ -669,7 +888,7 @@ impl Listing for App {
     }
 
     fn hold(&self, id: &str) -> Result<(InstalledPlugin, Refused), String> {
-        hold(self, id, Purpose::List, None)
+        hold(self, id, Purpose::List, None, None)
     }
 
     async fn settings(
@@ -836,67 +1055,96 @@ pub(super) fn choices(providers: &[Provider], saved: &[&str]) -> Vec<(String, St
     listed
 }
 
-/// The provider a workflow uses: its own choice, else the default language
-/// model, else the first provider that is ready, as macOS falls back to its
-/// default provider. A choice is the provider's ID as macOS saves it, or the
-/// plugin's ID as Windows saves it.
-pub(super) fn resolve<'a>(
+/// The provider a saved choice `id` names among `providers`, as listed, also
+/// those the managed settings refuse, when they offer it, or why not:
+/// `refused` tells why they refuse a provider. As [`find`] looks, by the
+/// provider's ID, as macOS saves it, the first provider with that ID; when
+/// they refuse it, that is the answer, as macOS asks them about that
+/// provider before it looks among those they offer, so another plugin's
+/// provider with the same ID never takes its place. Else by the plugin's
+/// ID, as Windows saves it, the first of the plugin's providers that they
+/// offer, else the refusal of the first. `Err(None)` when it names none.
+fn named<'a>(
     providers: &'a [Provider],
-    chosen: Option<&str>,
-    default: Option<&str>,
-) -> Option<&'a Provider> {
-    match chosen {
-        Some(id) => find(providers, id),
-        None => default
-            .and_then(|id| find(providers, id))
-            .or_else(|| providers.iter().find(|p| p.info.ready)),
+    id: &str,
+    refused: &impl Fn(&Provider) -> Option<Refusal>,
+) -> Result<&'a Provider, Option<Refusal>> {
+    if let Some(provider) = providers.iter().find(|p| p.info.id == id) {
+        return refused(provider).map_or(Ok(provider), |refusal| Err(Some(refusal)));
     }
+    let own = || providers.iter().filter(|p| p.plugin_id == id);
+    own()
+        .find(|p| refused(p).is_none())
+        .ok_or_else(|| own().find_map(refused))
 }
 
-/// The provider a workflow uses among those the managed settings offer, as
-/// [`resolve`] picks it; `refused` tells why they do not offer a plugin's.
-/// A refused provider counts as gone, so the default falls back to one that
-/// is offered. Without one, the refusal of the provider the workflow chose
-/// is the reason. A workflow without a provider of its own takes the
-/// refusal of the default, else of any refused provider, also when the
-/// default is gone.
-fn choose(
+/// The provider a workflow uses among `providers`, as listed, also those
+/// the managed settings refuse; `refused` tells why they refuse one. Its
+/// own choice, `chosen`, else the default language model, `default`, each
+/// as [`named`] finds it, else the first offered provider that is ready,
+/// as macOS falls back to its default provider. A choice is the provider's
+/// ID as macOS saves it, or the plugin's ID as Windows saves it. The
+/// workflow's own choice that they refuse is refused. A default that they
+/// refuse counts as gone, so it falls back to the first offered provider
+/// that is ready; without one, its refusal is the reason, else that of any
+/// refused provider, also when the default is gone.
+pub(super) fn choose(
     providers: &[Provider],
     chosen: Option<&str>,
     default: Option<&str>,
-    refused: impl Fn(&str) -> Option<Refusal>,
+    refused: impl Fn(&Provider) -> Option<Refusal>,
 ) -> Result<Provider, Option<Refusal>> {
-    let offered: Vec<Provider> = providers
-        .iter()
-        .filter(|p| refused(&p.plugin_id).is_none())
-        .cloned()
-        .collect();
-    if let Some(found) = resolve(&offered, chosen, default) {
-        return Ok(found.clone());
+    if let Some(id) = chosen {
+        return named(providers, id, &refused).cloned();
     }
-    // By the provider's ID, else by the plugin's, as `find` looks.
-    let refusal_of = |id: &str| {
-        let refusal = |by_plugin: bool| {
-            providers
-                .iter()
-                .filter(|p| {
-                    if by_plugin {
-                        p.plugin_id == id
-                    } else {
-                        p.info.id == id
-                    }
-                })
-                .find_map(|p| refused(&p.plugin_id))
-        };
-        refusal(false).or_else(|| refusal(true))
-    };
-    let refusal = match chosen {
-        Some(id) => refusal_of(id),
-        None => default
-            .and_then(refusal_of)
-            .or_else(|| providers.iter().find_map(|p| refused(&p.plugin_id))),
-    };
-    Err(refusal)
+    let default = default.map(|id| named(providers, id, &refused));
+    if let Some(Ok(provider)) = default {
+        return Ok(provider.clone());
+    }
+    if let Some(provider) = providers
+        .iter()
+        .find(|p| p.info.ready && refused(p).is_none())
+    {
+        return Ok(provider.clone());
+    }
+    Err(default
+        .and_then(Result::err)
+        .flatten()
+        .or_else(|| providers.iter().find_map(&refused)))
+}
+
+/// The provider, model and effort a workflow's request uses among
+/// `providers`: the provider as [`choose`] picks it for the workflow's own
+/// choice `chosen` and the default language model `default`, and the model
+/// and effort as [`model_and_effort`] takes them from the workflow's `own`
+/// or from the default.
+pub(super) fn pick(
+    providers: &[Provider],
+    chosen: Option<&str>,
+    own: (Option<String>, Option<String>),
+    default: Option<&ModelChoice>,
+    refused: impl Fn(&Provider) -> Option<Refusal>,
+) -> Result<(Provider, Option<String>, Option<String>), Option<Refusal>> {
+    let default_id = default.map(|d| d.provider_id.as_str());
+    let provider = choose(providers, chosen, default_id, refused)?;
+    let (model, effort) = model_and_effort(providers, chosen, own, default.cloned(), &provider);
+    Ok((provider, model, effort))
+}
+
+/// The provider and model a request of a workflow without a language model
+/// of its own would use with `default` as the default language model, among
+/// the providers as last listed, as [`pick`] picks them. `None` while the
+/// providers are not known, and when it would use none.
+pub(super) fn picked_by_default(
+    app: &App,
+    default: &ModelChoice,
+) -> Option<(Provider, Option<String>)> {
+    let providers = listed_providers(app)?;
+    pick(&providers, None, (None, None), Some(default), |p| {
+        refusal(app, p)
+    })
+    .ok()
+    .map(|(provider, model, _)| (provider, model))
 }
 
 /// Why the managed settings leave none of the enabled plugins with language
@@ -1043,13 +1291,61 @@ fn may_use(
     }
 }
 
-/// The plugin with the ID `id` as it is now, when it may run for `purpose`:
-/// [`may_use`] for the app's plugins and managed settings of the moment.
-fn eligible(app: &App, id: &str, purpose: Purpose) -> Result<InstalledPlugin, String> {
-    may_use(llm_plugins(app), id, |plugin| match purpose {
-        Purpose::List => app.plugin_refusal(&plugin.manifest.id),
-        Purpose::Text => app.text_refusal(plugin),
-    })
+/// The plugin with the ID `id` as it is now, when it may run for `purpose`,
+/// and for a workflow's text for its `target`: [`may_use`] for the app's
+/// plugins and managed settings of the moment, and [`enforced_allows`] for
+/// the enforced language model as it resolves now. Why not, in the app's
+/// language, or [`CHANGED`] or [`OTHER_PAIR`] when the request is to start
+/// over.
+fn eligible(
+    app: &App,
+    id: &str,
+    purpose: Purpose,
+    target: Option<&Target>,
+) -> Result<InstalledPlugin, String> {
+    let restrictions = app.restrictions();
+    let plugin = may_use(llm_plugins(app), id, |plugin| match (purpose, target) {
+        (Purpose::List, _) => app.plugin_refusal(&plugin.manifest.id),
+        (Purpose::Text, None) => app.text_refusal(plugin),
+        (Purpose::Text, Some(target)) => {
+            let m = &plugin.manifest;
+            restrictions.llm_request(&m.id, &target.provider, &m.locality, &m.categories)
+        }
+    })?;
+    if let (Purpose::Text, Some(target)) = (purpose, target)
+        && restrictions.llm_pair().is_some()
+    {
+        enforced_allows(enforced(app), &plugin.manifest.id, target)?;
+    }
+    Ok(plugin)
+}
+
+/// Whether the enforced language model, as it resolves now (`enforced`, see
+/// [`pair_choice`]), lets a workflow's text go to `target`, a provider of
+/// the plugin `plugin_id`. As macOS checks a request against the resolved
+/// pair, and not against its text: only its provider and model may get
+/// the text, and a pair that cannot be used refuses with its reason, such
+/// as one that names a plugin with two providers. Another provider or
+/// model makes the request start over, [`OTHER_PAIR`], and so do providers
+/// that are not known, as after a change, [`CHANGED`], so that the request
+/// is held to the rules a new one is. Only while a pair is enforced.
+fn enforced_allows(
+    enforced: Option<Result<(Provider, String), Refusal>>,
+    plugin_id: &str,
+    target: &Target,
+) -> Result<(), String> {
+    match enforced {
+        Some(Ok((provider, model)))
+            if provider.plugin_id == plugin_id
+                && provider.info.id == target.provider
+                && target.model.as_deref() == Some(model.as_str()) =>
+        {
+            Ok(())
+        }
+        Some(Ok(_)) => Err(OTHER_PAIR.to_owned()),
+        Some(Err(refusal)) => Err(refusal.text()),
+        None => Err(CHANGED.to_owned()),
+    }
 }
 
 /// The plugin with the ID `id` as it is now, held for a run for `purpose`
@@ -1062,9 +1358,10 @@ fn hold(
     app: &App,
     id: &str,
     purpose: Purpose,
+    target: Option<Target>,
     wanted: Option<Wanted>,
 ) -> Result<(InstalledPlugin, Refused), String> {
-    let plugin = eligible(app, id, purpose)?;
+    let plugin = eligible(app, id, purpose, target.as_ref())?;
     let refused = Refused::default();
     let mut models = app.language_models.borrow_mut();
     // Runs that are done are forgotten.
@@ -1075,6 +1372,7 @@ fn hold(
         plugin_id: id.to_owned(),
         installed: plugin.clone(),
         purpose,
+        target,
         run: Arc::downgrade(&refused),
         wanted,
     });
@@ -1227,13 +1525,19 @@ impl From<String> for Stop {
     }
 }
 
+/// Why a run may not go on: it starts over for [`CHANGED`] and
+/// [`OTHER_PAIR`], and fails for any other reason.
+fn stop_for(why: String) -> Stop {
+    if why == CHANGED || why == OTHER_PAIR {
+        Stop::StartOver
+    } else {
+        Stop::Failed(why)
+    }
+}
+
 /// What the gate of a run that ended says: nothing when it stayed open.
 fn gate_result(why: Option<String>) -> Result<(), Stop> {
-    match why {
-        None => Ok(()),
-        Some(why) if why == CHANGED => Err(Stop::StartOver),
-        Some(why) => Err(Stop::Failed(why)),
-    }
+    why.map_or(Ok(()), |why| Err(stop_for(why)))
 }
 
 /// One go of [`process`].
@@ -1243,52 +1547,22 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
     if !wanted() {
         return Err(NOT_WANTED.to_owned().into());
     }
-    let default = super::workflows::default_model(app);
-    let chosen = request.provider_id.as_deref();
-    let default_id = default.as_ref().map(|d| d.provider_id.as_str());
-    let choice =
-        |providers: &[Provider]| choose(providers, chosen, default_id, |id| refusal(app, id));
-    let mut found = choice(&providers);
-    // Listed without the keyring, a provider that needs a key does not know
-    // it has one; the first that is ready may be one of them. The keyring
-    // may ask to be unlocked, once.
-    let mut keyring = None;
-    if found.is_err() && chosen.is_none() && keys_unread(app) {
-        (providers, keyring) = relist(app, true).await;
-        if !wanted() {
-            return Err(NOT_WANTED.to_owned().into());
-        }
-        found = choice(&providers);
-    }
-    let provider = match found {
-        Ok(provider) => provider,
-        Err(Some(refusal)) => return Err(refusal.text().into()),
-        Err(None) => {
-            return Err(match chosen {
-                Some(id) => tr_with(
-                    "The language model “{provider}” is not available. Choose another one for the workflow.",
-                    &[("provider", id)],
-                ),
-                // The managed settings may leave no plugin to list any.
-                None => match all_refused(&llm_plugins(app), |plugin| {
-                    app.plugin_refusal(&plugin.manifest.id)
-                }) {
-                    Some(refusal) => refusal.text(),
-                    None => keyring.unwrap_or_else(|| tr(NO_PROVIDER)),
-                },
-            }
-            .into());
-        }
+    // As on macOS, an enforced language model takes the place of the
+    // workflow's choice and of the default, without falling back to
+    // another, and one that cannot be used is the reason. It sends no
+    // effort, which leaves it to the provider.
+    let (provider, model, effort) = match enforced_among(app, Some(&providers)) {
+        Some(Err(refusal)) => return Err(refusal.text().into()),
+        Some(Ok((provider, model))) => (provider, Some(model), None),
+        None => choose_for(app, request, &mut providers, wanted).await?,
     };
-    let (model, effort) = model_and_effort(
-        &providers,
-        chosen,
-        (request.model.clone(), request.effort.clone()),
-        default,
-        &provider,
-    );
-    let plugin = eligible(app, &provider.plugin_id, Purpose::Text)?;
     let effort = effort_for(&provider.info, model.as_deref(), effort);
+    let target = Target {
+        provider: provider.info.id.clone(),
+        model: model.clone(),
+    };
+    let plugin =
+        eligible(app, &provider.plugin_id, Purpose::Text, Some(&target)).map_err(stop_for)?;
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
         model,
@@ -1331,8 +1605,10 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
         app,
         &plugin.manifest.id,
         Purpose::Text,
+        Some(target),
         Some(Rc::clone(wanted)),
-    )?;
+    )
+    .map_err(stop_for)?;
     let plugin = as_listed(plugin, held)?;
     let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
@@ -1359,6 +1635,74 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
         }
         Err(error) => Err(explain(&error, &name, &plugin.manifest).into()),
     }
+}
+
+/// The provider, model and effort of a workflow's `request` without an
+/// enforced language model: its own choice, else the default, else the
+/// first that is ready, among `providers`, which the keyring may list anew
+/// while the request is `wanted`. A provider the managed settings refuse
+/// names their reason.
+async fn choose_for(
+    app: &Rc<App>,
+    request: &Request,
+    providers: &mut Vec<Provider>,
+    wanted: &Wanted,
+) -> Result<(Provider, Option<String>, Option<String>), Stop> {
+    // The providers were listed, maybe a while ago, and the default may
+    // have changed since: the recommended language model becomes the
+    // default one first, if it is still to.
+    super::workflows::providers_listed(app);
+    let mut default = super::workflows::default_model(app);
+    let chosen = request.provider_id.as_deref();
+    let choice = |providers: &[Provider], default: Option<&ModelChoice>| {
+        let own = (request.model.clone(), request.effort.clone());
+        pick(providers, chosen, own, default, |p| refusal(app, p))
+    };
+    let mut found = choice(providers, default.as_ref());
+    // Listed without the keyring, a provider that needs a key does not know
+    // it has one; the first that is ready may be one of them. The keyring
+    // may ask to be unlocked, once.
+    let mut keyring = None;
+    if found.is_err() && chosen.is_none() && keys_unread(app) {
+        (*providers, keyring) = relist(app, true).await;
+        if !wanted() {
+            return Err(NOT_WANTED.to_owned().into());
+        }
+        // With its key, the recommended language model's provider may be
+        // ready now, and the list made it the default one.
+        default = super::workflows::default_model(app);
+        found = choice(providers, default.as_ref());
+    }
+    let default_id = default.as_ref().map(|d| d.provider_id.as_str());
+    let found = match found {
+        Ok(found) => found,
+        Err(Some(refusal)) => return Err(refusal.text().into()),
+        Err(None) => {
+            return Err(match chosen {
+                // A plugin the managed settings refuse as a whole lists no
+                // providers; its reason counts.
+                Some(id) => match chosen_refusal(app, id) {
+                    Some(refusal) => refusal.text(),
+                    None => tr_with(
+                        "The language model “{provider}” is not available. Choose another one for the workflow.",
+                        &[("provider", id)],
+                    ),
+                },
+                // The managed settings may leave no plugin to list any, or
+                // refuse the default's.
+                None => match all_refused(&llm_plugins(app), |plugin| {
+                    app.plugin_refusal(&plugin.manifest.id)
+                })
+                .or_else(|| default_id.and_then(|id| chosen_refusal(app, id)))
+                {
+                    Some(refusal) => refusal.text(),
+                    None => keyring.unwrap_or_else(|| tr(NO_PROVIDER)),
+                },
+            }
+            .into());
+        }
+    };
+    Ok(found)
 }
 
 /// The plugin a request was made for, `listed`, whose providers named its
@@ -1533,23 +1877,67 @@ pub(super) mod tests {
             provider("b", true),
             provider("c", true),
         ];
-        let id = |p: Option<&Provider>| p.map(|p| p.info.id.clone());
-        assert_eq!(
-            id(resolve(&providers, Some("c"), Some("b"))),
-            Some("c".into())
-        );
-        assert_eq!(id(resolve(&providers, Some("gone"), Some("b"))), None);
-        assert_eq!(id(resolve(&providers, None, Some("a"))), Some("a".into()));
-        assert_eq!(
-            id(resolve(&providers, None, Some("gone"))),
-            Some("b".into())
-        );
-        assert_eq!(id(resolve(&providers, None, None)), Some("b".into()));
-        assert_eq!(id(resolve(&[provider("a", false)], None, None)), None);
+        let id = |providers: &[Provider], chosen, default| {
+            choose(providers, chosen, default, |_| None)
+                .ok()
+                .map(|p| p.info.id)
+        };
+        assert_eq!(id(&providers, Some("c"), Some("b")), Some("c".into()));
+        assert_eq!(id(&providers, Some("gone"), Some("b")), None);
+        assert_eq!(id(&providers, None, Some("a")), Some("a".into()));
+        assert_eq!(id(&providers, None, Some("gone")), Some("b".into()));
+        assert_eq!(id(&providers, None, None), Some("b".into()));
+        assert_eq!(id(&[provider("a", false)], None, None), None);
         // Windows saves the plugin's ID.
+        assert_eq!(id(&providers, Some("plugin"), None), Some("a".into()));
+    }
+
+    #[test]
+    fn a_refused_provider_is_not_replaced_by_another_plugins_with_its_id() {
+        // Two plugins list a provider with the same ID. A saved choice names
+        // the first one listed, as on macOS.
+        let first = of_plugin("shared", "com.example.first");
+        let second = of_plugin("shared", "com.example.second");
+        let local = of_plugin("local", "com.example.local");
+        let refused =
+            |p: &Provider| (p.plugin_id == "com.example.first").then_some(Refusal::LlmProvider);
+        let picked = |providers: &[Provider], chosen, default| {
+            choose(providers, chosen, default, refused).map(|p| (p.plugin_id, p.info.id))
+        };
+        let ids = |p: &Provider| (p.plugin_id.clone(), p.info.id.clone());
+        let providers = [first.clone(), local.clone(), second.clone()];
+        // The workflow's own choice is refused, and its text does not go to
+        // the second plugin with the model and effort it chose.
         assert_eq!(
-            id(resolve(&providers, Some("plugin"), None)),
-            Some("a".into())
+            picked(&providers, Some("shared"), None),
+            Err(Some(Refusal::LlmProvider))
+        );
+        // A refused default counts as gone: the first offered provider that
+        // is ready, not the second plugin's because of the ID.
+        assert_eq!(picked(&providers, None, Some("shared")), Ok(ids(&local)));
+        // When that is the second plugin's, it gets neither the default's
+        // model nor its effort.
+        let both = [first.clone(), second.clone()];
+        assert_eq!(picked(&both, None, Some("shared")), Ok(ids(&second)));
+        let default = ModelChoice {
+            id: "1".into(),
+            provider_id: "shared".into(),
+            model_id: Some("first-model".into()),
+            effort_id: Some("high".into()),
+        };
+        assert_eq!(
+            model_and_effort(&both, None, (None, None), Some(default), &second),
+            (None, None)
+        );
+        // Without the first, the ID names the second.
+        assert_eq!(
+            picked(&[local, second.clone()], Some("shared"), None),
+            Ok(ids(&second))
+        );
+        // Offered, the first one is used.
+        assert_eq!(
+            choose(&both, Some("shared"), None, |_| None).map(|p| ids(&p)),
+            Ok(ids(&first))
         );
     }
 
@@ -1646,7 +2034,8 @@ pub(super) mod tests {
     #[test]
     fn a_refused_provider_chosen_by_its_plugin_id_says_why() {
         let providers = [of_plugin("Claude", "com.typewhisper.claude")];
-        let refused = |id: &str| (id == "com.typewhisper.claude").then_some(Refusal::CloudText);
+        let refused =
+            |p: &Provider| (p.plugin_id == "com.typewhisper.claude").then_some(Refusal::CloudText);
         assert_eq!(
             choose(&providers, Some("com.typewhisper.claude"), None, refused).map(|p| p.info.id),
             Err(Some(Refusal::CloudText))
@@ -1659,6 +2048,378 @@ pub(super) mod tests {
             choose(&providers, Some("com.typewhisper.claude"), None, |_| None).map(|p| p.info.id),
             Ok("Claude".to_owned())
         );
+    }
+
+    fn restrictions(policy: Value) -> Restrictions {
+        let Value::Object(object) = policy else {
+            panic!("not an object");
+        };
+        Restrictions::new(&tw_platform::policy::validate(
+            tw_platform::policy::Reading::Object(object, Vec::new()),
+        ))
+    }
+
+    fn with_models(mut provider: Provider, name: &str, models: &[&str]) -> Provider {
+        provider.info.name = name.to_owned();
+        provider.info.models = models
+            .iter()
+            .map(|id| tw_plugin_protocol::LlmModel::new(*id, *id))
+            .collect();
+        provider
+    }
+
+    const CLAUDE: &str = "com.typewhisper.claude";
+    const COMPATIBLE: &str = "com.typewhisper.openai-compatible";
+
+    /// Claude, and OpenAI Compatible with two server profiles.
+    fn pair_setup() -> (Vec<InstalledPlugin>, Vec<Provider>) {
+        let mut compatible = installed(COMPATIBLE);
+        compatible.manifest.categories = vec!["transcription".to_owned(), "llm".to_owned()];
+        compatible.manifest.locality = "configurable".to_owned();
+        let plugins = vec![installed(CLAUDE), compatible];
+        let providers = vec![
+            with_models(
+                of_plugin("Claude", CLAUDE),
+                "Claude",
+                &["claude-sonnet-4-6", "claude-opus-5"],
+            ),
+            with_models(of_plugin("p1", COMPATIBLE), "LM Studio", &[]),
+            with_models(of_plugin("p2", COMPATIBLE), "Ollama", &["gemma"]),
+        ];
+        (plugins, providers)
+    }
+
+    /// The provider ID and model the pair resolves to, as `pair_choice`.
+    fn resolved(
+        r: &Restrictions,
+        provider: &str,
+        model: &str,
+        enabled: bool,
+        listed: bool,
+    ) -> Option<Result<(String, String), Refusal>> {
+        let (plugins, providers) = pair_setup();
+        let pair = Pair {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        };
+        pair_choice(
+            r,
+            Ok(&pair),
+            &plugins,
+            |_| enabled,
+            listed.then_some(providers.as_slice()),
+        )
+        .map(|found| found.map(|(p, model)| (p.info.id, model)))
+    }
+
+    #[test]
+    fn an_enforced_language_model_names_a_provider_and_one_of_its_models() {
+        let open = Restrictions::default();
+        let ok = |id: &str, model: &str| Some(Ok((id.to_owned(), model.to_owned())));
+        // By the plugin's ID, which has one provider, and a model in any
+        // letter case, which comes back as the provider lists it.
+        assert_eq!(
+            resolved(&open, CLAUDE, "Claude-Opus-5", true, true),
+            ok("Claude", "claude-opus-5")
+        );
+        assert_eq!(
+            resolved(
+                &open,
+                "COM.TYPEWHISPER.CLAUDE:claude",
+                "claude-opus-5",
+                true,
+                true
+            ),
+            ok("Claude", "claude-opus-5")
+        );
+        assert_eq!(
+            resolved(&open, CLAUDE, "claude-gone", true, true),
+            Some(Err(Refusal::LlmModelMissing))
+        );
+        // A server profile, by its ID or name; one that lists no models
+        // takes the model as named.
+        assert_eq!(
+            resolved(
+                &open,
+                "com.typewhisper.openai-compatible:p1",
+                "any",
+                true,
+                true
+            ),
+            ok("p1", "any")
+        );
+        assert_eq!(
+            resolved(
+                &open,
+                "com.typewhisper.openai-compatible:ollama",
+                "GEMMA",
+                true,
+                true
+            ),
+            ok("p2", "gemma")
+        );
+        // The plugin alone names none of two profiles.
+        assert_eq!(
+            resolved(&open, COMPATIBLE, "gemma", true, true),
+            Some(Err(Refusal::LlmProviderUnnamed))
+        );
+        assert_eq!(
+            resolved(
+                &open,
+                "com.typewhisper.openai-compatible:p3",
+                "gemma",
+                true,
+                true
+            ),
+            Some(Err(Refusal::LlmProviderUnnamed))
+        );
+        assert_eq!(
+            resolved(&open, "com.example.gone", "m", true, true),
+            Some(Err(Refusal::LlmProviderMissing))
+        );
+        assert_eq!(
+            resolved(&open, CLAUDE, "claude-opus-5", false, true),
+            Some(Err(Refusal::LlmProviderOff))
+        );
+        // Before the providers are listed, only what needs none is known.
+        assert_eq!(resolved(&open, CLAUDE, "claude-opus-5", true, false), None);
+        assert_eq!(
+            resolved(&open, "com.example.gone", "m", true, false),
+            Some(Err(Refusal::LlmProviderMissing))
+        );
+    }
+
+    #[test]
+    fn an_enforced_language_model_that_other_keys_refuse_says_why() {
+        let refused = |policy: Value, provider: &str| {
+            resolved(&restrictions(policy), provider, "claude-opus-5", true, true)
+        };
+        assert_eq!(
+            refused(json!({"AllowedPlugins": [COMPATIBLE]}), CLAUDE),
+            Some(Err(Refusal::Plugin))
+        );
+        // Claude only processes text, so it is refused as a whole.
+        assert_eq!(
+            refused(json!({"AllowCloudTextProcessing": false}), CLAUDE),
+            Some(Err(Refusal::CloudText))
+        );
+        assert_eq!(
+            refused(
+                json!({"AllowedLlmProviders": ["com.typewhisper.openai-compatible:p1"]}),
+                CLAUDE
+            ),
+            Some(Err(Refusal::LlmProvider))
+        );
+        let pair = Pair {
+            provider: CLAUDE.to_owned(),
+            model: "claude-opus-5".to_owned(),
+        };
+        let (plugins, providers) = pair_setup();
+        assert_eq!(
+            pair_choice(
+                &Restrictions::default(),
+                Err::<&Pair, _>(Refusal::Blocked),
+                &plugins,
+                |_| true,
+                Some(&providers),
+            )
+            .map(|found| found.map(|(p, _)| p.info.id)),
+            Some(Err(Refusal::Blocked))
+        );
+        assert!(
+            pair_choice(
+                &Restrictions::default(),
+                Ok(&pair),
+                &plugins,
+                |_| true,
+                Some(&providers)
+            )
+            .is_some_and(|found| found.is_ok())
+        );
+    }
+
+    #[test]
+    fn a_workflow_naming_a_plugin_refused_as_a_whole_hears_why() {
+        let mut claude = installed(CLAUDE);
+        claude.manifest.name = "Claude".to_owned();
+        let mut compatible = installed(COMPATIBLE);
+        compatible.manifest.name = "OpenAI Compatible".to_owned();
+        let plugins = [claude, compatible, installed("com.example.allowed")];
+        let profiles = ["P1".to_owned()];
+        let refused = |plugin: &InstalledPlugin| {
+            (plugin.manifest.id != "com.example.allowed").then_some(Refusal::Plugin)
+        };
+        let why = |id: &str| named_by_refused(&plugins, &profiles, id, refused);
+        // By the provider's ID as macOS saves it, which is Claude's name,
+        // or by the plugin's ID as Windows saves it.
+        assert_eq!(why("Claude"), Some(Refusal::Plugin));
+        assert_eq!(why("claude"), Some(Refusal::Plugin));
+        assert_eq!(why(CLAUDE), Some(Refusal::Plugin));
+        // A server profile of OpenAI Compatible.
+        assert_eq!(why("p1"), Some(Refusal::Plugin));
+        assert_eq!(why("p2"), None);
+        // A plugin that may run is no reason; it is merely not set up.
+        assert_eq!(why("com.example.allowed"), None);
+        assert_eq!(why("Groq"), None);
+    }
+
+    #[test]
+    fn a_refused_server_profile_leaves_the_others_offered() {
+        let providers = [of_plugin("p1", COMPATIBLE), of_plugin("p2", COMPATIBLE)];
+        let refused = |p: &Provider| (p.info.id == "p2").then_some(Refusal::LlmProvider);
+        let id = |chosen: Result<Provider, Option<Refusal>>| chosen.map(|p| p.info.id);
+        assert_eq!(
+            id(choose(&providers, Some("p2"), None, refused)),
+            Err(Some(Refusal::LlmProvider))
+        );
+        assert_eq!(
+            id(choose(&providers, Some("p1"), None, refused)),
+            Ok("p1".into())
+        );
+        // A refused default falls back to another profile.
+        assert_eq!(
+            id(choose(&providers, None, Some("p2"), refused)),
+            Ok("p1".into())
+        );
+        // By the plugin's ID, the first one that is offered.
+        assert_eq!(
+            id(choose(&providers, Some(COMPATIBLE), None, refused)),
+            Ok("p1".into())
+        );
+    }
+
+    fn target(provider: &str, model: Option<&str>) -> Target {
+        Target {
+            provider: provider.to_owned(),
+            model: model.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_request_goes_only_where_the_enforced_language_model_resolves_to() {
+        let (plugins, providers) = pair_setup();
+        let enforced = |provider: &str, model: &str, listed: bool| {
+            let pair = Pair {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+            };
+            pair_choice(
+                &Restrictions::default(),
+                Ok(&pair),
+                &plugins,
+                |_| true,
+                listed.then_some(providers.as_slice()),
+            )
+        };
+        let ollama = "com.typewhisper.openai-compatible:Ollama";
+        let p2 = target("p2", Some("gemma"));
+        // The profile the pair names by its name, with the model as the
+        // provider lists it.
+        assert_eq!(
+            enforced_allows(enforced(ollama, "GEMMA", true), COMPATIBLE, &p2),
+            Ok(())
+        );
+        // Another profile, another model, or none: the request starts
+        // over and goes where a new one would.
+        let other = Err(OTHER_PAIR.to_owned());
+        assert_eq!(
+            enforced_allows(
+                enforced("com.typewhisper.openai-compatible:p1", "gemma", true),
+                COMPATIBLE,
+                &p2
+            ),
+            other
+        );
+        assert_eq!(
+            enforced_allows(
+                enforced(ollama, "gemma", true),
+                COMPATIBLE,
+                &target("p2", Some("llama"))
+            ),
+            other
+        );
+        assert_eq!(
+            enforced_allows(
+                enforced(ollama, "gemma", true),
+                COMPATIBLE,
+                &target("p2", None)
+            ),
+            other
+        );
+        // The plugin alone, which has two profiles: its ID names p2 too,
+        // but the pair names none of them, so the request is refused as a
+        // new one is.
+        assert_eq!(
+            enforced_allows(enforced(COMPATIBLE, "gemma", true), COMPATIBLE, &p2),
+            Err(Refusal::LlmProviderUnnamed.text())
+        );
+        // Before the providers are listed again, as after a change, the
+        // request starts over.
+        assert_eq!(
+            enforced_allows(enforced(ollama, "gemma", false), COMPATIBLE, &p2),
+            Err(CHANGED.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_waiting_request_is_held_to_the_enforced_language_model_as_it_resolves() {
+        let (plugins, providers) = pair_setup();
+        // The managed settings change to enforce the pair `provider` and
+        // gemma while a request for the profile p2 waits for its plugin.
+        let enforce = |provider: &str| {
+            let pair = Pair {
+                provider: provider.to_owned(),
+                model: "gemma".to_owned(),
+            };
+            let plugins = plugins.clone();
+            let providers = providers.clone();
+            move |runs: &mut Vec<Waiting>| {
+                for run in runs.iter_mut() {
+                    run.plugin_id = COMPATIBLE.to_owned();
+                    run.target = Some(target("p2", Some("gemma")));
+                }
+                refuse_waiting(runs, |run| {
+                    let resolved = pair_choice(
+                        &Restrictions::default(),
+                        Ok(&pair),
+                        &plugins,
+                        |_| true,
+                        Some(&providers),
+                    );
+                    enforced_allows(resolved, &run.plugin_id, run.target.as_ref()?).err()
+                });
+            }
+        };
+        let gate = |change: &dyn Fn(&mut Vec<Waiting>)| {
+            let refused = Refused::default();
+            let mut runs = vec![waiting("cloud", Purpose::Text, &refused, None)];
+            change(&mut runs);
+            gate_result(take_gate(&refused))
+        };
+        let p2 = "com.typewhisper.openai-compatible:p2";
+        // Still the pair's provider and model: the text goes out.
+        let send = enforce(p2);
+        assert_eq!(send_behind_a_slow_request(|_, runs| send(runs)).len(), 2);
+        assert_eq!(gate(&send), Ok(()));
+        // OpenAI Compatible alone, with two profiles: the plugin gets
+        // neither settings nor text, and the request fails for the reason
+        // a new one gets.
+        let unnamed = enforce(COMPATIBLE);
+        assert!(send_behind_a_slow_request(|_, runs| unnamed(runs)).is_empty());
+        assert_eq!(
+            gate(&unnamed),
+            Err(Stop::Failed(Refusal::LlmProviderUnnamed.text()))
+        );
+        // Another profile: nothing goes out, and the request starts over,
+        // to go where a new one would.
+        let other = enforce("com.typewhisper.openai-compatible:p1");
+        assert!(send_behind_a_slow_request(|_, runs| other(runs)).is_empty());
+        assert_eq!(gate(&other), Err(Stop::StartOver));
+        // Once the text went out, it is not sent again, and the answer is
+        // not used.
+        let (noted, gate, _) = change_while_the_plugin_answers(other);
+        assert_eq!(noted.len(), 2);
+        assert_eq!(gate, Err(Stop::Failed(Refusal::LlmProvider.text())));
     }
 
     #[test]
@@ -1828,7 +2589,7 @@ pub(super) mod tests {
         let mut cloud = provider("cloud", true);
         cloud.plugin_id = "cloud-plugin".to_owned();
         let providers = [cloud.clone(), provider("local", true)];
-        let refused = |id: &str| (id == "cloud-plugin").then_some(Refusal::CloudText);
+        let refused = |p: &Provider| (p.plugin_id == "cloud-plugin").then_some(Refusal::CloudText);
         let id = |chosen: Result<Provider, Option<Refusal>>| chosen.map(|p| p.info.id);
         // The workflow's own choice is refused.
         assert_eq!(
@@ -1985,6 +2746,7 @@ pub(super) mod tests {
             plugin_id: id.to_owned(),
             installed: installed(id),
             purpose,
+            target: None,
             run: Arc::downgrade(run),
             wanted,
         }
@@ -2664,8 +3426,8 @@ pub(super) mod tests {
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(providers[0].info.name, "A renamed");
         assert_eq!(
-            resolve(&providers, None, None).map(|p| p.info.id.as_str()),
-            Some("a")
+            choose(&providers, None, None, |_| None).map(|p| p.info.id),
+            Ok("a".to_owned())
         );
         // A plugin listed for the first time comes last.
         assert!(replace_providers(

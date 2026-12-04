@@ -522,14 +522,14 @@ msgstr ""
 msgid "The plugin of the language model is turned off or no longer installed."
 msgstr ""
 
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The language model “{provider}” is not available. Choose another one for the workflow."
-msgstr ""
-
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
+msgstr ""
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr ""
 
 #. Leave {error} as it is.
@@ -1111,6 +1111,10 @@ msgstr ""
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Run Test"
+msgstr ""
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Cancel Test"
 msgstr ""
 
 #: crates/typewhisper/src/app/workflow_editor.rs
@@ -1928,6 +1932,11 @@ msgstr ""
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr ""
 
+#. Leave {id} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "No History entry has the ID {id}."
+msgstr ""
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
 msgstr ""
@@ -2607,6 +2616,46 @@ msgid "Chinese"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
+msgid "Open the settings window"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Home"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Statistics"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Dictionary"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Snippets"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History, or the entry with the ID that follows"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the setup wizard"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show About TypeWhisper"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open File Transcription"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
 msgid "[FILE…]"
 msgstr ""
 
@@ -2615,15 +2664,16 @@ msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
-msgid "Open History & Sync"
-msgstr ""
-
-#: crates/typewhisper/src/launch.rs
-msgid "Show the setup steps"
+msgid "Open File Transcription with this file"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
 msgid "Files open on File Transcription and cannot be combined with another page."
+msgstr ""
+
+#. Leave {id} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Not a History entry ID: {id}"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
@@ -2637,10 +2687,6 @@ msgstr ""
 
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
-msgstr ""
-
-#: crates/typewhisper/src/main.rs
-msgid "Open File Transcription"
 msgstr ""
 
 #: crates/typewhisper/src/managed.rs
@@ -2685,6 +2731,26 @@ msgstr ""
 
 #: crates/typewhisper/src/managed.rs
 msgid "The transcription model your organization requires is not offered by this provider."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this language model provider."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is not installed."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is turned off."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization's language model provider does not name one of this plugin's providers."
+msgstr ""
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model your organization requires is not offered by this provider."
 msgstr ""
 
 #: crates/typewhisper/src/managed.rs

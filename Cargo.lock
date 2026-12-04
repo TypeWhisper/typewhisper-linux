@@ -2770,6 +2770,7 @@ dependencies = [
 name = "tw-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
  "tw-plugin-protocol",
 ]
@@ -2913,6 +2914,7 @@ dependencies = [
  "tw-formats",
  "tw-licensing",
  "tw-openai-compatible",
+ "tw-openai-transcription",
  "tw-platform",
  "tw-plugin-catalog",
  "tw-plugin-host",

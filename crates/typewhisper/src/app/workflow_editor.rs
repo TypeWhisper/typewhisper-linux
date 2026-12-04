@@ -56,6 +56,67 @@ impl Tested {
     }
 }
 
+/// The editor's test runs. At most one is current: the one the editor
+/// waits for, whose result it shows. A test that was cancelled, or that
+/// ran when the editor closed, is no longer wanted, and its answer is
+/// dropped when it comes. Once the editor closed, no test starts, also not
+/// one whose Run Test click was still queued.
+#[derive(Default)]
+struct TestRuns {
+    /// Counts the tests started, so that each has its own number.
+    started: Cell<u64>,
+    /// The number of the test that runs.
+    current: Cell<Option<u64>>,
+    /// Whether the editor closed.
+    closed: Cell<bool>,
+}
+
+impl TestRuns {
+    /// Starts a test and returns its number, or nothing once the editor
+    /// closed.
+    fn start(&self) -> Option<u64> {
+        if self.closed.get() {
+            return None;
+        }
+        let run = self.started.get() + 1;
+        self.started.set(run);
+        self.current.set(Some(run));
+        Some(run)
+    }
+
+    /// Ends the tests when the editor closes: the one that runs is no
+    /// longer wanted, and none starts after.
+    fn close(&self) {
+        self.closed.set(true);
+        self.current.set(None);
+    }
+
+    /// Whether a test runs.
+    fn running(&self) -> bool {
+        self.current.get().is_some()
+    }
+
+    /// Whether the test `run` is still wanted.
+    fn wants(&self, run: u64) -> bool {
+        self.current.get() == Some(run)
+    }
+
+    /// Stops waiting for the test that runs. True when one ran.
+    fn cancel(&self) -> bool {
+        self.current.take().is_some()
+    }
+
+    /// Ends the test `run` once its answer came. True when it is still
+    /// wanted, so that its result shows.
+    fn finish(&self, run: u64) -> bool {
+        let wanted = self.wants(run);
+        if wanted {
+            self.current.set(None);
+        }
+        wanted
+    }
+}
+
 pub(super) struct Editor {
     app: Weak<App>,
     dialog: adw::Dialog,
@@ -87,6 +148,9 @@ pub(super) struct Editor {
     sample: gtk::TextView,
     run: gtk::Button,
     running: adw::Spinner,
+    /// Shown instead of Insert Example while a test runs, as on macOS.
+    cancel_test: gtk::Button,
+    insert_example: gtk::Button,
     show_prompt: gtk::ToggleButton,
     prompt: gtk::Label,
     prompt_box: gtk::ScrolledWindow,
@@ -106,10 +170,8 @@ pub(super) struct Editor {
     /// Set while the editor fills its rows, so that only the user's choices
     /// count.
     filling: Cell<bool>,
-    testing: Cell<bool>,
-    /// Set once the editor closed: as on macOS, a test that runs then is
-    /// no longer wanted.
-    closed: Cell<bool>,
+    /// As on macOS, closing the editor cancels the test that runs.
+    tests: TestRuns,
     /// What the result shown was made with; the result goes once it
     /// changes.
     tested: RefCell<Option<Tested>>,
@@ -539,6 +601,15 @@ impl Editor {
             .css_classes(["suggested-action", "pill"])
             .build();
         let running = adw::Spinner::builder().visible(false).build();
+        let cancel_test = gtk::Button::builder()
+            .label(tr("Cancel"))
+            .css_classes(["pill"])
+            .visible(false)
+            .build();
+        // The header bar has a Cancel button too, which closes the editor.
+        // A button is labelled by its label, which would name it first.
+        cancel_test.reset_relation(gtk::AccessibleRelation::LabelledBy);
+        cancel_test.update_property(&[gtk::accessible::Property::Label(&tr("Cancel Test"))]);
         let insert_example = gtk::Button::builder()
             .label(tr("Insert Example"))
             .css_classes(["pill"])
@@ -552,6 +623,7 @@ impl Editor {
         let buttons = gtk::Box::builder().spacing(8).margin_top(12).build();
         buttons.append(&run);
         buttons.append(&running);
+        buttons.append(&cancel_test);
         buttons.append(&insert_example);
         buttons.append(&show_prompt);
         let short_note = gtk::Label::builder()
@@ -723,6 +795,8 @@ impl Editor {
             sample,
             run,
             running,
+            cancel_test,
+            insert_example,
             show_prompt,
             prompt,
             prompt_box,
@@ -737,8 +811,7 @@ impl Editor {
             models_for: RefCell::default(),
             formats,
             filling: Cell::new(false),
-            testing: Cell::new(false),
-            closed: Cell::new(false),
+            tests: TestRuns::default(),
             tested: RefCell::default(),
             unchanged: RefCell::default(),
             _apps: RefCell::default(),
@@ -835,7 +908,7 @@ impl Editor {
             let changed = changed(&editor);
             move |_| changed()
         });
-        insert_example.connect_clicked(glib::clone!(
+        editor.insert_example.connect_clicked(glib::clone!(
             #[weak]
             editor,
             move |_| editor.sample.buffer().set_text(&tr(EXAMPLE))
@@ -846,6 +919,11 @@ impl Editor {
             move |_| {
                 glib::spawn_future_local(Rc::clone(&editor).run_test());
             }
+        ));
+        editor.cancel_test.connect_clicked(glib::clone!(
+            #[weak]
+            editor,
+            move |_| editor.cancel_test()
         ));
         editor.copy.connect_clicked(glib::clone!(
             #[weak]
@@ -887,7 +965,7 @@ impl Editor {
             move |_| {
                 let editor = app.workflow_editor.borrow_mut().take();
                 if let Some(editor) = editor {
-                    editor.closed.set(true);
+                    editor.tests.close();
                 }
                 // A test that waits for its plugin sends no sample.
                 language_model::cancelled(&app);
@@ -1027,18 +1105,35 @@ impl Editor {
         self.filling.set(false);
         self.show_efforts(effort);
 
+        // As on macOS, an enforced language model locks the rows, which
+        // keep the workflow's own choice for when it is gone.
+        let app = self.app.upgrade();
+        let managed = app
+            .as_ref()
+            .filter(|app| language_model::locked(app))
+            .map(|app| match language_model::enforced(app) {
+                Some(Err(refusal)) => refusal.text(),
+                _ => crate::managed::managed_text(),
+            });
+        let locked = managed.is_some();
+        self.provider.set_sensitive(!locked);
         // Without a provider of the workflow's own, the default language
         // model's model and effort count.
-        self.model.set_sensitive(provider_id.is_some());
-        self.effort.set_sensitive(provider_id.is_some());
+        self.model.set_sensitive(provider_id.is_some() && !locked);
+        self.effort.set_sensitive(provider_id.is_some() && !locked);
         let temperature = provider.as_ref().is_none_or(|p| p.info.temperature);
         self.temperature_mode.set_visible(temperature);
-        self.provider
-            .set_subtitle(&match (&provider_id, &provider) {
-                (None, _) => tr("The default language model on Workflows."),
-                (Some(_), None) => tr("Not set up on this computer."),
-                (Some(_), Some(_)) => String::new(),
-            });
+        let subtitle = match (managed, &provider_id, &provider) {
+            (Some(managed), ..) => managed,
+            (None, None, _) => tr("The default language model on Workflows."),
+            // A provider the managed settings refuse is not offered; they
+            // say why.
+            (None, Some(id), None) => app
+                .and_then(|app| language_model::chosen_refusal(&app, id))
+                .map_or_else(|| tr("Not set up on this computer."), |r| r.text()),
+            (None, Some(_), Some(_)) => String::new(),
+        };
+        self.provider.set_subtitle(&subtitle);
     }
 
     fn trigger_mode(&self) -> String {
@@ -1265,10 +1360,27 @@ impl Editor {
         }
         let words =
             wf::short_dictation_words(app.settings.borrow().integer(wf::SHORT_DICTATION_WORDS));
+        let testing = self.tests.running();
+        // The keyboard focus stays with the test's buttons when Run Test
+        // or Cancel gives way to the other.
+        let refocus = if testing {
+            self.run.is_focus().then_some(&self.cancel_test)
+        } else {
+            self.cancel_test.is_focus().then_some(&self.run)
+        };
         self.short_note
-            .set_visible(!self.testing.get() && wf::is_short_dictation(&sample, words));
+            .set_visible(!testing && wf::is_short_dictation(&sample, words));
+        self.running.set_visible(testing);
+        self.cancel_test.set_visible(testing);
+        self.insert_example.set_visible(!testing);
         self.run
-            .set_sensitive(!self.testing.get() && !sample.trim().is_empty());
+            .set_sensitive(!testing && !sample.trim().is_empty());
+        if let Some(button) = refocus
+            && !button.grab_focus()
+        {
+            // Run Test with an empty sample.
+            self.sample.grab_focus();
+        }
         let showing = self.show_prompt.is_active();
         self.show_prompt.set_label(&if showing {
             tr("Hide Prompt")
@@ -1306,7 +1418,7 @@ impl Editor {
             return;
         };
         let sample = text_of(&self.sample);
-        if self.testing.get() || sample.trim().is_empty() {
+        if self.tests.running() || sample.trim().is_empty() {
             return;
         }
         let generation = language_model::generation(&app);
@@ -1325,21 +1437,28 @@ impl Editor {
                 return;
             }
         };
-        self.testing.set(true);
-        self.running.set_visible(true);
+        // The editor may have closed while this test waited to start.
+        let Some(run) = self.tests.start() else {
+            return;
+        };
+        self.tested.take();
         self.result.set_visible(false);
         self.refresh();
         let request = workflows::request(&draft, prompt, sample.trim());
         let wanted: language_model::Wanted = {
             let editor = Rc::downgrade(&self);
-            Rc::new(move || editor.upgrade().is_some_and(|editor| !editor.closed.get()))
+            Rc::new(move || {
+                editor
+                    .upgrade()
+                    .is_some_and(|editor| editor.tests.wants(run))
+            })
         };
         let answer = language_model::process(&app, request, wanted).await;
-        if self.closed.get() {
+        // A test that was cancelled shows no result, also when another
+        // one runs now.
+        if !self.tests.finish(run) {
             return;
         }
-        self.testing.set(false);
-        self.running.set_visible(false);
         // The sample, the settings or the language may have changed
         // meanwhile: then the refresh hides the result. A request starts
         // over with new settings until its text goes out. Once it went
@@ -1363,6 +1482,19 @@ impl Editor {
         };
         self.show_result(success, &text, tested);
         self.refresh();
+    }
+
+    /// Stops waiting for the test that runs, as on macOS: a test that waits
+    /// for its plugin sends no sample, and an answer that comes later is
+    /// dropped. The result stays empty, and a new test can start.
+    fn cancel_test(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if self.tests.cancel() {
+            language_model::cancelled(&app);
+            self.refresh();
+        }
     }
 
     fn is_dirty(&self) -> bool {
@@ -1605,6 +1737,44 @@ mod tests {
         assert_eq!(formats[selected].as_deref(), Some("yaml"));
         assert_eq!(format_choices(None).1, 0);
         assert_eq!(format_choices(Some("  ")).1, 0);
+    }
+
+    #[test]
+    fn a_cancelled_test_shows_no_result() {
+        let tests = TestRuns::default();
+        assert!(!tests.running());
+        let first = tests.start().expect("a test starts");
+        assert!(tests.running());
+        assert!(tests.wants(first));
+        // Cancel, or closing the editor: the test is no longer wanted, so
+        // its gate closes and its answer does not show.
+        assert!(tests.cancel());
+        assert!(!tests.running());
+        assert!(!tests.wants(first));
+        assert!(!tests.cancel());
+        assert!(!tests.finish(first));
+        // A new test starts right away. The first one's answer, which
+        // comes later, neither shows nor ends it.
+        let first = tests.start().expect("a test starts");
+        assert!(tests.cancel());
+        let second = tests.start().expect("a test starts");
+        assert_ne!(first, second);
+        assert!(!tests.finish(first));
+        assert!(tests.running());
+        assert!(tests.wants(second));
+        // The new test's answer shows, once.
+        assert!(tests.finish(second));
+        assert!(!tests.running());
+        assert!(!tests.finish(second));
+        // Closing the editor ends the test that runs, and no test starts
+        // after, also one whose click was queued before the editor closed.
+        let third = tests.start().expect("a test starts");
+        tests.close();
+        assert!(!tests.running());
+        assert!(!tests.wants(third));
+        assert!(!tests.finish(third));
+        assert_eq!(tests.start(), None);
+        assert!(!tests.running());
     }
 
     #[test]

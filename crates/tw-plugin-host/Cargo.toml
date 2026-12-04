@@ -11,3 +11,5 @@ publish.workspace = true
 [dependencies]
 tw-plugin-protocol.workspace = true
 serde_json.workspace = true
+# setpriority for plugins that run in the background.
+libc = "0.2"

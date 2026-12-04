@@ -773,11 +773,19 @@ fn usage() -> String {
 
 Without a command, {command} opens TypeWhisper. Its options:
   --background             Start without the window, as at login
+  --settings               Open the settings window
   --page <name>            Open a page, such as dictation or hotkeys
-  --history                Open History & Sync
-  --setup                  Show the setup steps
+  --dashboard              Open Home
+  --statistics             Open Statistics
+  --dictionary             Open Dictionary
+  --snippets               Open Snippets
+  --sync-backup            Open History & Sync
+  --history [<id>]         Open History, or the entry with this ID
+  --setup                  Open the setup wizard
+  --account                Show About TypeWhisper
   --files                  Open File Transcription
   <file>...                Open File Transcription with these files
+  --transcribe-file <file> The same, as on Windows
 
 Commands:
   transcribe <file>        Transcribe an audio file (or - for stdin)
@@ -883,6 +891,7 @@ _typewhisper() {
 
     case "$prev" in
         --port|--api-token|--language|--language-hint|--translate-to|--workflow) return 0 ;;
+        --transcribe-file) _typewhisper_files; return 0 ;;
         --task) COMPREPLY=($(compgen -W "transcribe translate" -- "$cur")); return 0 ;;
         --engine) COMPREPLY=($(compgen -W "$(_typewhisper_dynamic engines)" -- "$cur")); return 0 ;;
         --model) COMPREPLY=($(compgen -W "$(_typewhisper_dynamic models)" -- "$cur")); return 0 ;;
@@ -893,7 +902,7 @@ _typewhisper() {
     for ((i = 1; i < COMP_CWORD; i++)); do
         word="${COMP_WORDS[i]}"
         case "$word" in
-            --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page) ((i++)) ;;
+            --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page|--transcribe-file) ((i++)) ;;
             -?*) ;;
             *) if [[ -z "$cmd" ]]; then cmd="$word"; else positionals+=("$word"); fi ;;
         esac
@@ -907,7 +916,7 @@ _typewhisper() {
                 COMPREPLY=($(compgen -W "transcribe status models dictation completions" -- "$cur"))
                 return 0
             fi
-            opts="$opts --background --page --history --setup --files"
+            opts="$opts --background --settings --page --dashboard --statistics --dictionary --snippets --sync-backup --history --setup --account --files --transcribe-file"
             ;;
         transcribe)
             opts="$opts --language --language-hint --task --translate-to --engine --model --await-download --no-corrections"
@@ -961,6 +970,7 @@ _typewhisper() {
     --language|--language-hint|--translate-to) _message 'language code'; return ;;
     --workflow) _message 'workflow ID'; return ;;
     --page) _message 'page name'; return ;;
+    --transcribe-file) _files; return ;;
     --task) compadd transcribe translate; return ;;
     --engine) ids=(${(f)"$(_typewhisper_dynamic engines)"}); compadd -a ids; return ;;
     --model) ids=(${(f)"$(_typewhisper_dynamic models)"}); compadd -a ids; return ;;
@@ -970,7 +980,7 @@ _typewhisper() {
   local -a positionals
   for (( i = 2; i < CURRENT; i++ )); do
     case ${words[i]} in
-      --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page) (( i++ )) ;;
+      --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page|--transcribe-file) (( i++ )) ;;
       -?*) ;;
       *) if [[ -z $cmd ]]; then cmd=${words[i]}; else positionals+=(${words[i]}); fi ;;
     esac
@@ -999,10 +1009,18 @@ _typewhisper() {
       fi
       opts+=(
         '--background:Start without opening the window'
+        '--settings:Open the settings window'
         '--page:Open a page, such as dictation or hotkeys'
-        '--history:Open History & Sync'
-        '--setup:Show the setup steps'
+        '--dashboard:Open Home'
+        '--statistics:Open Statistics'
+        '--dictionary:Open Dictionary'
+        '--snippets:Open Snippets'
+        '--sync-backup:Open History & Sync'
+        '--history:Open History, or the entry with the ID that follows'
+        '--setup:Open the setup wizard'
+        '--account:Show About TypeWhisper'
         '--files:Open File Transcription'
+        '--transcribe-file:Open File Transcription with this file'
       )
       ;;
     transcribe)
@@ -1069,7 +1087,7 @@ function __typewhisper_positionals
             continue
         end
         switch $token
-            case --port --api-token --language --language-hint --task --translate-to --engine --model --workflow --page
+            case --port --api-token --language --language-hint --task --translate-to --engine --model --workflow --page --transcribe-file
                 set skip 1
             case -
                 echo $token
@@ -1124,10 +1142,18 @@ complete -c typewhisper -l json -d 'Output as JSON'
 complete -c typewhisper -s h -l help -d 'Show help'
 complete -c typewhisper -l version -d 'Show version'
 complete -c typewhisper -n '__typewhisper_at' -l background -d 'Start without opening the window'
+complete -c typewhisper -n '__typewhisper_at' -l settings -d 'Open the settings window'
 complete -c typewhisper -n '__typewhisper_at' -l page -x -d 'Open a page, such as dictation or hotkeys'
-complete -c typewhisper -n '__typewhisper_at' -l history -d 'Open History & Sync'
-complete -c typewhisper -n '__typewhisper_at' -l setup -d 'Show the setup steps'
+complete -c typewhisper -n '__typewhisper_at' -l dashboard -d 'Open Home'
+complete -c typewhisper -n '__typewhisper_at' -l statistics -d 'Open Statistics'
+complete -c typewhisper -n '__typewhisper_at' -l dictionary -d 'Open Dictionary'
+complete -c typewhisper -n '__typewhisper_at' -l snippets -d 'Open Snippets'
+complete -c typewhisper -n '__typewhisper_at' -l sync-backup -d 'Open History & Sync'
+complete -c typewhisper -n '__typewhisper_at' -l history -d 'Open History, or the entry with the ID that follows'
+complete -c typewhisper -n '__typewhisper_at' -l setup -d 'Open the setup wizard'
+complete -c typewhisper -n '__typewhisper_at' -l account -d 'Show About TypeWhisper'
 complete -c typewhisper -n '__typewhisper_at' -l files -d 'Open File Transcription'
+complete -c typewhisper -n '__typewhisper_at' -l transcribe-file -r -F -d 'Open File Transcription with this file'
 
 complete -c typewhisper -n '__typewhisper_at' -a transcribe -d 'Transcribe an audio file (or - for stdin)'
 complete -c typewhisper -n '__typewhisper_at' -a status -d 'Show server status'
@@ -1195,8 +1221,19 @@ mod tests {
             &["typewhisper", "--page", "dictation"][..],
             &["typewhisper", "--page=dictation"],
             &["typewhisper", "--history"],
+            &[
+                "typewhisper",
+                "--history",
+                "5F0C1C8E-2B8E-4C5A-9D55-0A1B2C3D4E5F",
+            ],
             &["typewhisper", "--setup"],
+            &["typewhisper", "--settings"],
+            &["typewhisper", "--dashboard"],
+            &["typewhisper", "--account"],
             &["typewhisper", "--files", "a.wav"],
+            &["typewhisper", "--transcribe-file", "missing.wav"],
+            // GLib's own help, with the app's options and those of GTK.
+            &["typewhisper", "--help-all"],
             &["typewhisper", "--", "status"],
             &["typewhisper", "a.wav"],
             &["typewhisper", "a.wav", "b.wav"],
@@ -1205,6 +1242,34 @@ mod tests {
             &["typewhisper", "/home/user/missing.wav"],
         ] {
             assert!(!wanted(app), "{app:?}");
+        }
+    }
+
+    #[test]
+    fn help_names_the_commands_and_the_options_of_the_app() {
+        let usage = usage();
+        let commands = COMMANDS
+            .iter()
+            .filter(|c| !matches!(**c, "help" | "__complete"));
+        for command in commands {
+            assert!(usage.contains(&format!("\n  {command} ")), "{command}");
+        }
+        let background = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
+        let options = crate::launch::option_names().chain([background]);
+        for option in options {
+            let option = format!("--{option}");
+            assert!(usage.contains(&format!("\n  {option} ")), "{option}");
+            for script in [BASH, ZSH, FISH] {
+                let named = script.contains(&format!("{option} "))
+                    || script.contains(&format!("{option}\""))
+                    || script.contains(&format!("'{option}:"))
+                    || script.contains(&format!("-l {} ", &option[2..]));
+                assert!(
+                    named,
+                    "{option} in {}",
+                    &script[..script.find('\n').unwrap()]
+                );
+            }
         }
     }
 
