@@ -84,7 +84,7 @@ pub enum Refusal {
 impl Refusal {
     /// Every refusal, so that a refusal's text can be told from other
     /// reasons.
-    pub const ALL: [Refusal; 11] = [
+    pub const ALL: [Refusal; 16] = [
         Refusal::Blocked,
         Refusal::Plugin,
         Refusal::Provider,
@@ -96,6 +96,11 @@ impl Refusal {
         Refusal::ProviderMissing,
         Refusal::ProviderOff,
         Refusal::ModelMissing,
+        Refusal::LlmProvider,
+        Refusal::LlmProviderMissing,
+        Refusal::LlmProviderOff,
+        Refusal::LlmProviderUnnamed,
+        Refusal::LlmModelMissing,
     ];
 
     pub fn text(self) -> String {

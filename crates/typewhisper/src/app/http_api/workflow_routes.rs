@@ -282,7 +282,8 @@ fn runnable(workflow: Option<Workflow>) -> Result<Workflow, Response> {
 }
 
 /// `GET /v1/llm/models`: the language models the managed settings offer,
-/// one entry per model, or one for a provider that lists none.
+/// also under an enforced one, one entry per model, or one for a provider
+/// that lists none.
 pub(super) async fn llm_models(app: &Rc<App>) -> Response {
     let providers = language_model::offered_providers(app).await;
     let mut entries = Vec::new();
@@ -478,6 +479,7 @@ fn non_empty(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::managed::Refusal;
 
     const ID: &str = "5F0C1C8E-2B8E-4C5A-9D55-0A1B2C3D4E5F";
 
@@ -782,6 +784,25 @@ mod tests {
                 "The language model failed: Timed out.".into()
             )
         );
+        // Every refusal of the language model policy, as macOS answers it.
+        for refusal in [
+            Refusal::CloudText,
+            Refusal::Plugin,
+            Refusal::LlmProvider,
+            Refusal::LlmProviderMissing,
+            Refusal::LlmProviderOff,
+            Refusal::LlmProviderUnnamed,
+            Refusal::LlmModelMissing,
+            Refusal::Blocked,
+        ] {
+            for unavailable in [false, true] {
+                let failure = Failure::new(refusal.text(), unavailable);
+                assert_eq!(
+                    message(&failure_response(&failure)),
+                    (403, "forbidden".into(), refusal.text())
+                );
+            }
+        }
         assert_eq!(
             capped(&"x".repeat(MAX_RESULT + 1), |t| json!(t)).status,
             502

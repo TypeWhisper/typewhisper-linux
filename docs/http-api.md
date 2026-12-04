@@ -66,7 +66,7 @@ the codes of the macOS app as well, listed under
 | `GET /v1/dictation/transcription?id=…` | The session's `status` (`recording`, `processing`, `completed`, `failed`) with its `transcription` or `error`; the last 32 sessions are kept |
 | `GET /v1/workflows` | The enabled workflows that process text: `id`, `name`, `template` |
 | `POST /v1/workflows/run` | Runs a workflow on a text: `{"workflow_id": "…", "text": "…"}`, optionally with `language`. Returns `text`, `workflow_id`, `workflow_name` |
-| `GET /v1/llm/models` | The language models of the enabled plugins: `provider_id`, `provider_name`, `model_id`, `name`, `ready` |
+| `GET /v1/llm/models` | The language models of the enabled plugins that the managed settings offer: `provider_id`, `provider_name`, `model_id`, `name`, `ready` |
 | `POST /v1/llm/process` | Runs a prompt: `{"system_prompt": "…", "text": "…"}`, optionally with `provider_id` and `model_id`. Returns `text` |
 | `GET /v1/rules`, `GET /v1/profiles` | Every workflow under the names of earlier versions, in both `rules` and `profiles` |
 | `PUT /v1/rules/toggle?id=…`, `PUT /v1/profiles/toggle?id=…` | Turns a workflow on or off and saves it, as its switch on Workflows does |
@@ -162,10 +162,27 @@ before the audio is read then leave the model out, so a transcription waits
 for the enforced model with `await_download` or gets 503 while it loads, and
 a dictation start gets 409.
 
-`/v1/workflows/run` and `/v1/llm/process` get 403 with the reason when the
-managed settings refuse the plugin of the language model, such as a cloud
-provider under `AllowCloudTextProcessing: false` or a plugin left out of
-`AllowedPlugins`. `/v1/llm/models` leaves such language models out.
+`/v1/workflows/run` and `/v1/llm/process` get 403 `forbidden` with the
+reason, as on macOS, when the managed settings refuse the language model the
+request would use: a cloud provider under `AllowCloudTextProcessing: false`,
+a plugin left out of `AllowedPlugins` or a provider left out of
+`AllowedLlmProviders`. An enforced language model (`LlmProviderId` and
+`LlmModelId`) takes the place of the workflow's language model, of the
+default one and of `provider_id` and `model_id`, as on macOS, and the
+request does not fall back to another. When it cannot be used, every
+request gets 403 with the reason: its plugin is not installed or turned off,
+the pair names a plugin with several providers but none of them, the
+provider does not offer the model, or other keys refuse it. A request whose
+text went out to a language model that is no longer the enforced one gets
+403 as well. A dictation's workflow, also one that `workflow_id` chose, is
+checked as for one of the hotkeys: the dictation keeps its text without the
+workflow, and the Error Log notes the reason.
+
+`/v1/llm/models` lists only what the managed settings offer, as Workflows
+does: no refused plugin or provider, and under an enforced language model
+only its provider with its model, or nothing while it cannot be used. macOS
+lists the other allowed providers too, though the enforced one takes their
+place.
 
 ## Diagnostics
 
