@@ -1851,12 +1851,13 @@ mod tests {
         }
         let mut busy = busy.spawn().unwrap();
 
+        // The plugin may answer 1.2 s after the call starts at the earliest.
         let go = plugin.dir.join("go");
+        let started = Instant::now();
         let letting = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(1200));
             std::fs::write(go, "").unwrap();
         });
-        let started = Instant::now();
         let limit = Duration::from_millis(500);
         let loaded =
             process.call_with_limit("transcription.loadModel", json!({}), limit, &mut |_, _| {});
