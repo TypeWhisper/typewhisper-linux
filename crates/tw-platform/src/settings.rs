@@ -210,6 +210,15 @@ pub const DIAGNOSTIC_LOG_ENABLED: &str = "diagnosticLogEnabled";
 /// as on Windows. 7 by default.
 pub const DIAGNOSTIC_LOG_RETENTION_DAYS: &str = "diagnosticLogRetentionDays";
 
+/// The local HTTP API on 127.0.0.1, for the command line tool and other
+/// local tools. Off by default, as on macOS. The macOS key.
+pub const API_SERVER_ENABLED: &str = "apiServerEnabled";
+/// The port it listens on, 8978 when missing. The macOS key; as on macOS,
+/// no setting shows it.
+pub const API_SERVER_PORT: &str = "apiServerPort";
+/// Clients must send the API token. On by default. The macOS key.
+pub const API_SERVER_REQUIRES_AUTHENTICATION: &str = "apiServerRequiresAuthentication";
+
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.
 pub fn plugin_key(plugin_id: &str, name: &str) -> String {

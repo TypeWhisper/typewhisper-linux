@@ -726,6 +726,11 @@ impl Runs {
         self.last
     }
 
+    /// The dictation that runs and can still be cancelled.
+    pub fn current(&self) -> Option<u64> {
+        self.running
+    }
+
     /// A recording or its transcription runs and can still be cancelled.
     pub fn is_running(&self) -> bool {
         self.running.is_some()

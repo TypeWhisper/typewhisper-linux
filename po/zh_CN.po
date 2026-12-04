@@ -104,7 +104,7 @@ msgid_plural "{failed} failed"
 msgstr[0] "{failed} 个失败"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
@@ -247,7 +247,7 @@ msgstr "GNOME Software 或 Discover 无法打开该附加组件。请改为在�
 msgid "Close"
 msgstr "关闭"
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
 msgid "Copy"
 msgstr "复制"
 
@@ -297,7 +297,7 @@ msgstr "音频和视频文件"
 msgid "Choose Files"
 msgstr "选择文件"
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "已复制到剪贴板"
 
@@ -414,6 +414,25 @@ msgstr "桌面不允许 TypeWhisper 在登录时启动。"
 #: crates/typewhisper/src/app/general.rs
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "桌面不允许此更改，因此 TypeWhisper 仍会在登录时启动。请在桌面的自动启动或后台应用设置中将其移除。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "The API server could not start: {error}"
+msgstr "API 服务器无法启动：{error}"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Port {port} is in use by another program."
+msgstr "端口 {port} 已被其他程序占用。"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Running on port {port}"
+msgstr "正在端口 {port} 上运行"
+
+#: crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Not running"
+msgstr "未运行"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -1534,6 +1553,10 @@ msgstr "无法将 API 密钥保存到密钥环：{error}"
 #: crates/typewhisper/src/app.rs
 msgid "Still transcribing a recording from Recovery."
 msgstr "仍在转录“恢复”中的录音。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Still transcribing for another app."
+msgstr "仍在为另一个应用转录。"
 
 #: crates/typewhisper/src/app.rs
 msgid "TypeWhisper is restarting."
@@ -2835,6 +2858,46 @@ msgid "Usage Statistics"
 msgstr "使用统计"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Enable API Server"
+msgstr "启用 API 服务器"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Advanced automation interface for local tools. Disabled by default and bound to 127.0.0.1 only."
+msgstr "面向本地工具的高级自动化接口。默认已停用，仅绑定到 127.0.0.1。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Require API Token"
+msgstr "要求 API 令牌"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Clients must send the API token as a bearer token. The command line tool and other local tools read it from api-discovery.json in TypeWhisper's data folder."
+msgstr "客户端必须以 Bearer 令牌的形式发送 API 令牌。命令行工具和其他本地工具会从 TypeWhisper 数据文件夹中的 api-discovery.json 读取令牌。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Without a token, any app you run on this computer can start dictation and transcribe audio through the API."
+msgstr "没有令牌时，你在这台电脑上运行的任何应用都可以通过 API 开始听写并转录音频。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy API Token"
+msgstr "复制 API 令牌"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "API Server"
+msgstr "API 服务器"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Command Line Tool"
+msgstr "命令行工具"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Requires the API server to be running. The CLI tool connects to TypeWhisper's API for fast transcription without model cold starts."
+msgstr "需要先运行 API 服务器。CLI 工具通过 TypeWhisper API 进行快速转录，避免模型冷启动。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Examples"
+msgstr "使用示例"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Set a spoken language to configure punctuation behavior."
 msgstr "请先设置口语语言，再配置标点处理方式。"
 
@@ -2861,6 +2924,44 @@ msgstr "桌面没有为用 Esc 取消分配按键。请在其键盘设置中分�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "桌面键盘设置中的另一个快捷键占用了 Esc。请在那里释放 Esc 以用它取消；“取消”快捷键仍可取消。"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Installed at {path}"
+msgstr "已安装在 {path}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Flatpak apps cannot add commands to your system. Run the tool through Flatpak, or add this alias to your shell's startup file:"
+msgstr "Flatpak 应用无法向系统添加命令。请通过 Flatpak 运行该工具，或将此别名添加到 shell 的启动文件中："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Show help:"
+msgstr "显示帮助："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Check status:"
+msgstr "检查状态："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe audio:"
+msgstr "转录音频："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe with language:"
+msgstr "转录语言："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "JSON output:"
+msgstr "JSON 输出："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "List models:"
+msgstr "模型列表："
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy {name} command"
+msgstr "复制“{name}”命令"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native"

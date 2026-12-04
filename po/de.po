@@ -107,7 +107,7 @@ msgstr[0] "{failed} fehlgeschlagen"
 msgstr[1] "{failed} fehlgeschlagen"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "Die Einstellung konnte nicht gespeichert werden: {error}"
 
@@ -250,7 +250,7 @@ msgstr "GNOME Software oder Discover konnte die Erweiterung nicht öffnen. Führ
 msgid "Close"
 msgstr "Schließen"
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
 msgid "Copy"
 msgstr "Kopieren"
 
@@ -300,7 +300,7 @@ msgstr "Audio- und Videodateien"
 msgid "Choose Files"
 msgstr "Dateien auswählen"
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "In Zwischenablage kopiert"
 
@@ -417,6 +417,25 @@ msgstr "Die Arbeitsumgebung hat nicht erlaubt, dass TypeWhisper bei der Anmeldun
 #: crates/typewhisper/src/app/general.rs
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "Die Arbeitsumgebung hat die Änderung nicht erlaubt, TypeWhisper startet also weiter bei der Anmeldung. Entferne es in den Autostart- oder Hintergrund-Einstellungen der Arbeitsumgebung."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "The API server could not start: {error}"
+msgstr "Der API-Server konnte nicht starten: {error}"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Port {port} is in use by another program."
+msgstr "Port {port} wird von einem anderen Programm verwendet."
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Running on port {port}"
+msgstr "Läuft auf Port {port}"
+
+#: crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Not running"
+msgstr "Nicht aktiv"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -1537,6 +1556,10 @@ msgstr "Der API-Schlüssel konnte nicht im Schlüsselbund gespeichert werden: {e
 #: crates/typewhisper/src/app.rs
 msgid "Still transcribing a recording from Recovery."
 msgstr "Eine Aufnahme aus der Wiederherstellung wird noch transkribiert."
+
+#: crates/typewhisper/src/app.rs
+msgid "Still transcribing for another app."
+msgstr "Es wird noch für eine andere App transkribiert."
 
 #: crates/typewhisper/src/app.rs
 msgid "TypeWhisper is restarting."
@@ -2838,6 +2861,46 @@ msgid "Usage Statistics"
 msgstr "Nutzungsstatistik"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Enable API Server"
+msgstr "API-Server aktivieren"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Advanced automation interface for local tools. Disabled by default and bound to 127.0.0.1 only."
+msgstr "Erweiterte Automatisierungsoberfläche für lokale Tools. Standardmäßig deaktiviert und nur an 127.0.0.1 gebunden."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Require API Token"
+msgstr "API-Token erforderlich"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Clients must send the API token as a bearer token. The command line tool and other local tools read it from api-discovery.json in TypeWhisper's data folder."
+msgstr "Clients müssen den API-Token als Bearer-Token mitschicken. Das Kommandozeilen-Tool und andere lokale Tools lesen ihn aus api-discovery.json im Datenordner von TypeWhisper."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Without a token, any app you run on this computer can start dictation and transcribe audio through the API."
+msgstr "Ohne Token kann jede App, die du auf diesem Computer ausführst, über die API Diktate starten und Audio transkribieren."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy API Token"
+msgstr "API-Token kopieren"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "API Server"
+msgstr "API-Server"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Command Line Tool"
+msgstr "Kommandozeilen-Tool"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Requires the API server to be running. The CLI tool connects to TypeWhisper's API for fast transcription without model cold starts."
+msgstr "Erfordert einen laufenden API-Server. Das CLI-Tool verbindet sich mit TypeWhispers API für schnelle Transkription ohne Modell-Kaltstart."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Examples"
+msgstr "Anwendungsbeispiele"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Set a spoken language to configure punctuation behavior."
 msgstr "Wähle eine gesprochene Sprache, um die Satzzeichenerkennung zu konfigurieren."
 
@@ -2864,6 +2927,44 @@ msgstr "Die Arbeitsumgebung hat dem Abbrechen mit Esc keine Taste zugewiesen. We
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "Ein anderes Tastenkürzel in den Tastatureinstellungen der Arbeitsumgebung nutzt Esc. Gib Esc dort frei, um damit abzubrechen; das Tastenkürzel „Abbrechen“ bricht weiterhin ab."
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Installed at {path}"
+msgstr "Installiert unter {path}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Flatpak apps cannot add commands to your system. Run the tool through Flatpak, or add this alias to your shell's startup file:"
+msgstr "Flatpak-Apps können dem System keine Befehle hinzufügen. Starte das Tool über Flatpak oder füge diesen Alias in die Startdatei deiner Shell ein:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Show help:"
+msgstr "Hilfe anzeigen:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Check status:"
+msgstr "Status prüfen:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe audio:"
+msgstr "Audio transkribieren:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe with language:"
+msgstr "Mit Sprache transkribieren:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "JSON output:"
+msgstr "JSON-Ausgabe:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "List models:"
+msgstr "Modelle auflisten:"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy {name} command"
+msgstr "Befehl „{name}“ kopieren"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native"

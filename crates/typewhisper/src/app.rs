@@ -6,6 +6,7 @@ mod discover;
 mod feedback;
 mod files;
 mod general;
+mod http_api;
 mod installer;
 mod language_model;
 mod license;
@@ -326,6 +327,8 @@ struct App {
     discover: RefCell<discover::Discover>,
     /// Downloads, updates and removals of the plugins from the catalog.
     installer: RefCell<installer::Installer>,
+    /// The local HTTP API for the command line tool and other local tools.
+    http_api: RefCell<http_api::HttpApi>,
     /// The commercial and supporter licenses.
     license: RefCell<license::License>,
     /// The dictionary and the snippets.
@@ -514,6 +517,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
          background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent); } \
          row.tw-disconnected .subtitle { color: var(--warning-color); opacity: 1; } \
          row.tw-failed .subtitle { color: var(--error-color); opacity: 1; } \
+         row.tw-command .subtitle { font-family: monospace; } \
          .tw-badge { padding: 1px 7px; border-radius: 999px; \
          background-color: color-mix(in srgb, currentColor 10%, transparent); } \
          .tw-badge-accent { color: var(--accent-color); \
@@ -586,6 +590,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         feedback: RefCell::new(feedback::Feedback::new()),
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
+        http_api: RefCell::default(),
         license: RefCell::new(license),
         vocabulary,
         appearance: RefCell::new(appearance::Appearance::new()),
@@ -849,6 +854,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
                 eprintln!("typewhisper: the recording did not stop in time; quitting anyway");
             }
             feedback::quit(&app);
+            http_api::quit(&app);
             if app.state.borrow().kwin_script
                 && let Some(connection) = application.dbus_connection()
             {
@@ -878,6 +884,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     discover::start(&app, restart_page);
     license::start(&app);
     managed::start(&app);
+    http_api::start(&app);
     add_show_page(&app);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
@@ -1628,6 +1635,7 @@ impl App {
             && !state.busy
             && state.recovering.is_none()
             && !discover::restarting(self)
+            && !http_api::holds_engine(self)
             && self.setup.borrow().can_dictate()
     }
 
@@ -2394,7 +2402,9 @@ fn toggle_dictation(app: &Rc<App>) {
     // A hotkey still held from an earlier recording must not end this one.
     app.state.borrow_mut().interpreter.reset();
     match phase {
-        Phase::Idle => start_recording(app),
+        Phase::Idle => {
+            let _ = start_recording(app);
+        }
         Phase::Recording => stop_recording(Rc::clone(app), false),
         Phase::Transcribing => {}
     }
@@ -2451,7 +2461,9 @@ fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
                 .on_event(trigger, event, recording, Instant::now())
         };
         match command {
-            Some(Command::Start) => start_recording(app),
+            Some(Command::Start) => {
+                let _ = start_recording(app);
+            }
             Some(Command::Stop) => stop_recording(Rc::clone(app), false),
             None => {}
         }
@@ -2514,8 +2526,12 @@ fn cancel_dictation(app: &Rc<App>) {
 fn discard_dictation(app: &Rc<App>) -> bool {
     let recorder = {
         let mut state = app.state.borrow_mut();
+        let run = state.runs.current();
         if !state.runs.cancel() {
             return false;
+        }
+        if let Some(run) = run {
+            http_api::dictation_finished(app, run, Err(tr("Cancelled")));
         }
         state.escape.clear();
         state.warning_generation += 1;
@@ -4320,18 +4336,28 @@ async fn download_model(
     .map(drop)
 }
 
-fn start_recording(app: &Rc<App>) {
+/// Starts a dictation. Returns its number, or why it did not start, which
+/// the indicator or a toast has shown.
+fn start_recording(app: &Rc<App>) -> Result<u64, String> {
+    let fail = |text: String, category: Category| {
+        app.dictation_failed(&text, category);
+        Err(text)
+    };
     if app.state.borrow().recovering.is_some() {
-        app.dictation_failed(
-            &tr("Still transcribing a recording from Recovery."),
+        return fail(
+            tr("Still transcribing a recording from Recovery."),
             Category::Recording,
         );
-        return;
+    }
+    if http_api::holds_engine(app) {
+        return fail(
+            tr("Still transcribing for another app."),
+            Category::Transcription,
+        );
     }
     // The app quits as soon as the new one has started.
     if discover::restarting(app) {
-        app.dictation_failed(&tr("TypeWhisper is restarting."), Category::General);
-        return;
+        return fail(tr("TypeWhisper is restarting."), Category::General);
     }
     // Before the recording, so that the app in front chooses the workflow.
     let destination = workflows::Destination::now(app);
@@ -4358,10 +4384,9 @@ fn start_recording(app: &Rc<App>) {
             // The indicator already shows the running dictation. Error feedback
             // would replace it and hide it before the text is inserted.
             app.notice(&text);
-        } else {
-            app.dictation_failed(&text, Category::Transcription);
+            return Err(text);
         }
-        return;
+        return fail(text, Category::Transcription);
     }
     // The test does not run while a dictation records.
     microphone::stop_test(app);
@@ -4426,11 +4451,12 @@ fn start_recording(app: &Rc<App>) {
             apply_setup(app, effects);
             report_levels(app, meter);
             watch_silence(app, run, phases);
+            Ok(run)
         }
         Err(error) => {
             drop(state);
             app.recovery.borrow_mut().discard_active();
-            app.dictation_failed(&error, Category::Recording);
+            fail(error, Category::Recording)
         }
     }
 }
@@ -4574,6 +4600,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
     // longer than a moment.
     let loading = matches!(app.setup.borrow().dictation_plugin(), ForDictation::Loading)
         && began.elapsed() >= MODEL_LOADING_REVEAL;
+    http_api::recording_stopped(&app, run);
     app.set_phase(Phase::Transcribing);
     app.indicator(
         "processing",
@@ -4612,6 +4639,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             if let (Err(CallError::Lost), Some(id)) = (&transcribed, plugin_id) {
                 app.request(Request::PluginLost(id));
             }
+            http_api::dictation_finished(&app, run, Err(tr("Cancelled")));
             return;
         }
         // From here on the dictation cannot be cancelled: a warning from a
@@ -4647,6 +4675,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         // What the indicator ends on: how the text left, or `Err` with the
         // reason it did not. As on macOS, the Error Log keeps errors, but not
         // a dictation without speech.
+        let seconds = recorded.as_ref().map_or(0.0, |(seconds, _)| *seconds);
         let mut category = Some(Category::Transcription);
         let outcome = match transcribed {
             Ok(Heard::TooShort | Heard::Silent) => {
@@ -4683,6 +4712,14 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             // The setup starts a new process, which loads the model again.
             Err(CallError::Lost) => Err(tr("The speech model stopped. Starting it again…")),
         };
+        http_api::dictation_finished(
+            &app,
+            run,
+            match &outcome {
+                Ok((_, text)) => Ok((text.clone(), seconds)),
+                Err(error) => Err(error.clone()),
+            },
+        );
         app.state.borrow_mut().busy = false;
         app.set_phase(Phase::Idle);
         // Whichever way the dictation ended, what was asked of the setup

@@ -104,7 +104,7 @@ msgid_plural "{failed} failed"
 msgstr[0] "{failed}件失敗"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
@@ -247,7 +247,7 @@ msgstr "GNOME Software または Discover でアドオンを開けませんで�
 msgid "Close"
 msgstr "閉じる"
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
 msgid "Copy"
 msgstr "コピー"
 
@@ -297,7 +297,7 @@ msgstr "音声ファイルと動画ファイル"
 msgid "Choose Files"
 msgstr "ファイルを選択"
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "クリップボードにコピーしました"
 
@@ -414,6 +414,25 @@ msgstr "デスクトップが、ログイン時の TypeWhisper の起動を許�
 #: crates/typewhisper/src/app/general.rs
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "デスクトップが変更を許可しなかったため、TypeWhisper は引き続きログイン時に起動します。デスクトップの自動起動またはバックグラウンドアプリの設定で削除してください。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "The API server could not start: {error}"
+msgstr "API サーバーを起動できませんでした: {error}"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Port {port} is in use by another program."
+msgstr "ポート {port} は別のプログラムが使用しています。"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Running on port {port}"
+msgstr "ポート {port} で動作中"
+
+#: crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Not running"
+msgstr "非アクティブ"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -1534,6 +1553,10 @@ msgstr "APIキーをキーリングに保存できませんでした: {error}"
 #: crates/typewhisper/src/app.rs
 msgid "Still transcribing a recording from Recovery."
 msgstr "復元の録音をまだ文字起こししています。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Still transcribing for another app."
+msgstr "別のアプリのためにまだ文字起こししています。"
 
 #: crates/typewhisper/src/app.rs
 msgid "TypeWhisper is restarting."
@@ -2835,6 +2858,46 @@ msgid "Usage Statistics"
 msgstr "利用統計"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Enable API Server"
+msgstr "APIサーバーを有効にする"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Advanced automation interface for local tools. Disabled by default and bound to 127.0.0.1 only."
+msgstr "ローカルツール向けの高度な自動化インターフェースです。初期状態では無効で、127.0.0.1 のみにバインドされます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Require API Token"
+msgstr "APIトークンを必須にする"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Clients must send the API token as a bearer token. The command line tool and other local tools read it from api-discovery.json in TypeWhisper's data folder."
+msgstr "クライアントは API トークンを Bearer トークンとして送信する必要があります。コマンドラインツールやその他のローカルツールは、TypeWhisper のデータフォルダにある api-discovery.json からトークンを読み取ります。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Without a token, any app you run on this computer can start dictation and transcribe audio through the API."
+msgstr "トークンがない場合、このコンピューターで実行するどのアプリでも API を通じて音声入力を開始し、音声を文字起こしできます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy API Token"
+msgstr "API トークンをコピー"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "API Server"
+msgstr "APIサーバー"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Command Line Tool"
+msgstr "コマンドラインツール"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Requires the API server to be running. The CLI tool connects to TypeWhisper's API for fast transcription without model cold starts."
+msgstr "稼働中のAPIサーバーが必要です。CLIツールはTypeWhispers APIに接続し、モデルのウォームアップなしで高速な文字起こしを実行します。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Examples"
+msgstr "アプリケーション例"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Set a spoken language to configure punctuation behavior."
 msgstr "句読点の動作を設定するには、話す言語を設定してください。"
 
@@ -2861,6 +2924,44 @@ msgstr "デスクトップが Esc でのキャンセルにキーを割り当て�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "デスクトップのキーボード設定で別のショートカットが Esc を使っています。そこで Esc を解除すると Esc でキャンセルできます。「キャンセル」のホットキーでは引き続きキャンセルできます。"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Installed at {path}"
+msgstr "{path} にインストール済み"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Flatpak apps cannot add commands to your system. Run the tool through Flatpak, or add this alias to your shell's startup file:"
+msgstr "Flatpak アプリはシステムにコマンドを追加できません。Flatpak 経由でツールを実行するか、シェルの起動ファイルに次のエイリアスを追加してください:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Show help:"
+msgstr "ヘルプの表示:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Check status:"
+msgstr "ステータスを確認:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe audio:"
+msgstr "音声認識:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe with language:"
+msgstr "音声で音声認識:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "JSON output:"
+msgstr "JSON出力:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "List models:"
+msgstr "モデル一覧:"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy {name} command"
+msgstr "「{name}」のコマンドをコピー"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native"
