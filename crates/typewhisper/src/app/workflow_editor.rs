@@ -73,6 +73,10 @@ pub(super) struct Editor {
     effort: adw::ComboRow,
     temperature_mode: adw::ComboRow,
     temperature: adw::SpinRow,
+    /// The temperature the rows showed when the editor opened. Until the
+    /// user changes it, the stored fields stay as they are, also a mode
+    /// this version does not know.
+    opened_temperature: TemperatureSetting,
     format: adw::ComboRow,
     trigger: adw::ToggleGroup,
     trigger_note: gtk::Label,
@@ -622,6 +626,7 @@ impl Editor {
 
         let apps = initial_apps(&w.trigger);
         let excluded = initial_excluded(&w.trigger);
+        let opened_temperature = temperature_of(temperature_mode.selected(), temperature.value());
         let editor = Rc::new(Self {
             app: Rc::downgrade(app),
             dialog: dialog.clone(),
@@ -639,6 +644,7 @@ impl Editor {
             effort,
             temperature_mode,
             temperature,
+            opened_temperature,
             format,
             trigger,
             trigger_note,
@@ -956,11 +962,7 @@ impl Editor {
     }
 
     fn temperature_setting(&self) -> TemperatureSetting {
-        match self.temperature_mode.selected() {
-            1 => TemperatureSetting::ProviderDefault,
-            2 => TemperatureSetting::Custom(self.temperature.value()),
-            _ => TemperatureSetting::Inherit,
-        }
+        temperature_of(self.temperature_mode.selected(), self.temperature.value())
     }
 
     /// The workflow as the editor shows it, as macOS's `WorkflowDraft`
@@ -1022,7 +1024,11 @@ impl Editor {
         w.behavior.effort_id = Self::chosen(&self.efforts, &self.effort).filter(|_| keeps_model);
         w.behavior.provider_id = provider.filter(|_| uses_model);
         if uses_model {
-            w.behavior.set_temperature(self.temperature_setting());
+            keep_or_set_temperature(
+                &mut w.behavior,
+                self.opened_temperature,
+                self.temperature_setting(),
+            );
         }
         w.output.format = self
             .formats
@@ -1437,6 +1443,31 @@ fn automatic_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
     trigger
 }
 
+/// The temperature the rows show: the mode's position, and the value of a
+/// custom one.
+fn temperature_of(mode: u32, value: f64) -> TemperatureSetting {
+    match mode {
+        1 => TemperatureSetting::ProviderDefault,
+        2 => TemperatureSetting::Custom(value),
+        _ => TemperatureSetting::Inherit,
+    }
+}
+
+/// Sets the temperature `chosen` in `behavior` when it is not the one the
+/// editor `opened` with. Otherwise the stored fields stay, as macOS's
+/// editor keeps them: a mode this version does not know, which shows as
+/// the provider's setting, or a value outside the rows' range. Choosing
+/// another temperature, also the provider's setting, writes it.
+fn keep_or_set_temperature(
+    behavior: &mut wf::Behavior,
+    opened: TemperatureSetting,
+    chosen: TemperatureSetting,
+) {
+    if chosen != opened {
+        behavior.set_temperature(chosen);
+    }
+}
+
 /// The translation processor a Translation workflow saves: its own, else
 /// `llmPrompt` for a new one, as Linux translates with the language model.
 /// One that has none keeps none, which macOS reads as `llmPrompt` too, so
@@ -1520,6 +1551,37 @@ mod tests {
         // As a dictation tells the workflow, whatever language was chosen.
         assert_eq!(tested_language(true, german()).as_deref(), Some("en"));
         assert_eq!(tested_language(true, None).as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn a_temperature_the_user_leaves_alone_stays_as_stored() {
+        let stored = |mode: &str, value: Option<f64>| wf::Behavior {
+            temperature_mode_raw: Some(mode.to_owned()),
+            temperature_value: value,
+            ..wf::Behavior::default()
+        };
+        // From a newer version: the rows show the provider's setting.
+        let newer = stored("adaptive", Some(0.7));
+        assert_eq!(newer.temperature(), TemperatureSetting::Inherit);
+        let mut saved = newer.clone();
+        keep_or_set_temperature(&mut saved, newer.temperature(), temperature_of(0, 0.3));
+        assert_eq!(saved, newer);
+        // Above the rows' range: shown as 2, saved as stored.
+        let high = stored("custom", Some(3.5));
+        let opened = temperature_of(2, 2.0);
+        assert_eq!(high.temperature(), opened);
+        let mut saved = high.clone();
+        keep_or_set_temperature(&mut saved, opened, temperature_of(2, 2.0));
+        assert_eq!(saved, high);
+        // The user picks the provider's setting: both fields go.
+        let mut saved = high.clone();
+        keep_or_set_temperature(&mut saved, opened, temperature_of(0, 2.0));
+        assert_eq!(saved.temperature_mode_raw, None);
+        assert_eq!(saved.temperature_value, None);
+        // Or another value.
+        let mut saved = newer.clone();
+        keep_or_set_temperature(&mut saved, newer.temperature(), temperature_of(2, 0.5));
+        assert_eq!(saved.temperature(), TemperatureSetting::Custom(0.5));
     }
 
     #[test]
