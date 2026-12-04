@@ -81,6 +81,8 @@ pub struct Request<'a> {
     pub timeout: Duration,
     /// The plugin's settings, for those only the service knows.
     pub settings: &'a Values,
+    /// The model's entry in the fetched list, if the list has one.
+    pub listed: Option<&'a FetchedModel>,
 }
 
 /// Keeps the API key out of logs and panic messages.
@@ -95,6 +97,7 @@ impl std::fmt::Debug for Request<'_> {
             .field("effort", &self.effort)
             .field("timeout", &self.timeout)
             .field("settings", &self.settings)
+            .field("listed", &self.listed)
             .finish()
     }
 }
@@ -193,12 +196,18 @@ pub const MAX_OUTPUT_TOKENS: u32 = 8192;
 /// What the Windows plugins add to the output limit of a model that reasons.
 pub const REASONING_RESERVE_TOKENS: u32 = 25_000;
 
+/// The tokens of a request's prompt as the Windows SDK estimates them: four
+/// characters a token.
+pub fn estimated_input_tokens(system_prompt: &str, user_text: &str) -> u32 {
+    let characters = (system_prompt.chars().count() + user_text.chars().count()) as u64;
+    u32::try_from(characters.div_ceil(4)).unwrap_or(u32::MAX)
+}
+
 /// The Windows SDK's `LlmOutputTokenBudget`: 2048 tokens for short inputs,
 /// otherwise the estimated input (four characters a token) plus 2048, in
 /// steps of 256, at most 8192.
 pub fn output_token_budget(system_prompt: &str, user_text: &str) -> u32 {
-    let characters = (system_prompt.chars().count() + user_text.chars().count()) as u64;
-    let input_tokens = characters.div_ceil(4);
+    let input_tokens = u64::from(estimated_input_tokens(system_prompt, user_text));
     if input_tokens <= 1024 {
         return MIN_OUTPUT_TOKENS;
     }
@@ -447,7 +456,8 @@ impl<S: Service> LanguageModels<S> {
         };
         // An effort the model does not take is left out, as on macOS; so is
         // none at all, unless the settings chose one.
-        let efforts = self.efforts(&model, listed.iter().find(|m| m.id == model));
+        let entry = listed.iter().find(|m| m.id == model);
+        let efforts = self.efforts(&model, entry);
         let effort = request
             .effort
             .as_deref()
@@ -462,6 +472,7 @@ impl<S: Service> LanguageModels<S> {
             effort,
             timeout: self.service.request_timeout(&model, effort),
             settings: &self.values,
+            listed: entry,
         })?;
         Ok(json!({"text": text}))
     }

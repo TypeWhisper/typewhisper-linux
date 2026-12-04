@@ -1,7 +1,8 @@
 //! The language models OpenRouter passes on, for workflows, as the macOS
 //! plugin offers them: the text models of OpenRouter's list, each with the
 //! reasoning efforts the list names for it, and the workflow's temperature or
-//! the plugin's own.
+//! the plugin's own. A model that reasons gets the Windows plugins' reserve
+//! on top of the text's budget, within the limits the list names for it.
 
 use std::time::Duration;
 
@@ -110,8 +111,7 @@ impl Service for OpenRouterModels {
     }
 
     fn send(&self, request: &Request<'_>) -> Result<String, Error> {
-        let tokens = tw_cloud_llm::output_token_budget(request.system_prompt, request.user_text)
-            .max(MIN_OUTPUT_TOKENS);
+        let tokens = max_tokens(request);
         let mut body = Map::new();
         body.insert("model".into(), json!(request.model));
         body.insert(
@@ -141,8 +141,41 @@ impl Service for OpenRouterModels {
     }
 }
 
+/// The `max_tokens` of a request, which OpenRouter's Chat Completions share
+/// between the reasoning and the text: the text's budget, plus the Windows
+/// plugins' reserve when the model reasons or the request names an effort,
+/// at most what the list says the model writes and its context leaves after
+/// the prompt.
+fn max_tokens(request: &Request<'_>) -> u32 {
+    let budget = tw_cloud_llm::output_token_budget(request.system_prompt, request.user_text)
+        .max(MIN_OUTPUT_TOKENS);
+    let listed = request.listed;
+    let wanted = if request.effort.is_some() || listed.is_some_and(|m| m.reasons) {
+        budget + tw_cloud_llm::REASONING_RESERVE_TOKENS
+    } else {
+        budget
+    };
+    let Some(listed) = listed else {
+        return wanted;
+    };
+    let prompt = tw_cloud_llm::estimated_input_tokens(request.system_prompt, request.user_text);
+    let room = listed.context_tokens.map(|c| c.saturating_sub(prompt));
+    [listed.max_output_tokens, room]
+        .into_iter()
+        .flatten()
+        .filter(|limit| *limit > 0)
+        .fold(wanted, u32::min)
+}
+
+/// A token count of OpenRouter's list.
+fn tokens(value: &Value) -> Option<u32> {
+    value.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
 /// The models of OpenRouter's list that write text, with their efforts, by
-/// name without case, as the macOS plugin lists them.
+/// name without case, as the macOS plugin lists them. A model reasons when
+/// it has a reasoning entry or takes the `reasoning` parameter; its limits
+/// are those of the provider OpenRouter names first.
 fn text_models(json: &Value) -> Vec<FetchedModel> {
     let mut models: Vec<FetchedModel> = json["data"]
         .as_array()
@@ -167,6 +200,13 @@ fn text_models(json: &Value) -> Vec<FetchedModel> {
                 default_effort: model["reasoning"]["default_effort"]
                     .as_str()
                     .map(str::to_owned),
+                reasons: model["reasoning"].is_object()
+                    || model["supported_parameters"]
+                        .as_array()
+                        .is_some_and(|p| p.iter().any(|p| p == "reasoning")),
+                max_output_tokens: tokens(&model["top_provider"]["max_completion_tokens"]),
+                context_tokens: tokens(&model["top_provider"]["context_length"])
+                    .or_else(|| tokens(&model["context_length"])),
                 ..FetchedModel::new(id, name)
             })
         })
@@ -201,12 +241,16 @@ mod tests {
         let listed = json!({"data": [
             {"id": "openai/gpt-5.5", "name": "OpenAI: GPT-5.5",
              "architecture": {"modality": "text+image->text"},
+             "context_length": 1_050_000,
+             "top_provider": {"context_length": 400_000, "max_completion_tokens": 128_000},
              "reasoning": {"supported_efforts": ["high", "low", "turbo", "none", "xhigh"], "default_effort": "medium"}},
             {"id": "anthropic/claude-sonnet-4", "name": "anthropic: Claude Sonnet 4",
-             "architecture": {"modality": "text->text"}},
+             "architecture": {"modality": "text->text"}, "context_length": 200_000,
+             "supported_parameters": ["max_tokens", "reasoning"]},
             {"id": "openai/gpt-image-1", "name": "OpenAI: GPT Image", "architecture": {"modality": "text->image"}},
             {"id": "someone/whisper-large", "name": "Whisper"},
-            {"id": "someone/plain", "name": "Plain"}
+            {"id": "someone/plain", "name": "Plain", "supported_parameters": ["max_tokens"],
+             "top_provider": {"max_completion_tokens": null}}
         ]});
         let models = text_models(&listed);
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
@@ -221,5 +265,79 @@ mod tests {
         assert!(models[0].efforts.is_empty());
         assert_eq!(models[1].efforts, ["none", "low", "high", "xhigh"]);
         assert_eq!(models[1].default_effort.as_deref(), Some("medium"));
+        // Whether each reasons, and the limits of the first provider, else
+        // those of the model.
+        let limits: Vec<_> = models
+            .iter()
+            .map(|m| (m.reasons, m.max_output_tokens, m.context_tokens))
+            .collect();
+        assert_eq!(
+            limits,
+            [
+                (true, None, Some(200_000)),
+                (true, Some(128_000), Some(400_000)),
+                (false, None, None)
+            ]
+        );
+    }
+
+    fn request<'a>(
+        listed: Option<&'a FetchedModel>,
+        effort: Option<&'a str>,
+        user_text: &'a str,
+        settings: &'a tw_cloud_llm::Values,
+    ) -> Request<'a> {
+        Request {
+            api_key: "sk-or-test",
+            model: "some/model",
+            system_prompt: "Fix it.",
+            user_text,
+            temperature: None,
+            effort,
+            timeout: TIMEOUT,
+            settings,
+            listed,
+        }
+    }
+
+    #[test]
+    fn leaves_room_for_the_reasoning() {
+        let settings = tw_cloud_llm::Values::new();
+        let tokens = |listed: Option<&FetchedModel>, effort: Option<&str>, text: &str| {
+            max_tokens(&request(listed, effort, text, &settings))
+        };
+        let plain = FetchedModel::new("some/plain", "Plain");
+        let thinker = FetchedModel {
+            reasons: true,
+            ..FetchedModel::new("some/thinker", "Thinker")
+        };
+        // The text's budget, and the reserve with an effort or for a model
+        // that reasons.
+        assert_eq!(tokens(None, None, "hallo"), 4096);
+        assert_eq!(tokens(Some(&plain), None, "hallo"), 4096);
+        assert_eq!(tokens(None, Some("high"), "hallo"), 4096 + 25_000);
+        assert_eq!(tokens(Some(&plain), Some("low"), "hallo"), 4096 + 25_000);
+        assert_eq!(tokens(Some(&thinker), None, "hallo"), 4096 + 25_000);
+        // At most what the model writes.
+        let short = FetchedModel {
+            max_output_tokens: Some(16_384),
+            ..thinker.clone()
+        };
+        assert_eq!(tokens(Some(&short), Some("high"), "hallo"), 16_384);
+        // At most what the context leaves after the prompt: 8,000 characters
+        // and the system prompt's 7 are 2,002 tokens.
+        let long = "a".repeat(8000);
+        let small = FetchedModel {
+            max_output_tokens: Some(32_768),
+            context_tokens: Some(20_000),
+            ..thinker.clone()
+        };
+        assert_eq!(tokens(Some(&small), None, &long), 20_000 - 2002);
+        // A prompt longer than the context leaves the service to say so.
+        let tiny = FetchedModel {
+            context_tokens: Some(1000),
+            ..thinker
+        };
+        assert_eq!(tokens(Some(&tiny), None, &long), 4096 + 25_000);
     }
 }

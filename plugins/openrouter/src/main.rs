@@ -421,7 +421,8 @@ mod tests {
             json!([
                 {"id": "openai/gpt-5.5", "name": "OpenAI: GPT-5.5",
                  "efforts": ["none", "low", "medium", "high"], "defaultEffort": "medium"},
-                {"id": "z-ai/glm-5", "name": "Z.ai: GLM 5"}
+                {"id": "z-ai/glm-5", "name": "Z.ai: GLM 5", "reasons": true,
+                 "maxOutputTokens": 16_384}
             ]),
         );
         let (url, received) = fake_service(vec![
@@ -490,15 +491,18 @@ mod tests {
             json!({"model": "openai/gpt-5.5",
                    "messages": [{"role": "system", "content": "Translate into German."},
                                 {"role": "user", "content": "Hello world."}],
-                   "max_tokens": 4096, "temperature": 1.1, "reasoning": {"effort": "high"}})
+                   "max_tokens": 4096 + 25_000, "temperature": 1.1,
+                   "reasoning": {"effort": "high"}})
         );
         // An effort the model does not take gives way to the saved one.
         let request = sent(&received.recv().unwrap());
         assert_eq!(request["reasoning"], json!({"effort": "low"}));
         assert_eq!(request["temperature"], 0.5);
-        // A model without efforts gets none.
+        // A model without efforts gets none, and room to reason as far as
+        // the list lets it write.
         let request = sent(&received.recv().unwrap());
         assert!(request.get("reasoning").is_none());
+        assert_eq!(request["max_tokens"], 16_384);
         let error = &replies[5]["error"];
         assert_eq!(error["data"]["kind"], "invalidRequest");
         assert_eq!(error["data"]["detail"], "Insufficient credits");

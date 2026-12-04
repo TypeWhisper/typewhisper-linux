@@ -26,6 +26,15 @@ pub struct FetchedModel {
     pub efforts: Vec<String>,
     /// The effort the model uses without one, as the list names it.
     pub default_effort: Option<String>,
+    /// The model reasons, as OpenRouter's list says, so its answer needs
+    /// room for the reasoning too.
+    pub reasons: bool,
+    /// The most tokens the model writes in one answer, reasoning included,
+    /// as the list names them.
+    pub max_output_tokens: Option<u32>,
+    /// The tokens of the model's context, prompt and answer together, as
+    /// the list names them.
+    pub context_tokens: Option<u32>,
 }
 
 impl FetchedModel {
@@ -81,6 +90,9 @@ impl Cache {
                                 .map(str::to_owned)
                                 .collect(),
                             default_effort: m["defaultEffort"].as_str().map(str::to_owned),
+                            reasons: m["reasons"].as_bool().unwrap_or(false),
+                            max_output_tokens: tokens(&m["maxOutputTokens"]),
+                            context_tokens: tokens(&m["contextTokens"]),
                         })
                     })
                     .collect(),
@@ -159,6 +171,11 @@ impl Cache {
     }
 }
 
+/// A token count of the kept list.
+fn tokens(value: &Value) -> Option<u32> {
+    value.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
 fn save(file: &std::path::Path, models: &[FetchedModel], at: SystemTime) {
     let seconds = at
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -172,6 +189,15 @@ fn save(file: &std::path::Path, models: &[FetchedModel], at: SystemTime) {
             }
             if let Some(effort) = &m.default_effort {
                 model["defaultEffort"] = json!(effort);
+            }
+            if m.reasons {
+                model["reasons"] = json!(true);
+            }
+            if let Some(tokens) = m.max_output_tokens {
+                model["maxOutputTokens"] = json!(tokens);
+            }
+            if let Some(tokens) = m.context_tokens {
+                model["contextTokens"] = json!(tokens);
             }
             model
         })
@@ -220,6 +246,9 @@ mod tests {
         let thinker = FetchedModel {
             efforts: vec!["low".into(), "high".into()],
             default_effort: Some("high".into()),
+            reasons: true,
+            max_output_tokens: Some(32_768),
+            context_tokens: Some(131_072),
             ..FetchedModel::new("thinker", "Thinker")
         };
         let plain = FetchedModel::new("plain", "Plain");
@@ -232,7 +261,8 @@ mod tests {
         assert_eq!(
             saved["models"],
             json!([
-                {"id": "thinker", "name": "Thinker", "efforts": ["low", "high"], "defaultEffort": "high"},
+                {"id": "thinker", "name": "Thinker", "efforts": ["low", "high"], "defaultEffort": "high",
+                 "reasons": true, "maxOutputTokens": 32_768, "contextTokens": 131_072},
                 {"id": "plain", "name": "Plain"}
             ])
         );

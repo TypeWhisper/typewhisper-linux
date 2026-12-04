@@ -12,6 +12,7 @@ fn request<'a>(model: &'a str, settings: &'a Values) -> Request<'a> {
         effort: None,
         timeout: Duration::from_secs(60),
         settings,
+        listed: None,
     }
 }
 

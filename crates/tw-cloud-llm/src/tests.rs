@@ -425,6 +425,7 @@ fn keeps_the_api_key_out_of_debug_output() {
         effort: Some("low"),
         timeout: Duration::from_secs(60),
         settings: &values,
+        listed: None,
     };
     let printed = format!("{request:?}");
     assert!(!printed.contains("sk-ant-secret"), "{printed}");
