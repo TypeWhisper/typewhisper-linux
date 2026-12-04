@@ -27,9 +27,10 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_platform::settings::Settings;
 use tw_plugin_host::InstalledPlugin;
 
-use super::{App, discover, is_transcription};
+use super::{App, discover, is_transcription, support};
 use crate::catalog::job::{JobState, Problem};
 use crate::catalog::store::{self, Store};
+use crate::diagnostics::error_log::Category;
 use crate::engine_setup::Request;
 use crate::window;
 
@@ -522,6 +523,7 @@ fn downloaded(
             installer.end(id);
             installer.failed.insert(id.to_owned(), failure.problem);
             drop(installer);
+            record_failure(app, name, failure.problem);
         }
     }
     show(app);
@@ -551,10 +553,10 @@ pub(super) fn uninstall(app: &Rc<App>, id: &str, data: bool) {
             Err(None) => return,
             Err(Some(name)) => {
                 drop(installer);
-                app.notice(&tr_with(
-                    "{plugin} could not be uninstalled.",
-                    &[("plugin", &name)],
-                ));
+                uninstall_failed(
+                    app,
+                    &tr_with("{plugin} could not be uninstalled.", &[("plugin", &name)]),
+                );
                 return;
             }
         };
@@ -784,7 +786,7 @@ pub(super) fn after_search(app: &Rc<App>) {
                 generation,
                 ..
             } => {
-                {
+                let failed = {
                     let mut installer = app.installer.borrow_mut();
                     let ours = matches!(
                         installer.running.get(&id),
@@ -796,19 +798,25 @@ pub(super) fn after_search(app: &Rc<App>) {
                             installer.failed.insert(id.clone(), Problem::Disk);
                         }
                     }
-                }
+                    ours && result.is_err()
+                };
                 if result.is_ok() {
                     installed(app, &id, &name, update);
+                } else if failed {
+                    record_failure(app, &name, Problem::Disk);
                 }
             }
             Change::Remove { id, name, .. } => match result {
                 Ok(left) => finish_removal(app, id, name, left, false),
                 Err(error) => {
                     app.installer.borrow_mut().end(&id);
-                    app.notice(&tr_with(
-                        "{plugin} could not be uninstalled: {error}",
-                        &[("plugin", &name), ("error", &error)],
-                    ));
+                    uninstall_failed(
+                        app,
+                        &tr_with(
+                            "{plugin} could not be uninstalled: {error}",
+                            &[("plugin", &name), ("error", &error)],
+                        ),
+                    );
                 }
             },
             Change::Cleanup { id, name, .. } => {
@@ -817,7 +825,7 @@ pub(super) fn after_search(app: &Rc<App>) {
             }
             Change::Adopt { id, name } => {
                 let found = is_installed(app, &id);
-                {
+                let ours = {
                     let mut installer = app.installer.borrow_mut();
                     let ours = matches!(
                         installer.running.get(&id),
@@ -832,11 +840,15 @@ pub(super) fn after_search(app: &Rc<App>) {
                             installer.failed.insert(id.clone(), Problem::Damaged);
                         }
                     }
-                }
+                    ours
+                };
                 if found {
                     installed(app, &id, &name, false);
                 } else {
                     eprintln!("typewhisper: the package of {id} holds no plugin the app finds");
+                    if ours {
+                        record_failure(app, &name, Problem::Damaged);
+                    }
                 }
             }
             Change::Forget { id, name, .. } => {
@@ -906,8 +918,9 @@ pub(super) fn package_installed(app: &Rc<App>, id: &str, name: &str, generation:
     show(app);
 }
 
-/// The installation of the package failed; its row says why.
-pub(super) fn package_failed(app: &App, id: &str, generation: u64, problem: Problem) {
+/// The installation of the package of the plugin `name` failed; its row
+/// says why.
+pub(super) fn package_failed(app: &App, id: &str, name: &str, generation: u64, problem: Problem) {
     {
         let mut installer = app.installer.borrow_mut();
         let ours = matches!(
@@ -922,6 +935,7 @@ pub(super) fn package_failed(app: &App, id: &str, generation: u64, problem: Prob
             installer.failed.insert(id.to_owned(), problem);
         }
     }
+    record_failure(app, name, problem);
     show(app);
 }
 
@@ -1064,6 +1078,32 @@ fn installed(app: &Rc<App>, id: &str, name: &str, update: bool) {
         &tr("Open"),
         opens,
     );
+}
+
+/// Keeps a failed download or installation of the plugin `name` in the
+/// Error Log, which on macOS keeps only dictations.
+fn record_failure(app: &App, name: &str, problem: Problem) {
+    if let Some(entry) = failure_entry(name, problem) {
+        support::record_error(app, &entry, Category::Plugin);
+    }
+}
+
+/// The Error Log's entry for a failed download or installation of the
+/// plugin `name`: the sentence its row shows, as the details may name
+/// folders. None when the user cancelled it, also by dismissing the
+/// password dialog.
+fn failure_entry(name: &str, problem: Problem) -> Option<String> {
+    match problem {
+        Problem::Cancelled | Problem::NotAuthorized => None,
+        problem => Some(format!("{name}: {}", problem.text())),
+    }
+}
+
+/// Says `text`, why a plugin could not be uninstalled, and keeps it in the
+/// Error Log.
+pub(super) fn uninstall_failed(app: &App, text: &str) {
+    app.notice(text);
+    support::record_error(app, text, Category::Plugin);
 }
 
 /// Shows the downloads and removals on Discover Plugins and the plugins'
@@ -1487,5 +1527,24 @@ mod tests {
             Err(Some(_))
         ));
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn the_error_log_keeps_failures_but_not_cancellations() {
+        assert_eq!(
+            failure_entry("Whisper", Problem::Interrupted).as_deref(),
+            Some("Whisper: The download was interrupted.")
+        );
+        assert_eq!(
+            failure_entry("Whisper", Problem::Disk).as_deref(),
+            Some("Whisper: The plugin could not be saved.")
+        );
+        assert_eq!(
+            failure_entry("Groq", Problem::Unreachable).as_deref(),
+            Some("Groq: The package repository could not be reached.")
+        );
+        // Cancel on the row, or a dismissed password dialog.
+        assert_eq!(failure_entry("Whisper", Problem::Cancelled), None);
+        assert_eq!(failure_entry("Groq", Problem::NotAuthorized), None);
     }
 }

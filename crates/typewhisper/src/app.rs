@@ -4704,6 +4704,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         // How long it was, and the recording itself while History keeps
         // recordings.
         let mut recorded = None;
+        let failed_category = failure_category(&heard);
         let (transcribed, plugin_id, processing) = match heard {
             Ok(Ok(samples)) => {
                 let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
@@ -4761,7 +4762,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         // reason it did not. As on macOS, the Error Log keeps errors, but not
         // a dictation without speech.
         let seconds = recorded.as_ref().map_or(0.0, |(seconds, _)| *seconds);
-        let mut category = Some(Category::Transcription);
+        let mut category = Some(failed_category);
         let outcome = match transcribed {
             Ok(Heard::TooShort | Heard::Silent) => {
                 category = None;
@@ -4979,6 +4980,17 @@ impl Heard {
         })
         .await
         .unwrap_or(Err(CallError::Lost))
+    }
+}
+
+/// The Error Log's category for a dictation that fails before its text goes
+/// anywhere, from what the recorder gave: as on macOS, a recording error
+/// when the recorder failed, as when the microphone's stream stopped, and
+/// else a transcription error.
+fn failure_category<T>(heard: &Result<T, CallError>) -> Category {
+    match heard {
+        Err(_) => Category::Recording,
+        Ok(_) => Category::Transcription,
     }
 }
 
@@ -5598,6 +5610,23 @@ mod tests {
             .unwrap();
         assert!(prompt.contains("Write the result in English (en)."));
         assert!(!prompt.contains("German"));
+    }
+
+    #[test]
+    fn a_failed_recorder_is_a_recording_error() {
+        // As when the microphone's stream stopped during the recording.
+        let stopped: Result<Vec<f32>, CallError> =
+            Err(CallError::Failed("Stream disconnected".to_owned()));
+        assert_eq!(failure_category(&stopped), Category::Recording);
+        assert_eq!(
+            failure_category::<Vec<f32>>(&Err(CallError::Lost)),
+            Category::Recording
+        );
+        // The recording worked; the engine may still fail.
+        assert_eq!(
+            failure_category(&Ok(vec![0.0_f32])),
+            Category::Transcription
+        );
     }
 
     #[test]

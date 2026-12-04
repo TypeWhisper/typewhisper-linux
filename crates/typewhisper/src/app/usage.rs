@@ -14,7 +14,8 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_platform::settings;
 use tw_plugin_host::InstalledPlugin;
 
-use super::{App, bind_setting};
+use super::{App, bind_setting, support};
+use crate::diagnostics::error_log::Category;
 use crate::engine_setup::ModelInfo;
 use crate::history::{self, History, Record, Retention, Timestamp};
 use crate::history_window::{Entry, HistoryWindow, Request};
@@ -246,18 +247,30 @@ fn add(app: &Rc<App>, record: Record) {
 }
 
 fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) {
-    match added {
-        Ok(true) => refresh_history(app),
-        Ok(false) => {}
-        Err(error) => {
-            eprintln!("typewhisper: saving History: {error}");
-            app.notice(&tr_with(
-                "The transcription could not be saved to History: {error}",
-                &[("error", &error.to_string())],
-            ));
-            refresh_history(app);
-        }
+    if let Err(error) = &added {
+        eprintln!("typewhisper: saving History: {error}");
     }
+    if let Some(text) = not_added(&added) {
+        app.notice(&text);
+        // The dictation goes on, so no other entry names this failure. The
+        // macOS app keeps only failed dictations in the Error Log.
+        support::record_error(app, &text, Category::General);
+    }
+    // Not when History was deleted while the recording was written.
+    if !matches!(added, Ok(false)) {
+        refresh_history(app);
+    }
+}
+
+/// What the toast and the Error Log say about a dictation that History
+/// could not keep. Nothing when it did, or when History was deleted
+/// meanwhile.
+fn not_added(added: &std::io::Result<bool>) -> Option<String> {
+    let error = added.as_ref().err()?;
+    Some(tr_with(
+        "The transcription could not be saved to History: {error}",
+        &[("error", &error.to_string())],
+    ))
 }
 
 /// Wires up History & Sync, Statistics, Home's activity and recent
@@ -659,5 +672,31 @@ mod tests {
     fn engines_are_named_after_their_plugin_or_known_name() {
         assert_eq!(engine_name(&[], "com.typewhisper.groq"), "Groq");
         assert_eq!(engine_name(&[], "org.example.engine"), "org.example.engine");
+    }
+
+    #[test]
+    fn a_dictation_history_could_not_keep_is_named_once() {
+        let dir =
+            std::env::temp_dir().join(format!("tw-usage-{}", gtk::glib::uuid_string_random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut history = History::load(&dir);
+        // A folder in place of the temporary file stops the write, as a
+        // read-only folder does.
+        std::fs::create_dir(dir.join(format!("{}.tmp", history::FILE))).unwrap();
+        let added = history
+            .add(Record::new(Timestamp::now(), "Hello", "Hello", "engine"))
+            .map(|()| true);
+        let error = added.as_ref().unwrap_err().to_string();
+        assert_eq!(
+            not_added(&added),
+            Some(format!(
+                "The transcription could not be saved to History: {error}"
+            ))
+        );
+        assert!(history.records().is_empty());
+        // Kept, or History was deleted meanwhile.
+        assert_eq!(not_added(&Ok(true)), None);
+        assert_eq!(not_added(&Ok(false)), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

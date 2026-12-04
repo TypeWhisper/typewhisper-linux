@@ -7,7 +7,7 @@
 //! once. Stop ends that process, as the plugin protocol has no way to cancel
 //! a transcription; the next batch starts it again.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,9 +25,10 @@ use tw_plugin_protocol::Segment;
 
 use super::{
     App, Asked, CallError, Plugin, Source, bind_setting, configure_plugin, discover, engine_name,
-    load_model, save_choice, text_processing, vocabulary,
+    load_model, save_choice, support, text_processing, vocabulary,
 };
 use crate::announce::{self, Urgency};
+use crate::diagnostics::error_log::Category;
 use crate::engine_setup::ModelInfo;
 use crate::file_queue::{Finished, Item, Queue, State};
 use crate::languages::TextLanguages;
@@ -401,7 +402,7 @@ async fn run_batch(app: Rc<App>, run: Run) {
                 // transcribed either.
                 let text = error_text(error);
                 fail(&app, id, &text);
-                app.files.borrow_mut().queue.fail_waiting(&text);
+                fail_waiting(&app, &text);
                 break;
             }
         };
@@ -417,7 +418,7 @@ async fn run_batch(app: Rc<App>, run: Run) {
         if let Some(refusal) = app.audio_refusal(&run.engine, Some(&run.model.id)) {
             let text = refusal.text();
             fail(&app, id, &text);
-            app.files.borrow_mut().queue.fail_waiting(&text);
+            fail_waiting(&app, &text);
             break;
         }
         set_current(&app, id, State::Transcribing);
@@ -571,22 +572,64 @@ fn set_current(app: &App, id: u64, state: State) {
 }
 
 fn fail(app: &App, id: u64, error: &str) {
-    let name = {
+    let path = {
         let mut files = app.files.borrow_mut();
         files.queue.set_state(id, State::Failed(error.to_owned()));
-        files
-            .queue
-            .item(id)
-            .and_then(|item| item.path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
+        files.queue.item(id).map(|item| item.path.clone())
     };
     refresh(app);
     // As on macOS, with the file's name, as the user may be elsewhere.
+    let name = path
+        .as_deref()
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned());
     let reason = match name {
         Some(name) => format!("{name}: {error}"),
         None => error.to_owned(),
     };
     app.announce(&announce::error(&reason), Urgency::Error);
+    if let Some(path) = path {
+        record_failure(app, &path, error);
+    }
+}
+
+/// Fails every file that waits with `error`, as the engine cannot take any
+/// of them.
+fn fail_waiting(app: &App, error: &str) {
+    let paths: Vec<PathBuf> = {
+        let mut files = app.files.borrow_mut();
+        let failed = files.queue.fail_waiting(error);
+        failed
+            .into_iter()
+            .filter_map(|id| files.queue.item(id).map(|item| item.path.clone()))
+            .collect()
+    };
+    for path in paths {
+        record_failure(app, &path, error);
+    }
+}
+
+/// Keeps a file that failed in the Error Log, one entry for each file. The
+/// macOS app keeps only dictations there.
+fn record_failure(app: &App, path: &Path, error: &str) {
+    support::record_error(app, &failure_entry(path, error), Category::Transcription);
+}
+
+/// The Error Log's entry for the file at `path` that failed with `error`:
+/// its name and the reason, without its folders, which the support report
+/// must not show. GStreamer names the whole path in a reason such as "Could
+/// not open file … for reading."
+fn failure_entry(path: &Path, error: &str) -> String {
+    let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
+        return error.to_owned();
+    };
+    let mut reason = error.to_owned();
+    // The address first, as it holds the path.
+    if let Ok(uri) = glib::filename_to_uri(path, None) {
+        reason = reason.replace(uri.as_str(), &name);
+    }
+    let reason = reason.replace(&*path.to_string_lossy(), &name);
+    format!("{name}: {reason}")
 }
 
 /// Reads the audio of a file, showing how far it got.
@@ -1043,5 +1086,28 @@ mod tests {
         files.stop();
         assert_eq!(files.end(stopped).as_deref(), Some("Cancelled"));
         assert!(files.batch.is_none());
+    }
+
+    #[test]
+    fn the_error_log_names_a_failed_file_without_its_folders() {
+        let path = Path::new("/home/someone/Client Calls/call 1.m4a");
+        assert_eq!(
+            failure_entry(path, "An API key is required for transcription."),
+            "call 1.m4a: An API key is required for transcription."
+        );
+        // GStreamer names the path, or the address with spaces escaped.
+        assert_eq!(
+            failure_entry(
+                path,
+                "The file could not be read: Could not open file \"/home/someone/Client Calls/call 1.m4a\" for reading."
+            ),
+            "call 1.m4a: The file could not be read: Could not open file \"call 1.m4a\" for reading."
+        );
+        let uri = glib::filename_to_uri(path, None).unwrap();
+        assert!(uri.contains("Client%20Calls"));
+        assert_eq!(
+            failure_entry(path, &format!("The file could not be read: {uri}")),
+            "call 1.m4a: The file could not be read: call 1.m4a"
+        );
     }
 }

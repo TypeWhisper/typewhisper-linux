@@ -161,13 +161,16 @@ impl Queue {
     }
 
     /// Every file that waits fails with `error`, as when the engine does not
-    /// start.
-    pub fn fail_waiting(&mut self, error: &str) {
+    /// start. Returns their IDs.
+    pub fn fail_waiting(&mut self, error: &str) -> Vec<u64> {
+        let mut failed = Vec::new();
         for item in &mut self.items {
             if item.state == State::Waiting {
                 item.state = State::Failed(error.to_owned());
+                failed.push(item.id);
             }
         }
+        failed
     }
 
     pub fn total(&self) -> usize {
@@ -260,9 +263,9 @@ mod tests {
     fn a_failed_start_fails_only_the_files_that_wait() {
         let mut queue = Queue::default();
         queue.add(paths(&["a.wav", "b.wav"]));
-        let first = queue.items()[0].id;
+        let (first, second) = (queue.items()[0].id, queue.items()[1].id);
         queue.set_state(first, State::Done);
-        queue.fail_waiting("No engine");
+        assert_eq!(queue.fail_waiting("No engine"), [second]);
         assert_eq!(queue.items()[0].state, State::Done);
         assert_eq!(queue.items()[1].state, State::Failed("No engine".into()));
         assert!(queue.can_transcribe());

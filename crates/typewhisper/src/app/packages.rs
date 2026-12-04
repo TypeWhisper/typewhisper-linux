@@ -16,9 +16,10 @@ use tw_platform::packagekit::{Failure, Filter, PackageKit, Progress};
 use tw_plugin_catalog::REPOSITORY_KEYS;
 use tw_plugin_host::InstalledPlugin;
 
-use super::App;
 use super::installer::{self, PackagePhase};
+use super::{App, support};
 use crate::catalog::job::Problem;
+use crate::diagnostics::error_log::Category;
 
 /// Installs the package `package` of the catalog's plugin `id`, named
 /// `name`, from its row.
@@ -42,7 +43,7 @@ pub(super) fn install(app: &Rc<App>, id: &str, name: &str, package: &str) {
                 Ok(()) => installer::package_installed(&app, &id, &name, generation),
                 Err(failure) => {
                     eprintln!("typewhisper: installing {package}: {failure}");
-                    installer::package_failed(&app, &id, generation, problem(&failure));
+                    installer::package_failed(&app, &id, &name, generation, problem(&failure));
                 }
             }
         }
@@ -86,10 +87,10 @@ pub(super) fn uninstall(app: &Rc<App>, plugin: &InstalledPlugin, package: &str, 
     // before anything is gone.
     let models = if data {
         let Some(folder) = installer::data_folder(id) else {
-            app.notice(&tr_with(
-                "{plugin} could not be uninstalled.",
-                &[("plugin", name)],
-            ));
+            installer::uninstall_failed(
+                app,
+                &tr_with("{plugin} could not be uninstalled.", &[("plugin", name)]),
+            );
             return;
         };
         Some(folder)
@@ -114,8 +115,10 @@ pub(super) fn uninstall(app: &Rc<App>, plugin: &InstalledPlugin, package: &str, 
                 Err(failure) => {
                     eprintln!("typewhisper: removing {package}: {failure}");
                     installer::package_removal_failed(&app, &id);
+                    // A dismissed password dialog is no failure.
                     if let Some(text) = removal_failure(&failure, &name) {
                         app.notice_long(&text);
+                        support::record_error(&app, &text, Category::Plugin);
                     }
                 }
             }
@@ -189,10 +192,15 @@ mod tests {
         );
     }
 
+    /// The toast's text is also the Error Log's entry.
     #[test]
     fn says_nothing_when_the_password_was_not_given() {
         assert!(removal_failure(&Failure::NotAuthorized, "Groq").is_none());
         assert!(removal_failure(&Failure::Cancelled, "Groq").is_none());
+        assert_eq!(
+            removal_failure(&Failure::Busy, "Groq").as_deref(),
+            Some("Groq could not be uninstalled: the package manager is busy")
+        );
         let text = removal_failure(&Failure::WouldRemove(vec!["typewhisper".into()]), "Groq");
         assert!(text.is_some_and(|t| t.contains("typewhisper")));
     }
