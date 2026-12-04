@@ -2877,7 +2877,6 @@ fn show_plugin_pages(app: &Rc<App>) {
     add_plugin_pages(app);
     app.refresh_managed_pages();
     managed::engines_changed(app);
-    language_model::plugins_found(app);
     if let Some(page) = reopen {
         if app.ui.window.has_page(&page) {
             app.ui.window.show(&page);
@@ -3834,7 +3833,7 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
 /// plugin for the sidebar, also those that cannot run here.
 /// Installs, updates and removes the plugins the catalog asked for first,
 /// while nothing runs that uses them.
-async fn find_engines(app: &App) -> Result<Found, String> {
+async fn find_engines(app: &Rc<App>) -> Result<Found, String> {
     let (store, changes) = installer::take_pending(app);
     let searched = gio::spawn_blocking(move || {
         let done = installer::apply(store.as_ref(), changes);
@@ -3861,6 +3860,9 @@ async fn find_engines(app: &App) -> Result<Found, String> {
     let mut listed = plugins.clone();
     listed.sort_by_cached_key(|p| p.manifest.name.to_lowercase());
     app.state.borrow_mut().plugins = listed;
+    // Right away, so that no workflow request sees the new plugins with
+    // the providers and processes of the old ones.
+    language_model::plugins_found(app);
     let installed = plugins.iter().any(is_transcription);
     let engines = engines(plugins);
     if engines.is_empty() && installed {
