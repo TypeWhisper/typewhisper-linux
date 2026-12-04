@@ -393,8 +393,8 @@ fn engine_and_model(app: &App) -> (Option<String>, Option<String>) {
     )
 }
 
-/// `GET /v1/status`, as on macOS. Linux has no workflows and no browser
-/// context yet, and says so.
+/// `GET /v1/status`, as on macOS. It says that a dictation through the API
+/// cannot choose a workflow yet and that Linux has no browser context.
 fn status(app: &App) -> Response {
     let (engine, model) = engine_and_model(app);
     let setup = app.setup.borrow();

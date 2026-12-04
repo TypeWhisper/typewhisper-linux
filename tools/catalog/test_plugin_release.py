@@ -218,22 +218,24 @@ class Feed(unittest.TestCase):
 
     def test_the_first_release_of_every_plugin_makes_a_valid_feed(self):
         published = None
-        for slug in ("groq", "assemblyai", "cohere", "deepgram", "elevenlabs", "gemini", "gladia", "mistral", "openai",
-                     "openai-compatible", "openrouter", "parakeet", "speechmatics", "whisper-cpp", "xai"):
+        for slug in ("groq", "assemblyai", "cerebras", "claude", "cohere", "deepgram", "elevenlabs", "gemini", "gladia",
+                     "mistral", "openai", "openai-compatible", "openrouter", "parakeet", "speechmatics", "whisper-cpp",
+                     "xai"):
             self.zip_for(slug)
             result = self.feed(slug, published)
             self.assertEqual(result.returncode, 0, result.stderr)
             published = json.loads((self.tmp / "plugins-v1.json").read_text())
         self.assertEqual([entry["id"] for entry in published["plugins"]],
-                         ["com.typewhisper.groq", "com.typewhisper.assemblyai", "com.typewhisper.cohere",
+                         ["com.typewhisper.groq", "com.typewhisper.assemblyai", "com.typewhisper.cerebras",
+                          "com.typewhisper.claude", "com.typewhisper.cohere",
                           "com.typewhisper.deepgram", "com.typewhisper.elevenlabs", "com.typewhisper.gemini",
                           "com.typewhisper.gladia", "com.typewhisper.voxtral", "com.typewhisper.openai",
                           "com.typewhisper.openai-compatible", "com.typewhisper.openrouter",
                           "com.typewhisper.parakeet", "com.typewhisper.speechmatics",
                           "com.typewhisper.whisper-cpp", "com.typewhisper.xai"])
         groq = published["plugins"][0]
-        self.assertEqual(groq["description"], "Cloud speech recognition with Whisper on Groq")
-        self.assertEqual(groq["descriptions"]["de"], "Cloud-Spracherkennung mit Whisper auf Groq")
+        self.assertEqual(groq["description"], "Cloud speech recognition and language models on Groq")
+        self.assertEqual(groq["descriptions"]["de"], "Cloud-Spracherkennung und Sprachmodelle auf Groq")
         self.assertEqual(groq["flatpak"]["runtime"], "org.gnome.Platform//51")
         self.assertNotIn("extension", groq["flatpak"])
         self.assertEqual(groq["package"], {"name": "typewhisper-plugin-groq", "formats": ["deb", "rpm"]})

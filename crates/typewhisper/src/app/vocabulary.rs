@@ -121,12 +121,17 @@ pub fn terms_prompt(app: &App) -> Option<String> {
 
 /// The snippets and the corrections for `postprocessing`, which also
 /// save the counts the macOS app keeps for later statistics.
-pub struct Steps<'a>(pub &'a Rc<App>);
+pub struct Steps<'a> {
+    pub app: &'a Rc<App>,
+    /// The IDs of the corrections that changed the text before a workflow's
+    /// language model, see [`Dictionary::preview_corrections`].
+    pub previewed: &'a [String],
+}
 
 impl postprocessing::Vocabulary for Steps<'_> {
     /// The clipboard is read only for a snippet that puts it in.
     async fn snippets(&mut self, text: &str) -> String {
-        let app = self.0;
+        let app = self.app;
         let Ok(now) = glib::DateTime::now_local() else {
             return text.to_owned();
         };
@@ -147,12 +152,12 @@ impl postprocessing::Vocabulary for Steps<'_> {
     }
 
     fn corrections(&mut self, text: &str) -> String {
-        let app = self.0;
+        let app = self.app;
         let (text, corrected) = app
             .vocabulary
             .dictionary
             .borrow_mut()
-            .apply_corrections(text);
+            .apply_corrections(text, self.previewed);
         save_counts(app, corrected);
         text
     }

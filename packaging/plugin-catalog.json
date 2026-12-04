@@ -4,6 +4,17 @@
     "detailsURL": "https://www.typewhisper.com/addons/assemblyai/",
     "packageName": "typewhisper-plugin-assemblyai"
   },
+  "cerebras": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Cerebras",
+    "detailsURL": "https://www.typewhisper.com/addons/cerebras/",
+    "packageName": "typewhisper-plugin-cerebras"
+  },
+  "claude": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Claude",
+    "detailsURL": "https://www.typewhisper.com/addons/claude/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/claude-ai/logo.svg",
+    "packageName": "typewhisper-plugin-claude"
+  },
   "cohere": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Cohere",
     "detailsURL": "https://www.typewhisper.com/addons/cohere/",

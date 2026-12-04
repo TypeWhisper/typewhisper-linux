@@ -20,6 +20,7 @@ tw-plugin-host.workspace = true
 tw-plugin-protocol.workspace = true
 tw-openai-compatible.workspace = true
 tw-plugin-catalog.workspace = true
+tw-workflows.workspace = true
 async-channel = "2"
 futures-util = "0.3"
 # SIGTERM, SIGINT and SIGHUP, and the output after SIGHUP; glib-sys has it

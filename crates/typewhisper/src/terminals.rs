@@ -335,7 +335,7 @@ fn installed_apps() -> Vec<(String, String, Option<gio::Icon>)> {
 }
 
 /// The name and icon of an installed app, from its desktop file.
-fn describe(app_id: &str) -> (Option<String>, Option<gio::Icon>) {
+pub fn describe(app_id: &str) -> (Option<String>, Option<gio::Icon>) {
     let desktop_id = format!("{app_id}.desktop");
     gio::AppInfo::all()
         .into_iter()

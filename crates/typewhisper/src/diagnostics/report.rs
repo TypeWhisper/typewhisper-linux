@@ -60,6 +60,8 @@ const SETTINGS: &[&str] = &[
     settings::INDICATOR_DISPLAY,
     settings::OVERLAY_POSITION,
     settings::OVERLAY_ALIGNMENT,
+    tw_workflows::DEFAULT_MODEL_AUTOMATIC,
+    tw_workflows::SHORT_DICTATION_WORDS,
     settings::PREFERRED_APP_LANGUAGE,
     settings::LAUNCH_AT_LOGIN_USER_CHOICE,
     settings::SETUP_WIZARD_COMPLETED,
@@ -352,7 +354,9 @@ mod tests {
                 "selectedModelId": "my model with spaces",
                 "terminalAppBundleIdentifiers": ["org.gnome.Ptyxis"],
                 "plugin.com.typewhisper.groq.apiKeyHint": "secret",
-                "inputDevicePriorityList": [{"uid": "x", "name": "Marco's mic"}]
+                "inputDevicePriorityList": [{"uid": "x", "name": "Marco's mic"}],
+                "workflowShortTranscriptionMinimumWords": 3,
+                "llmFallbackPriorityList": [{"providerId": "groq", "modelId": "m"}]
             }"#,
         )
         .unwrap();
@@ -365,6 +369,7 @@ mod tests {
                 "selectedLanguage": "de",
                 "preserveClipboard": true,
                 "modelAutoUnloadSeconds": 300,
+                "workflowShortTranscriptionMinimumWords": 3,
                 "apiServerEnabled": true,
                 "apiServerPort": 8979,
             })
@@ -373,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn includes_the_formatting_history_indicator_and_file_settings() {
+    fn includes_the_formatting_history_indicator_file_and_workflow_settings() {
         let dir =
             std::env::temp_dir().join(format!("tw-report-{}", gtk::glib::uuid_string_random()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -396,6 +401,8 @@ mod tests {
                 "notchIndicatorDisplay": "primaryScreen",
                 "overlayPosition": "top",
                 "overlayAlignment": "right",
+                "workflowDefaultModelAutomatic": false,
+                "workflowShortTranscriptionMinimumWords": 5,
                 "dictationPunctuationProfiles": [{"engine": "x"}]
             }"#,
         )
@@ -418,6 +425,8 @@ mod tests {
                 "notchIndicatorDisplay": "primaryScreen",
                 "overlayPosition": "top",
                 "overlayAlignment": "right",
+                "workflowDefaultModelAutomatic": false,
+                "workflowShortTranscriptionMinimumWords": 5,
             })
         );
         std::fs::remove_dir_all(dir).unwrap();

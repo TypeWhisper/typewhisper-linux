@@ -1,20 +1,27 @@
-//! Groq's hosted Whisper models as a TypeWhisper plugin process.
+//! Groq's hosted Whisper models as a TypeWhisper plugin process, and its
+//! language models for workflows.
 //!
-//! The plugin keeps nothing on disk. The host gives it the API key and the
-//! chosen model with `settings.update`, after `initialize` and whenever the user
-//! changes them. Each dictation goes to Groq's OpenAI-style endpoint as a 16 kHz
-//! WAV file, as in the Windows app, or to its translation endpoint for a
-//! translation into English.
+//! The host gives the plugin the API key and the chosen model with
+//! `settings.update`, after `initialize` and whenever the user changes them.
+//! Each dictation goes to Groq's OpenAI-style endpoint as a 16 kHz WAV file, as
+//! in the Windows app, or to its translation endpoint for a translation into
+//! English. A workflow's text goes to Groq's chat completions, as on macOS;
+//! the plugin keeps the list of Groq's language models in its data folder.
+
+mod language_models;
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tw_cloud_llm::LanguageModels;
 use tw_openai_transcription::{self as openai, ErrorKind};
 use tw_plugin_protocol::{
-    CAPABILITY_SETTINGS, ErrorData, Frame, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE,
-    TranscriptionOptions, error_kind, read_frame, write_frame,
+    CAPABILITY_LLM, CAPABILITY_SETTINGS, ErrorData, Frame, LLM_PROCESS, PROTOCOL_VERSION,
+    PluginSettings, SETTINGS_UPDATE, TranscriptionOptions, error_kind, read_frame, write_frame,
 };
+
+use crate::language_models::GroqChat;
 
 const PLUGIN_ID: &str = "com.typewhisper.groq";
 const ENDPOINT: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
@@ -62,6 +69,8 @@ struct Plugin {
     model: &'static Model,
     /// The request ID, language and prompt of the open request, and its audio.
     pending: Option<Pending>,
+    /// Groq's language models, with the same key.
+    llm: LanguageModels<GroqChat>,
 }
 
 struct Pending {
@@ -76,12 +85,31 @@ fn find_model(id: &str) -> Option<&'static Model> {
 
 impl Plugin {
     fn new(endpoint: &str) -> Self {
+        Self::with_chat(endpoint, GroqChat::default())
+    }
+
+    fn with_chat(endpoint: &str, chat: GroqChat) -> Self {
         Self {
             endpoint: endpoint.to_owned(),
             api_key: None,
             model: &MODELS[0],
             pending: None,
+            llm: LanguageModels::new(chat),
         }
+    }
+
+    /// Answers a request: a workflow's text, with the service's own reason
+    /// in a failure, or any other request.
+    fn answer(&mut self, method: &str, params: &Value) -> Result<Value, Value> {
+        if method == LLM_PROCESS {
+            let answer = self.llm.process(params).map_err(|error| {
+                eprintln!("Groq: {error}");
+                error.to_rpc()
+            });
+            self.llm.refresh_models();
+            return answer;
+        }
+        self.handle(method, params).map_err(rpc_error)
     }
 
     fn handle(&mut self, method: &str, params: &Value) -> RpcResult {
@@ -102,14 +130,16 @@ impl Plugin {
                         })
                     })
                     .collect();
+                self.llm.initialize(params);
                 // Both models know Whisper's languages and take one of them.
                 Ok(json!({
                     "protocolVersion": PROTOCOL_VERSION,
                     "pluginId": PLUGIN_ID,
-                    "capabilities": ["transcription", CAPABILITY_SETTINGS],
+                    "capabilities": ["transcription", CAPABILITY_LLM, CAPABILITY_SETTINGS],
                     "supportedLanguages": openai::WHISPER_LANGUAGES,
                     "supportsTranslation": true,
-                    "models": models
+                    "models": models,
+                    "llmProviders": [self.llm.provider()]
                 }))
             }
             SETTINGS_UPDATE => {
@@ -120,7 +150,11 @@ impl Plugin {
                 if let Some(model) = selected.and_then(find_model) {
                     self.model = model;
                 }
-                Ok(json!({"configured": self.api_key.is_some()}))
+                self.llm.configure(&settings);
+                Ok(json!({
+                    "configured": self.api_key.is_some(),
+                    "llmProviders": [self.llm.provider()]
+                }))
             }
             // Cloud models are always there.
             "models.download" => Ok(json!({"installed": true})),
@@ -230,19 +264,22 @@ fn failure(error: openai::Error) -> RpcError {
     (TRANSCRIPTION_FAILED, error.message, Some(error.kind.name()))
 }
 
-fn reply(id: Value, result: RpcResult) -> Value {
+/// The JSON-RPC `error` member.
+fn rpc_error((code, message, kind): RpcError) -> Value {
+    let mut error = json!({"code": code, "message": message});
+    if let Some(kind) = kind {
+        error["data"] = json!(ErrorData {
+            kind: kind.into(),
+            detail: None,
+        });
+    }
+    error
+}
+
+fn reply(id: Value, result: Result<Value, Value>) -> Value {
     match result {
         Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-        Err((code, message, kind)) => {
-            let mut error = json!({"code": code, "message": message});
-            if let Some(kind) = kind {
-                error["data"] = json!(ErrorData {
-                    kind: kind.into(),
-                    detail: None,
-                });
-            }
-            json!({"jsonrpc": "2.0", "id": id, "error": error})
-        }
+        Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
     }
 }
 
@@ -264,7 +301,7 @@ fn serve(
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
-        let result = plugin.handle(&method, &params);
+        let result = plugin.answer(&method, &params);
         write_frame(output, &Frame::Json(reply(id, result)))?;
         if method == "shutdown" {
             break;
@@ -303,7 +340,10 @@ mod tests {
         let mut plugin = Plugin::new(ENDPOINT);
         let info = initialize(&mut plugin);
         assert_eq!(info["pluginId"], PLUGIN_ID);
-        assert_eq!(info["capabilities"], json!(["transcription", "settings"]));
+        assert_eq!(
+            info["capabilities"],
+            json!(["transcription", "llm", "settings"])
+        );
         let ids: Vec<&str> = info["models"]
             .as_array()
             .unwrap()
@@ -324,12 +364,12 @@ mod tests {
             &mut plugin,
             json!({"values": {"selectedModel": "whisper-large-v3-turbo"}, "secrets": {"api-key": " gsk_x "}}),
         );
-        assert_eq!(answer, json!({"configured": true}));
+        assert_eq!(answer["configured"], true);
         assert_eq!(plugin.api_key.as_deref(), Some("gsk_x"));
         assert_eq!(plugin.model.id, "whisper-large-v3-turbo");
         // An unknown model keeps the current one; a later update without a key removes it.
         let answer = configure(&mut plugin, json!({"values": {"selectedModel": "nope"}}));
-        assert_eq!(answer, json!({"configured": false}));
+        assert_eq!(answer["configured"], false);
         assert_eq!(plugin.model.id, "whisper-large-v3-turbo");
         assert_eq!(plugin.api_key, None);
     }
@@ -521,6 +561,112 @@ mod tests {
             translation_url(ENDPOINT),
             "https://api.groq.com/openai/v1/audio/translations"
         );
+    }
+
+    /// Sends `requests` through the plugin's own loop and returns the replies.
+    fn exchange(plugin: &mut Plugin, requests: &[(&str, Value)]) -> Vec<Value> {
+        let mut input = Vec::new();
+        for (id, (method, params)) in requests.iter().enumerate() {
+            let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            write_frame(&mut input, &Frame::Json(message)).unwrap();
+        }
+        let mut output = Vec::new();
+        serve(&mut input.as_slice(), &mut output, plugin).unwrap();
+        let mut reader = output.as_slice();
+        let mut replies = Vec::new();
+        while let Some(Frame::Json(reply)) = read_frame(&mut reader).unwrap() {
+            replies.push(reply);
+        }
+        replies
+    }
+
+    #[test]
+    fn offers_groqs_language_models_to_workflows() {
+        let mut plugin = Plugin::new(ENDPOINT);
+        let info = initialize(&mut plugin);
+        let providers = tw_plugin_protocol::LlmProvider::list(&info);
+        assert_eq!(providers.len(), 1);
+        let groq = &providers[0];
+        assert_eq!((groq.id.as_str(), groq.name.as_str()), ("Groq", "Groq"));
+        assert!(!groq.ready && groq.temperature);
+        assert_eq!(groq.default_model.as_deref(), Some("openai/gpt-oss-120b"));
+        assert_eq!(groq.timeout_seconds, Some(30));
+        let efforts: Vec<&str> = groq
+            .efforts_for(None)
+            .unwrap()
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(efforts, ["low", "medium", "high"]);
+        let answer = configure(&mut plugin, json!({"secrets": {"api-key": "gsk_x"}}));
+        assert!(tw_plugin_protocol::LlmProvider::list(&answer)[0].ready);
+    }
+
+    #[test]
+    fn sends_a_workflows_text_to_groqs_chat_completions() {
+        let (url, received) = tw_cloud_llm::testing::fake_service(vec![
+            (
+                "200 OK",
+                r#"{"choices":[{"message":{"role":"assistant","content":" Hallo Welt. ","reasoning":"…"},"finish_reason":"stop"}]}"#.into(),
+            ),
+            (
+                "429 Too Many Requests",
+                r#"{"error":{"message":"Rate limit reached for model","type":"tokens"}}"#.into(),
+            ),
+            (
+                "200 OK",
+                r#"{"choices":[{"message":{"content":"Hallo."},"finish_reason":"stop"}]}"#.into(),
+            ),
+        ]);
+        let mut plugin = Plugin::with_chat(ENDPOINT, GroqChat::at(&format!("{url}/openai/v1")));
+        let replies = exchange(
+            &mut plugin,
+            &[
+                ("initialize", json!({"protocolVersion": PROTOCOL_VERSION})),
+                (SETTINGS_UPDATE, json!({"secrets": {"api-key": "gsk_test"}})),
+                (
+                    LLM_PROCESS,
+                    json!({"providerId": "Groq", "model": "openai/gpt-oss-20b", "effort": "high",
+                           "temperature": {"mode": "custom", "value": 0.2},
+                           "systemPrompt": "Translate into German.", "userText": "Hello world."}),
+                ),
+                (
+                    LLM_PROCESS,
+                    json!({"providerId": "Groq", "systemPrompt": "", "userText": "again"}),
+                ),
+                (
+                    LLM_PROCESS,
+                    json!({"providerId": "Groq", "model": "qwen/qwen3.8-27b", "effort": "none",
+                           "systemPrompt": "", "userText": "Qwen"}),
+                ),
+            ],
+        );
+        assert_eq!(replies[2]["result"], json!({"text": "Hallo Welt."}));
+        let sent = received.recv().unwrap();
+        assert!(
+            sent.head
+                .starts_with("POST /openai/v1/chat/completions HTTP/1.1\r\n")
+        );
+        assert_eq!(sent.header("authorization"), Some("Bearer gsk_test"));
+        assert_eq!(
+            sent.json(),
+            json!({"model": "openai/gpt-oss-20b",
+                   "messages": [{"role": "system", "content": "Translate into German."},
+                                {"role": "user", "content": "Hello world."}],
+                   "temperature": 0.2, "max_tokens": 4096, "reasoning_effort": "high"})
+        );
+        let error = &replies[3]["error"];
+        assert_eq!(error["data"]["kind"], "rateLimit");
+        assert_eq!(error["data"]["detail"], "Rate limit reached for model");
+        // The default model, without temperature or effort.
+        let sent = received.recv().unwrap().json();
+        assert_eq!(sent["model"], "openai/gpt-oss-120b");
+        assert!(sent.get("temperature").is_none() && sent.get("reasoning_effort").is_none());
+        // Qwen hides its reasoning, as on Windows.
+        let sent = received.recv().unwrap().json();
+        assert_eq!(sent["model"], "qwen/qwen3.8-27b");
+        assert_eq!(sent["reasoning_effort"], "none");
+        assert_eq!(sent["reasoning_format"], "hidden");
     }
 
     #[test]

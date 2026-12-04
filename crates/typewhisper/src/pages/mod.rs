@@ -22,6 +22,7 @@ pub mod snippets;
 pub mod sound;
 pub mod spoken_language;
 pub mod statistics;
+pub mod workflows;
 
 use std::path::Path;
 
@@ -57,6 +58,27 @@ pub fn button(label: &str) -> gtk::Button {
         .label(label)
         .valign(gtk::Align::Center)
         .build()
+}
+
+/// Lists `titles` in a combo row with the one at `selected` chosen. The list
+/// is replaced only when it changed: replacing it while the user picks from
+/// it would undo the pick.
+pub fn set_choices(row: &adw::ComboRow, titles: &[String], selected: u32) {
+    let same = row
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .is_some_and(|list| {
+            list.n_items() as usize == titles.len()
+                && (0..list.n_items())
+                    .all(|i| list.string(i).as_deref() == Some(titles[i as usize].as_str()))
+        });
+    if !same {
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        row.set_model(Some(&gtk::StringList::new(&titles)));
+    }
+    if row.selected() != selected {
+        row.set_selected(selected);
+    }
 }
 
 /// A flat button with an icon, a tooltip and a label for screen readers.

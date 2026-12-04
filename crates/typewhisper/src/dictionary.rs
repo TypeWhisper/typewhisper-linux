@@ -34,6 +34,8 @@ pub const FILE: &str = "dictionary.json";
 const SCHEMA_VERSION: u32 = 1;
 /// The longest list of terms for an engine that names no limit, as on macOS.
 pub const PROMPT_MAX_CHARS: usize = 600;
+/// How many words a workflow's language model is told to keep, as on macOS.
+pub const PROMPT_VOCABULARY_MAX: usize = 400;
 /// What an export is called, as on macOS.
 pub const EXPORT_NAME: &str = "dictionary-export.json";
 /// Imports larger than this are refused, as on Windows.
@@ -608,16 +610,98 @@ impl Dictionary {
         (!prompt.is_empty()).then_some(prompt)
     }
 
+    /// The words a workflow's language model is told to keep as they are:
+    /// the enabled terms, then the replacements of the enabled corrections,
+    /// trimmed, each once regardless of case and accents, sorted without
+    /// regard to them, at most `limit`. As `vocabularyForPrompt` in the
+    /// macOS app, which reads the escapes of a regular expression's
+    /// replacement.
+    pub fn prompt_vocabulary(&self, limit: usize) -> Vec<String> {
+        let enabled = |kind| {
+            self.entries
+                .iter()
+                .filter(move |e| e.enabled() && e.kind() == kind)
+        };
+        let terms = enabled(Kind::Term).map(|e| e.original().to_owned());
+        let replacements = enabled(Kind::Correction).filter_map(|e| {
+            let replacement = e.replacement()?;
+            Some(if e.is_regex() {
+                expanded_replacement(replacement)
+            } else {
+                replacement.to_owned()
+            })
+        });
+        let mut seen = HashSet::new();
+        let mut words: Vec<String> = terms
+            .chain(replacements)
+            .map(|word| word.trim().to_owned())
+            .filter(|word| !word.is_empty() && seen.insert(tw_formats::normalized_key(word)))
+            .collect();
+        // Each key is unique by now.
+        words.sort_by_cached_key(|word| tw_formats::normalized_key(word));
+        words.truncate(limit);
+        words
+    }
+
+    /// Applies the enabled corrections that are no regular expressions to
+    /// `text`, without counting them, as the macOS app corrects the text
+    /// before a workflow's language model (250): a regular expression could
+    /// match its own output when all corrections run after it (600).
+    /// Returns the text and the IDs of the corrections that changed it,
+    /// which count with [`Self::apply_corrections`].
+    pub fn preview_corrections(&self, text: &str) -> (String, Vec<String>) {
+        let limit = TEXT_MAX_BYTES.max(text.len());
+        let mut text = text.to_owned();
+        let mut applied = Vec::new();
+        for prepared in &self.prepared {
+            if matches!(prepared.matcher, Matcher::Regex(_)) {
+                continue;
+            }
+            let after = match prepared.apply(&text, limit) {
+                Some(Cow::Owned(after)) => Some(after),
+                Some(Cow::Borrowed(_)) => None,
+                None => {
+                    eprintln!(
+                        "typewhisper: a correction would make the text longer than {limit} \
+                         bytes; it is skipped"
+                    );
+                    continue;
+                }
+            };
+            if let Some(after) = after.filter(|after| *after != text) {
+                if let Some(entry) = self.entries.get(prepared.index) {
+                    applied.push(entry.id.clone());
+                }
+                text = after;
+            }
+        }
+        (text, applied)
+    }
+
     /// Applies the enabled corrections to `text`, and counts each one that
     /// changed it. Returns the text and whether a count changed. A
     /// correction that would make the text longer than [`TEXT_MAX_BYTES`]
     /// is skipped, as the macOS app skips a regular expression that runs
-    /// out of time.
-    pub fn apply_corrections(&mut self, text: &str) -> (String, bool) {
+    /// out of time. `previewed` are the IDs from
+    /// [`Self::preview_corrections`] before a workflow's language model:
+    /// each correction counts once, as on macOS, so one of them that this
+    /// pass does not count counts now.
+    pub fn apply_corrections(&mut self, text: &str, previewed: &[String]) -> (String, bool) {
         let mut texts = [text.to_owned()];
-        let counted = self.apply_corrections_to_all(&mut texts);
+        let counted = self.correct_all(&mut texts);
+        let mut changed = !counted.is_empty();
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            let earlier = entry.enabled()
+                && entry.kind() == Kind::Correction
+                && previewed.contains(&entry.id)
+                && !counted.contains(&index);
+            if earlier {
+                entry.usage_count += 1;
+                changed = true;
+            }
+        }
         let [text] = texts;
-        (text, counted)
+        (text, changed)
     }
 
     /// Applies the enabled corrections to each of `texts`, as the macOS app
@@ -626,11 +710,17 @@ impl Dictionary {
     /// longer than [`TEXT_MAX_BYTES`] is skipped for all, so that they stay
     /// alike. Returns whether a count changed.
     pub fn apply_corrections_to_all(&mut self, texts: &mut [String]) -> bool {
+        !self.correct_all(texts).is_empty()
+    }
+
+    /// As [`Self::apply_corrections_to_all`]; returns the indexes of the
+    /// entries it counted.
+    fn correct_all(&mut self, texts: &mut [String]) -> Vec<usize> {
         let limits: Vec<usize> = texts
             .iter()
             .map(|text| TEXT_MAX_BYTES.max(text.len()))
             .collect();
-        let mut counted = false;
+        let mut counted = Vec::new();
         for prepared in &self.prepared {
             // The texts it changes; the others are not copied.
             let applied: Option<Vec<Option<String>>> = texts
@@ -654,7 +744,7 @@ impl Dictionary {
             if applied.iter().any(Option::is_some) {
                 if let Some(entry) = self.entries.get_mut(prepared.index) {
                     entry.usage_count += 1;
-                    counted = true;
+                    counted.push(prepared.index);
                 }
                 for (text, after) in texts.iter_mut().zip(applied) {
                     if let Some(after) = after {
@@ -1420,7 +1510,59 @@ mod tests {
     }
 
     fn corrected(entries: Vec<Entry>, text: &str) -> String {
-        Dictionary::with_entries(entries).apply_corrections(text).0
+        Dictionary::with_entries(entries)
+            .apply_corrections(text, &[])
+            .0
+    }
+
+    #[test]
+    fn the_language_model_keeps_terms_and_replacements_once() {
+        let mut off = entry(Kind::Term, "Hidden", None);
+        off.synced.is_enabled = false;
+        let dictionary = Dictionary::with_entries(vec![
+            entry(Kind::Term, " TypeWhisper ", None),
+            entry(Kind::Term, "lima", None),
+            off,
+            correction("tw", "typewhisper"),
+            correction("kube", "Kubernetes"),
+            regex(r"(\d+) ?pct", r"$1\spercent"),
+            entry(Kind::Term, "Ångström", None),
+            correction("angstrom", "Angstrom"),
+        ]);
+        assert_eq!(
+            dictionary.prompt_vocabulary(PROMPT_VOCABULARY_MAX),
+            [
+                "$1 percent",
+                "Ångström",
+                "Kubernetes",
+                "lima",
+                "TypeWhisper"
+            ]
+        );
+        assert_eq!(dictionary.prompt_vocabulary(2), ["$1 percent", "Ångström"]);
+    }
+
+    #[test]
+    fn corrections_before_the_language_model_skip_regexes_and_count_once() {
+        let mut dictionary = Dictionary::with_entries(vec![
+            correction("teh", "the"),
+            correction("recieve", "receive"),
+            regex(r"\bfoo\b", "bar"),
+        ]);
+        let (text, previewed) = dictionary.preview_corrections("teh foo recieve");
+        assert_eq!(text, "the foo receive");
+        assert_eq!(previewed.len(), 2);
+        // Nothing counts before the dictation is done.
+        assert!(dictionary.entries().iter().all(|e| e.usage_count == 0));
+        // The language model wrote "teh" again, and dropped "receive".
+        let (text, counted) = dictionary.apply_corrections("teh foo got it", &previewed);
+        assert_eq!(text, "the bar got it");
+        assert!(counted);
+        let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
+        assert_eq!(counts, [1, 1, 1]);
+        // Without a language model, only what changed counts.
+        let (_, counted) = dictionary.apply_corrections("nothing", &[]);
+        assert!(!counted);
     }
 
     #[test]
@@ -1481,7 +1623,7 @@ mod tests {
         let expected = format!("Wait{dots} Then");
         let text = within(10, move || {
             let mut dictionary = Dictionary::with_entries(vec![correction(".", &dots)]);
-            dictionary.apply_corrections("Wait. Then").0
+            dictionary.apply_corrections("Wait. Then", &[]).0
         });
         assert_eq!(text, expected);
     }
@@ -1492,7 +1634,7 @@ mod tests {
             regex(".", &"x".repeat(1000)),
             correction("teh", "the"),
         ]);
-        let (text, counted) = dictionary.apply_corrections(&"teh ".repeat(2500));
+        let (text, counted) = dictionary.apply_corrections(&"teh ".repeat(2500), &[]);
         assert_eq!(text, "the ".repeat(2500));
         assert!(counted);
         let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
@@ -1749,12 +1891,12 @@ mod tests {
             correction("recieve", "receive"),
             correction("teh", "the"),
         ]);
-        let (text, counted) = dictionary.apply_corrections("I recieve mail");
+        let (text, counted) = dictionary.apply_corrections("I recieve mail", &[]);
         assert_eq!(text, "I receive mail");
         assert!(counted);
         let counts: Vec<u64> = dictionary.entries().iter().map(|e| e.usage_count).collect();
         assert_eq!(counts, [1, 0]);
-        assert!(!dictionary.apply_corrections("nothing").1);
+        assert!(!dictionary.apply_corrections("nothing", &[]).1);
     }
 
     #[test]
@@ -1899,7 +2041,7 @@ mod tests {
         ]"#;
         dictionary.import_json(json).unwrap();
         assert_eq!(dictionary.entries().len(), 3);
-        assert_eq!(dictionary.apply_corrections("ab teh").0, "ab the");
+        assert_eq!(dictionary.apply_corrections("ab teh", &[]).0, "ab the");
     }
 
     #[test]

@@ -261,7 +261,7 @@ mod tests {
         Version::parse(text).unwrap()
     }
 
-    /// The four plugins of this repository, with Whisper one version behind.
+    /// Four plugins of this repository, with Whisper one version behind.
     fn installed() -> HashMap<String, Option<Version>> {
         [
             ("com.typewhisper.parakeet", "0.1.0"),
@@ -309,6 +309,7 @@ mod tests {
             table(&rows),
             [
                 "AssemblyAI: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.AssemblyAI",
+                "Cerebras: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Cerebras",
                 "Claude: restart",
                 "Cohere: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Cohere",
                 "Deepgram: DownloadsDisabled",
@@ -333,7 +334,7 @@ mod tests {
             Counts {
                 installed: 4,
                 updates: 1,
-                available: 14
+                available: 15
             }
         );
     }
@@ -354,9 +355,10 @@ mod tests {
         let rows = rows(&catalog, &context);
         let offers: Vec<_> = rows.iter().map(|r| r.offer.clone()).collect();
         assert_eq!(
-            offers[..6],
+            offers[..7],
             [
                 Offer::Command("sudo dnf install typewhisper-plugin-assemblyai".into()),
+                Offer::Command("sudo dnf install typewhisper-plugin-cerebras".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-claude".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-cohere".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-deepgram".into()),
@@ -364,7 +366,7 @@ mod tests {
                 Offer::Unavailable(Unavailable::PackageForm),
             ]
         );
-        assert_eq!(rows[5].entry.name, "File Memory");
+        assert_eq!(rows[6].entry.name, "File Memory");
         let arch = host(Installation::ArchLinux);
         let context = Context {
             host: &arch,
@@ -487,7 +489,10 @@ mod tests {
             functions: BTreeSet::from(["llm".to_owned(), "tts".to_owned()]),
             ..Filter::default()
         };
-        assert_eq!(shown(&cloud_llm, "en"), ["Claude", "OpenAI Compatible"]);
+        assert_eq!(
+            shown(&cloud_llm, "en"),
+            ["Cerebras", "Claude", "Groq", "OpenAI Compatible"]
+        );
         let search = |query: &str| Filter {
             query: query.into(),
             ..Filter::default()
@@ -499,7 +504,7 @@ mod tests {
         // Functions in the app's words and the catalog's; the author.
         assert_eq!(shown(&search("nachbearb"), "de"), ["Filler Words"]);
         assert_eq!(shown(&search("post-proc"), "de"), ["Filler Words"]);
-        assert_eq!(shown(&search("typewhisper"), "en").len(), 22);
+        assert_eq!(shown(&search("typewhisper"), "en").len(), 23);
         assert_eq!(shown(&search("anthropic"), "en"), ["Claude"]);
     }
 
@@ -558,7 +563,7 @@ mod tests {
             .into_iter()
             .map(|row| row.entry.name)
             .collect();
-        assert_eq!(names[..3], ["aardvark", "AssemblyAI", "Claude"]);
+        assert_eq!(names[..3], ["aardvark", "AssemblyAI", "Cerebras"]);
     }
 
     #[test]

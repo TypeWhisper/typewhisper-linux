@@ -209,7 +209,8 @@ pub const DEFINITIONS: &[Definition] = &[
     key(ALLOWED_LLM_PROVIDERS, Kind::List, OnLinux::NotYet),
     key(ALLOWED_PLUGINS, Kind::List, OnLinux::Applies),
     key(ALLOW_CLOUD_TRANSCRIPTION, Kind::Boolean, OnLinux::Applies),
-    // Linux processes no text yet, but a cloud plugin that only does so is refused.
+    // Keeps dictations from the language models of workflows that do not
+    // run on the computer, and refuses a cloud plugin that only processes text.
     key(ALLOW_CLOUD_TEXT_PROCESSING, Kind::Boolean, OnLinux::Applies),
     key(ALLOW_PLUGIN_DOWNLOADS, Kind::Boolean, OnLinux::Applies),
     key(ALLOW_MODEL_DOWNLOADS, Kind::Boolean, OnLinux::Applies),

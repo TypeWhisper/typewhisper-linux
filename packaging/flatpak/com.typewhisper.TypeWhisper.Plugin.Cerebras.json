@@ -1,0 +1,37 @@
+{
+  "id": "com.typewhisper.TypeWhisper.Plugin.Cerebras",
+  "runtime": "com.typewhisper.TypeWhisper",
+  "runtime-version": "master",
+  "sdk": "org.gnome.Sdk//51",
+  "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
+  "build-extension": true,
+  "separate-locales": false,
+  "build-options": {
+    "prefix": "/app/plugins/Cerebras",
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "modules": [
+    {
+      "name": "cerebras",
+      "license-files": ["LICENSE", "packaging/licenses/cerebras-crates.txt"],
+      "buildsystem": "simple",
+      "build-options": {
+        "env": {
+          "CARGO_HOME": "/run/build/cerebras/cargo",
+          "CARGO_NET_OFFLINE": "true"
+        }
+      },
+      "build-commands": [
+        "cargo build --release --locked --offline -p tw-plugin-cerebras",
+        "install -Dm755 target/release/tw-plugin-cerebras ${FLATPAK_DEST}/com.typewhisper.cerebras/bin/tw-plugin-cerebras",
+        "install -Dm644 plugins/cerebras/manifest.json ${FLATPAK_DEST}/com.typewhisper.cerebras/manifest.json",
+        "tools/i18n/translate-packaging.sh translated",
+        "install -Dm644 translated/com.typewhisper.TypeWhisper.Plugin.Cerebras.metainfo.xml ${FLATPAK_DEST}/share/metainfo/com.typewhisper.TypeWhisper.Plugin.Cerebras.metainfo.xml"
+      ],
+      "sources": [
+        { "type": "dir", "path": "../..", "skip": ["target", ".flatpak-builder", "build-dir", "repo", ".git"] },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

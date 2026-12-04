@@ -24,6 +24,7 @@ pub const ADVANCED: &str = "advanced";
 pub const DISCOVER_PLUGINS: &str = "discover-plugins";
 pub const DICTIONARY: &str = "dictionary";
 pub const SNIPPETS: &str = "snippets";
+pub const WORKFLOWS: &str = "workflows";
 pub const PREMIUM: &str = "premium";
 pub const LICENSE: &str = "license";
 
@@ -71,7 +72,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
             "tools-check-spelling-symbolic",
         ),
         (SNIPPETS, n_("Snippets"), "insert-text-symbolic"),
-        ("workflows", n_("Workflows"), "system-run-symbolic"),
+        (WORKFLOWS, n_("Workflows"), "system-run-symbolic"),
         (PREMIUM, n_("Premium"), "starred-symbolic"),
     ],
     &[(

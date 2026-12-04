@@ -27,8 +27,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stale=0
 for entry in crates/typewhisper:typewhisper plugins/parakeet:parakeet plugins/whisper-cpp:whisper-cpp \
-  plugins/assemblyai:assemblyai plugins/cohere:cohere plugins/deepgram:deepgram plugins/elevenlabs:elevenlabs \
-  plugins/gemini:gemini plugins/gladia:gladia plugins/groq:groq plugins/mistral:mistral plugins/openai:openai \
+  plugins/assemblyai:assemblyai plugins/cerebras:cerebras plugins/claude:claude plugins/cohere:cohere \
+  plugins/deepgram:deepgram plugins/elevenlabs:elevenlabs plugins/gemini:gemini plugins/gladia:gladia \
+  plugins/groq:groq plugins/mistral:mistral plugins/openai:openai \
   plugins/openai-compatible:openai-compatible plugins/openrouter:openrouter plugins/speechmatics:speechmatics \
   plugins/xai:xai; do
   crate=${entry%%:*}

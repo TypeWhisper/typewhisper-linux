@@ -1,0 +1,11 @@
+{
+  "id": "com.typewhisper.cerebras",
+  "name": "Cerebras",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-cerebras",
+  "categories": ["llm"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"]
+}

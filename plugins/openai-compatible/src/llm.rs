@@ -7,8 +7,54 @@ use serde_json::{Map, Value, json};
 use tw_openai_compatible::server_url::{self, withholds_api_key};
 use tw_openai_compatible::{Profile, ReasoningEffort, TextApi, endpoint};
 
+use tw_plugin_protocol::Temperature;
+
 use crate::failure::{self, Failure};
 use crate::http;
+
+/// The efforts a Responses profile can send, lowest first, as on macOS.
+pub const REQUEST_EFFORTS: [ReasoningEffort; 5] = [
+    ReasoningEffort::Low,
+    ReasoningEffort::Medium,
+    ReasoningEffort::High,
+    ReasoningEffort::XHigh,
+    ReasoningEffort::Max,
+];
+
+/// The profile as a request with its own temperature or effort uses it, as
+/// the macOS plugin applies a workflow's: an effort only for the Responses
+/// API and only one of its levels, otherwise the profile's own setting.
+pub fn with_request_settings(
+    profile: &Profile,
+    temperature: Option<Temperature>,
+    effort: Option<&str>,
+) -> Profile {
+    let mut profile = profile.clone();
+    match temperature {
+        Some(Temperature::ProviderDefault) => {
+            profile.llm_temperature_mode_raw =
+                tw_openai_compatible::TemperatureMode::ProviderDefault
+                    .as_str()
+                    .to_owned();
+        }
+        Some(Temperature::Custom { value }) => {
+            profile.llm_temperature_mode_raw = tw_openai_compatible::TemperatureMode::Custom
+                .as_str()
+                .to_owned();
+            profile.llm_temperature_value = value;
+        }
+        None => {}
+    }
+    if let Some(effort) = effort.map(str::trim)
+        && profile.text_api() == TextApi::Responses
+        && REQUEST_EFFORTS.iter().any(|e| e.as_str() == effort)
+    {
+        profile.reasoning_effort_raw = effort.to_owned();
+    }
+    // Keeps a custom temperature within what the profile editor allows.
+    profile.normalize();
+    profile
+}
 
 pub fn process(
     profile: &Profile,
