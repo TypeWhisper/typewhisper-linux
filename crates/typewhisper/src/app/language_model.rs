@@ -1055,67 +1055,62 @@ pub(super) fn choices(providers: &[Provider], saved: &[&str]) -> Vec<(String, St
     listed
 }
 
-/// The provider a workflow uses: its own choice, else the default language
-/// model, else the first provider that is ready, as macOS falls back to its
-/// default provider. A choice is the provider's ID as macOS saves it, or the
-/// plugin's ID as Windows saves it.
-pub(super) fn resolve<'a>(
+/// The provider a saved choice `id` names among `providers`, as listed, also
+/// those the managed settings refuse, when they offer it, or why not:
+/// `refused` tells why they refuse a provider. As [`find`] looks, by the
+/// provider's ID, as macOS saves it, the first provider with that ID; when
+/// they refuse it, that is the answer, as macOS asks them about that
+/// provider before it looks among those they offer, so another plugin's
+/// provider with the same ID never takes its place. Else by the plugin's
+/// ID, as Windows saves it, the first of the plugin's providers that they
+/// offer, else the refusal of the first. `Err(None)` when it names none.
+fn named<'a>(
     providers: &'a [Provider],
-    chosen: Option<&str>,
-    default: Option<&str>,
-) -> Option<&'a Provider> {
-    match chosen {
-        Some(id) => find(providers, id),
-        None => default
-            .and_then(|id| find(providers, id))
-            .or_else(|| providers.iter().find(|p| p.info.ready)),
+    id: &str,
+    refused: &impl Fn(&Provider) -> Option<Refusal>,
+) -> Result<&'a Provider, Option<Refusal>> {
+    if let Some(provider) = providers.iter().find(|p| p.info.id == id) {
+        return refused(provider).map_or(Ok(provider), |refusal| Err(Some(refusal)));
     }
+    let own = || providers.iter().filter(|p| p.plugin_id == id);
+    own()
+        .find(|p| refused(p).is_none())
+        .ok_or_else(|| own().find_map(refused))
 }
 
-/// The provider a workflow uses among those the managed settings offer, as
-/// [`resolve`] picks it; `refused` tells why they do not offer a plugin's.
-/// A refused provider counts as gone, so the default falls back to one that
-/// is offered. Without one, the refusal of the provider the workflow chose
-/// is the reason. A workflow without a provider of its own takes the
-/// refusal of the default, else of any refused provider, also when the
-/// default is gone.
-fn choose(
+/// The provider a workflow uses among `providers`, as listed, also those
+/// the managed settings refuse; `refused` tells why they refuse one. Its
+/// own choice, `chosen`, else the default language model, `default`, each
+/// as [`named`] finds it, else the first offered provider that is ready,
+/// as macOS falls back to its default provider. A choice is the provider's
+/// ID as macOS saves it, or the plugin's ID as Windows saves it. The
+/// workflow's own choice that they refuse is refused. A default that they
+/// refuse counts as gone, so it falls back to the first offered provider
+/// that is ready; without one, its refusal is the reason, else that of any
+/// refused provider, also when the default is gone.
+pub(super) fn choose(
     providers: &[Provider],
     chosen: Option<&str>,
     default: Option<&str>,
     refused: impl Fn(&Provider) -> Option<Refusal>,
 ) -> Result<Provider, Option<Refusal>> {
-    let offered: Vec<Provider> = providers
-        .iter()
-        .filter(|p| refused(p).is_none())
-        .cloned()
-        .collect();
-    if let Some(found) = resolve(&offered, chosen, default) {
-        return Ok(found.clone());
+    if let Some(id) = chosen {
+        return named(providers, id, &refused).cloned();
     }
-    // By the provider's ID, else by the plugin's, as `find` looks.
-    let refusal_of = |id: &str| {
-        let refusal = |by_plugin: bool| {
-            providers
-                .iter()
-                .filter(|p| {
-                    if by_plugin {
-                        p.plugin_id == id
-                    } else {
-                        p.info.id == id
-                    }
-                })
-                .find_map(&refused)
-        };
-        refusal(false).or_else(|| refusal(true))
-    };
-    let refusal = match chosen {
-        Some(id) => refusal_of(id),
-        None => default
-            .and_then(refusal_of)
-            .or_else(|| providers.iter().find_map(&refused)),
-    };
-    Err(refusal)
+    let default = default.map(|id| named(providers, id, &refused));
+    if let Some(Ok(provider)) = default {
+        return Ok(provider.clone());
+    }
+    if let Some(provider) = providers
+        .iter()
+        .find(|p| p.info.ready && refused(p).is_none())
+    {
+        return Ok(provider.clone());
+    }
+    Err(default
+        .and_then(Result::err)
+        .flatten()
+        .or_else(|| providers.iter().find_map(&refused)))
 }
 
 /// Why the managed settings leave none of the enabled plugins with language
@@ -1855,23 +1850,70 @@ pub(super) mod tests {
             provider("b", true),
             provider("c", true),
         ];
-        let id = |p: Option<&Provider>| p.map(|p| p.info.id.clone());
-        assert_eq!(
-            id(resolve(&providers, Some("c"), Some("b"))),
-            Some("c".into())
-        );
-        assert_eq!(id(resolve(&providers, Some("gone"), Some("b"))), None);
-        assert_eq!(id(resolve(&providers, None, Some("a"))), Some("a".into()));
-        assert_eq!(
-            id(resolve(&providers, None, Some("gone"))),
-            Some("b".into())
-        );
-        assert_eq!(id(resolve(&providers, None, None)), Some("b".into()));
-        assert_eq!(id(resolve(&[provider("a", false)], None, None)), None);
+        let id = |providers: &[Provider], chosen, default| {
+            choose(providers, chosen, default, |_| None)
+                .ok()
+                .map(|p| p.info.id)
+        };
+        assert_eq!(id(&providers, Some("c"), Some("b")), Some("c".into()));
+        assert_eq!(id(&providers, Some("gone"), Some("b")), None);
+        assert_eq!(id(&providers, None, Some("a")), Some("a".into()));
+        assert_eq!(id(&providers, None, Some("gone")), Some("b".into()));
+        assert_eq!(id(&providers, None, None), Some("b".into()));
+        assert_eq!(id(&[provider("a", false)], None, None), None);
         // Windows saves the plugin's ID.
+        assert_eq!(id(&providers, Some("plugin"), None), Some("a".into()));
+    }
+
+    #[test]
+    fn a_refused_provider_is_not_replaced_by_another_plugins_with_its_id() {
+        // Two plugins list a provider with the same ID. A saved choice names
+        // the first one listed, as on macOS.
+        let first = of_plugin("shared", "com.example.first");
+        let second = of_plugin("shared", "com.example.second");
+        let local = of_plugin("local", "com.example.local");
+        let refused =
+            |p: &Provider| (p.plugin_id == "com.example.first").then_some(Refusal::LlmProvider);
+        let picked = |providers: &[Provider], chosen, default| {
+            choose(providers, chosen, default, refused).map(|p| (p.plugin_id, p.info.id))
+        };
+        let ids = |p: &Provider| (p.plugin_id.clone(), p.info.id.clone());
+        let providers = [first.clone(), local.clone(), second.clone()];
+        // The workflow's own choice is refused, and its text does not go to
+        // the second plugin with the model and effort it chose.
         assert_eq!(
-            id(resolve(&providers, Some("plugin"), None)),
-            Some("a".into())
+            picked(&providers, Some("shared"), None),
+            Err(Some(Refusal::LlmProvider))
+        );
+        // A refused default counts as gone: the first offered provider that
+        // is ready, not the second plugin's because of the ID.
+        assert_eq!(
+            picked(&providers, None, Some("shared")),
+            Ok(ids(&local))
+        );
+        // When that is the second plugin's, it gets neither the default's
+        // model nor its effort.
+        let both = [first.clone(), second.clone()];
+        assert_eq!(picked(&both, None, Some("shared")), Ok(ids(&second)));
+        let default = ModelChoice {
+            id: "1".into(),
+            provider_id: "shared".into(),
+            model_id: Some("first-model".into()),
+            effort_id: Some("high".into()),
+        };
+        assert_eq!(
+            model_and_effort(&both, None, (None, None), Some(default), &second),
+            (None, None)
+        );
+        // Without the first, the ID names the second.
+        assert_eq!(
+            picked(&[local, second.clone()], Some("shared"), None),
+            Ok(ids(&second))
+        );
+        // Offered, the first one is used.
+        assert_eq!(
+            choose(&both, Some("shared"), None, |_| None).map(|p| ids(&p)),
+            Ok(ids(&first))
         );
     }
 
@@ -3360,8 +3402,8 @@ pub(super) mod tests {
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(providers[0].info.name, "A renamed");
         assert_eq!(
-            resolve(&providers, None, None).map(|p| p.info.id.as_str()),
-            Some("a")
+            choose(&providers, None, None, |_| None).map(|p| p.info.id),
+            Ok("a".to_owned())
         );
         // A plugin listed for the first time comes last.
         assert!(replace_providers(

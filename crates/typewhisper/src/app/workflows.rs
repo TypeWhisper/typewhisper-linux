@@ -906,7 +906,9 @@ mod tests {
         let picked = |settings: &Settings| {
             let default = default_of(settings);
             let default = default.as_ref().map(|d| d.provider_id.as_str());
-            language_model::resolve(&providers, None, default).map(|p| p.info.id.clone())
+            language_model::choose(&providers, None, default, |_| None)
+                .ok()
+                .map(|p| p.info.id)
         };
         // Without a default of the user's, Automatic picks the first
         // provider that is ready.
