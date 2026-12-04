@@ -401,32 +401,44 @@ impl Limit {
 }
 
 /// Reads how long each thread of the plugin process, by thread ID, has
-/// waited for a CPU so far. [`kernel_waits`] asks the kernel; tests make
-/// their own.
-type WaitReader = Box<dyn FnMut(u32) -> Vec<(u32, Duration)> + Send>;
+/// waited for a CPU so far, or `None` when the reading fails.
+/// [`kernel_waits`] asks the kernel; tests make their own.
+type WaitReader = Box<dyn FnMut(u32) -> Option<HashMap<u32, Duration>> + Send>;
 
 /// The waits of the threads of process `pid`, as the kernel counts them.
-fn kernel_waits(pid: u32) -> Vec<(u32, Duration)> {
+fn kernel_waits(pid: u32) -> Option<HashMap<u32, Duration>> {
     thread_waits(&Path::new("/proc").join(pid.to_string()).join("task"))
 }
 
 /// How long each thread under `task_dir`, in the shape of
 /// `/proc/<pid>/task`, has waited for a CPU so far: the second field of its
-/// `schedstat`, the nanoseconds it was ready to run while others ran. Empty
-/// when the kernel does not say.
-fn thread_waits(task_dir: &Path) -> Vec<(u32, Duration)> {
-    let Ok(threads) = std::fs::read_dir(task_dir) else {
-        return Vec::new();
-    };
-    threads
-        .flatten()
-        .filter_map(|thread| {
-            let id = thread.file_name().to_str()?.parse().ok()?;
-            let schedstat = std::fs::read_to_string(thread.path().join("schedstat")).ok()?;
-            let waited = schedstat.split_whitespace().nth(1)?.parse().ok()?;
-            Some((id, Duration::from_nanos(waited)))
-        })
-        .collect()
+/// `schedstat`, the nanoseconds it was ready to run while others ran. A
+/// reading has every thread or is `None`, as when the kernel does not say.
+fn thread_waits(task_dir: &Path) -> Option<HashMap<u32, Duration>> {
+    let mut waits = HashMap::new();
+    for thread in std::fs::read_dir(task_dir).ok()? {
+        let thread = thread.ok()?;
+        let Some(id) = thread
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        let schedstat = match std::fs::read_to_string(thread.path().join("schedstat")) {
+            Ok(schedstat) => schedstat,
+            Err(error) if ended(&error) => continue,
+            Err(_) => return None,
+        };
+        let waited = schedstat.split_whitespace().nth(1)?.parse().ok()?;
+        waits.insert(id, Duration::from_nanos(waited));
+    }
+    (!waits.is_empty()).then_some(waits)
+}
+
+/// Says that a thread ended between listing it and reading its file.
+fn ended(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Lets the process run at nice 19. Linux keeps the nice value per thread,
@@ -904,10 +916,10 @@ struct Waiting {
     read: WaitReader,
     pid: u32,
     every: Duration,
-    /// Each thread's total wait at the last reading.
-    last: HashMap<u32, Duration>,
     /// When the waits were read last, during which call to `arm`.
     read_at: Option<(Instant, u64)>,
+    /// Each thread's total wait at the last reading of the call that worked.
+    last: Option<HashMap<u32, Duration>>,
 }
 
 impl Waiting {
@@ -916,8 +928,8 @@ impl Waiting {
             read,
             pid,
             every,
-            last: HashMap::new(),
             read_at: None,
+            last: None,
         }
     }
 
@@ -926,32 +938,34 @@ impl Waiting {
     /// The watchdog stops the plugin only right after a reading, so that the
     /// latest wait counts first.
     fn check(&mut self, armed: &mut Armed, now: Instant) -> Instant {
-        // A new call's time starts now.
-        let same_call = match self.read_at {
+        match self.read_at {
             Some((at, arm)) if arm == armed.arm => {
                 if now < at + self.every {
                     return at + self.every;
                 }
-                true
             }
-            _ => false,
-        };
-        let waits: HashMap<u32, Duration> = (self.read)(self.pid).into_iter().collect();
-        if same_call {
-            // A thread started since the last reading has waited only since then.
-            let longest = waits
-                .iter()
-                .map(|(thread, total)| {
-                    let before = self.last.get(thread).copied().unwrap_or_default();
-                    total.saturating_sub(before)
-                })
-                .max()
-                .unwrap_or_default();
-            armed.deadline = (armed.deadline + longest)
-                .min(now + armed.limit)
-                .min(armed.latest);
+            // A new call's time starts now.
+            _ => self.last = None,
         }
-        self.last = waits;
+        // A reading that fails says nothing. The next one counts from the last
+        // that worked, so that no wait counts twice.
+        if let Some(waits) = (self.read)(self.pid) {
+            if let Some(last) = &self.last {
+                // A thread started since the last reading has waited only since then.
+                let longest = waits
+                    .iter()
+                    .map(|(thread, total)| {
+                        let before = last.get(thread).copied().unwrap_or_default();
+                        total.saturating_sub(before)
+                    })
+                    .max()
+                    .unwrap_or_default();
+                armed.deadline = (armed.deadline + longest)
+                    .min(now + armed.limit)
+                    .min(armed.latest);
+            }
+            self.last = Some(waits);
+        }
         self.read_at = Some((now, armed.arm));
         if now >= armed.deadline {
             now
@@ -1663,8 +1677,10 @@ mod tests {
     fn waiting(share: f64) -> impl Fn() -> Option<WaitReader> {
         move || {
             let started = Instant::now();
-            let read: WaitReader =
-                Box::new(move |_| vec![(1, started.elapsed().mul_f64(share)), (2, Duration::ZERO)]);
+            let read: WaitReader = Box::new(move |_| {
+                let waited = started.elapsed().mul_f64(share);
+                Some(HashMap::from([(1, waited), (2, Duration::ZERO)]))
+            });
             Some(read)
         }
     }
@@ -1675,21 +1691,66 @@ mod tests {
         for (thread, schedstat) in [
             ("100", "5000000 1500000000 12\n"),
             ("101", "7 0 1\n"),
-            ("102", "garbage\n"),
             ("self", "1 2 3\n"),
         ] {
             std::fs::create_dir_all(root.join(thread)).unwrap();
             std::fs::write(root.join(thread).join("schedstat"), schedstat).unwrap();
         }
+        // A thread that ended after the listing.
         std::fs::create_dir_all(root.join("103")).unwrap();
-        let mut waits = thread_waits(&root);
-        waits.sort_unstable();
+        let waits = thread_waits(&root);
         assert_eq!(
             waits,
-            [(100, Duration::from_millis(1500)), (101, Duration::ZERO)]
+            Some(HashMap::from([
+                (100, Duration::from_millis(1500)),
+                (101, Duration::ZERO)
+            ]))
         );
-        assert!(thread_waits(&root.join("missing")).is_empty());
+
+        // A reading that leaves out a thread fails as a whole.
+        std::fs::create_dir_all(root.join("102")).unwrap();
+        std::fs::write(root.join("102/schedstat"), "garbage\n").unwrap();
+        assert_eq!(thread_waits(&root), None);
+        assert_eq!(thread_waits(&root.join("missing")), None);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A background watchdog whose readings come from `readings`, one each
+    /// second, and then fail.
+    fn scripted(readings: Vec<Option<HashMap<u32, Duration>>>) -> Waiting {
+        let mut readings = readings.into_iter();
+        let read: WaitReader = Box::new(move |_| readings.next().flatten());
+        Waiting::new(read, 1, Duration::from_secs(1))
+    }
+
+    fn armed_at(at: Instant, limit: Duration) -> Armed {
+        Armed {
+            limit,
+            deadline: at + limit,
+            latest: at + limit * BACKGROUND_STRETCH,
+            arm: 1,
+        }
+    }
+
+    fn seconds(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
+    #[test]
+    fn a_failed_reading_counts_no_wait_twice() {
+        let waited = |s| Some(HashMap::from([(1, seconds(s))]));
+        let mut waiting = scripted(vec![waited(20), waited(21), None, waited(21), waited(23)]);
+        let start = Instant::now();
+        let mut armed = armed_at(start, seconds(30));
+        waiting.check(&mut armed, start);
+        waiting.check(&mut armed, start + seconds(1));
+        assert_eq!(armed.deadline, start + seconds(31));
+        // Without a reading the wait from before does not count again.
+        waiting.check(&mut armed, start + seconds(2));
+        waiting.check(&mut armed, start + seconds(3));
+        assert_eq!(armed.deadline, start + seconds(31));
+        waiting.check(&mut armed, start + seconds(4));
+        assert_eq!(armed.deadline, start + seconds(33));
     }
 
     #[test]
