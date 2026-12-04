@@ -1083,6 +1083,10 @@ msgid "Run Test"
 msgstr "Test starten"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Cancel Test"
+msgstr "Test abbrechen"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Insert Example"
 msgstr "Beispiel einfügen"
 

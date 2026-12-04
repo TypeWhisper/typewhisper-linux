@@ -1080,6 +1080,10 @@ msgid "Run Test"
 msgstr "テストを実行"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Cancel Test"
+msgstr "テストをキャンセル"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Insert Example"
 msgstr "例を挿入"
 

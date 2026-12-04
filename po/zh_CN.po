@@ -1080,6 +1080,10 @@ msgid "Run Test"
 msgstr "运行测试"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Cancel Test"
+msgstr "取消测试"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Insert Example"
 msgstr "插入示例"
 
