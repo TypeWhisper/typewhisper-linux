@@ -462,21 +462,24 @@ pub(super) async fn providers(app: &Rc<App>) -> Vec<Provider> {
     let mut providers = Vec::new();
     for _ in 0..LIST_ATTEMPTS {
         let generation = app.language_models.borrow().generation;
+        // Answers counted after this are newer than the list.
+        let began = ANSWERS.load(Ordering::Relaxed);
         let found = list(app.as_ref(), generation).await;
-        providers = found.providers;
+        let failed = found.failed();
         let mut models = app.language_models.borrow_mut();
         if models.generation == generation {
             let models = &mut *models;
             providers = merge_listing(
                 models.providers.as_deref(),
                 &mut models.observed,
-                providers,
-                found.observed,
+                found,
+                began,
             );
             models.providers = Some(providers.clone());
-            models.incomplete = found.failed.then(Instant::now);
+            models.incomplete = failed.then(Instant::now);
             break;
         }
+        providers = found.providers();
     }
     providers
 }
@@ -492,27 +495,41 @@ fn newer(newest: &mut HashMap<String, u64>, plugin: &str, order: u64) -> bool {
     true
 }
 
-/// The new list of providers, `fresh`, with each plugin's answer counted in
-/// `observed`, to put in place of `known`. A plugin that answered a request
-/// after it answered the list keeps its newer providers from `known`.
+/// The new list of providers, made of each plugin's answer in `found`, to
+/// put in place of `known`. A plugin that answered a request after it
+/// answered the list keeps its newer providers from `known`. So does a
+/// plugin that did not answer the list, when a request it answered after
+/// the list began, counted after `began` in [`ANSWERS`], is kept. Each
+/// plugin keeps its place in the order the plugins were asked, also one
+/// that listed no providers, so that Automatic picks in that order.
 fn merge_listing(
     known: Option<&[Provider]>,
     newest: &mut HashMap<String, u64>,
-    mut fresh: Vec<Provider>,
-    observed: HashMap<String, u64>,
+    found: Found,
+    began: u64,
 ) -> Vec<Provider> {
-    for (plugin, order) in observed {
-        if !newer(newest, &plugin, order) {
-            let kept = known
-                .into_iter()
-                .flatten()
-                .filter(|p| p.plugin_id == plugin)
-                .cloned()
-                .collect();
-            replace_providers(&mut fresh, &plugin, kept);
+    let kept = |plugin: &str| {
+        known
+            .into_iter()
+            .flatten()
+            .filter(|p| p.plugin_id == plugin)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut merged = Vec::new();
+    for (plugin, answered) in found.plugins {
+        match answered {
+            Answered::Listed(providers, order) if order == 0 || newer(newest, &plugin, order) => {
+                merged.extend(providers);
+            }
+            Answered::Listed(..) => merged.extend(kept(&plugin)),
+            Answered::Failed if newest.get(&plugin).is_some_and(|&kept| kept > began) => {
+                merged.extend(kept(&plugin));
+            }
+            Answered::Failed => {}
         }
     }
-    fresh
+    merged
 }
 
 /// What listing the providers needs of the app, so that a test can stand
@@ -567,19 +584,44 @@ impl Listing for App {
     }
 }
 
-/// The providers [`list`] found.
-#[derive(Default)]
-struct Found {
-    providers: Vec<Provider>,
-    /// Each plugin's answer as counted in [`ANSWERS`], by plugin ID.
-    observed: HashMap<String, u64>,
-    /// Whether a plugin did not answer.
-    failed: bool,
+/// What a plugin answered when [`list`] asked it for its providers.
+#[derive(Debug)]
+enum Answered {
+    /// Its providers, and its answer as counted in [`ANSWERS`]; 0 for a run
+    /// that gave the plugin nothing.
+    Listed(Vec<Provider>, u64),
+    /// It did not answer.
+    Failed,
 }
 
-/// Asks each plugin for its providers. Also returns whether one did not
-/// answer. Stops early once a change makes the list out of date, so that a
-/// plugin turned off meanwhile is not started.
+/// What [`list`] found: each plugin's answer, in the order they were asked.
+#[derive(Debug, Default)]
+struct Found {
+    plugins: Vec<(String, Answered)>,
+}
+
+impl Found {
+    /// Whether a plugin did not answer.
+    fn failed(&self) -> bool {
+        self.plugins
+            .iter()
+            .any(|(_, answered)| matches!(answered, Answered::Failed))
+    }
+
+    /// The providers as the plugins listed them.
+    fn providers(self) -> Vec<Provider> {
+        self.plugins
+            .into_iter()
+            .flat_map(|(_, answered)| match answered {
+                Answered::Listed(providers, _) => providers,
+                Answered::Failed => Vec::new(),
+            })
+            .collect()
+    }
+}
+
+/// Asks each plugin for its providers. Stops early once a change makes the
+/// list out of date, so that a plugin turned off meanwhile is not started.
 async fn list(app: &impl Listing, generation: u64) -> Found {
     let mut found = Found::default();
     for plugin in app.plugins() {
@@ -597,23 +639,17 @@ async fn list(app: &impl Listing, generation: u64) -> Found {
         let Ok((plugin, refused)) = app.hold(&plugin.manifest.id) else {
             continue;
         };
-        match app.configure(&plugin, settings, refused).await {
-            Ok(answer) => {
-                found.providers.extend(listed(&plugin, &answer.listing));
-                if answer.order > 0 {
-                    found
-                        .observed
-                        .insert(plugin.manifest.id.clone(), answer.order);
-                }
-            }
+        let answered = match app.configure(&plugin, settings, refused).await {
+            Ok(answer) => Answered::Listed(listed(&plugin, &answer.listing), answer.order),
             Err(error) => {
-                found.failed = true;
                 eprintln!(
                     "typewhisper: {} lists no language models: {error}",
                     plugin.manifest.name
                 );
+                Answered::Failed
             }
-        }
+        };
+        found.plugins.push((plugin.manifest.id.clone(), answered));
     }
     found
 }
@@ -1763,13 +1799,13 @@ mod tests {
         };
         let (found, ()) = glib::MainContext::new()
             .block_on(async { futures_util::join!(list(&app, 1), unlock_later) });
-        assert!(!found.failed);
+        assert!(!found.failed());
         let configured = app.configured.take();
         for (_, settings) in &configured {
             assert_eq!(settings.secret("api-key"), Some("secret"));
         }
         (
-            found.providers.into_iter().map(|p| p.info.id).collect(),
+            found.providers().into_iter().map(|p| p.info.id).collect(),
             configured.into_iter().map(|(id, _)| id).collect(),
         )
     }
@@ -1839,16 +1875,68 @@ mod tests {
         // A list whose answer from p1 is older than the request's keeps
         // p1's newer providers, in the list's order, and takes p2's.
         let known = [of("p1", "a", false), of("p2", "b", false)];
-        let fresh = vec![of("p1", "a", true), of("p2", "b", true)];
-        let observed = HashMap::from([("p1".to_owned(), 1), ("p2".to_owned(), 3)]);
-        let merged = merge_listing(Some(&known), &mut newest, fresh, observed);
+        let found = |p1: u64, p2: u64| Found {
+            plugins: vec![
+                (
+                    "p1".to_owned(),
+                    Answered::Listed(vec![of("p1", "a", true)], p1),
+                ),
+                (
+                    "p2".to_owned(),
+                    Answered::Listed(vec![of("p2", "b", true)], p2),
+                ),
+            ],
+        };
+        let merged = merge_listing(Some(&known), &mut newest, found(1, 3), 0);
         assert_eq!(ready(&merged), [false, true]);
         assert_eq!(newest["p2"], 3);
         // Newer than all, the list counts as it is.
-        let fresh = vec![of("p1", "a", true), of("p2", "b", true)];
-        let observed = HashMap::from([("p1".to_owned(), 4), ("p2".to_owned(), 5)]);
-        let merged = merge_listing(Some(&known), &mut newest, fresh, observed);
+        let merged = merge_listing(Some(&known), &mut newest, found(4, 5), 0);
         assert_eq!(ready(&merged), [true, true]);
+    }
+
+    #[test]
+    fn a_plugin_keeps_its_place_and_newer_providers_whatever_the_list_got() {
+        let of = |plugin: &str, id: &str| Provider {
+            plugin_id: plugin.to_owned(),
+            ..provider(id, true)
+        };
+        let ids = |providers: &[Provider]| -> Vec<String> {
+            providers.iter().map(|p| p.info.id.clone()).collect()
+        };
+        // The list began at answer 10. A request published p1's provider,
+        // answer 12, while the list waited for p2.
+        let known = [of("p2", "b"), of("p1", "a")];
+        let newest = || HashMap::from([("p1".to_owned(), 12), ("p2".to_owned(), 5)]);
+        let found = |p1: Answered| Found {
+            plugins: vec![
+                ("p1".to_owned(), p1),
+                ("p2".to_owned(), Answered::Listed(vec![of("p2", "b")], 13)),
+            ],
+        };
+        // p1 listed none at answer 11, before the request: its newer
+        // provider stays, ahead of p2's, as the plugins were asked.
+        let merged = merge_listing(
+            Some(&known),
+            &mut newest(),
+            found(Answered::Listed(Vec::new(), 11)),
+            10,
+        );
+        assert_eq!(ids(&merged), ["a", "b"]);
+        // p1 timed out: the request's answer, newer than the list, stays.
+        let merged = merge_listing(Some(&known), &mut newest(), found(Answered::Failed), 10);
+        assert_eq!(ids(&merged), ["a", "b"]);
+        // A request answered before the list began does not keep it.
+        let merged = merge_listing(Some(&known), &mut newest(), found(Answered::Failed), 12);
+        assert_eq!(ids(&merged), ["b"]);
+        // An empty list newer than the request's answer removes it.
+        let merged = merge_listing(
+            Some(&known),
+            &mut newest(),
+            found(Answered::Listed(Vec::new(), 14)),
+            10,
+        );
+        assert_eq!(ids(&merged), ["b"]);
     }
 
     #[test]
