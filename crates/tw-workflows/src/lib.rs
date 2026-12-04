@@ -491,13 +491,19 @@ impl Workflows {
         serde_json::from_slice(bytes)
     }
 
+    /// A workflow with the ID of one before it, such as from a file edited
+    /// by hand, is kept as an entry this version cannot read: the editor
+    /// and the list find a workflow by its ID, so a second one could be
+    /// neither edited nor removed on its own.
     fn from_stored(stored: Stored) -> Self {
-        let mut workflows = Vec::new();
+        let mut workflows: Vec<Workflow> = Vec::new();
         let mut unreadable = Vec::new();
         for entry in stored.workflows {
             match serde_json::from_value::<Workflow>(entry.clone()) {
-                Ok(workflow) => workflows.push(workflow),
-                Err(_) => unreadable.push(entry),
+                Ok(workflow) if !workflows.iter().any(|w| w.id == workflow.id) => {
+                    workflows.push(workflow);
+                }
+                _ => unreadable.push(entry),
             }
         }
         let mut this = Self {

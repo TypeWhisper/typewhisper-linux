@@ -121,6 +121,27 @@ fn keeps_entries_it_cannot_read() {
 }
 
 #[test]
+fn a_second_workflow_with_the_same_id_is_kept_but_not_listed() {
+    let first = mac_workflow();
+    let mut second = mac_workflow();
+    second["name"] = json!("Mail copy");
+    second["sortOrder"] = json!(1);
+    let stored = json!({"schemaVersion": 1, "workflows": [first, second.clone()]});
+    let mut workflows = Workflows::from_json(stored.to_string().as_bytes()).unwrap();
+    // One row, which opens and removes only the first.
+    assert_eq!(workflows.all().len(), 1);
+    assert_eq!(workflows.all()[0].name, "Mail");
+    let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
+    assert!(written["workflows"].as_array().unwrap().contains(&second));
+    assert!(workflows.remove("6F1C3D3E-0E4B-4D0B-9A51-0D6B1E2A3C4D"));
+    let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
+    assert_eq!(written["workflows"], json!([second]));
+    // Read again, the one left is listed.
+    let read = Workflows::from_json(workflows.to_json().as_bytes()).unwrap();
+    assert_eq!(read.all()[0].name, "Mail copy");
+}
+
+#[test]
 fn lists_by_order_then_name_and_reorders_like_macos() {
     let mut workflows = Workflows::default();
     workflows
