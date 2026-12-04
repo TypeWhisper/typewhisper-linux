@@ -624,12 +624,61 @@ impl Workflows {
         let now = workflow.updated_at.clone();
         self.workflows[index] = workflow;
         // Workflows with the same sort order are listed by name, so a new
-        // name could move this one past the others. Numbering them keeps
-        // the order, also once the file is read again.
+        // name could move this one past the others. Numbers of their own
+        // keep the order, also once the file is read again.
         if tied {
-            self.renumber(&now);
+            self.separate_ties(&now);
+            self.sort();
         }
         true
+    }
+
+    /// Gives workflows that share a sort order numbers of their own, in the
+    /// order they are listed: each moves up only as far as the one before
+    /// it needs. Entries this version cannot read keep their numbers, as
+    /// they are written back unchanged. When a workflow would move past one
+    /// of them, the numbers stay as they are, as macOS keeps them on a
+    /// rename, so that no workflow runs before or after such an entry in a
+    /// version that reads it. Those whose number changes are updated at
+    /// `now`.
+    fn separate_ties(&mut self, now: &str) {
+        // Their place in the list, as `sort` would give it.
+        let fixed: Vec<(i64, String)> = self
+            .unreadable
+            .iter()
+            .filter_map(|entry| {
+                let order = entry.get("sortOrder").and_then(Value::as_i64)?;
+                let name = entry.get("name").and_then(Value::as_str).unwrap_or("");
+                Some((order, name.to_lowercase()))
+            })
+            .collect();
+        let mut orders = Vec::with_capacity(self.workflows.len());
+        let mut previous: Option<i64> = None;
+        for workflow in &self.workflows {
+            let order = match previous {
+                Some(previous) if previous >= workflow.sort_order => {
+                    match previous.checked_add(1) {
+                        Some(order) => order,
+                        None => return,
+                    }
+                }
+                _ => workflow.sort_order,
+            };
+            let name = workflow.name.to_lowercase();
+            let was = (workflow.sort_order, name.clone());
+            let moved = (order, name);
+            if fixed.iter().any(|entry| was < *entry && moved >= *entry) {
+                return;
+            }
+            orders.push(order);
+            previous = Some(order);
+        }
+        for (workflow, order) in self.workflows.iter_mut().zip(orders) {
+            if workflow.sort_order != order {
+                workflow.sort_order = order;
+                workflow.updated_at = now.to_owned();
+            }
+        }
     }
 
     /// Numbers the workflows from 0 in their order. Those whose number

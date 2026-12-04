@@ -215,6 +215,52 @@ fn a_new_name_keeps_the_place_among_equal_sort_orders() {
 }
 
 #[test]
+fn a_new_name_keeps_the_workflows_where_they_are_among_unreadable_entries() {
+    let read = |entries: Vec<Value>| {
+        let stored = json!({"schemaVersion": 1, "workflows": entries});
+        Workflows::from_json(stored.to_string().as_bytes()).unwrap()
+    };
+    let at = |id: &str, name: &str, sort_order: i64| {
+        serde_json::to_value(Workflow {
+            sort_order,
+            ..workflow(id, name, Template::Summary, Trigger::always(Vec::new()))
+        })
+        .unwrap()
+    };
+    let orders = |w: &Workflows| w.all().iter().map(|w| w.sort_order).collect::<Vec<_>>();
+    let rename = |workflows: &mut Workflows, id: &str| {
+        let mut renamed = workflows.get(id).unwrap().clone();
+        renamed.name = "Zeta".to_owned();
+        assert!(workflows.replace(renamed));
+    };
+
+    // An entry from a newer version at 5 stays ahead of the tied two, and
+    // so does what comes after them.
+    let newer = json!({"name": "From a newer version", "sortOrder": 5});
+    let mut workflows = read(vec![
+        newer.clone(),
+        at("A", "Alpha", 10),
+        at("B", "Beta", 10),
+        at("C", "Gamma", 11),
+    ]);
+    rename(&mut workflows, "A");
+    assert_eq!(orders(&workflows), [10, 11, 12]);
+    let ids: Vec<&str> = workflows.all().iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["A", "B", "C"]);
+    let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
+    assert!(written["workflows"].as_array().unwrap().contains(&newer));
+
+    // An entry right after the tied two, listed before Beta at 11: numbering
+    // them would move Beta past it, so the numbers stay, as macOS keeps them.
+    let after = json!({"name": "Archive", "sortOrder": 11});
+    let mut workflows = read(vec![at("A", "Alpha", 10), at("B", "Beta", 10), after]);
+    rename(&mut workflows, "A");
+    assert_eq!(orders(&workflows), [10, 10]);
+    let ids: Vec<&str> = workflows.all().iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["B", "A"]);
+}
+
+#[test]
 fn adds_after_the_highest_sort_order_there_is() {
     let mut workflows = Workflows::with(vec![
         Workflow {
