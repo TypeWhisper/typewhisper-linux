@@ -1483,6 +1483,13 @@ fn explain(error: &PluginError, provider: &str, plugin: &Manifest) -> String {
             "“{provider}” has no language model. Choose one for the workflow or in the server profile.",
             &[("provider", provider)],
         ),
+        // A language model gets text, not a recording.
+        PluginError::Plugin {
+            kind: Some(kind), ..
+        } if kind == error_kind::REQUEST_TOO_LARGE => tr_with(
+            "The text is too long for {provider}.",
+            &[("provider", provider)],
+        ),
         PluginError::Plugin { .. } => crate::cloud::explain(error, provider),
         PluginError::TimedOut(_) => {
             tr_with("{engine} timed out. Try again.", &[("engine", provider)])
@@ -1776,6 +1783,22 @@ pub(super) mod tests {
         assert_eq!(
             keyring_failure(&compatible, &"The prompt was dismissed"),
             None
+        );
+    }
+
+    #[test]
+    fn explains_a_text_too_long_for_the_provider() {
+        let manifest: Manifest =
+            serde_json::from_str(include_str!("../../../../plugins/claude/manifest.json")).unwrap();
+        let error = PluginError::Plugin {
+            code: -32020,
+            message: "English".into(),
+            kind: Some(error_kind::REQUEST_TOO_LARGE.into()),
+            detail: None,
+        };
+        assert_eq!(
+            explain(&error, "Claude", &manifest),
+            "The text is too long for Claude."
         );
     }
 

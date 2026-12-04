@@ -551,6 +551,11 @@ msgstr ""
 msgid "“{provider}” has no language model. Choose one for the workflow or in the server profile."
 msgstr ""
 
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The text is too long for {provider}."
+msgstr ""
+
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} timed out. Try again."

@@ -551,6 +551,11 @@ msgstr "Dieser API-Schlüssel gehört zu keinem Arbeitsbereich. Erstelle in der 
 msgid "“{provider}” has no language model. Choose one for the workflow or in the server profile."
 msgstr "„{provider}“ hat kein Sprachmodell. Wähle eines für den Workflow oder im Serverprofil."
 
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The text is too long for {provider}."
+msgstr "Der Text ist zu lang für {provider}."
+
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} timed out. Try again."
