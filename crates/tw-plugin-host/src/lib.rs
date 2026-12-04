@@ -935,13 +935,17 @@ impl Waiting {
 
     /// Reads the waits if it is time and moves the deadline by them. Returns
     /// when the watchdog looks again, or `now` when the plugin's time is up.
-    /// The watchdog stops the plugin only right after a reading, so that the
-    /// latest wait counts first.
+    /// The watchdog stops the plugin right after a reading, so that the latest
+    /// wait counts first, or at [`Armed::latest`] without one.
     fn check(&mut self, armed: &mut Armed, now: Instant) -> Instant {
+        if now >= armed.latest {
+            return now;
+        }
         match self.read_at {
             Some((at, arm)) if arm == armed.arm => {
-                if now < at + self.every {
-                    return at + self.every;
+                let next = (at + self.every).min(armed.latest);
+                if now < next {
+                    return next;
                 }
             }
             // A new call's time starts now.
@@ -970,7 +974,7 @@ impl Waiting {
         if now >= armed.deadline {
             now
         } else {
-            now + self.every
+            (now + self.every).min(armed.latest)
         }
     }
 }
@@ -1715,12 +1719,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A background watchdog whose readings come from `readings`, one each
-    /// second, and then fail.
-    fn scripted(readings: Vec<Option<HashMap<u32, Duration>>>) -> Waiting {
+    /// A background watchdog that reads every `every` from `readings` and
+    /// fails after the last.
+    fn scripted(every: Duration, readings: Vec<Option<HashMap<u32, Duration>>>) -> Waiting {
         let mut readings = readings.into_iter();
         let read: WaitReader = Box::new(move |_| readings.next().flatten());
-        Waiting::new(read, 1, Duration::from_secs(1))
+        Waiting::new(read, 1, every)
     }
 
     fn armed_at(at: Instant, limit: Duration) -> Armed {
@@ -1739,7 +1743,8 @@ mod tests {
     #[test]
     fn a_failed_reading_counts_no_wait_twice() {
         let waited = |s| Some(HashMap::from([(1, seconds(s))]));
-        let mut waiting = scripted(vec![waited(20), waited(21), None, waited(21), waited(23)]);
+        let readings = vec![waited(20), waited(21), None, waited(21), waited(23)];
+        let mut waiting = scripted(seconds(1), readings);
         let start = Instant::now();
         let mut armed = armed_at(start, seconds(30));
         waiting.check(&mut armed, start);
@@ -1751,6 +1756,25 @@ mod tests {
         assert_eq!(armed.deadline, start + seconds(31));
         waiting.check(&mut armed, start + seconds(4));
         assert_eq!(armed.deadline, start + seconds(33));
+    }
+
+    #[test]
+    fn stops_a_waiting_plugin_right_at_the_stretched_limit() {
+        // A plugin that only waits, read every 2 s, with 3 s at the most.
+        let waited = |s| Some(HashMap::from([(1, seconds(s))]));
+        let mut waiting = scripted(seconds(2), vec![waited(0), waited(2), waited(4)]);
+        let start = Instant::now();
+        let mut armed = armed_at(start, Duration::from_millis(300));
+        assert_eq!(waiting.check(&mut armed, start), start + seconds(2));
+        // The next reading would come after the stretched limit.
+        assert_eq!(
+            waiting.check(&mut armed, start + seconds(2)),
+            start + seconds(3)
+        );
+        assert_eq!(
+            waiting.check(&mut armed, start + seconds(3)),
+            start + seconds(3)
+        );
     }
 
     #[test]
