@@ -1,5 +1,6 @@
 //! Home: what the app is doing, the setup steps that are still open, and,
-//! as on macOS, the activity and the last transcriptions.
+//! as on macOS, the hint on commercial licenses, the activity and the last
+//! transcriptions.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -64,6 +65,12 @@ pub struct HomePage {
     steps: adw::PreferencesGroup,
     pub access: AccessRow,
     pub shortcut: ShortcutRow,
+    /// "Need commercial license terms?", until a license is active or the
+    /// user dismisses it.
+    pub license_hint: adw::PreferencesGroup,
+    /// Opens the plans on the website.
+    pub see_licensing: gtk::Button,
+    pub dismiss_license_hint: gtk::Button,
     activity: adw::PreferencesGroup,
     pub view_statistics: gtk::Button,
     words: Card,
@@ -135,6 +142,34 @@ impl HomePage {
         steps.add(&access.row);
         steps.add(&shortcut.row);
 
+        let see_licensing = gtk::Button::builder()
+            .label(tr("See Licensing"))
+            .tooltip_text(tr("See licensing on the website"))
+            .valign(gtk::Align::Center)
+            .build();
+        let dismiss_license_hint = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(tr("Not Now"))
+            .valign(gtk::Align::Center)
+            .build();
+        dismiss_license_hint.add_css_class("flat");
+        dismiss_license_hint.update_property(&[gtk::accessible::Property::Label(&tr("Not Now"))]);
+        let license_row = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(tr("Need commercial license terms?"))
+            .subtitle(tr(
+                "Pricing, lifetime options, procurement, and support are clearer on the website.",
+            ))
+            .subtitle_lines(0)
+            .build();
+        license_row.add_prefix(&gtk::Image::from_icon_name(
+            "application-certificate-symbolic",
+        ));
+        license_row.add_suffix(&see_licensing);
+        license_row.add_suffix(&dismiss_license_hint);
+        let license_hint = adw::PreferencesGroup::builder().visible(false).build();
+        license_hint.add(&license_row);
+
         let view_statistics = header_button(&tr("View all statistics"));
         let words = Card::new(&tr("Words"));
         let wpm = Card::new(&tr("Avg. WPM"));
@@ -157,6 +192,7 @@ impl HomePage {
         let page = adw::PreferencesPage::new();
         page.add(&status);
         page.add(&steps);
+        page.add(&license_hint);
         page.add(&activity);
         page.add(&recent);
         Self {
@@ -170,6 +206,9 @@ impl HomePage {
             steps,
             access,
             shortcut,
+            license_hint,
+            see_licensing,
+            dismiss_license_hint,
             activity,
             view_statistics,
             words,

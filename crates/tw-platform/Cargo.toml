@@ -12,6 +12,8 @@ publish.workspace = true
 # Reads the managed settings file with the keys it repeats.
 serde.workspace = true
 serde_json.workspace = true
+# The keyring owners that no plugin may take.
+tw-plugin-protocol.workspace = true
 libpulse-binding.workspace = true
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "background", "global_shortcuts", "remote_desktop", "screencast", "clipboard"] }
 async-channel = "2"

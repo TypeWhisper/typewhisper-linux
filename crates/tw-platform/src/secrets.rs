@@ -7,11 +7,16 @@
 //!
 //! Each secret belongs to a plugin ID and an entry name, as on macOS, where
 //! the Keychain service is `<plugin ID>.<entry>`: `com.typewhisper.groq` and
-//! `api-key`, or one entry per server for a plugin with several. Secrets never
-//! go into `settings.json`.
+//! `api-key`, or one entry per server for a plugin with several. The app's own
+//! license keys take the owner [`LICENSE_OWNER`], which plugin discovery keeps
+//! from every plugin, see [`tw_plugin_protocol::reserved_id`]. Secrets never go
+//! into `settings.json`.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+
+pub use tw_plugin_protocol::LICENSE_OWNER;
+use tw_plugin_protocol::reserved_id;
 
 /// The `xdg:schema` of every item, so the items are told apart from those of
 /// other apps.
@@ -143,8 +148,14 @@ impl SecretStore {
 
 impl SecretStore {
     /// Removes every secret of the plugin, as when it is uninstalled with
-    /// its data.
+    /// its data. An ID the app keeps for itself is refused, so that a plugin
+    /// with it cannot take the license keys along.
     pub async fn delete_all(&self, plugin_id: &str) -> Result<(), SecretError> {
+        if reserved_id(plugin_id) {
+            return Err(SecretError(format!(
+                "{plugin_id} belongs to TypeWhisper, not to a plugin"
+            )));
+        }
         match &self.backend {
             Backend::Keyring(keyring) => {
                 unlock(keyring).await?;
@@ -255,6 +266,20 @@ mod tests {
             assert_eq!(store.load_all(OTHER_PLUGIN).await.unwrap().len(), 1);
             // Nothing left to remove is fine.
             store.delete_all(TEST_PLUGIN).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn never_removes_the_license_keys_with_a_plugin() {
+        let store = SecretStore::in_memory();
+        async_io::block_on(async {
+            store
+                .store(LICENSE_OWNER, "polar-license", "{}")
+                .await
+                .unwrap();
+            assert!(store.delete_all(LICENSE_OWNER).await.is_err());
+            assert!(store.delete_all(" com.typewhisper.license").await.is_err());
+            assert_eq!(store.load_all(LICENSE_OWNER).await.unwrap().len(), 1);
         });
     }
 

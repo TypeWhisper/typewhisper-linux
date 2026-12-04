@@ -275,6 +275,10 @@ jobs:
         # The Whisper add-on's executable picks one of its builds; each must start.
         run: |
           flatpak run --command=sh com.typewhisper.TypeWhisper -c 'test -x /app/bin/typewhisper'
+          # The command line tool runs in the sandbox and finds no app to talk to.
+          cli_status=0
+          flatpak run com.typewhisper.TypeWhisper status || cli_status=$?
+          test "$cli_status" = 2
           smoke() {
             flatpak run --filesystem="$PWD:ro" --command=python3 com.typewhisper.TypeWhisper \
               "$PWD/tools/ci/plugin_smoke.py" "$@"

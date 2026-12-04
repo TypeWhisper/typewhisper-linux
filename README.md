@@ -60,6 +60,13 @@ on GNOME through the GNOME Shell extension, on other desktops through a second
 portal session that holds Esc only while the dictation runs. Pausing the hotkeys
 from the status menu frees their keys until they are resumed.
 
+As on macOS and Windows, a local HTTP API and a command line tool let scripts
+and other local tools transcribe files and control dictation with the model the
+app has loaded. The API is off until Advanced turns it on. The packages install
+the tool as `typewhisper` with completions for bash, zsh and fish; the Flatpak
+runs it as `flatpak run com.typewhisper.TypeWhisper <command>`.
+[docs/http-api.md](docs/http-api.md) describes both.
+
 ## Layout
 
 | Path | Contents |

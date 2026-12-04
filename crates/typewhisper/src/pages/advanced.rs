@@ -3,7 +3,7 @@
 //! on Windows, the diagnostic log; the Recording group: when a local model
 //! is unloaded, how short or quiet recordings are judged, and what Esc does
 //! while a dictation runs; then Spoken Punctuation and clearing the usage
-//! statistics.
+//! statistics; the local API server; and the command line tool.
 
 use std::cell::RefCell;
 
@@ -72,6 +72,15 @@ pub struct AdvancedPage {
     pub punctuation_test: gtk::Button,
     /// "Clear Usage Statistics", which asks first.
     pub clear_statistics: adw::ButtonRow,
+    pub api_enabled: adw::SwitchRow,
+    pub api_token_required: adw::SwitchRow,
+    /// Warns while the server runs without a token.
+    api_open: adw::ActionRow,
+    /// Whether the server runs, and on which port, or why it does not.
+    api_status: adw::ActionRow,
+    pub copy_token: gtk::Button,
+    cli: adw::PreferencesGroup,
+    examples: adw::PreferencesGroup,
 }
 
 impl AdvancedPage {
@@ -187,12 +196,56 @@ impl AdvancedPage {
             .title(tr("Usage Statistics"))
             .build();
         statistics.add(&clear_statistics);
+
+        let api_enabled = adw::SwitchRow::builder()
+            .title(tr("Enable API Server"))
+            .subtitle(tr(
+                "Advanced automation interface for local tools. Disabled by default and bound to 127.0.0.1 only.",
+            ))
+            .build();
+        let api_token_required = adw::SwitchRow::builder()
+            .title(tr("Require API Token"))
+            .subtitle(tr(
+                "Clients must send the API token as a bearer token. The command line tool and other local tools read it from api-discovery.json in TypeWhisper's data folder.",
+            ))
+            .build();
+        let api_open = super::row(
+            &tr(
+                "Without a token, any app you run on this computer can start dictation and transcribe audio through the API.",
+            ),
+            "",
+            "dialog-warning-symbolic",
+        );
+        api_open.set_title_lines(0);
+        api_open.add_css_class("warning");
+        let api_status = adw::ActionRow::builder().use_markup(false).build();
+        let copy_token = super::button(&tr("Copy API Token"));
+        api_status.add_suffix(&copy_token);
+        let api = adw::PreferencesGroup::builder()
+            .title(tr("API Server"))
+            .build();
+        api.add(&api_enabled);
+        api.add(&api_token_required);
+        api.add(&api_open);
+        api.add(&api_status);
+        let cli = adw::PreferencesGroup::builder()
+            .title(tr("Command Line Tool"))
+            .description(tr(
+                "Requires the API server to be running. The CLI tool connects to TypeWhisper's API for fast transcription without model cold starts.",
+            ))
+            .build();
+        let examples = adw::PreferencesGroup::builder()
+            .title(tr("Usage Examples"))
+            .build();
         let page = adw::PreferencesPage::new();
         page.add(&managed.group);
         page.add(&support);
         page.add(&recording);
         page.add(&punctuation);
         page.add(&statistics);
+        page.add(&api);
+        page.add(&cli);
+        page.add(&examples);
         let page = Self {
             page,
             managed,
@@ -211,6 +264,13 @@ impl AdvancedPage {
             punctuation_status,
             punctuation_test,
             clear_statistics,
+            api_enabled,
+            api_token_required,
+            api_open,
+            api_status,
+            copy_token,
+            cli,
+            examples,
         };
         page.show_escape(EscapeNote::None);
         page.show_punctuation(Err(PunctuationMissing::Language));
@@ -336,6 +396,108 @@ impl AdvancedPage {
         };
         self.cancellation.set_subtitle(&format!("{note} {choices}"));
     }
+
+    /// Shows the server's state: `status` says on which port it runs, or why
+    /// it does not.
+    pub fn show_api(&self, enabled: bool, required: bool, status: Result<String, String>) {
+        self.api_open.set_visible(enabled && !required);
+        self.api_status.set_visible(enabled);
+        match status {
+            Ok(text) => {
+                self.api_status.set_title(&text);
+                self.api_status.set_subtitle("");
+                self.api_status.remove_css_class("tw-failed");
+            }
+            Err(error) => {
+                self.api_status.set_title(&tr("Not running"));
+                self.api_status.set_subtitle(&error);
+                self.api_status.add_css_class("tw-failed");
+            }
+        }
+        self.examples.set_visible(enabled);
+    }
+
+    /// Shows the token's copy button while the server runs and asks for it.
+    pub fn show_token(&self, shown: bool) {
+        self.copy_token.set_visible(shown);
+    }
+
+    /// Fills the command line tool's group and its examples for `command`,
+    /// the way to run it, and the path it is `installed_at`; the Flatpak has
+    /// none. Returns each copy button with what it copies.
+    pub fn show_cli(
+        &self,
+        command: &str,
+        installed_at: Option<&str>,
+    ) -> Vec<(gtk::Button, String)> {
+        let mut buttons = Vec::new();
+        let flatpak = installed_at.is_none();
+        if let Some(path) = installed_at {
+            let row = super::row(
+                &tr_with("Installed at {path}", &[("path", path)]),
+                "",
+                "utilities-terminal-symbolic",
+            );
+            self.cli.add(&row);
+        } else {
+            let alias = format!("alias typewhisper='{command}'");
+            let row = example(
+                &tr(
+                    "Flatpak apps cannot add commands to your system. Run the tool through Flatpak, or add this alias to your shell's startup file:",
+                ),
+                &alias,
+            );
+            buttons.push((row.1, alias));
+            self.cli.add(&row.0);
+        }
+        let audio = if flatpak {
+            "- < audio.wav"
+        } else {
+            "audio.wav"
+        };
+        for (label, arguments) in [
+            (tr("Show help:"), "--help".to_owned()),
+            (tr("Check status:"), "status".to_owned()),
+            (tr("Transcribe audio:"), format!("transcribe {audio}")),
+            (
+                tr("Transcribe with language:"),
+                format!("transcribe {audio} --language de"),
+            ),
+            (tr("JSON output:"), format!("transcribe {audio} --json")),
+            (tr("List models:"), "models".to_owned()),
+        ] {
+            let text = format!("{command} {arguments}");
+            let (row, button) = example(&label, &text);
+            self.examples.add(&row);
+            buttons.push((button, text));
+        }
+        buttons
+    }
+}
+
+/// A command with its label above it and a button that copies it.
+fn example(label: &str, command: &str) -> (adw::ActionRow, gtk::Button) {
+    let row = adw::ActionRow::builder()
+        .title(label)
+        .subtitle(command)
+        .use_markup(false)
+        .build();
+    row.set_title_lines(0);
+    row.add_css_class("property");
+    row.add_css_class("tw-command");
+    let button = gtk::Button::builder()
+        .icon_name("edit-copy-symbolic")
+        .valign(gtk::Align::Center)
+        .tooltip_text(tr("Copy"))
+        .build();
+    button.add_css_class("flat");
+    let name = label.trim_end_matches([':', '：', ' ']);
+    button.update_property(&[gtk::accessible::Property::Label(&tr_with(
+        "Copy {name} command",
+        &[("name", name)],
+    ))]);
+    row.add_suffix(&button);
+    (row, button)
 }
 
 pub fn strategy_title(strategy: Strategy) -> String {
