@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tw_plugin_protocol::error_kind;
 
 use crate::{Error, http};
 
@@ -88,15 +89,29 @@ impl Chat<'_> {
 }
 
 /// The text of a chat completion. A reply cut off at its token limit fails,
-/// so that the app inserts the dictation instead of a partial text.
+/// so that the app inserts the dictation instead of a partial text; so does
+/// one that ran into an error, which OpenRouter reports in an answer with
+/// status 200, at the top level or on the choice next to partial text.
 pub fn parse(body: &str, service: &str) -> Result<String, Error> {
     let json: Value = serde_json::from_str(body).map_err(|_| Error::invalid_response(service))?;
     let choice = &json["choices"][0];
+    if let Some(error) = [&json["error"], &choice["error"]]
+        .into_iter()
+        .find(|e| !e.is_null())
+    {
+        return Err(reported_error(error));
+    }
     if !choice["message"].is_object() {
         return Err(Error::invalid_response(service));
     }
     if choice["finish_reason"] == "length" {
         return Err(Error::truncated(service));
+    }
+    if choice["finish_reason"] == "error" {
+        return Err(Error::new(
+            error_kind::SERVER,
+            format!("{service} stopped the response with an error."),
+        ));
     }
     let text = message_text(&choice["message"]);
     let text = text.trim();
@@ -104,6 +119,18 @@ pub fn parse(body: &str, service: &str) -> Result<String, Error> {
         return Err(Error::empty(service));
     }
     Ok(text.to_owned())
+}
+
+/// The error for an `error` object in a successful answer: its `code`, an
+/// HTTP status as OpenRouter gives it, classifies it as an error answer would
+/// be, and a code that is none counts as the provider's failure.
+fn reported_error(error: &Value) -> Error {
+    let status = error["code"]
+        .as_u64()
+        .and_then(|code| u16::try_from(code).ok())
+        .filter(|code| (400..600).contains(code))
+        .unwrap_or(502);
+    Error::from_status(status, &json!({ "error": error }).to_string())
 }
 
 /// The visible answer of a chat `message`: `content` as a string, or its
@@ -124,7 +151,6 @@ pub fn message_text(message: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tw_plugin_protocol::error_kind;
 
     fn chat() -> Chat<'static> {
         Chat {
@@ -201,6 +227,28 @@ mod tests {
         assert_eq!(
             parse(&answer(empty, "stop"), "Groq").unwrap_err().kind,
             error_kind::EMPTY_RESPONSE
+        );
+        // An error during generation, next to partial text or in its place.
+        let failed = json!({"choices": [{"message": {"content": "Hal"}, "finish_reason": "error",
+                                         "error": {"code": 502, "message": "Provider disconnected"}}]});
+        let error = parse(&failed.to_string(), "OpenRouter").unwrap_err();
+        assert_eq!(error.kind, error_kind::SERVER);
+        assert_eq!(error.message, "API error 502: Provider disconnected");
+        assert_eq!(error.detail.as_deref(), Some("Provider disconnected"));
+        let limited = json!({"error": {"code": 429, "message": "Slow down"}});
+        let error = parse(&limited.to_string(), "OpenRouter").unwrap_err();
+        assert_eq!(error.kind, error_kind::RATE_LIMIT);
+        let unnamed = json!({"error": {"code": "server_error", "message": "Broken"}});
+        assert_eq!(
+            parse(&unnamed.to_string(), "OpenRouter")
+                .unwrap_err()
+                .message,
+            "API error 502: Broken"
+        );
+        let silent = answer(json!({"content": "Hal"}), "error");
+        assert_eq!(
+            parse(&silent, "OpenRouter").unwrap_err().message,
+            "OpenRouter stopped the response with an error."
         );
         for broken in ["", "{}", r#"{"choices": []}"#] {
             assert_eq!(
