@@ -153,6 +153,10 @@ thread_local! {
     /// Set at a first start until the first activation, which then opens
     /// the setup wizard instead of the settings.
     static SETUP_DUE: RefCell<Option<Weak<App>>> = const { RefCell::new(None) };
+    /// Set when a start opened a window of its own, History or the setup
+    /// wizard, until the first activation, which then leaves the settings
+    /// closed.
+    static OWN_WINDOW: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The window and the pages whose content the app keeps up to date.
@@ -408,10 +412,12 @@ enum Delivered {
 
 /// With `--background`, as the autostart file starts it, the app starts
 /// without opening its window. When it runs already, that start leaves it as
-/// it is; any other start opens its window, on the page that `--page`,
-/// `--history`, `--setup` or `--files` asks for, or on File Transcription
-/// with the files given. A page or files come first, so that a start with
-/// `--background` and files opens the window as well.
+/// it is; any other start opens its window, on the page that `--page` or an
+/// option of the Windows app such as `--dashboard` asks for, or on File
+/// Transcription with the files given. `--history` and `--setup` open the
+/// History window and the setup wizard instead. A page, a window or files
+/// come first, so that a start with `--background` and files opens the
+/// window as well.
 pub fn handle_local_options(
     application: &adw::Application,
     options: &glib::VariantDict,
@@ -423,25 +429,38 @@ pub fn handle_local_options(
             return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
         }
     };
-    match launch::destination(options, FILES_OPTION, !paths.is_empty()) {
+    match launch::destination(options, &paths) {
         Err(message) => {
             eprintln!("typewhisper: {message}");
             return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
         }
         Ok(Some(Destination::Files)) if !paths.is_empty() => {
             let paths: Vec<gio::File> = paths.iter().map(gio::File::for_commandline_arg).collect();
-            return in_app(application, |application| application.open(&paths, ""));
+            return in_app(application, false, |application| {
+                application.open(&paths, "")
+            });
         }
         Ok(Some(Destination::Files)) => {
-            return in_app(application, |application| {
+            return in_app(application, false, |application| {
                 application.activate_action(files::OPEN_PAGE, None)
             });
         }
         Ok(Some(Destination::Page(page))) => {
-            return in_app(application, |application| {
+            // The setup wizard is a window of its own.
+            let own_window = page == launch::SETUP;
+            return in_app(application, own_window, |application| {
                 application.activate_action(launch::SHOW_PAGE, Some(&page.to_variant()))
             });
         }
+        Ok(Some(Destination::History(id))) => {
+            let id = id.unwrap_or_default();
+            return in_app(application, true, |application| {
+                application.activate_action(launch::SHOW_HISTORY, Some(&id.to_variant()))
+            });
+        }
+        // The window opens as at a start without options, also with
+        // `--background`.
+        Ok(Some(Destination::Settings)) => return std::ops::ControlFlow::Continue(()),
         Ok(None) => {}
     }
     let option = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
@@ -460,14 +479,13 @@ pub fn handle_local_options(
     std::ops::ControlFlow::Continue(())
 }
 
-/// `--files` opens File Transcription, as on Windows.
-pub const FILES_OPTION: &str = "files";
-
 /// Does `request` in the app that runs, or in this one, which then goes on.
 /// Files given are among the options, so GLib leaves opening them to the
-/// app.
+/// app. When `request` opens a window of its own, the activation that
+/// follows in this one leaves the settings closed.
 fn in_app(
     application: &adw::Application,
+    own_window: bool,
     request: impl FnOnce(&adw::Application),
 ) -> std::ops::ControlFlow<glib::ExitCode> {
     if let Err(error) = application.register(gio::Cancellable::NONE) {
@@ -478,6 +496,7 @@ fn in_app(
     if application.is_remote() {
         return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
     }
+    OWN_WINDOW.set(own_window);
     std::ops::ControlFlow::Continue(())
 }
 
@@ -903,7 +922,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     glib::spawn_future_local(initialize(app, bus));
 }
 
-/// The action that opens the page a start asked for, see `launch`.
+/// The actions that open the page or the History entry a start asked for,
+/// see `launch`.
 fn add_show_page(app: &Rc<App>) {
     let Some(application) = app.ui.window.window.application() else {
         return;
@@ -918,6 +938,16 @@ fn add_show_page(app: &Rc<App>) {
         }
     ));
     application.add_action(&show);
+    let history = gio::SimpleAction::new(launch::SHOW_HISTORY, Some(glib::VariantTy::STRING));
+    history.connect_activate(glib::clone!(
+        #[weak]
+        app,
+        move |_, id| {
+            let id: String = id.and_then(|id| id.get()).unwrap_or_default();
+            show_history(&app, &id);
+        }
+    ));
+    application.add_action(&history);
 }
 
 /// Opens the window on the page `name`. Other programs can ask for it over
@@ -930,11 +960,33 @@ fn show_page(app: &Rc<App>, name: &str) {
     if page == launch::SETUP {
         discover::forget_pending_page(app);
         setup::open(app, crate::setup_wizard::Step::Welcome);
+    } else if page == launch::ABOUT {
+        show_about(app, None);
     } else if window::plugin_of(&page).is_some() {
         app.present(None, None);
         discover::show_plugin_page(app, &page);
     } else {
         app.present(Some(&page), None);
+    }
+}
+
+/// Opens the History window, on the entry `id` unless it is empty. Other
+/// programs can ask for it over the bus as well, so the ID is checked again.
+fn show_history(app: &Rc<App>, id: &str) {
+    if id.is_empty() {
+        usage::open_window(app, None, None);
+    } else if launch::is_entry_id(id) {
+        usage::open_window(app, Some(id), None);
+    } else {
+        eprintln!("typewhisper: {id:?} is no History entry ID");
+    }
+}
+
+/// Opens the settings window with About over it.
+fn show_about(app: &Rc<App>, token: Option<String>) {
+    app.present(None, token);
+    if let Some(application) = app.ui.window.window.application() {
+        application.activate_action("about", None);
     }
 }
 
@@ -1008,12 +1060,18 @@ fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default:
 }
 
 pub fn activate(application: &adw::Application) {
+    let own_window = OWN_WINDOW.replace(false);
     if IN_BACKGROUND.replace(false) {
         return;
     }
     // At the first start the wizard opens first, as on macOS.
     if let Some(app) = SETUP_DUE.take().and_then(|app| app.upgrade()) {
         setup::resume(&app);
+        return;
+    }
+    // The start opened History or the setup wizard, which the settings
+    // would cover.
+    if own_window {
         return;
     }
     // Review windows belong to the app as well; activating it opens the settings.
@@ -2362,12 +2420,7 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
         Action::History => usage::open_window(app, None, token),
         Action::Settings => app.present(Some(window::HOME), token),
         Action::ErrorLog => support::show_error_log(app, token),
-        Action::About => {
-            app.present(None, token);
-            if let Some(application) = app.ui.window.window.application() {
-                application.activate_action("about", None);
-            }
-        }
+        Action::About => show_about(app, token),
         Action::Quit => {
             if let Some(application) = app.ui.window.window.application() {
                 application.quit();

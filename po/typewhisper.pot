@@ -1896,6 +1896,11 @@ msgstr ""
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr ""
 
+#. Leave {id} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "No History entry has the ID {id}."
+msgstr ""
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
 msgstr ""
@@ -2579,6 +2584,46 @@ msgid "Chinese"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
+msgid "Open the settings window"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Home"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Statistics"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Dictionary"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Snippets"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History, or the entry with the ID that follows"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the setup wizard"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show About TypeWhisper"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open File Transcription"
+msgstr ""
+
+#: crates/typewhisper/src/launch.rs
 msgid "[FILE…]"
 msgstr ""
 
@@ -2587,15 +2632,16 @@ msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
-msgid "Open History & Sync"
-msgstr ""
-
-#: crates/typewhisper/src/launch.rs
-msgid "Show the setup steps"
+msgid "Open File Transcription with this file"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
 msgid "Files open on File Transcription and cannot be combined with another page."
+msgstr ""
+
+#. Leave {id} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Not a History entry ID: {id}"
 msgstr ""
 
 #: crates/typewhisper/src/launch.rs
@@ -2609,10 +2655,6 @@ msgstr ""
 
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
-msgstr ""
-
-#: crates/typewhisper/src/main.rs
-msgid "Open File Transcription"
 msgstr ""
 
 #: crates/typewhisper/src/managed.rs

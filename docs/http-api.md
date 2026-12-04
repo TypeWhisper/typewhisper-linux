@@ -132,6 +132,13 @@ names an existing file, has a `/` or is not UTF-8 goes to the app. A file named 
 command needs a path, such as `./status`. `typewhisper --help` lists the commands and the
 app's options.
 
+The app's options are those of the Windows app: `--page <name>` with the
+Windows page names, `--settings`, `--dashboard`, `--statistics`,
+`--dictionary`, `--snippets`, `--sync-backup`, `--account` (About),
+`--setup` (the setup wizard), `--files`, `--transcribe-file <file>` and
+`--history`, which opens the History window, or the entry whose ID follows
+it. A start while the app runs opens the page or window there and ends.
+
 ```
 typewhisper status
 typewhisper models

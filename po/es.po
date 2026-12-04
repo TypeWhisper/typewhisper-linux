@@ -1896,6 +1896,11 @@ msgstr "Selecciona una entrada"
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr "Elige una entrada para leer y editar su texto o ver sus detalles."
 
+#. Leave {id} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "No History entry has the ID {id}."
+msgstr "Ninguna entrada del historial tiene el ID {id}."
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
 msgstr "¿Guardar los cambios?"
@@ -2579,6 +2584,46 @@ msgid "Chinese"
 msgstr "chino"
 
 #: crates/typewhisper/src/launch.rs
+msgid "Open the settings window"
+msgstr "Abrir la ventana de ajustes"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Home"
+msgstr "Abrir Inicio"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Statistics"
+msgstr "Abrir Estadísticas"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Dictionary"
+msgstr "Abrir Diccionario"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Snippets"
+msgstr "Abrir Fragmentos"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr "Abrir Historial y sincronización"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History, or the entry with the ID that follows"
+msgstr "Abrir el historial o la entrada con el ID que sigue"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the setup wizard"
+msgstr "Abrir el asistente de configuración"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show About TypeWhisper"
+msgstr "Mostrar Acerca de TypeWhisper"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open File Transcription"
+msgstr "Abrir Transcripción de archivos"
+
+#: crates/typewhisper/src/launch.rs
 msgid "[FILE…]"
 msgstr "[ARCHIVO…]"
 
@@ -2587,16 +2632,17 @@ msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr "Abrir la página con este nombre, como dictation o hotkeys"
 
 #: crates/typewhisper/src/launch.rs
-msgid "Open History & Sync"
-msgstr "Abrir Historial y sincronización"
-
-#: crates/typewhisper/src/launch.rs
-msgid "Show the setup steps"
-msgstr "Mostrar los pasos de configuración"
+msgid "Open File Transcription with this file"
+msgstr "Abrir Transcripción de archivos con este archivo"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Files open on File Transcription and cannot be combined with another page."
 msgstr "Los archivos se abren en Transcripción de archivos y no se pueden combinar con otra página."
+
+#. Leave {id} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Not a History entry ID: {id}"
+msgstr "No es un ID de entrada del historial: {id}"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Choose one page to open."
@@ -2610,10 +2656,6 @@ msgstr "Página desconocida: {name}. Páginas: {pages}."
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
 msgstr "Iniciar sin abrir la ventana, como al iniciar sesión"
-
-#: crates/typewhisper/src/main.rs
-msgid "Open File Transcription"
-msgstr "Abrir Transcripción de archivos"
 
 #: crates/typewhisper/src/managed.rs
 msgid "Managed by your organization."
