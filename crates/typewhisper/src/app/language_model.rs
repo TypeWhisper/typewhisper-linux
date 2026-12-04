@@ -246,6 +246,49 @@ impl Refreshes {
     }
 }
 
+/// Why a workflow's request got no text: the reason in the app's language,
+/// and its kind, which the local API answers with a status of its own, as
+/// on macOS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Failure {
+    pub why: String,
+    pub kind: FailureKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FailureKind {
+    /// The managed settings do not let the text go to a language model.
+    Refused,
+    /// No language model can take it: none is set up, or the one the
+    /// workflow chose is gone or turned off.
+    Unavailable,
+    /// The language model failed, or the request is no longer wanted.
+    Failed,
+}
+
+impl Failure {
+    /// The failure for `why`, a reason [`attempt`] gave, which is
+    /// `unavailable` when it says that no language model can take the
+    /// request. Every refusal of the managed settings reaches it as the
+    /// refusal's own text.
+    fn new(why: String, unavailable: bool) -> Self {
+        let kind = if Refusal::ALL.iter().any(|refusal| refusal.text() == why) {
+            FailureKind::Refused
+        } else if unavailable || why == turned_off() {
+            FailureKind::Unavailable
+        } else {
+            FailureKind::Failed
+        };
+        Self { why, kind }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
 /// A workflow's request.
 pub(super) struct Request {
     /// The provider, model and effort the workflow chose; `None` for the
@@ -500,6 +543,14 @@ pub(super) fn known_providers(app: &App) -> Option<Vec<Provider>> {
     let mut providers = listed_providers(app)?;
     providers.retain(|p| refusal(app, &p.plugin_id).is_none());
     Some(providers)
+}
+
+/// The providers the managed settings offer, asked for when they are not
+/// known, as [`providers`] asks for them.
+pub(super) async fn offered_providers(app: &Rc<App>) -> Vec<Provider> {
+    let mut providers = providers(app).await;
+    providers.retain(|p| refusal(app, &p.plugin_id).is_none());
+    providers
 }
 
 /// Whether the managed settings refuse the language models of a plugin
@@ -1024,6 +1075,11 @@ fn listing(takes_settings: bool, configured: Value, initialized: &Value) -> Valu
     }
 }
 
+/// Why a request's plugin may not run: it was turned off or removed.
+fn turned_off() -> String {
+    tr("The plugin of the language model is turned off or no longer installed.")
+}
+
 /// The plugin with the ID `id` among the enabled plugins that run here, when
 /// `refused` names no reason of the managed settings against it, such as
 /// for the plugin or its text. Why not, in the app's language.
@@ -1033,9 +1089,7 @@ fn may_use(
     refused: impl Fn(&InstalledPlugin) -> Option<Refusal>,
 ) -> Result<InstalledPlugin, String> {
     let Some(plugin) = enabled.into_iter().find(|p| p.manifest.id == id) else {
-        return Err(tr(
-            "The plugin of the language model is turned off or no longer installed.",
-        ));
+        return Err(turned_off());
     };
     match refused(&plugin) {
         Some(refusal) => Err(refusal.text()),
@@ -1199,11 +1253,12 @@ pub(super) async fn process(
     app: &Rc<App>,
     request: Request,
     wanted: Wanted,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     loop {
         match attempt(app, &request, &wanted).await {
             Ok(text) => return Ok(text),
-            Err(Stop::Failed(why)) => return Err(why),
+            Err(Stop::Failed(why)) => return Err(Failure::new(why, false)),
+            Err(Stop::Unavailable(why)) => return Err(Failure::new(why, true)),
             // The plugin's settings changed before the text went out: the
             // request starts over with the providers and settings of the
             // moment.
@@ -1217,6 +1272,8 @@ pub(super) async fn process(
 enum Stop {
     /// Why there is no text, in the app's language.
     Failed(String),
+    /// Why no language model can take the request, in the app's language.
+    Unavailable(String),
     /// The plugin's settings changed before the text went out.
     StartOver,
 }
@@ -1264,7 +1321,7 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
         Ok(provider) => provider,
         Err(Some(refusal)) => return Err(refusal.text().into()),
         Err(None) => {
-            return Err(match chosen {
+            return Err(Stop::Unavailable(match chosen {
                 Some(id) => tr_with(
                     "The language model “{provider}” is not available. Choose another one for the workflow.",
                     &[("provider", id)],
@@ -1276,8 +1333,7 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
                     Some(refusal) => refusal.text(),
                     None => keyring.unwrap_or_else(|| tr(NO_PROVIDER)),
                 },
-            }
-            .into());
+            }));
         }
     };
     let (model, effort) = model_and_effort(
@@ -1524,6 +1580,25 @@ pub(super) mod tests {
                 timeout_seconds: None,
             },
         }
+    }
+
+    #[test]
+    fn a_failure_tells_refusals_and_a_missing_model_from_other_errors() {
+        let kind = |why: String, unavailable| Failure::new(why, unavailable).kind;
+        for refusal in Refusal::ALL {
+            assert_eq!(kind(refusal.text(), false), FailureKind::Refused);
+            // A refusal is the reason also where no model is left.
+            assert_eq!(kind(refusal.text(), true), FailureKind::Refused);
+        }
+        assert_eq!(kind(turned_off(), false), FailureKind::Unavailable);
+        assert_eq!(
+            kind("No language model is set up.".into(), true),
+            FailureKind::Unavailable
+        );
+        assert_eq!(
+            kind("HTTP 500: overloaded".into(), false),
+            FailureKind::Failed
+        );
     }
 
     #[test]

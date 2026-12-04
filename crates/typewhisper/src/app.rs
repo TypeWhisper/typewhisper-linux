@@ -285,6 +285,9 @@ struct State {
     recovery_errors: HashMap<PathBuf, String>,
     /// The Flatpak's requests to turn Launch at Login on or off.
     launch_requests: general::PortalRequests,
+    /// Where the last dictation went, which chooses its workflow. While a
+    /// dictation runs, it is that one's, which `/v1/dictation/status` names.
+    destination: workflows::Destination,
 }
 
 struct App {
@@ -2403,7 +2406,7 @@ fn toggle_dictation(app: &Rc<App>) {
     app.state.borrow_mut().interpreter.reset();
     match phase {
         Phase::Idle => {
-            let _ = start_recording(app);
+            let _ = start_recording(app, None);
         }
         Phase::Recording => stop_recording(Rc::clone(app), false),
         Phase::Transcribing => {}
@@ -2462,7 +2465,7 @@ fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
         };
         match command {
             Some(Command::Start) => {
-                let _ = start_recording(app);
+                let _ = start_recording(app, None);
             }
             Some(Command::Stop) => stop_recording(Rc::clone(app), false),
             None => {}
@@ -4345,9 +4348,10 @@ async fn download_model(
     .map(drop)
 }
 
-/// Starts a dictation. Returns its number, or why it did not start, which
-/// the indicator or a toast has shown.
-fn start_recording(app: &Rc<App>) -> Result<u64, String> {
+/// Starts a dictation, with the workflow the local API chose for it, by ID.
+/// Returns its number, or why it did not start, which the indicator or a
+/// toast has shown.
+fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, String> {
     let fail = |text: String, category: Category| {
         app.dictation_failed(&text, category);
         Err(text)
@@ -4369,7 +4373,7 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
         return fail(tr("TypeWhisper is restarting."), Category::General);
     }
     // Before the recording, so that the app in front chooses the workflow.
-    let destination = workflows::Destination::now(app);
+    let destination = workflows::Destination::now(app, workflow);
     let mut state = app.state.borrow_mut();
     let setup = app.setup.borrow();
     // The setup may not have taken in the end of the last dictation yet.
@@ -4427,6 +4431,7 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
                 .as_ref()
                 .map(|b| b.focused_app())
                 .unwrap_or_default();
+            state.destination = destination.clone();
             state.recorder = Some(Recording {
                 recorder,
                 source: app.source(),
@@ -4665,6 +4670,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         let workflow_failed = processing.as_ref().is_some_and(|p| p.workflow_failed);
         // Code from a workflow goes in without app-aware formatting.
         let as_written = processing.as_ref().is_some_and(|p| p.as_written);
+        let raw = processing.as_ref().map(|p| p.raw.clone());
         // The snippets and corrections first: a correction that removes
         // every word leaves no speech, and the recording is kept as failed.
         let transcribed = match processing {
@@ -4727,7 +4733,11 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             &app,
             run,
             match &outcome {
-                Ok((_, text)) => Ok((text.clone(), seconds)),
+                Ok((_, text)) => Ok(http_api::Dictated {
+                    raw_text: raw.unwrap_or_else(|| text.clone()),
+                    text: text.clone(),
+                    duration: seconds,
+                }),
                 Err(error) => Err(error.clone()),
             },
         );
@@ -4943,6 +4953,7 @@ async fn transcribe_dictation(
         model_id: app.current_model().map(|m| m.id),
         text_languages,
         translate: options.translate,
+        raw: String::new(),
         previewed: Vec::new(),
         workflow_failed: false,
         as_written: false,
@@ -4955,6 +4966,10 @@ async fn transcribe_dictation(
     let Ok((heard, mut processing)) = transcribed else {
         return (Err(CallError::Lost), Some(id), None);
     };
+    let heard = heard.map(|(heard, raw)| {
+        processing.raw = raw;
+        heard
+    });
     // The workflow's steps 250 and 300 run on the main loop, which only
     // waits for the language model, while the dictation can still be
     // cancelled. Text the engine or the rules left empty skips them.
@@ -4994,15 +5009,16 @@ fn workflow_languages<'a>(
 }
 
 /// What the engine made of a dictation's samples, with the rules applied
-/// to its text, off the main thread. The plugin is free again while the
-/// rules run, so a panic in them does not poison its lock.
+/// to its text, off the main thread, and its raw text, see
+/// [`Processing::raw`]. The plugin is free again while the rules run, so a
+/// panic in them does not poison its lock.
 fn heard_with_rules(
     plugin: &Plugin,
     samples: &[f32],
     options: &TranscriptionOptions,
     source: &Source,
     processing: &Processing,
-) -> Result<Heard, CallError> {
+) -> Result<(Heard, String), CallError> {
     let result = plugin
         .lock()
         .map_err(|_| CallError::Lost)?
@@ -5011,12 +5027,15 @@ fn heard_with_rules(
     let text = result["text"].as_str().unwrap_or_default();
     let language = result["language"].as_str();
     // Text the engine left empty gets no steps.
-    let text = if text.is_empty() {
-        String::new()
+    let (text, raw) = if text.is_empty() {
+        (String::new(), String::new())
     } else {
-        processing.rules(text, language)
+        (
+            processing.rules(text, language),
+            processing.raw(text, language),
+        )
     };
-    Ok(Heard::Text(text, language.map(str::to_owned)))
+    Ok((Heard::Text(text, language.map(str::to_owned)), raw))
 }
 
 /// What a dictation's text goes through after the engine, as it was when
@@ -5027,6 +5046,10 @@ struct Processing {
     model_id: Option<String>,
     text_languages: TextLanguages,
     translate: bool,
+    /// The engine's text with numbers, dates and times written as in every
+    /// transcription, before the other steps: the raw text macOS keeps of a
+    /// dictation, which `/v1/dictation/transcription` gives as `raw_text`.
+    raw: String,
     /// The IDs of the dictionary corrections that changed the text before a
     /// workflow's language model (250), which count with those after it.
     previewed: Vec<String>,
@@ -5054,6 +5077,15 @@ impl Processing {
     /// engine answers.
     fn rules(&self, text: &str, detected: Option<&str>) -> String {
         postprocessing::apply_rules(text, &self.source(detected), &self.options)
+    }
+
+    /// The engine's text as macOS keeps it raw: after
+    /// `postprocessing::normalize_transcription`, which macOS applies where
+    /// its engine answers, and without the steps of its pipeline.
+    fn raw(&self, text: &str, detected: Option<&str>) -> String {
+        postprocessing::normalize_transcription(text, &self.source(detected), &self.options)
+            .trim()
+            .to_owned()
     }
 
     /// The text after `postprocessing::apply_vocabulary`, the snippets and
@@ -5490,6 +5522,41 @@ impl CallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_raw_text_has_numbers_but_not_the_later_steps() {
+        let processing = |language: &str| Processing {
+            options: postprocessing::Options {
+                numbers: Some(postprocessing::DEFAULT_MINIMUM_NUMBER),
+                keep_short_phrase_punctuation: false,
+                punctuation: postprocessing::punctuation::profiles::Profiles::default(),
+                native_punctuation: false,
+            },
+            engine_id: Some("com.typewhisper.whisper-cpp".to_owned()),
+            model_id: Some("base".to_owned()),
+            text_languages: TextLanguages {
+                language: Some(language.to_owned()),
+                candidates: Vec::new(),
+            },
+            translate: false,
+            raw: String::new(),
+            previewed: Vec::new(),
+            workflow_failed: false,
+            as_written: false,
+        };
+        let english = processing("en");
+        // Numbers, as macOS normalizes them where its engine answers.
+        assert_eq!(english.raw(" twenty three ", Some("en")), "23");
+        // Not the spoken punctuation or the short phrases of the pipeline.
+        let german = processing("de");
+        assert_eq!(
+            german.raw("hallo komma welt", Some("de")),
+            "hallo komma welt"
+        );
+        assert_eq!(german.rules("hallo komma welt", Some("de")), "hallo, welt");
+        assert_eq!(english.raw("Thanks.", Some("en")), "Thanks.");
+        assert_eq!(english.rules("Thanks.", Some("en")), "Thanks");
+    }
 
     #[test]
     fn a_translated_dictation_tells_the_workflow_it_is_english() {

@@ -4,7 +4,11 @@
 //! Transcriptions for clients use the dictation's engine and model, and the
 //! engine's one dictation at a time: no dictation starts while one runs, and
 //! none runs while a dictation does, as on Windows. Dictations started
-//! through the API run like those of the hotkeys and insert their text.
+//! through the API run like those of the hotkeys and insert their text,
+//! with the workflow the request names in place of the one for the app.
+//! The routes for workflows and language models are in [`workflow_routes`].
+
+mod workflow_routes;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -22,7 +26,7 @@ use tw_plugin_protocol::TranscriptionOptions;
 use super::{
     App, CallError, Ending, ModelState, Phase, Request as SetupRequest, apply_setup,
     dictation_refusal, discover, is_cloud, plugin_for_dictation, start_recording, stop_recording,
-    support, text_processing, vocabulary,
+    support, text_processing, vocabulary, workflows,
 };
 use crate::api::discovery::{self, API_VERSION, DEFAULT_PORT};
 use crate::api::http::{self, Head, MAX_BODY, Part, Request, Response};
@@ -54,6 +58,8 @@ pub struct HttpApi {
     sessions: VecDeque<Session>,
     /// A transcription for a client uses the engine.
     pub transcribing: bool,
+    /// The requests that send text to a language model.
+    limiter: workflow_routes::Limiter,
 }
 
 struct Session {
@@ -70,8 +76,17 @@ struct Session {
 enum SessionState {
     Recording,
     Processing,
-    Completed { text: String, duration: f64 },
+    Completed(Dictated),
     Failed(String),
+}
+
+/// What a dictation gave: the text that went in, the raw text, see
+/// `Processing::raw` in the app, and the seconds it recorded.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Dictated {
+    pub text: String,
+    pub raw_text: String,
+    pub duration: f64,
 }
 
 impl SessionState {
@@ -79,7 +94,7 @@ impl SessionState {
         match self {
             SessionState::Recording => "recording",
             SessionState::Processing => "processing",
-            SessionState::Completed { .. } => "completed",
+            SessionState::Completed(_) => "completed",
             SessionState::Failed(_) => "failed",
         }
     }
@@ -369,6 +384,14 @@ async fn route(app: &Rc<App>, request: Request) -> Response {
         ("POST", "/v1/dictation/stop") => dictation_stop(app),
         ("GET", "/v1/dictation/status") => dictation_status(app),
         ("GET", "/v1/dictation/transcription") => dictation_transcription(app, &request),
+        ("GET", "/v1/workflows") => workflow_routes::list(app),
+        ("POST", "/v1/workflows/run") => workflow_routes::run(app, &request).await,
+        ("GET", "/v1/llm/models") => workflow_routes::llm_models(app).await,
+        ("POST", "/v1/llm/process") => workflow_routes::llm_process(app, &request).await,
+        ("GET", "/v1/rules" | "/v1/profiles") => workflow_routes::rules(app),
+        ("PUT", "/v1/rules/toggle" | "/v1/profiles/toggle") => {
+            workflow_routes::toggle(app, &request)
+        }
         (method, path) => Response::error(404, &format!("Not found: {method} {path}")),
     }
 }
@@ -393,8 +416,8 @@ fn engine_and_model(app: &App) -> (Option<String>, Option<String>) {
     )
 }
 
-/// `GET /v1/status`, as on macOS. It says that a dictation through the API
-/// cannot choose a workflow yet and that Linux has no browser context.
+/// `GET /v1/status`, as on macOS, which also says so whatever workflows and
+/// language models there are. Linux has no browser context.
 fn status(app: &App) -> Response {
     let (engine, model) = engine_and_model(app);
     let setup = app.setup.borrow();
@@ -409,11 +432,11 @@ fn status(app: &App) -> Response {
             ("engine", json!(engine)),
             ("model", json!(model)),
             ("api_version", json!(API_VERSION)),
-            ("supports_workflow_dictation", json!(false)),
+            ("supports_workflow_dictation", json!(true)),
             ("supports_streaming", json!(false)),
             ("supports_translation", json!(translation)),
             ("supports_browser_context", json!(false)),
-            ("capabilities", json!(["transcribe"])),
+            ("capabilities", json!(["transcribe", "llm", "workflows"])),
             ("remote_writing_allowed", json!(false)),
         ]),
     )
@@ -1276,20 +1299,13 @@ fn engine_refusal_after_read(app: &App) -> Response {
     refusal
 }
 
-/// `POST /v1/dictation/start`, with an optional `{"workflow_id": …}`.
+/// `POST /v1/dictation/start`, with an optional `{"workflow_id": …}`: that
+/// workflow runs for the dictation, whatever its trigger, in place of the
+/// one for the app, as on macOS.
 fn dictation_start(app: &Rc<App>, request: &Request) -> Response {
-    if !request.body.is_empty() {
-        let Ok(body) = serde_json::from_slice::<Value>(&request.body) else {
-            return Response::error(400, "Invalid JSON body");
-        };
-        match &body["workflow_id"] {
-            Value::Null => {}
-            Value::String(id) if discovery::is_uuid(id.trim()) => {
-                return Response::error(404, "Workflow not found");
-            }
-            _ => return Response::error(400, "Missing or invalid 'workflow_id'"),
-        }
-    }
+    let Ok(requested) = workflow_routes::start_body(&request.body) else {
+        return Response::error(400, "Invalid JSON body");
+    };
     let idle = {
         let state = app.state.borrow();
         state.phase == Phase::Idle && !state.busy && state.recovering.is_none()
@@ -1297,6 +1313,13 @@ fn dictation_start(app: &Rc<App>, request: &Request) -> Response {
     if !idle || app.http_api.borrow().transcribing {
         return Response::error(409, "Dictation is not idle");
     }
+    let workflow = match requested
+        .map(|id| workflow_routes::start_workflow(&app.workflows.borrow(), &id))
+        .transpose()
+    {
+        Ok(workflow) => workflow,
+        Err(refusal) => return refusal,
+    };
     // As on Windows, before the recording starts. The dictation checks again
     // right before its audio goes to the engine, as one of the hotkeys does.
     if let Some(refusal) = policy_refusal(app) {
@@ -1306,10 +1329,19 @@ fn dictation_start(app: &Rc<App>, request: &Request) -> Response {
         return Response::error(500, "Failed to reserve dictation session");
     };
     let (engine, model) = engine_and_model(app);
-    match start_recording(app) {
+    let (workflow_id, workflow_name) = workflow.unzip();
+    match start_recording(app, workflow_id.clone()) {
         Ok(run) => {
             add_session(app, id.clone(), run, engine, model);
-            Response::json(200, &json!({"id": id, "status": "recording"}))
+            Response::json(
+                200,
+                &object(vec![
+                    ("id", json!(id)),
+                    ("status", json!("recording")),
+                    ("workflow_id", json!(workflow_id)),
+                    ("workflow_name", json!(workflow_name)),
+                ]),
+            )
         }
         Err(error) => Response::error(409, &error),
     }
@@ -1369,7 +1401,8 @@ fn dictation_stop(app: &Rc<App>) -> Response {
     Response::json(200, &json!({"id": id, "status": "stopped"}))
 }
 
-/// `GET /v1/dictation/status`.
+/// `GET /v1/dictation/status`, with the workflow for the dictation that
+/// runs, as on macOS.
 fn dictation_status(app: &App) -> Response {
     let phase = app.state.borrow().phase;
     let state = match phase {
@@ -1378,12 +1411,22 @@ fn dictation_status(app: &App) -> Response {
         Phase::Transcribing => "processing",
     };
     let (_, model) = engine_and_model(app);
+    let workflow = (phase != Phase::Idle)
+        .then(|| {
+            let destination = app.state.borrow().destination.clone();
+            let list = app.workflows.borrow();
+            workflows::for_dictation(&list, &destination).map(|w| (w.id.clone(), w.name.clone()))
+        })
+        .flatten();
+    let (workflow_id, workflow_name) = workflow.unzip();
     Response::json(
         200,
         &object(vec![
             ("state", json!(state)),
             ("is_recording", json!(phase == Phase::Recording)),
             ("active_model", json!(model)),
+            ("active_workflow", json!(workflow_name)),
+            ("active_workflow_id", json!(workflow_id)),
         ]),
     )
 }
@@ -1403,14 +1446,17 @@ fn dictation_transcription(app: &App, request: &Request) -> Response {
         return Response::error(404, "Dictation session not found");
     };
     let transcription = match &session.state {
-        SessionState::Completed { text, duration } => object(vec![
-            ("text", json!(text)),
-            ("raw_text", json!(text)),
+        SessionState::Completed(dictated) => object(vec![
+            ("text", json!(dictated.text)),
+            ("raw_text", json!(dictated.raw_text)),
             ("timestamp", json!(session.began)),
-            ("duration", json!(duration)),
+            ("duration", json!(dictated.duration)),
             ("engine", json!(session.engine.clone().unwrap_or_default())),
             ("model", json!(session.model)),
-            ("words_count", json!(text.split_whitespace().count())),
+            (
+                "words_count",
+                json!(dictated.text.split_whitespace().count()),
+            ),
         ]),
         _ => Value::Null,
     };
@@ -1439,15 +1485,14 @@ pub(super) fn recording_stopped(app: &App, run: u64) {
     }
 }
 
-/// Dictation `run` ended: with its text and the seconds it recorded, or why
-/// it has none.
-pub(super) fn dictation_finished(app: &App, run: u64, outcome: Result<(String, f64), String>) {
+/// Dictation `run` ended: with what it gave, or why it has no text.
+pub(super) fn dictation_finished(app: &App, run: u64, outcome: Result<Dictated, String>) {
     let mut api = app.http_api.borrow_mut();
     if let Some(session) = api.sessions.iter_mut().find(|s| s.run == run)
         && session.state.open()
     {
         session.state = match outcome {
-            Ok((text, duration)) => SessionState::Completed { text, duration },
+            Ok(dictated) => SessionState::Completed(dictated),
             Err(error) => SessionState::Failed(error),
         };
     }

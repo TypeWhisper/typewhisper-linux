@@ -36,6 +36,14 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/dictation/stop"),
     ("GET", "/v1/dictation/status"),
     ("GET", "/v1/dictation/transcription"),
+    ("GET", "/v1/workflows"),
+    ("POST", "/v1/workflows/run"),
+    ("GET", "/v1/llm/models"),
+    ("POST", "/v1/llm/process"),
+    ("GET", "/v1/rules"),
+    ("PUT", "/v1/rules/toggle"),
+    ("GET", "/v1/profiles"),
+    ("PUT", "/v1/profiles/toggle"),
 ];
 
 /// The only route that answers without the token, as on macOS and Windows.
@@ -399,6 +407,27 @@ mod tests {
             status(check(&head("OPTIONS", "/v1/models", &[]), &auth)),
             204
         );
+    }
+
+    #[test]
+    fn knows_the_workflow_and_language_model_routes() {
+        let auth = required();
+        let bearer = [("authorization", "Bearer secret")];
+        for (method, path) in [
+            ("GET", "/v1/workflows"),
+            ("POST", "/v1/workflows/run"),
+            ("GET", "/v1/llm/models"),
+            ("POST", "/v1/llm/process"),
+            ("GET", "/v1/rules"),
+            ("PUT", "/v1/rules/toggle"),
+            ("GET", "/v1/profiles"),
+            ("PUT", "/v1/profiles/toggle"),
+        ] {
+            assert_eq!(status(check(&head(method, path, &bearer), &auth)), 0);
+            assert_eq!(status(check(&head(method, path, &[]), &auth)), 401);
+            let wrong = if method == "GET" { "DELETE" } else { "GET" };
+            assert_eq!(status(check(&head(wrong, path, &bearer), &auth)), 405);
+        }
     }
 
     #[test]

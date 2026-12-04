@@ -1353,7 +1353,7 @@ impl Editor {
                 draft.finished_result(&text),
                 language_model::generation(&app),
             ),
-            Err(error) => (false, error, generation),
+            Err(error) => (false, error.why, generation),
         };
         let tested = Tested {
             sample,

@@ -795,6 +795,9 @@ Global options:
   --help, -h               Show help
   --version                Show version
 
+Dictation options:
+  --workflow <id>          Run this workflow on the dictation, whatever its trigger
+
 Transcribe options:
   --language <code>        Source language (e.g. en, de)
   --language-hint <code>   Repeatable ordered language hint; non-hint engines use the first

@@ -29,16 +29,57 @@ pub(super) struct Destination {
     /// The desktop file ID of the app in front, when the desktop reports it.
     pub app_id: Option<String>,
     pub terminal: bool,
+    /// The ID of the workflow the local API chose for the dictation, which
+    /// runs in place of the one for the app, as on macOS.
+    pub workflow: Option<String>,
 }
 
 impl Destination {
-    pub(super) fn now(app: &App) -> Self {
+    /// The app in front, and `workflow` for the dictation.
+    pub(super) fn now(app: &App, workflow: Option<String>) -> Self {
         let focused = app.focused_window();
         Self {
             app_id: Some(focused.app_id).filter(|id| !id.is_empty()),
             terminal: app.focused_app_is_terminal(),
+            workflow,
         }
     }
+}
+
+/// The workflow with the ID `id`, which the local API compares as macOS and
+/// Windows compare UUIDs, without regard to case.
+pub(super) fn find<'a>(workflows: &'a Workflows, id: &str) -> Option<&'a Workflow> {
+    workflows
+        .all()
+        .iter()
+        .find(|w| w.id.eq_ignore_ascii_case(id))
+}
+
+/// The workflow for a dictation into `destination`: the one the local API
+/// chose while it is enabled, as macOS forces it whatever its trigger, else
+/// the one [`Workflows::matching`] finds for the app.
+pub(super) fn for_dictation<'a>(
+    workflows: &'a Workflows,
+    destination: &Destination,
+) -> Option<&'a Workflow> {
+    destination
+        .workflow
+        .as_deref()
+        .and_then(|id| find(workflows, id))
+        .filter(|w| w.is_enabled)
+        .or_else(|| {
+            workflows
+                .matching(destination.app_id.as_deref())
+                .map(|found| found.workflow)
+        })
+}
+
+/// Whether a workflow processes text without a dictation, which the local
+/// API offers to run: it has a prompt, as macOS's `processesTextHeadlessly`.
+/// Linux translates with the language model also where macOS would use
+/// Apple Translate, so such a workflow runs here too.
+pub(super) fn processes_text(workflow: &Workflow) -> bool {
+    workflow.system_prompt(&PromptContext::default()).is_some()
 }
 
 /// What the workflow step made of a dictation.
@@ -600,8 +641,9 @@ fn is_code(format: Option<&str>) -> bool {
 }
 
 /// Runs the workflow for a dictation into `destination` on its text, as
-/// macOS does after its steps before the language model: the first enabled
-/// workflow for the app, else the first that runs always. A workflow with a
+/// macOS does after its steps before the language model: the one the local
+/// API chose, else the first enabled workflow for the app, else the first
+/// that runs always, see [`for_dictation`]. A workflow with a
 /// language model first corrects the text with the dictionary, without its
 /// regular expressions (250). Dictation Only, short dictations and text that
 /// the corrections left empty then keep the text. When the language model
@@ -628,8 +670,8 @@ pub(super) async fn process(
     }
     let workflow = {
         let workflows = app.workflows.borrow();
-        match workflows.matching(destination.app_id.as_deref()) {
-            Some(found) => found.workflow.clone(),
+        match for_dictation(&workflows, destination) {
+            Some(found) => found.clone(),
             None => return unchanged(text),
         }
     };
@@ -696,7 +738,7 @@ pub(super) async fn process(
                 app,
                 &tr_with(
                     "Workflow post-processing failed. The text was used without AI processing. {reason}",
-                    &[("reason", &error)],
+                    &[("reason", &error.why)],
                 ),
                 Category::Prompt,
             );
@@ -708,6 +750,39 @@ pub(super) async fn process(
             }
         }
     }
+}
+
+/// Runs `workflow` on `text` for the local API, as macOS runs one for a
+/// local tool: its prompt names `language` as the detected language, and
+/// the text goes to no app, so an automatic output format resolves without
+/// one. The prompt keeps the dictionary's words, as for a dictation, but
+/// the dictionary does not correct the text first and short text is not
+/// skipped, as on macOS. A workflow without a prompt keeps the text.
+pub(super) async fn run_on_text(
+    app: &Rc<App>,
+    workflow: &Workflow,
+    text: &str,
+    language: Option<&str>,
+    wanted: language_model::Wanted,
+) -> Result<String, language_model::Failure> {
+    let format = wf::resolved_output_format(workflow.output.format.as_deref(), None, false);
+    let vocabulary = app
+        .vocabulary
+        .dictionary
+        .borrow()
+        .prompt_vocabulary(dictionary::PROMPT_VOCABULARY_MAX);
+    let context = PromptContext {
+        detected_language: language,
+        configured_language: None,
+        output_format: format.as_deref(),
+        vocabulary: &vocabulary,
+    };
+    let Some(prompt) = workflow.system_prompt(&context) else {
+        return Ok(text.to_owned());
+    };
+    let request = request(workflow, prompt, text);
+    let result = language_model::process(app, request, wanted).await?;
+    Ok(workflow.finished_result(&result))
 }
 
 #[cfg(test)]
@@ -764,6 +839,55 @@ mod tests {
         assert!(!is_code(Some("plainText")));
         assert!(!is_code(Some("markdown")));
         assert!(!is_code(None));
+    }
+
+    fn workflow(id: &str, name: &str, enabled: bool, kind: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "name": name,
+            "isEnabled": enabled,
+            "sortOrder": 0,
+            "template": "summary",
+            "trigger": {"kind": kind, "appBundleIdentifiers": [], "websitePatterns": [], "hotkeys": [], "hotkeyBehavior": "startDictation"},
+            "behavior": {"settings": {}, "fineTuning": ""},
+            "output": {"autoEnter": false},
+        })
+    }
+
+    fn destination(workflow: Option<&str>) -> Destination {
+        Destination {
+            app_id: Some("org.gnome.TextEditor".into()),
+            terminal: false,
+            workflow: workflow.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_api_workflow_runs_in_place_of_the_matching_one() {
+        let always = "0E0B0F1A-0000-4000-8000-000000000001";
+        let manual = "0E0B0F1A-0000-4000-8000-000000000002";
+        let off = "0E0B0F1A-0000-4000-8000-000000000003";
+        let json = serde_json::json!({"schemaVersion": 1, "workflows": [
+            workflow(always, "Always", true, "global"),
+            workflow(manual, "Manual", true, "manual"),
+            workflow(off, "Off", false, "manual"),
+        ]});
+        let workflows = Workflows::from_json(json.to_string().as_bytes()).unwrap();
+        let chosen =
+            |id: Option<&str>| for_dictation(&workflows, &destination(id)).map(|w| w.name.clone());
+        assert_eq!(chosen(None).as_deref(), Some("Always"));
+        // A Manual workflow, which never starts by itself, as macOS forces it.
+        assert_eq!(chosen(Some(manual)).as_deref(), Some("Manual"));
+        assert_eq!(
+            chosen(Some(&manual.to_lowercase())).as_deref(),
+            Some("Manual")
+        );
+        // Turned off or removed since the dictation began: the usual one.
+        assert_eq!(chosen(Some(off)).as_deref(), Some("Always"));
+        assert_eq!(
+            chosen(Some("0E0B0F1A-0000-4000-8000-0000000000FF")).as_deref(),
+            Some("Always")
+        );
     }
 
     /// A folder of its own for a test: made only where no folder is, and

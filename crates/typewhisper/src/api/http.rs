@@ -348,9 +348,15 @@ impl Response {
 
     /// `{"error": {"code": …, "message": …}}`, as on macOS and Windows.
     pub fn error(status: u16, message: &str) -> Self {
+        Self::coded_error(status, error_code(status), message)
+    }
+
+    /// An error with a code of its own, such as `workflow_not_found`, as
+    /// macOS answers its routes for workflows and language models.
+    pub fn coded_error(status: u16, code: &str, message: &str) -> Self {
         Self::json(
             status,
-            &json!({"error": {"code": error_code(status), "message": message}}),
+            &json!({"error": {"code": code, "message": message}}),
         )
     }
 
@@ -419,7 +425,9 @@ fn reason(status: u16) -> &'static str {
         429 => "Too Many Requests",
         500 => "Internal Server Error",
         501 => "Not Implemented",
+        502 => "Bad Gateway",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "Error",
     }
 }
