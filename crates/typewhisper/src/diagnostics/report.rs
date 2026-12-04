@@ -44,6 +44,8 @@ const SETTINGS: &[&str] = &[
     settings::AUDIO_DUCKING_ENABLED,
     settings::AUDIO_DUCKING_LEVEL,
     settings::MEDIA_PAUSE_ENABLED,
+    tw_workflows::DEFAULT_MODEL_AUTOMATIC,
+    tw_workflows::SHORT_DICTATION_WORDS,
     settings::PREFERRED_APP_LANGUAGE,
     settings::LAUNCH_AT_LOGIN_USER_CHOICE,
     settings::SETUP_WIZARD_COMPLETED,
@@ -221,7 +223,9 @@ mod tests {
                 "selectedModelId": "my model with spaces",
                 "terminalAppBundleIdentifiers": ["org.gnome.Ptyxis"],
                 "plugin.com.typewhisper.groq.apiKeyHint": "secret",
-                "inputDevicePriorityList": [{"uid": "x", "name": "Marco's mic"}]
+                "inputDevicePriorityList": [{"uid": "x", "name": "Marco's mic"}],
+                "workflowShortTranscriptionMinimumWords": 3,
+                "llmFallbackPriorityList": [{"providerId": "groq", "modelId": "m"}]
             }"#,
         )
         .unwrap();
@@ -234,6 +238,7 @@ mod tests {
                 "selectedLanguage": "de",
                 "preserveClipboard": true,
                 "modelAutoUnloadSeconds": 300,
+                "workflowShortTranscriptionMinimumWords": 3,
                 "apiServerEnabled": true,
                 "apiServerPort": 8979,
             })

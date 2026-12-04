@@ -21,7 +21,7 @@ on:
         description: The app, or a plugin by its folder under plugins/
         required: true
         type: choice
-        options: [app, assemblyai, cohere, deepgram, elevenlabs, gemini, gladia, groq, mistral, openai, openai-compatible, openrouter, parakeet, speechmatics, whisper-cpp, xai]
+        options: [app, assemblyai, cerebras, claude, cohere, deepgram, elevenlabs, gemini, gladia, groq, mistral, openai, openai-compatible, openrouter, parakeet, speechmatics, whisper-cpp, xai]
       dry_run:
         description: Build and test everything, but publish nothing
         required: true

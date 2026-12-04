@@ -223,6 +223,14 @@ jobs:
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
           build-dir-assemblyai packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.AssemblyAI.json
+      - name: Build and install the Cerebras add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-cerebras packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cerebras.json
+      - name: Build and install the Claude add-on
+        run: >
+          flatpak-builder --install --force-clean --disable-rofiles-fuse
+          build-dir-claude packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Claude.json
       - name: Build and install the Cohere add-on
         run: >
           flatpak-builder --install --force-clean --disable-rofiles-fuse
@@ -294,6 +302,8 @@ jobs:
             smoke "$whisper" "$whisper/libexec/tw-plugin-whisper-cpp-$variant"
           done
           smoke /app/plugins/AssemblyAI/com.typewhisper.assemblyai
+          smoke /app/plugins/Cerebras/com.typewhisper.cerebras
+          smoke /app/plugins/Claude/com.typewhisper.claude
           smoke /app/plugins/Cohere/com.typewhisper.cohere
           smoke /app/plugins/Deepgram/com.typewhisper.deepgram
           smoke /app/plugins/ElevenLabs/com.typewhisper.elevenlabs
@@ -310,7 +320,7 @@ jobs:
         # As the release workflow does. The app unpacks a ZIP outside /app, so
         # the plugin must not need anything of the app or its add-on.
         run: |
-          for slug in parakeet whisper-cpp assemblyai cohere deepgram elevenlabs gemini gladia groq mistral openai openai-compatible openrouter speechmatics xai; do
+          for slug in parakeet whisper-cpp assemblyai cerebras claude cohere deepgram elevenlabs gemini gladia groq mistral openai openai-compatible openrouter speechmatics xai; do
             zip=$(python3 tools/catalog/plugin_release.py pack "$slug" "build-dir-$slug" zips)
             tools/catalog/test-plugin-zip.sh "$zip"
           done

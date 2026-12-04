@@ -82,11 +82,11 @@
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
-      "description": "Cloud transcription through the Groq API. Fast, requires an API key.",
+      "description": "Cloud transcription and language models through the Groq API. Fast, requires an API key.",
       "descriptions": {
-        "de": "Cloud-Transkription über die Groq-API. Schnell, erfordert einen API-Key."
+        "de": "Cloud-Transkription und Sprachmodelle über die Groq-API. Schnell, erfordert einen API-Key."
       },
-      "categories": ["transcription"],
+      "categories": ["transcription", "llm"],
       "locality": "cloud",
       "iconURL": "https://www.typewhisper.com/brand-logos/groq/logo.svg",
       "detailsURL": "https://www.typewhisper.com/addons/groq/",
@@ -518,6 +518,43 @@
       },
       "package": {
         "name": "typewhisper-plugin-claude",
+        "formats": ["deb", "rpm", "aur"]
+      }
+    },
+    {
+      "id": "com.typewhisper.cerebras",
+      "name": "Cerebras",
+      "version": "0.1.0",
+      "minHostVersion": "0.1.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Fast language models on Cerebras for workflows. Requires an API key.",
+      "descriptions": {
+        "de": "Schnelle Sprachmodelle auf Cerebras für Workflows. Erfordert einen API-Key."
+      },
+      "categories": ["llm"],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/cerebras/",
+      "platforms": ["linux"],
+      "supportedArchitectures": ["x64", "arm64"],
+      "flatpak": {
+        "extension": "com.typewhisper.TypeWhisper.Plugin.Cerebras",
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-cerebras-v0.1.0/com.typewhisper.cerebras-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "8b70aa63b710c5f9042afbacb47cd44845bf1e1b820812ebcd2a939f56bd2cc6",
+            "size": 2577104
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-cerebras-v0.1.0/com.typewhisper.cerebras-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "acccf33c4264e0ea1cdf3b873090c73d76743afca70918f5ba8ea4221f095ce7",
+            "size": 2462395
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-cerebras",
         "formats": ["deb", "rpm", "aur"]
       }
     },

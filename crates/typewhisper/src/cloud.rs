@@ -12,11 +12,49 @@ use tw_plugin_protocol::error_kind;
 /// The keyring entry of a service's API key, the macOS plugins' secret name.
 pub const API_KEY: &str = "api-key";
 
-/// Where the group explains what leaves the computer.
+/// Where the group explains what leaves the computer, for a plugin that
+/// transcribes.
 const PRIVACY: &str = n_(
     "When {engine} is the selected engine, recorded audio is sent to {engine} for \
      transcription. The API key is stored in the desktop's keyring.",
 );
+/// The same for a plugin that only offers language models.
+const LANGUAGE_MODEL_PRIVACY: &str = n_(
+    "Workflows that use {engine} send the dictated text to {engine}. The API key is \
+     stored in the desktop's keyring.",
+);
+/// The same for a plugin that does both.
+const BOTH_PRIVACY: &str = n_(
+    "When {engine} is the selected engine, recorded audio is sent to {engine} for \
+     transcription. Workflows that use {engine} send the dictated text to {engine}. The \
+     API key is stored in the desktop's keyring.",
+);
+
+/// What a cloud plugin sends to its service, for the text that says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uses {
+    pub transcription: bool,
+    pub language_models: bool,
+}
+
+impl Uses {
+    /// From the categories of the plugin's manifest.
+    pub fn of(categories: &[String]) -> Self {
+        let has = |name: &str| categories.iter().any(|c| c == name);
+        Self {
+            transcription: has("transcription"),
+            language_models: has("llm"),
+        }
+    }
+
+    fn privacy(self) -> &'static str {
+        match (self.transcription, self.language_models) {
+            (true, true) => BOTH_PRIVACY,
+            (false, true) => LANGUAGE_MODEL_PRIVACY,
+            _ => PRIVACY,
+        }
+    }
+}
 
 /// The text the window and the indicator show for a plugin error. Errors of
 /// cloud services come with a kind and get the Windows app's texts; any other
@@ -88,8 +126,8 @@ pub struct ApiKeyGroup {
 }
 
 impl ApiKeyGroup {
-    /// `engine` is the engine's ID, `name` its name.
-    pub fn new(engine: &str, name: &str) -> Self {
+    /// `engine` is the engine's ID, `name` its name, `uses` what it sends.
+    pub fn new(engine: &str, name: &str, uses: Uses) -> Self {
         let entry = adw::PasswordEntryRow::builder()
             .title(tr("API Key"))
             .show_apply_button(true)
@@ -105,7 +143,7 @@ impl ApiKeyGroup {
         entry.add_suffix(&remove);
         let group = adw::PreferencesGroup::builder()
             .title(tr("API Key"))
-            .description(tr_with(PRIVACY, &[("engine", name)]))
+            .description(tr_with(uses.privacy(), &[("engine", name)]))
             .build();
         group.add(&entry);
         Self {
@@ -229,6 +267,16 @@ mod tests {
             explain(&failed(Some(error_kind::OUTPUT_TRUNCATED), "x"), "Local"),
             "Local stopped its answer at its token limit."
         );
+    }
+
+    #[test]
+    fn says_what_each_plugin_sends() {
+        let uses = |categories: &[&str]| {
+            Uses::of(&categories.iter().map(|c| c.to_string()).collect::<Vec<_>>()).privacy()
+        };
+        assert_eq!(uses(&["transcription"]), PRIVACY);
+        assert_eq!(uses(&["llm"]), LANGUAGE_MODEL_PRIVACY);
+        assert_eq!(uses(&["transcription", "llm"]), BOTH_PRIVACY);
     }
 
     #[test]

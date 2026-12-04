@@ -88,6 +88,7 @@ fn every_state_of_discover_plugins_has_an_entry() {
         "com.typewhisper.voxtral: download | download | add-on | apt | dnf | zypper | aur | no system",
         "com.typewhisper.xai: download | download | add-on | apt | dnf | zypper | aur | no system",
         "com.typewhisper.claude: download | download | add-on | apt | dnf | zypper | aur | no system",
+        "com.typewhisper.cerebras: download | download | add-on | apt | dnf | zypper | aur | no system",
         "com.typewhisper.cohere: download | download | add-on | apt | dnf | zypper | aur | no system",
         "com.typewhisper.gemini: download | download | add-on | apt | dnf | zypper | aur | no system",
         "com.typewhisper.filler-words: download | download | add-on | apt | dnf | zypper | aur | no system",
@@ -138,7 +139,7 @@ fn the_plugins_of_this_repository_match_their_manifests() {
         assert_eq!(manifest["protocolVersion"], entry.protocol_version, "{id}");
         checked += 1;
     }
-    assert_eq!(checked, 15);
+    assert_eq!(checked, 17);
 }
 
 #[test]

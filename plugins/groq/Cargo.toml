@@ -1,6 +1,6 @@
 [package]
 name = "tw-plugin-groq"
-description = "Groq cloud transcription plugin for TypeWhisper, with Whisper Large V3 and V3 Turbo"
+description = "Groq cloud plugin for TypeWhisper: transcription with Whisper Large V3 and V3 Turbo, and language models for workflows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,4 +11,5 @@ publish.workspace = true
 [dependencies]
 tw-plugin-protocol.workspace = true
 tw-openai-transcription.workspace = true
+tw-cloud-llm.workspace = true
 serde_json.workspace = true

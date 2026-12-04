@@ -81,6 +81,24 @@
 //! plugin whose engine gives no times leaves them out; the host then has
 //! only the text.
 //!
+//! # Language models
+//!
+//! A plugin that processes text with a language model lists [`CAPABILITY_LLM`]
+//! among its `capabilities`. Its answers to `initialize` and
+//! [`SETTINGS_UPDATE`] carry `llmProviders`, the [`LlmProvider`]s it offers
+//! with its settings of the moment, such as one for each server profile.
+//! Their IDs are those of the macOS plugins, so that workflows name the same
+//! provider on every platform.
+//!
+//! [`LLM_PROCESS`] takes an [`LlmRequest`] and answers `{"text": "…"}`. A
+//! request without `temperature` or `effort` uses the provider's own setting.
+//! A model may list its own efforts, for services that take one only for some
+//! models; a host that does not know them offers the provider's. A request
+//! for a model the provider does not list may carry any effort, which the
+//! plugin leaves out if the model does not take it.
+//! Plugins from before these members took a `profileId` and a `model`, which
+//! still work.
+//!
 //! # Errors
 //!
 //! A plugin may put [`ErrorData`] in the `data` member of a JSON-RPC error, so
@@ -139,6 +157,208 @@ impl std::fmt::Debug for PluginSettings {
             .field("secrets", &self.secrets.keys().collect::<Vec<_>>())
             .finish()
     }
+}
+
+/// The capability of a plugin that offers language models, see [`LlmProvider`].
+pub const CAPABILITY_LLM: &str = "llm";
+
+/// Request from host to plugin; its params are an [`LlmRequest`].
+pub const LLM_PROCESS: &str = "llm.process";
+
+/// A language model service a plugin offers, from `llmProviders` in its
+/// answers. Members of the wrong type count as missing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmProvider {
+    /// Stable across versions and platforms, such as `openai-compatible`.
+    pub id: String,
+    /// The name the user knows it by, such as a server profile's name.
+    pub name: String,
+    /// The models to choose from; may be empty when the provider picks one.
+    #[serde(default)]
+    pub models: Vec<LlmModel>,
+    /// The model a request without one uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    /// The efforts the provider takes, such as `low` and `high`; empty when
+    /// it takes none. A model can name its own, see [`LlmModel::efforts`].
+    #[serde(default)]
+    pub efforts: Vec<LlmChoice>,
+    /// The effort a request without one uses, if the provider sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    /// Takes a `temperature`.
+    #[serde(default)]
+    pub temperature: bool,
+    /// Set up for requests that name no model, such as a profile with a
+    /// server URL and a language model.
+    #[serde(default)]
+    pub ready: bool,
+    /// How long a request may take, which the host waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u32>,
+}
+
+/// An effort of an [`LlmProvider`] or an [`LlmModel`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// A model of an [`LlmProvider`]. Most services offer an effort only for some
+/// of their models, as the macOS SDK's `supportedEfforts(for:)` says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmModel {
+    pub id: String,
+    pub name: String,
+    /// The efforts this model takes, empty for none; `None` takes the
+    /// provider's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<LlmChoice>>,
+    /// The effort this model uses without one, if the service sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+impl LlmModel {
+    /// A model with the provider's efforts.
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            efforts: None,
+            default_effort: None,
+        }
+    }
+}
+
+impl LlmProvider {
+    /// The efforts a request with `model` can take: the model's own, else
+    /// the provider's. Without a model, those of the provider's default
+    /// model. `None` for a model the provider does not list, such as one
+    /// chosen on another computer, whose efforts only the plugin knows.
+    pub fn efforts_for(&self, model: Option<&str>) -> Option<&[LlmChoice]> {
+        let Some(model) = model.or(self.default_model.as_deref()) else {
+            return Some(&self.efforts);
+        };
+        let listed = self.models.iter().find(|m| m.id == model)?;
+        Some(listed.efforts.as_deref().unwrap_or(&self.efforts))
+    }
+
+    /// The `llmProviders` of a plugin's answer. Entries without an ID are
+    /// left out, so that one mistake does not hide the others.
+    pub fn list(answer: &Value) -> Vec<LlmProvider> {
+        answer["llmProviders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Self::from_json)
+            .collect()
+    }
+
+    fn from_json(entry: &Value) -> Option<Self> {
+        let text = |name: &str| {
+            entry[name]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let id = text("id")?;
+        let models = entry["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|model| {
+                let choice = choice(model)?;
+                Some(LlmModel {
+                    id: choice.id,
+                    name: choice.name,
+                    efforts: model["efforts"]
+                        .is_array()
+                        .then(|| choices(model, "efforts")),
+                    default_effort: model["defaultEffort"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|e| !e.is_empty())
+                        .map(str::to_owned),
+                })
+            })
+            .collect();
+        Some(Self {
+            name: text("name").unwrap_or_else(|| id.clone()),
+            models,
+            default_model: text("defaultModel"),
+            efforts: choices(entry, "efforts"),
+            default_effort: text("defaultEffort"),
+            temperature: entry["temperature"].as_bool().unwrap_or(false),
+            ready: entry["ready"].as_bool().unwrap_or(false),
+            timeout_seconds: entry["timeoutSeconds"]
+                .as_u64()
+                .and_then(|s| u32::try_from(s).ok()),
+            id,
+        })
+    }
+}
+
+/// An entry with an `id` and a `name`, which is the ID when missing.
+fn choice(entry: &Value) -> Option<LlmChoice> {
+    let id = entry["id"].as_str()?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let name = entry["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(id);
+    Some(LlmChoice {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
+fn choices(entry: &Value, name: &str) -> Vec<LlmChoice> {
+    entry[name]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(choice)
+        .collect()
+}
+
+/// The temperature of a language model request, as the macOS SDK's
+/// `PluginLLMTemperatureDirective` without its "inherit", which is a request
+/// without one.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum Temperature {
+    /// The service's own temperature.
+    ProviderDefault,
+    Custom {
+        value: f64,
+    },
+}
+
+/// Params of [`LLM_PROCESS`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmRequest {
+    /// An [`LlmProvider`]'s ID.
+    pub provider_id: String,
+    /// The model, or `None` for the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub system_prompt: String,
+    pub user_text: String,
+    /// `None` keeps the provider's setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<Temperature>,
+    /// `None` keeps the provider's effort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// What a transcription plugin, or one of its models, does with spoken
@@ -317,6 +537,9 @@ pub mod error_kind {
     pub const OUTPUT_TRUNCATED: &str = "outputTruncated";
     /// A language model answered without any text.
     pub const EMPTY_RESPONSE: &str = "emptyResponse";
+    /// The API key belongs to no workspace, which the service needs, as with
+    /// a key that the Claude Console made for a whole organization.
+    pub const KEY_WITHOUT_WORKSPACE: &str = "keyWithoutWorkspace";
 }
 
 /// Largest frame either side accepts. 16 MiB holds about 4 minutes of audio,
@@ -733,6 +956,117 @@ mod tests {
             serde_json::from_value(json!({"requestId": "dictation", "language": "de"})).unwrap();
         assert_eq!(old.language.as_deref(), Some("de"));
         assert!(old.language_hints.is_empty() && !old.translate);
+    }
+
+    #[test]
+    fn reads_language_model_providers_and_skips_broken_ones() {
+        let answer = json!({"llmProviders": [
+            {"id": "openai-compatible", "name": "LM Studio",
+             "models": [{"id": "gemma", "name": "Gemma"}, {"id": "qwen"}, {"name": "no id"}],
+             "defaultModel": "gemma", "efforts": [{"id": "low", "name": "Low"}],
+             "defaultEffort": "low", "temperature": true, "ready": true, "timeoutSeconds": 300},
+            {"name": "without ID"},
+            {"id": "bare", "models": "none", "ready": "yes"}
+        ]});
+        let providers = LlmProvider::list(&answer);
+        assert_eq!(providers.len(), 2);
+        let first = &providers[0];
+        assert_eq!(first.name, "LM Studio");
+        assert_eq!(
+            first.models,
+            [
+                LlmModel::new("gemma", "Gemma"),
+                LlmModel::new("qwen", "qwen")
+            ]
+        );
+        assert_eq!(first.default_effort.as_deref(), Some("low"));
+        assert!(first.temperature && first.ready);
+        assert_eq!(first.timeout_seconds, Some(300));
+        let bare = &providers[1];
+        assert_eq!(bare.name, "bare");
+        assert!(bare.models.is_empty() && !bare.ready && !bare.temperature);
+        // What a plugin writes reads back the same.
+        let written = json!({"llmProviders": [serde_json::to_value(first).unwrap()]});
+        assert_eq!(LlmProvider::list(&written), std::slice::from_ref(first));
+        assert!(LlmProvider::list(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn reads_the_efforts_of_each_model() {
+        let answer = json!({"llmProviders": [{
+            "id": "Groq", "name": "Groq", "defaultModel": "gpt-oss",
+            "efforts": [{"id": "low"}],
+            "models": [
+                {"id": "llama", "name": "Llama", "efforts": []},
+                {"id": "gpt-oss", "efforts": [{"id": "low", "name": "Low"}, {"id": "high"}],
+                 "defaultEffort": "low"},
+                {"id": "other", "efforts": "none"}
+            ]
+        }]});
+        let provider = &LlmProvider::list(&answer)[0];
+        let ids = |efforts: Option<&[LlmChoice]>| -> Vec<String> {
+            efforts.unwrap().iter().map(|e| e.id.clone()).collect()
+        };
+        assert_eq!(provider.models[0].efforts, Some(Vec::new()));
+        assert_eq!(provider.models[1].default_effort.as_deref(), Some("low"));
+        assert_eq!(provider.models[2].efforts, None);
+        assert!(ids(provider.efforts_for(Some("llama"))).is_empty());
+        assert_eq!(ids(provider.efforts_for(Some("gpt-oss"))), ["low", "high"]);
+        // A model without its own takes the provider's.
+        assert_eq!(ids(provider.efforts_for(Some("other"))), ["low"]);
+        // Only the plugin knows those of a model it does not list.
+        assert_eq!(provider.efforts_for(Some("unknown")), None);
+        // No model: the default model's, or the provider's without one.
+        assert_eq!(ids(provider.efforts_for(None)), ["low", "high"]);
+        let unlisted = LlmProvider {
+            default_model: Some("unknown".into()),
+            ..provider.clone()
+        };
+        assert_eq!(unlisted.efforts_for(None), None);
+        let plain = LlmProvider {
+            default_model: None,
+            ..provider.clone()
+        };
+        assert_eq!(ids(plain.efforts_for(None)), ["low"]);
+        // Written and read back the same; a model without its own efforts
+        // writes none.
+        let written = serde_json::to_value(provider).unwrap();
+        assert!(written["models"][2].get("efforts").is_none());
+        assert_eq!(
+            LlmProvider::list(&json!({"llmProviders": [written]})),
+            std::slice::from_ref(provider)
+        );
+    }
+
+    #[test]
+    fn writes_language_model_requests_without_unset_members() {
+        let plain = LlmRequest {
+            provider_id: "openai-compatible".into(),
+            system_prompt: "Fix it.".into(),
+            user_text: "hello".into(),
+            ..LlmRequest::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            json!({"providerId": "openai-compatible", "systemPrompt": "Fix it.", "userText": "hello"})
+        );
+        let all = LlmRequest {
+            model: Some("gemma".into()),
+            temperature: Some(Temperature::Custom { value: 0.7 }),
+            effort: Some("high".into()),
+            ..plain.clone()
+        };
+        let written = serde_json::to_value(&all).unwrap();
+        assert_eq!(
+            written["temperature"],
+            json!({"mode": "custom", "value": 0.7})
+        );
+        assert_eq!(written["effort"], "high");
+        assert_eq!(serde_json::from_value::<LlmRequest>(written).unwrap(), all);
+        assert_eq!(
+            serde_json::to_value(Temperature::ProviderDefault).unwrap(),
+            json!({"mode": "providerDefault"})
+        );
     }
 
     #[test]

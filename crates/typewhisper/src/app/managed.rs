@@ -139,6 +139,7 @@ fn apply(app: &Rc<App>) {
     app.refresh_pickers();
     app.refresh_model();
     app.refresh_managed_pages();
+    super::language_model::changed(app);
     super::discover::refresh(app);
     general::apply_policy(app);
     show(app);

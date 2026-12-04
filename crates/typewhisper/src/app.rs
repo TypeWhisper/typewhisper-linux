@@ -8,6 +8,7 @@ mod files;
 mod general;
 mod http_api;
 mod installer;
+mod language_model;
 mod license;
 mod managed;
 mod microphone;
@@ -18,6 +19,8 @@ mod support;
 mod text_processing;
 mod usage;
 mod vocabulary;
+mod workflow_editor;
+mod workflows;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -82,6 +85,7 @@ use crate::pages::premium::PremiumPage;
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
 use crate::pages::snippets::SnippetsPage;
 use crate::pages::statistics::StatisticsPage;
+use crate::pages::workflows::WorkflowsPage;
 use crate::pages::{AccessRow, ShortcutRow};
 use crate::paste_key;
 use crate::plugin_settings;
@@ -111,6 +115,9 @@ const SERVER_SUMMARY: &str = n_("Runs on a server of your choice.");
 const SELECTED_PLUGIN_MODEL: &str = "selectedModel";
 /// Long enough to read "Copied to clipboard".
 const COPIED_FEEDBACK: Duration = Duration::from_secs(2);
+/// How long the indicator says that a workflow's language model failed, as
+/// on macOS.
+const WORKFLOW_FAILED_FEEDBACK: Duration = Duration::from_secs(4);
 const ERROR_FEEDBACK: Duration = Duration::from_secs(3);
 /// How long a failure shows that its recording was saved, as on macOS.
 const RECOVERY_FEEDBACK: Duration = Duration::from_secs(12);
@@ -166,6 +173,7 @@ struct Ui {
     license: LicensePage,
     dictionary: Rc<DictionaryPage>,
     snippets: Rc<SnippetsPage>,
+    workflows: WorkflowsPage,
     setup: SetupWizard,
     error_log: ErrorLogWindow,
 }
@@ -333,6 +341,13 @@ struct App {
     managed: RefCell<managed::Managed>,
     /// History and the usage statistics.
     usage: usage::Usage,
+    /// The workflows in the user's order, and their file.
+    workflows: RefCell<tw_workflows::Workflows>,
+    workflows_file: RefCell<crate::dictionary::Storage>,
+    /// The plugins' language models, for workflows.
+    language_models: RefCell<language_model::LanguageModels>,
+    /// The open workflow editor.
+    workflow_editor: RefCell<Option<Rc<workflow_editor::Editor>>>,
     /// The setup wizard's state.
     wizard: RefCell<setup::Wizard>,
     /// The Error Log and the diagnostic log.
@@ -363,6 +378,8 @@ struct Recording {
     began: Instant,
     /// The app it is for and who transcribes it, for History.
     origin: usage::Origin,
+    /// The app it began in, which chooses the workflow.
+    destination: workflows::Destination,
 }
 
 /// What a dictation asks of the engine, and the languages of the text it
@@ -580,6 +597,10 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         files: RefCell::default(),
         managed: RefCell::new(managed),
         usage: usage::Usage::new(&data_dir),
+        workflows: RefCell::default(),
+        workflows_file: RefCell::default(),
+        language_models: RefCell::default(),
+        workflow_editor: RefCell::default(),
         wizard: RefCell::new(wizard),
         support: RefCell::new(support),
     });
@@ -658,6 +679,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     ));
     app.refresh_escape_note();
     text_processing::start(&app);
+    workflows::start(&app);
     for access in app.access_rows() {
         access.button.connect_clicked(glib::clone!(
             #[strong]
@@ -723,6 +745,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if page == window::DICTIONARY {
                 vocabulary::shown(&app);
             }
+            if page == window::WORKFLOWS {
+                workflows::shown(&app);
+            }
             if page == window::LICENSE {
                 license::shown(&app);
             }
@@ -775,6 +800,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             // The wizard shows the language too.
             app.refresh_hero();
             text_processing::refresh(&app);
+            workflow_editor::language_changed(&app);
         }
     ));
     spoken_language.connect_task(glib::clone!(
@@ -784,6 +810,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             save_choice(&app, settings::SELECTED_TASK, task.stored());
             // A translation takes the English punctuation rules.
             text_processing::refresh(&app);
+            // A workflow's test names English for a translation.
+            workflow_editor::language_changed(&app);
         }
     ));
     let saved = app.settings.borrow().strings(settings::TERMINAL_APPS);
@@ -1016,6 +1044,7 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
     let license = LicensePage::new();
     let dictionary = DictionaryPage::new(Rc::clone(&vocabulary.dictionary));
     let snippets = SnippetsPage::new(Rc::clone(&vocabulary.snippets));
+    let workflows = WorkflowsPage::new();
     let window = SettingsWindow::new(
         application,
         &[
@@ -1034,6 +1063,7 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
             (window::LICENSE, license.page.clone().upcast()),
             (window::DICTIONARY, dictionary.page.clone().upcast()),
             (window::SNIPPETS, snippets.page.clone().upcast()),
+            (window::WORKFLOWS, workflows.page.clone().upcast()),
         ],
     );
     Ui {
@@ -1053,6 +1083,7 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
         license,
         dictionary,
         snippets,
+        workflows,
         setup: SetupWizard::new(application),
         error_log: ErrorLogWindow::new(application),
     }
@@ -1868,6 +1899,8 @@ impl App {
         self.refresh_picker_sensitivity();
         self.refresh_hero();
         text_processing::refresh(self);
+        // The model in use decides which languages the text may be in.
+        workflow_editor::language_changed(self);
     }
 
     /// Shows on a plugin's page and in the sidebar whether it is on.
@@ -1938,6 +1971,15 @@ impl App {
             .sendable_options(&engine.manifest.locality, options)
     }
 
+    /// Why the managed settings do not let text go to this plugin now, such
+    /// as a dictation to a workflow's language model. Checked right before
+    /// the text is sent, as for audio.
+    fn text_refusal(&self, plugin: &InstalledPlugin) -> Option<crate::managed::Refusal> {
+        let manifest = &plugin.manifest;
+        self.restrictions()
+            .text(&manifest.id, &manifest.locality, &manifest.categories)
+    }
+
     /// Shows on each plugin's page, and in the sidebar, what the managed
     /// settings refuse.
     fn refresh_managed_pages(&self) {
@@ -1951,7 +1993,11 @@ impl App {
                 .engine(&page.id, &manifest.locality)
                 .filter(|_| is_transcription(&page.plugin))
                 .map(|refusal| refusal.text());
-            page.show_managed(plugin, engine);
+            let language_models = restrictions
+                .text(&page.id, &manifest.locality, &manifest.categories)
+                .filter(|_| plugin.is_none() && language_model::offers_models(&page.plugin))
+                .map(|refusal| refusal.text());
+            page.show_managed(plugin, engine, language_models);
             self.ui
                 .window
                 .dim_plugin(&page.id, page.sidebar_note().as_deref());
@@ -2363,6 +2409,7 @@ fn choose_language(app: &Rc<App>, choice: LanguageChoice) {
     // The wizard shows the language too.
     app.refresh_hero();
     text_processing::refresh(app);
+    workflow_editor::language_changed(app);
 }
 
 /// Starts a dictation from the menu, or stops the one that records. A
@@ -2512,6 +2559,8 @@ fn discard_dictation(app: &Rc<App>) -> bool {
         state.interpreter.reset();
         state.recorder.take()
     };
+    // A workflow's request that waits for its plugin sends no text.
+    language_model::cancelled(app);
     // As on macOS, a cancelled dictation leaves no recovery recording. The
     // recorder may still finish into the removed file.
     app.finish_recovery(End::Cancelled);
@@ -2641,15 +2690,19 @@ async fn insert_text(
         return Err(tr("No connection to the desktop portals."));
     };
     let target = paste_target(app).await;
-    paste(app, text, &inserter, target, None).await.map(drop)
+    paste(app, text, false, &inserter, target, None)
+        .await
+        .map(drop)
 }
 
 /// Pastes, copies or shows a dictation's text, as the output settings from
 /// the start of its recording and since say. `original` is where a locked
-/// paste must still have the focus, while it is looked up.
+/// paste must still have the focus, while it is looked up. Text
+/// `as_written` is pasted without app-aware formatting.
 async fn deliver(
     app: &Rc<App>,
     text: &str,
+    as_written: bool,
     inserter: Option<Rc<TextInserter>>,
     at_start: Preferences,
     original: Option<glib::JoinHandle<Target>>,
@@ -2684,7 +2737,7 @@ async fn deliver(
                 None
             };
             Ok(
-                match paste(app, text, &inserter, target, original.as_ref()).await? {
+                match paste(app, text, as_written, &inserter, target, original.as_ref()).await? {
                     Paste::Sent => Delivered::Inserted,
                     Paste::Withheld => Delivered::Review(ReviewReason::PasteBlocked),
                 },
@@ -2711,13 +2764,14 @@ async fn deliver(
 }
 
 /// Pastes `text` where `target` says: fitted to the text around the cursor,
-/// with the paste keys of a terminal where one has the focus. With
-/// `locked_to`, the field or window must still have the focus right before
-/// the paste keys go down, after the desktop's approval, which may have
-/// waited for the user.
+/// unless `as_written`, with the paste keys of a terminal where one has the
+/// focus. With `locked_to`, the field or window must still have the focus
+/// right before the paste keys go down, after the desktop's approval, which
+/// may have waited for the user.
 async fn paste(
     app: &Rc<App>,
     text: &str,
+    as_written: bool,
     inserter: &TextInserter,
     target: PasteTarget,
     locked_to: Option<&Target>,
@@ -2726,7 +2780,7 @@ async fn paste(
         let stored = app.settings.borrow();
         (
             stored.bool(settings::PRESERVE_CLIPBOARD, false),
-            stored.bool(settings::APP_FORMATTING, true),
+            stored.bool(settings::APP_FORMATTING, true) && !as_written,
             stored.bool(settings::STRIP_STANDALONE_VALUE_PERIOD, true),
         )
     };
@@ -2801,6 +2855,7 @@ impl server_profiles::Host for ServerHost {
             app.request(Request::SettingsChanged(
                 tw_openai_compatible::PLUGIN_ID.to_owned(),
             ));
+            language_model::settings_changed(&app, tw_openai_compatible::PLUGIN_ID);
         }
     }
 }
@@ -3134,6 +3189,7 @@ fn set_plugin_enabled(app: &Rc<App>, id: &str, enabled: bool) {
         engine: id.to_owned(),
         enabled: enabled && allowed,
     });
+    language_model::changed(app);
     // Its page is open and shows the key field again.
     if enabled {
         read_api_key(app, id);
@@ -3152,7 +3208,8 @@ fn plugin_summary(plugin: &InstalledPlugin) -> &'static str {
 /// The API key group of a cloud engine, for its page.
 fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::PreferencesGroup {
     let id = plugin.manifest.id.clone();
-    let group = ApiKeyGroup::new(&id, &plugin.manifest.name);
+    let uses = cloud::Uses::of(&plugin.manifest.categories);
+    let group = ApiKeyGroup::new(&id, &plugin.manifest.name, uses);
     group.connect_save(glib::clone!(
         #[weak]
         app,
@@ -3186,13 +3243,16 @@ fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::Pre
     )
 }
 
-fn save_plugin_setting(app: &App, plugin: &str, key: &str, value: Value) {
+fn save_plugin_setting(app: &Rc<App>, plugin: &str, key: &str, value: Value) {
     let saved = app
         .settings
         .borrow_mut()
         .set_plugin_value(plugin, key, value);
     match saved {
-        Ok(()) => app.request(Request::SettingsChanged(plugin.to_owned())),
+        Ok(()) => {
+            app.request(Request::SettingsChanged(plugin.to_owned()));
+            language_model::settings_changed(app, plugin);
+        }
         Err(error) => app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
@@ -3734,6 +3794,8 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
                 }
             }
             Effect::KeySaved { engine, key } => {
+                // A plugin's language models are ready only with its key.
+                language_model::keys_changed(app, &engine);
                 app.show_api_key(&engine, key.as_deref());
                 app.notice(&if key.is_some() {
                     tr("API key saved.")
@@ -3790,7 +3852,7 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
 /// plugin for the sidebar, also those that cannot run here.
 /// Installs, updates and removes the plugins the catalog asked for first,
 /// while nothing runs that uses them.
-async fn find_engines(app: &App) -> Result<Found, String> {
+async fn find_engines(app: &Rc<App>) -> Result<Found, String> {
     let (store, changes) = installer::take_pending(app);
     let searched = gio::spawn_blocking(move || {
         let done = installer::apply(store.as_ref(), changes);
@@ -3817,6 +3879,9 @@ async fn find_engines(app: &App) -> Result<Found, String> {
     let mut listed = plugins.clone();
     listed.sort_by_cached_key(|p| p.manifest.name.to_lowercase());
     app.state.borrow_mut().plugins = listed;
+    // Right away, so that no workflow request sees the new plugins with
+    // the providers and processes of the old ones.
+    language_model::plugins_found(app);
     let installed = plugins.iter().any(is_transcription);
     let engines = engines(plugins);
     if engines.is_empty() && installed {
@@ -4320,6 +4385,8 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
     if discover::restarting(app) {
         return fail(tr("TypeWhisper is restarting."), Category::General);
     }
+    // Before the recording, so that the app in front chooses the workflow.
+    let destination = workflows::Destination::now(app);
     let mut state = app.state.borrow_mut();
     let setup = app.setup.borrow();
     // The setup may not have taken in the end of the last dictation yet.
@@ -4391,6 +4458,7 @@ fn start_recording(app: &Rc<App>) -> Result<u64, String> {
                     app.engine().as_ref(),
                     app.current_model().as_ref(),
                 ),
+                destination,
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
@@ -4545,6 +4613,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         target,
         began,
         origin,
+        destination,
         ..
     } = recording;
     let chosen_language = asked.options.language.clone();
@@ -4584,7 +4653,8 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 let audio = usage::keeps_audio(&app).then(|| samples.clone());
                 recorded = Some((seconds, audio));
                 let shown = Some((run, began));
-                transcribe_dictation(&app, samples, source, asked, shown, loading).await
+                let workflow = Some((&destination, run));
+                transcribe_dictation(&app, samples, source, asked, shown, loading, workflow).await
             }
             Ok(Err(heard)) => (Ok(heard), None, None),
             Err(error) => (Err(error), None, None),
@@ -4607,6 +4677,11 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
+        // Whether a workflow's language model failed, so that the text went
+        // on without it.
+        let workflow_failed = processing.as_ref().is_some_and(|p| p.workflow_failed);
+        // Code from a workflow goes in without app-aware formatting.
+        let as_written = processing.as_ref().is_some_and(|p| p.as_written);
         // The snippets and corrections first: a correction that removes
         // every word leaves no speech, and the recording is kept as failed.
         let transcribed = match processing {
@@ -4656,7 +4731,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 );
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
-                deliver(&app, &text, inserter, output, target)
+                deliver(&app, &text, as_written, inserter, output, target)
                     .await
                     .map(|delivered| (delivered, text))
             }
@@ -4703,6 +4778,23 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             );
         }
         match outcome {
+            // As on macOS, the text went in, and the indicator says that the
+            // language model failed or the managed settings refused it. The
+            // macOS app then inserts the raw transcription; here the text
+            // keeps the other steps, so the message names only the language
+            // model.
+            Ok((Delivered::Inserted, text)) if workflow_failed => app.dictation_feedback(
+                "error",
+                &tr("Inserted without AI processing."),
+                &text,
+                WORKFLOW_FAILED_FEEDBACK,
+            ),
+            Ok((Delivered::Copied, text)) if workflow_failed => app.dictation_feedback(
+                "error",
+                &tr("Copied to the clipboard without AI processing."),
+                &text,
+                WORKFLOW_FAILED_FEEDBACK,
+            ),
             Ok((Delivered::Inserted, text)) => {
                 let duration = appearance::result_duration(&app);
                 app.dictation_feedback("inserting", &tr("Inserted"), &text, duration);
@@ -4714,23 +4806,29 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
             Ok((Delivered::Review(reason), text)) => {
                 let window =
                     review::show(app.ui.window.window.application().as_ref(), &text, reason);
+                // As on macOS, a failed language model is named first.
+                let failed = workflow_failed.then(|| tr("AI post-processing failed."));
                 if reason == ReviewReason::PasteBlocked {
                     // The window may open behind the app in front, so the
                     // indicator says where the text is. Without the
                     // indicator, the window that shows by now says it.
-                    app.failure_feedback(
-                        &tr("Not inserted. Copy the text from the review window."),
-                        Some(&text),
-                        Category::Insertion,
-                    );
+                    let blocked = tr("Not inserted. Copy the text from the review window.");
+                    let message = match &failed {
+                        Some(failed) => format!("{failed} {blocked}"),
+                        None => blocked,
+                    };
+                    app.failure_feedback(&message, Some(&text), Category::Insertion);
                 } else {
                     // The indicator hides at once, so the window says it.
                     app.indicator("idle", "");
-                    app.announce_in(
-                        &window,
-                        &announce::transcription_complete(&text),
-                        Urgency::Normal,
-                    );
+                    let (message, urgency) = match &failed {
+                        Some(failed) => announce::feedback("error", failed, Some(&text)),
+                        None => (announce::transcription_complete(&text), Urgency::Normal),
+                    };
+                    app.announce_in(&window, &message, urgency);
+                    if let Some(failed) = &failed {
+                        app.notice(failed);
+                    }
                 }
             }
             // As on macOS, the indicator says below the error where the
@@ -4829,8 +4927,10 @@ impl Heard {
 
 /// Transcribes a dictation's samples, once the plugin has its model, and
 /// applies the rules to the text; `shown_for` and `shown` are as for
-/// `plugin_for_dictation`. Also returns the ID of the plugin they went to,
-/// and the steps for the text once the model is ready.
+/// `plugin_for_dictation`. With `workflow`, where the dictation goes and its
+/// number, the matching workflow's language model then runs on the text, as
+/// on macOS between its steps 200 and 500. Also returns the ID of the plugin
+/// the samples went to, and the steps for the text once the model is ready.
 async fn transcribe_dictation(
     app: &Rc<App>,
     samples: Vec<f32>,
@@ -4838,6 +4938,7 @@ async fn transcribe_dictation(
     asked: Asked,
     shown_for: Option<(u64, Instant)>,
     shown: bool,
+    workflow: Option<(&workflows::Destination, u64)>,
 ) -> (Result<Heard, CallError>, Option<u64>, Option<Processing>) {
     let (plugin, id) = match plugin_for_dictation(app, shown_for, shown).await {
         Ok(found) => found,
@@ -4860,15 +4961,53 @@ async fn transcribe_dictation(
         model_id: app.current_model().map(|m| m.id),
         text_languages,
         translate: options.translate,
+        previewed: Vec::new(),
+        workflow_failed: false,
+        as_written: false,
     };
     let transcribed = gio::spawn_blocking(move || {
         let heard = heard_with_rules(&plugin, &samples, &options, &source, &processing);
         (heard, processing)
     })
     .await;
-    match transcribed {
-        Ok((heard, processing)) => (heard, Some(id), Some(processing)),
-        Err(_) => (Err(CallError::Lost), Some(id), None),
+    let Ok((heard, mut processing)) = transcribed else {
+        return (Err(CallError::Lost), Some(id), None);
+    };
+    // The workflow's steps 250 and 300 run on the main loop, which only
+    // waits for the language model, while the dictation can still be
+    // cancelled. Text the engine or the rules left empty skips them.
+    let heard = match (heard, workflow) {
+        (Ok(Heard::Text(text, detected)), Some((destination, run))) if !text.is_empty() => {
+            let (detected_language, language) = workflow_languages(
+                processing.translate,
+                detected.as_deref(),
+                processing.text_languages.language.as_deref(),
+            );
+            let done =
+                workflows::process(app, text, destination, detected_language, language, run).await;
+            processing.previewed = done.previewed;
+            processing.workflow_failed = done.failed;
+            processing.as_written = done.as_written;
+            Ok(Heard::Text(done.text, detected))
+        }
+        (heard, _) => heard,
+    };
+    (heard, Some(id), Some(processing))
+}
+
+/// The languages a workflow's prompt names for a dictation's text: the one
+/// the engine detected and the one the dictation asked for. A translation is
+/// in English, whatever language was spoken, so that a workflow does not ask
+/// for the result in the spoken language.
+fn workflow_languages<'a>(
+    translate: bool,
+    detected: Option<&'a str>,
+    configured: Option<&'a str>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    if translate {
+        (Some("en"), Some("en"))
+    } else {
+        (detected, configured)
     }
 }
 
@@ -4906,6 +5045,13 @@ struct Processing {
     model_id: Option<String>,
     text_languages: TextLanguages,
     translate: bool,
+    /// The IDs of the dictionary corrections that changed the text before a
+    /// workflow's language model (250), which count with those after it.
+    previewed: Vec<String>,
+    /// The workflow's language model failed, so the text went on without it.
+    workflow_failed: bool,
+    /// The workflow's language model wrote code, which goes in as it is.
+    as_written: bool,
 }
 
 impl Processing {
@@ -4932,7 +5078,11 @@ impl Processing {
     /// the corrections, which need the main thread.
     async fn vocabulary(&self, app: &Rc<App>, text: &str, detected: Option<&str>) -> String {
         let source = self.source(detected);
-        postprocessing::apply_vocabulary(text, &source, &mut vocabulary::Steps(app)).await
+        let mut steps = vocabulary::Steps {
+            app,
+            previewed: &self.previewed,
+        };
+        postprocessing::apply_vocabulary(text, &source, &mut steps).await
     }
 }
 
@@ -5241,7 +5391,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                     translate,
                     ..postprocessing::Source::default()
                 };
-                let steps = &mut vocabulary::Steps(&app);
+                let steps = &mut vocabulary::Steps {
+                    app: &app,
+                    previewed: &[],
+                };
                 Ok(postprocessing::apply_vocabulary(&text, &origin, steps).await)
             }
             other => other.map(|(text, _)| text),
@@ -5358,6 +5511,37 @@ impl CallError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_translated_dictation_tells_the_workflow_it_is_english() {
+        assert_eq!(
+            workflow_languages(true, Some("de"), Some("de")),
+            (Some("en"), Some("en"))
+        );
+        assert_eq!(
+            workflow_languages(false, Some("de"), Some("auto")),
+            (Some("de"), Some("auto"))
+        );
+        // The prompt then asks for an English result.
+        let workflow = tw_workflows::Workflow::new(
+            "W".to_owned(),
+            "Clean".to_owned(),
+            tw_workflows::Template::CleanedText,
+            tw_workflows::Trigger::always(Vec::new()),
+            "",
+        );
+        let (detected_language, configured_language) =
+            workflow_languages(true, Some("de"), Some("de"));
+        let prompt = workflow
+            .system_prompt(&tw_workflows::PromptContext {
+                detected_language,
+                configured_language,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(prompt.contains("Write the result in English (en)."));
+        assert!(!prompt.contains("German"));
+    }
 
     #[test]
     fn a_dictation_that_corrections_empty_is_kept_as_failed() {

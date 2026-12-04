@@ -17,7 +17,7 @@ on:
         description: Plugin, by its folder under plugins/
         required: true
         type: choice
-        options: [assemblyai, cohere, deepgram, elevenlabs, gemini, gladia, groq, mistral, openai, openai-compatible, openrouter, parakeet, speechmatics, whisper-cpp, xai]
+        options: [assemblyai, cerebras, claude, cohere, deepgram, elevenlabs, gemini, gladia, groq, mistral, openai, openai-compatible, openrouter, parakeet, speechmatics, whisper-cpp, xai]
       dry_run:
         description: Build, pack and check the feed, but publish nothing
         required: true

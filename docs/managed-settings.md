@@ -105,7 +105,7 @@ Settings.
 | `AllowedTranscriptionProviders` | list | The engines that may transcribe. |
 | `AllowedPlugins` | list | The plugins that may run and be installed. |
 | `AllowCloudTranscription` | boolean | `false`: only engines that run on the computer transcribe. |
-| `AllowCloudTextProcessing` | boolean | `false`: a cloud plugin that only processes text does not run and is not offered. |
+| `AllowCloudTextProcessing` | boolean | `false`: no text goes to a language model that does not run on the computer. Workflows do not offer such language models, and a workflow that uses one inserts the dictation without the language model and says so. The macOS app inserts the raw transcription then; Linux keeps the other steps, such as numbers, snippets and dictionary corrections. A cloud plugin that only processes text does not run and is not offered. |
 | `AllowPluginDownloads` | boolean | `false`: Discover Plugins installs nothing, and plugins update only with the system or the software center. |
 | `AllowModelDownloads` | boolean | `false`: models that are not downloaded yet cannot be downloaded. |
 | `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once for a user who has not chosen, unless the user's settings come from a Mac where the setup assistant was finished. |
@@ -121,9 +121,11 @@ Parakeet's model is `parakeet-tdt-0.6b-v3-int8` on Linux; the macOS ID
 `parakeet-tdt-0.6b-v3` names it too. For OpenAI Compatible, the model is the
 ID of a server profile.
 
-The restrictions apply where audio leaves for the engine: a dictation or a
-batch on File Transcription that runs when a key changes sends nothing more
-to an engine the key refuses, or to another model than the enforced one.
+The restrictions apply where audio leaves for the engine and where text
+leaves for a language model: a dictation or a batch on File Transcription
+that runs when a key changes sends nothing more to an engine the key
+refuses, or to another model than the enforced one, and a workflow sends
+nothing more to a language model the key refuses.
 
 A recommended engine and model apply once, for a user who has not chosen an
 engine, as soon as the model is downloaded. They are saved as the user's
@@ -132,8 +134,11 @@ loaded the model. A model the user picks counts as a choice of its engine.
 
 `AllowedPlugins`, `AllowCloudTranscription` and `AllowCloudTextProcessing`
 judge a plugin by its manifest: its ID, whether it runs on the computer
-(`locality`) and what it does. TypeWhisper also loads plugins from folders
-the user can write to, the user's data folder
+(`locality`) and what it does. Only a plugin whose manifest says `local`
+counts as running on the computer, as on macOS; OpenAI Compatible says
+`configurable`, so its server profiles count as cloud services also when
+they point at a server on the computer. TypeWhisper also loads plugins
+from folders the user can write to, the user's data folder
 (`~/.local/share/typewhisper/plugins`) and the folders in
 `TYPEWHISPER_PLUGIN_PATH`. A user can put a plugin there whose manifest
 claims another ID or says that it runs locally. The keys keep users from
@@ -141,9 +146,10 @@ using the plugins TypeWhisper offers against the policy; they do not stop a
 user who writes or changes a plugin.
 
 These keys are accepted, and Managed Settings says that they have no effect
-yet, as TypeWhisper for Linux does not have the features they control:
-`LlmProviderId`, `LlmModelId`, `AllowedLlmProviders`,
-`SkipOnboardingWhenReady`, `SuppressOptionalPrompts` and `AllowAPIKeySync`.
+yet: `LlmProviderId`, `LlmModelId` and `AllowedLlmProviders`, which
+TypeWhisper for Linux does not apply to workflows yet, and
+`SkipOnboardingWhenReady`, `SuppressOptionalPrompts` and `AllowAPIKeySync`,
+as it does not have the features they control.
 
 These keys do not apply on Linux and are ignored: `UpdateMode`,
 `UpdateChannel` and `AllowedUpdateChannels` (updates come from the package

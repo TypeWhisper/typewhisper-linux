@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the .deb and .rpm packages of the four plugins. Runs in a
+# Builds the .deb and .rpm packages of the plugins. Runs in a
 # manylinux_2_28 container (AlmaLinux 8 with glibc 2.28 and GCC 14), which
 # `packaging/native/build.sh plugins` starts.
 #
@@ -53,7 +53,8 @@ stage_plugin() {
   install -Dm644 -t "$stage/$slug/licenses" LICENSE "packaging/licenses/$slug-crates.txt"
 }
 
-for entry in assemblyai:com.typewhisper.assemblyai cohere:com.typewhisper.cohere \
+for entry in assemblyai:com.typewhisper.assemblyai cerebras:com.typewhisper.cerebras \
+  claude:com.typewhisper.claude cohere:com.typewhisper.cohere \
   deepgram:com.typewhisper.deepgram elevenlabs:com.typewhisper.elevenlabs gemini:com.typewhisper.gemini \
   gladia:com.typewhisper.gladia groq:com.typewhisper.groq mistral:com.typewhisper.voxtral \
   openai:com.typewhisper.openai openai-compatible:com.typewhisper.openai-compatible \
@@ -102,6 +103,6 @@ for folder in "$stage"/*/files/usr/lib/typewhisper/plugins/*/; do
   done
 done
 
-for slug in assemblyai cohere deepgram elevenlabs gemini gladia groq mistral openai openai-compatible openrouter parakeet speechmatics whisper-cpp xai; do
+for slug in assemblyai cerebras claude cohere deepgram elevenlabs gemini gladia groq mistral openai openai-compatible openrouter parakeet speechmatics whisper-cpp xai; do
   python3 packaging/native/packages.py plugin "$slug" "$stage/$slug" /out --arch "$ARCH"
 done

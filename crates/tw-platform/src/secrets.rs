@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use tw_plugin_protocol::LICENSE_OWNER;
 use tw_plugin_protocol::reserved_id;
@@ -47,8 +48,9 @@ pub struct SecretStore {
 
 enum Backend {
     Keyring(oo7::Keyring),
-    /// For tests: secrets by plugin ID and entry, gone when the store is.
-    Memory(Mutex<BTreeMap<(String, String), String>>),
+    /// For tests: secrets by plugin ID and entry, gone when the store is,
+    /// and whether the store is locked.
+    Memory(Mutex<BTreeMap<(String, String), String>>, AtomicBool),
 }
 
 impl SecretStore {
@@ -62,7 +64,23 @@ impl SecretStore {
     /// A store that keeps its secrets in memory only, for tests.
     pub fn in_memory() -> Self {
         Self {
-            backend: Backend::Memory(Mutex::default()),
+            backend: Backend::Memory(Mutex::default(), AtomicBool::new(false)),
+        }
+    }
+
+    /// A store in memory that is locked, for tests. Reading or writing
+    /// unlocks it, as if the user typed the keyring's password.
+    pub fn in_memory_locked() -> Self {
+        Self {
+            backend: Backend::Memory(Mutex::default(), AtomicBool::new(true)),
+        }
+    }
+
+    /// Whether reading a secret would ask the user to unlock the keyring.
+    pub async fn is_locked(&self) -> Result<bool, SecretError> {
+        match &self.backend {
+            Backend::Keyring(keyring) => Ok(keyring.is_locked().await?),
+            Backend::Memory(_, locked) => Ok(locked.load(Ordering::Relaxed)),
         }
     }
 
@@ -90,7 +108,8 @@ impl SecretStore {
                     )
                     .await?;
             }
-            Backend::Memory(secrets) => {
+            Backend::Memory(secrets, locked) => {
+                locked.store(false, Ordering::Relaxed);
                 memory(secrets).insert((plugin_id.into(), entry.into()), secret.into());
             }
         }
@@ -104,12 +123,40 @@ impl SecretStore {
 
     /// Every secret of the plugin, by entry name.
     pub async fn load_all(&self, plugin_id: &str) -> Result<BTreeMap<String, String>, SecretError> {
+        let found = self.read(plugin_id, true).await?;
+        Ok(found.unwrap_or_default())
+    }
+
+    /// Every secret of the plugin, by entry name, if reading them asks no
+    /// password: `None` while the keyring or one of the plugin's items is
+    /// locked, which stays so.
+    pub async fn load_all_if_unlocked(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Option<BTreeMap<String, String>>, SecretError> {
+        self.read(plugin_id, false).await
+    }
+
+    /// The plugin's secrets; with `unlock_locked`, after unlocking what is
+    /// locked, else `None` when something is.
+    async fn read(
+        &self,
+        plugin_id: &str,
+        unlock_locked: bool,
+    ) -> Result<Option<BTreeMap<String, String>>, SecretError> {
         match &self.backend {
             Backend::Keyring(keyring) => {
-                unlock(keyring).await?;
+                if unlock_locked {
+                    unlock(keyring).await?;
+                } else if keyring.is_locked().await? {
+                    return Ok(None);
+                }
                 let mut found = BTreeMap::new();
                 for item in keyring.search_items(&search(plugin_id)).await? {
                     if item.is_locked().await? {
+                        if !unlock_locked {
+                            return Ok(None);
+                        }
                         item.unlock().await?;
                     }
                     let Some(entry) = item.attributes().await?.remove(ENTRY_ATTRIBUTE) else {
@@ -121,13 +168,22 @@ impl SecretStore {
                     };
                     found.insert(entry, text.to_owned());
                 }
-                Ok(found)
+                Ok(Some(found))
             }
-            Backend::Memory(secrets) => Ok(memory(secrets)
-                .iter()
-                .filter(|((plugin, _), _)| plugin == plugin_id)
-                .map(|((_, entry), secret)| (entry.clone(), secret.clone()))
-                .collect()),
+            Backend::Memory(secrets, locked) => {
+                if unlock_locked {
+                    locked.store(false, Ordering::Relaxed);
+                } else if locked.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    memory(secrets)
+                        .iter()
+                        .filter(|((plugin, _), _)| plugin == plugin_id)
+                        .map(|((_, entry), secret)| (entry.clone(), secret.clone()))
+                        .collect(),
+                ))
+            }
         }
     }
 
@@ -138,7 +194,8 @@ impl SecretStore {
                 unlock(keyring).await?;
                 keyring.delete(&attributes(plugin_id, entry)).await?;
             }
-            Backend::Memory(secrets) => {
+            Backend::Memory(secrets, locked) => {
+                locked.store(false, Ordering::Relaxed);
                 memory(secrets).remove(&(plugin_id.to_owned(), entry.to_owned()));
             }
         }
@@ -161,7 +218,8 @@ impl SecretStore {
                 unlock(keyring).await?;
                 keyring.delete(&search(plugin_id)).await?;
             }
-            Backend::Memory(secrets) => {
+            Backend::Memory(secrets, locked) => {
+                locked.store(false, Ordering::Relaxed);
                 memory(secrets).retain(|(plugin, _), _| plugin != plugin_id);
             }
         }
@@ -266,6 +324,38 @@ mod tests {
             assert_eq!(store.load_all(OTHER_PLUGIN).await.unwrap().len(), 1);
             // Nothing left to remove is fine.
             store.delete_all(TEST_PLUGIN).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn reads_without_asking_only_from_an_unlocked_store() {
+        let store = SecretStore::in_memory_locked();
+        async_io::block_on(async {
+            assert!(store.is_locked().await.unwrap());
+            // Showing a page reads nothing from a locked keyring and leaves
+            // it locked, so the user is not asked for its password.
+            assert_eq!(store.load_all_if_unlocked(TEST_PLUGIN).await.unwrap(), None);
+            assert!(store.is_locked().await.unwrap());
+            // Saving a key unlocks it, as the user types the password.
+            store.store(TEST_PLUGIN, "api-key", "one").await.unwrap();
+            assert!(!store.is_locked().await.unwrap());
+            let all = store.load_all_if_unlocked(TEST_PLUGIN).await.unwrap();
+            assert_eq!(
+                all.as_ref()
+                    .and_then(|all| all.get("api-key"))
+                    .map(String::as_str),
+                Some("one")
+            );
+            assert_eq!(
+                store.load_all_if_unlocked(OTHER_PLUGIN).await.unwrap(),
+                Some(BTreeMap::new())
+            );
+        });
+        // A request may ask for the password.
+        let store = SecretStore::in_memory_locked();
+        async_io::block_on(async {
+            assert!(store.load_all(TEST_PLUGIN).await.unwrap().is_empty());
+            assert!(!store.is_locked().await.unwrap());
         });
     }
 

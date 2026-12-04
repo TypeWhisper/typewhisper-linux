@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tw_platform::files;
-use tw_platform::i18n::tr;
+use tw_platform::i18n::{n_, tr};
 
 /// The file in the data folder.
 pub const FILE: &str = "error-log.json";
@@ -26,6 +26,8 @@ pub enum Category {
     Recording,
     /// Pasting or copying the text, as on macOS.
     Insertion,
+    /// A workflow's language model, as macOS files its post-processing.
+    Prompt,
     Plugin,
     General,
 }
@@ -36,6 +38,7 @@ impl Category {
             Category::Transcription => "transcription",
             Category::Recording => "recording",
             Category::Insertion => "insertion",
+            Category::Prompt => "prompt",
             Category::Plugin => "plugin",
             Category::General => "general",
         }
@@ -47,6 +50,7 @@ impl Category {
             Category::Transcription,
             Category::Recording,
             Category::Insertion,
+            Category::Prompt,
             Category::Plugin,
         ]
         .into_iter()
@@ -54,13 +58,16 @@ impl Category {
         .unwrap_or(Category::General)
     }
 
+    /// The title in the user's language; `n_` puts the titles in the
+    /// catalogs.
     pub fn title(self) -> String {
         tr(match self {
-            Category::Transcription => "Transcription",
-            Category::Recording => "Recording",
-            Category::Insertion => "Insertion",
-            Category::Plugin => "Plugin",
-            Category::General => "General",
+            Category::Transcription => n_("Transcription"),
+            Category::Recording => n_("Recording"),
+            Category::Insertion => n_("Insertion"),
+            Category::Prompt => n_("Prompt"),
+            Category::Plugin => n_("Plugin"),
+            Category::General => n_("General"),
         })
     }
 
@@ -69,6 +76,7 @@ impl Category {
             Category::Transcription => "audio-x-generic-symbolic",
             Category::Recording => "audio-input-microphone-symbolic",
             Category::Insertion => "edit-paste-symbolic",
+            Category::Prompt => "chat-message-new-symbolic",
             Category::Plugin => "application-x-addon-symbolic",
             Category::General => "dialog-warning-symbolic",
         }
@@ -276,14 +284,18 @@ mod tests {
         let path = dir.join(FILE);
         std::fs::write(
             &path,
-            r#"[{"id":"A","timestamp":"2026-12-03T14:00:00Z","message":"m","category":"prompt"},
+            r#"[{"id":"A","timestamp":"2026-12-03T14:00:00Z","message":"m","category":"future"},
                 {"id":"B","message":"no time"},
-                {"id":"C","timestamp":"2026-12-03T14:00:00Z","message":"p","category":"plugin"}]"#,
+                {"id":"C","timestamp":"2026-12-03T14:00:00Z","message":"p","category":"plugin"},
+                {"id":"D","timestamp":"2026-12-03T14:00:00Z","message":"w","category":"prompt"}]"#,
         )
         .unwrap();
         let log = ErrorLog::load_from(path);
         let categories: Vec<Category> = log.entries().iter().map(|e| e.category).collect();
-        assert_eq!(categories, [Category::General, Category::Plugin]);
+        assert_eq!(
+            categories,
+            [Category::General, Category::Plugin, Category::Prompt]
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
