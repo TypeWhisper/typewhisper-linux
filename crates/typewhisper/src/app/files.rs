@@ -613,12 +613,13 @@ async fn read(app: &App, run: &Run, id: u64, path: PathBuf) -> Result<Vec<f32>, 
 
 /// Starts the batch's own plugin process with the engine and model of
 /// Dictation, as the engine setup does: its settings and keys, then the
-/// model.
+/// model. The process runs in the background, so a dictation meanwhile gets
+/// the cores first.
 async fn start_plugin(app: &App, run: &Run) -> Result<Plugin, CallError> {
     let engine = run.engine.clone();
     let started = gio::spawn_blocking(move || {
         let data = tw_platform::plugin_data_dir(&engine.manifest.id).map_err(|e| e.to_string())?;
-        PluginProcess::start(&engine, &data, env!("CARGO_PKG_VERSION"))
+        PluginProcess::start_in_background(&engine, &data, env!("CARGO_PKG_VERSION"))
             .map(|(process, _)| process)
             .map_err(|e| e.to_string())
     })

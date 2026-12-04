@@ -55,6 +55,7 @@ use crate::engine_setup::{
     AutoUnload, CallError, Configured, Effect, Ending, EngineSetup, ForDictation, Found, Idle,
     Input, ModelAction, ModelInfo, ModelState, Outcome, Request, Started, Step,
 };
+use crate::engine_threads;
 use crate::error_log_window::ErrorLogWindow;
 use crate::formatting;
 use crate::hotkeys::{
@@ -4300,7 +4301,7 @@ async fn load_model(
             &plugin,
             &source,
             "transcription.loadModel",
-            json!({"modelId": model.id, "threads": 4}),
+            json!({"modelId": model.id, "threads": engine_threads::for_local_engine()}),
         )
     })
     .await

@@ -17,6 +17,7 @@
 use std::cmp::Ordering;
 use std::io::{self, BufReader, BufWriter};
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -387,6 +388,21 @@ impl Limit {
     }
 }
 
+/// Lets the process run at nice 19. Linux keeps the nice value per thread,
+/// and the threads a plugin starts for its engine inherit it.
+fn lowest_priority(command: &mut Command) {
+    // SAFETY: the closure runs in the child between fork and exec and only
+    // calls setpriority, which is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            // Lowering its own priority is always allowed. Should it fail
+            // anyway, the plugin runs at the normal priority.
+            libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+            Ok(())
+        });
+    }
+}
+
 /// A running plugin. Calls block, so use it from a worker thread.
 pub struct PluginProcess {
     child: Arc<Mutex<Child>>,
@@ -409,7 +425,20 @@ impl PluginProcess {
         data_dir: &Path,
         host_version: &str,
     ) -> Result<(Self, Value), PluginError> {
-        Self::start_with(plugin, data_dir, host_version, Limits::DEFAULT)
+        Self::start_with(plugin, data_dir, host_version, Limits::DEFAULT, false)
+    }
+
+    /// Starts the plugin like [`Self::start`], at the lowest CPU priority
+    /// (nice 19), for work that runs next to a dictation, such as File
+    /// Transcription. Two local engines that each use every core at the same
+    /// priority slow each other down many times over; this way the dictation
+    /// takes the cores while it runs, and the background work the rest.
+    pub fn start_in_background(
+        plugin: &InstalledPlugin,
+        data_dir: &Path,
+        host_version: &str,
+    ) -> Result<(Self, Value), PluginError> {
+        Self::start_with(plugin, data_dir, host_version, Limits::DEFAULT, true)
     }
 
     fn start_with(
@@ -417,6 +446,7 @@ impl PluginProcess {
         data_dir: &Path,
         host_version: &str,
         limits: Limits,
+        background: bool,
     ) -> Result<(Self, Value), PluginError> {
         if !plugin.is_compatible() {
             return Err(PluginError::Protocol(
@@ -430,12 +460,16 @@ impl PluginProcess {
             .create(data_dir)?;
         // A relative program path would be resolved after the change of directory.
         let executable = std::path::absolute(plugin.executable())?;
-        let mut child = Command::new(executable)
+        let mut command = Command::new(executable);
+        command
             .current_dir(&plugin.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+            .stderr(Stdio::inherit());
+        if background {
+            lowest_priority(&mut command);
+        }
+        let mut child = command.spawn()?;
         let input = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let output = BufReader::new(child.stdout.take().expect("piped stdout"));
         let child = Arc::new(Mutex::new(child));
@@ -975,6 +1009,29 @@ mod tests {
     }
 
     #[test]
+    fn runs_a_background_plugin_at_the_lowest_priority() {
+        let root = temp_root("background");
+        let plugin = fake_plugin(
+            &root,
+            "nice > niceness\ncat initialize.frame\nexec cat > /dev/null",
+            &[("initialize.frame", response(1, json!({"models": []})))],
+        );
+        let (process, _) = start_fake_with(&plugin, &root, FAST, true).unwrap();
+        let niceness = std::fs::read_to_string(root.join("fake/niceness")).unwrap();
+        assert_eq!(niceness.trim(), "19");
+        drop(process);
+
+        std::fs::remove_file(root.join("fake/niceness")).unwrap();
+        let (process, _) = start_fake(&plugin, &root, FAST).unwrap();
+        let niceness = std::fs::read_to_string(root.join("fake/niceness")).unwrap();
+        // SAFETY: getpriority has no preconditions.
+        let own = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        assert_eq!(niceness.trim(), own.to_string());
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn compares_versions_numerically() {
         assert_eq!(compare_versions("1.10.0", "1.9.9"), Ordering::Greater);
         assert_eq!(compare_versions("1.2", "1.2.0"), Ordering::Equal);
@@ -1031,8 +1088,18 @@ mod tests {
         root: &Path,
         limits: Limits,
     ) -> Result<(PluginProcess, Value), PluginError> {
+        start_fake_with(plugin, root, limits, false)
+    }
+
+    fn start_fake_with(
+        plugin: &InstalledPlugin,
+        root: &Path,
+        limits: Limits,
+        background: bool,
+    ) -> Result<(PluginProcess, Value), PluginError> {
         for _ in 0..50 {
-            match PluginProcess::start_with(plugin, &root.join("data"), "0.1.0", limits) {
+            match PluginProcess::start_with(plugin, &root.join("data"), "0.1.0", limits, background)
+            {
                 Err(PluginError::Io(e)) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
                     std::thread::sleep(Duration::from_millis(20));
                 }

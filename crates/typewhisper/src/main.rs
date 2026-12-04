@@ -8,6 +8,7 @@ mod dbusmenu;
 mod diagnostics;
 mod dictionary;
 mod engine_setup;
+mod engine_threads;
 mod error_log_window;
 mod file_queue;
 mod formatting;
