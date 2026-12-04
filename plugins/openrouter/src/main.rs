@@ -399,7 +399,7 @@ mod tests {
         );
         assert!(!provider.ready && provider.temperature);
         assert_eq!(provider.default_model.as_deref(), Some("openai/gpt-4o"));
-        assert_eq!(provider.timeout_seconds, Some(30));
+        assert_eq!(provider.timeout_seconds, Some(120));
         let names: Vec<&str> = provider.models.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(
             names,

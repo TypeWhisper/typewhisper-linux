@@ -11,8 +11,9 @@ use tw_cloud_llm::{Error, FetchedModel, Model, Request, Service};
 
 /// OpenRouter's API.
 pub const API: &str = "https://openrouter.ai/api/v1";
-/// The macOS plugin's timeout for a chat request.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// The Windows plugin's timeout for a chat request. The macOS plugin's 30
+/// seconds cut off reasoning models at a high effort on long texts.
+const TIMEOUT: Duration = Duration::from_secs(120);
 /// The macOS plugin's output limit; longer texts get the Windows budget.
 const MIN_OUTPUT_TOKENS: u32 = 4096;
 
