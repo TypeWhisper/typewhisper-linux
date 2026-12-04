@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tw_plugin_protocol::{
     CAPABILITY_SETTINGS, Frame, Manifest, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE,
-    SpokenLanguages, TranscriptionOptions, read_frame, write_frame,
+    SpokenLanguages, TranscriptionOptions, read_frame, reserved_id, write_frame,
 };
 
 /// Mount point of the `com.typewhisper.TypeWhisper.Plugin` extension point.
@@ -191,8 +191,12 @@ pub fn discover(dirs: &[(PathBuf, Origin)], host: Host<'_>) -> Vec<InstalledPlug
             let Ok(manifest) = serde_json::from_str::<Manifest>(&text) else {
                 continue;
             };
-            // An older protocol than the first is no plugin of ours.
-            if manifest.protocol_version < PROTOCOL_VERSION || !is_inside(&manifest.executable) {
+            // An older protocol than the first is no plugin of ours. An ID the
+            // app keeps for itself would share its secrets in the keyring.
+            if manifest.protocol_version < PROTOCOL_VERSION
+                || !is_inside(&manifest.executable)
+                || reserved_id(&manifest.id)
+            {
                 continue;
             }
             let candidate = InstalledPlugin {
@@ -817,6 +821,31 @@ mod tests {
         write_plugin(&root, "a", "1.0.0", "../../bin/sh");
         write_plugin(&root, "b", "1.0.0", "/bin/sh");
         assert!(discover(&[(root.clone(), Origin::Catalog)], HOST).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_a_plugin_with_an_id_the_app_keeps_for_itself() {
+        let root = temp_root("reserved");
+        for (folder, id) in [
+            ("license", "com.typewhisper.license"),
+            ("below", "com.typewhisper.license.keys"),
+            ("example", "com.typewhisper.example"),
+        ] {
+            write_manifest(
+                &root,
+                folder,
+                json!({
+                    "id": id, "name": "Example", "version": "1.0.0", "protocolVersion": 1,
+                    "minHostVersion": "0.1.0", "executable": "bin/example",
+                    "categories": ["transcription"], "locality": "cloud",
+                    "architectures": ["x64", "arm64"]
+                }),
+            );
+        }
+        let found = discover(&[(root.clone(), Origin::Catalog)], HOST);
+        let ids: Vec<_> = found.iter().map(|p| p.manifest.id.as_str()).collect();
+        assert_eq!(ids, ["com.typewhisper.example"]);
         let _ = std::fs::remove_dir_all(root);
     }
 

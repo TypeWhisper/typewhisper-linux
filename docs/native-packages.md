@@ -26,7 +26,7 @@ Flatpak.
 
 | Package | Contents | Built in |
 | --- | --- | --- |
-| `typewhisper` | The app in `/usr/bin`, its desktop file, AppStream metadata, icon and translations, the GNOME Shell extension, and the empty plugin folder `/usr/lib/typewhisper/plugins` | `.deb`: Debian 13; `.rpm`: openSUSE Leap 16.0 |
+| `typewhisper` | The app in `/usr/bin`, which is also the command line tool, with completions for bash, zsh and fish, its desktop file, AppStream metadata, icon and translations, the GNOME Shell extension, and the empty plugin folder `/usr/lib/typewhisper/plugins` | `.deb`: Debian 13; `.rpm`: openSUSE Leap 16.0 |
 | `typewhisper-plugin-parakeet`, `-whisper`, `-assemblyai`, `-cohere`, `-deepgram`, `-elevenlabs`, `-gemini`, `-gladia`, `-groq`, `-mistral`, `-openai`, `-openai-compatible`, `-openrouter`, `-speechmatics`, `-xai` | The plugin folder `/usr/lib/typewhisper/plugins/<id>`; requires `typewhisper` at the plugin's `minHostVersion` or later | manylinux_2_28, once per architecture for both formats |
 | `typewhisper-archive-keyring` (`.deb`, all architectures) | The repository key in `/usr/share/keyrings/typewhisper-archive-keyring.asc` and the apt source `/etc/apt/sources.list.d/typewhisper.sources` | anywhere |
 | `typewhisper-repo` (`.rpm`, noarch) | The repository key in `/etc/pki/rpm-gpg/RPM-GPG-KEY-typewhisper`, `/etc/yum.repos.d/typewhisper.repo` for dnf and `/etc/zypp/repos.d/typewhisper.repo` for zypper | anywhere |

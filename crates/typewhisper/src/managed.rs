@@ -412,6 +412,27 @@ impl Restrictions {
             })
     }
 
+    /// Why a request for audio is refused before the audio is sent:
+    /// [`Self::audio`] once the engine has a model. While the engine starts,
+    /// and after a restart, it has none yet; then only the plugin and the
+    /// engine count, so the request waits for the model or hears that it
+    /// loads. [`Self::audio`] checks the model right before the audio goes
+    /// to the engine.
+    pub fn audio_so_far(
+        &self,
+        id: &str,
+        locality: &str,
+        categories: &[String],
+        model: Option<&str>,
+    ) -> Option<Refusal> {
+        match model {
+            Some(_) => self.audio(id, locality, categories, model),
+            None => self
+                .plugin(id, locality, categories)
+                .or_else(|| self.engine(id, locality)),
+        }
+    }
+
     /// Why the enforced pair cannot be used, from what is installed: each
     /// engine's ID, locality and whether the user has its plugin on. The
     /// model is checked once the engine lists its models, see
@@ -808,6 +829,41 @@ mod tests {
         assert_eq!(
             recommended.audio(whisper, "local", &transcription, Some("tiny")),
             None
+        );
+    }
+
+    #[test]
+    fn a_request_waits_for_the_model_of_the_enforced_engine() {
+        let transcription = strings(&["transcription"]);
+        let whisper = "com.typewhisper.whisper-cpp";
+        let enforced = restrictions(json!({
+            "TranscriptionProviderId": whisper,
+            "TranscriptionModelId": "small",
+        }));
+        let so_far =
+            |id, locality, model| enforced.audio_so_far(id, locality, &transcription, model);
+        // While the engine starts or after a restart, no model is known yet:
+        // the request waits or hears that the model loads.
+        assert_eq!(so_far(whisper, "local", None), None);
+        assert_eq!(so_far(whisper, "local", Some("small")), None);
+        // Another model loaded, or another engine, is refused at once.
+        assert_eq!(
+            so_far(whisper, "local", Some("tiny")),
+            Some(Refusal::Managed)
+        );
+        assert_eq!(
+            so_far("com.typewhisper.parakeet", "local", None),
+            Some(Refusal::Managed)
+        );
+        let local = restrictions(json!({"AllowCloudTranscription": false}));
+        assert_eq!(
+            local.audio_so_far("com.typewhisper.groq", "cloud", &transcription, None),
+            Some(Refusal::CloudAudio)
+        );
+        // Right before the audio is sent, a model has to be known.
+        assert_eq!(
+            enforced.audio(whisper, "local", &transcription, None),
+            Some(Refusal::Managed)
         );
     }
 

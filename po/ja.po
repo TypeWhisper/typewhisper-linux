@@ -104,7 +104,7 @@ msgid_plural "{failed} failed"
 msgstr[0] "{failed}件失敗"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "設定を保存できませんでした: {error}"
 
@@ -247,7 +247,7 @@ msgstr "GNOME Software または Discover でアドオンを開けませんで�
 msgid "Close"
 msgstr "閉じる"
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
 msgid "Copy"
 msgstr "コピー"
 
@@ -297,7 +297,7 @@ msgstr "音声ファイルと動画ファイル"
 msgid "Choose Files"
 msgstr "ファイルを選択"
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "クリップボードにコピーしました"
 
@@ -415,6 +415,25 @@ msgstr "デスクトップが、ログイン時の TypeWhisper の起動を許�
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "デスクトップが変更を許可しなかったため、TypeWhisper は引き続きログイン時に起動します。デスクトップの自動起動またはバックグラウンドアプリの設定で削除してください。"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "The API server could not start: {error}"
+msgstr "API サーバーを起動できませんでした: {error}"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Port {port} is in use by another program."
+msgstr "ポート {port} は別のプログラムが使用しています。"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Running on port {port}"
+msgstr "ポート {port} で動作中"
+
+#: crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Not running"
+msgstr "非アクティブ"
+
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
 msgid "{plugin} is being installed. Try again once that is done."
@@ -486,6 +505,200 @@ msgstr "{plugin} をインストールしました。"
 #: crates/typewhisper/src/app/installer.rs
 msgid "Open"
 msgstr "開く"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
+msgid "The keyring could not be read: {error}"
+msgstr "キーリングを読み取れませんでした: {error}"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license is active."
+msgstr "ライセンスは有効です。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer knows this activation, so the license was removed from this device."
+msgstr "Polar がこのアクティベーションを認識しなくなったため、このデバイスからライセンスを削除しました。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "The license could not be saved in the keyring: {error}"
+msgstr "ライセンスをキーリングに保存できませんでした: {error}"
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Commercial License"
+msgstr "商用ライセンス"
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Supporter"
+msgstr "サポーター"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate {license}?"
+msgstr "{license}を無効にしますか？"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This releases this device's activation, so the key can be used on another device. Your subscription or purchase is not cancelled."
+msgstr "このデバイスのアクティベーションを解放し、キーを別のデバイスで使えるようにします。サブスクリプションや購入はキャンセルされません。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Keep Active"
+msgstr "有効のままにする"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate"
+msgstr "無効にする"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license was deactivated on this device."
+msgstr "このデバイスでライセンスを無効にしました。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer grants this license. Renew it in Polar's customer portal or enter another key."
+msgstr "Polar はこのライセンスを付与しなくなりました。Polar のカスタマーポータルで更新するか、別のキーを入力してください。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This key is valid, but not for a TypeWhisper license."
+msgstr "このキーは有効ですが、TypeWhisper のライセンス用ではありません。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "TypeWhisper could not check this license with the licensing service for too long. Connect to the internet and select Refresh Status to use it again."
+msgstr "TypeWhisper がライセンスサービスでこのライセンスを確認できない状態が長く続きました。インターネットに接続し、「状態を更新」を選択すると再び使えるようになります。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "An activation that TypeWhisper still has to end could not be saved in the keyring. TypeWhisper tries again while it is running. Until then, the activation may take up one of the key's devices; you can also release it in Polar's customer portal."
+msgstr "TypeWhisper がまだ終了する必要のあるアクティベーションをキーリングに保存できませんでした。TypeWhisper は実行中に再試行します。それまでの間、このアクティベーションがキーのデバイス枠を 1 つ使用している可能性があります。Polar のカスタマーポータルで解放することもできます。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar does not know this key. Check it against your purchase email."
+msgstr "Polar はこのキーを認識していません。購入時のメールと照らし合わせて確認してください。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar cannot activate this key: it is revoked or expired, or it is active on as many devices as its plan allows. Deactivate it on another device first."
+msgstr "Polar はこのキーを有効化できません。キーが取り消されたか期限切れか、プランで許可されている台数のデバイスですでに有効になっています。先に別のデバイスで無効にしてください。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This version of TypeWhisper can no longer reach the licensing service. Update TypeWhisper to activate or check licenses."
+msgstr "このバージョンの TypeWhisper はライセンスサービスに接続できなくなりました。ライセンスを有効化または確認するには TypeWhisper をアップデートしてください。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service could not be reached. Check your internet connection and try again."
+msgstr "ライセンスサービスに接続できませんでした。インターネット接続を確認して、もう一度お試しください。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service answered with an error. Try again later."
+msgstr "ライセンスサービスからエラーが返されました。しばらくしてからもう一度お試しください。"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "{license} activated on this device."
+msgstr "このデバイスで{license}を有効にしました。"
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier} activated. Thank you for supporting TypeWhisper!"
+msgstr "サポーター {tier} を有効にしました。TypeWhisper を応援していただきありがとうございます！"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual"
+msgstr "個人"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team"
+msgstr "チーム"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise"
+msgstr "エンタープライズ"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual License"
+msgstr "個人ライセンス"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team License"
+msgstr "チームライセンス"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise License"
+msgstr "エンタープライズライセンス"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Bronze"
+msgstr "ブロンズ"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Silver"
+msgstr "シルバー"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Gold"
+msgstr "ゴールド"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Up to {count} devices"
+msgstr "最大 {count} 台のデバイス"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Checked {date}"
+msgstr "{date} に確認"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work on up to {count} devices, with non-GPL terms, invoices and support."
+msgstr "最大 {count} 台のデバイスで業務利用のライセンスがあり、GPL 以外の条件、請求書、サポートが含まれます。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work, with non-GPL terms, invoices and support."
+msgstr "業務利用のライセンスがあり、GPL 以外の条件、請求書、サポートが含まれます。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "A lifetime license: it does not expire."
+msgstr "ライフタイムライセンスのため、有効期限はありません。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "License Expired"
+msgstr "ライセンスの期限切れ"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Open source under GPLv3"
+msgstr "GPLv3 のオープンソース"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Dictation stays free and open source. Using TypeWhisper for work with non-GPL terms, invoices and support takes a commercial license, which also unlocks Premium."
+msgstr "音声入力は引き続き無料のオープンソースです。GPL 以外の条件、請求書、サポート付きで TypeWhisper を業務に使うには商用ライセンスが必要で、Premium も利用できるようになります。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Active"
+msgstr "有効"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Expired"
+msgstr "期限切れ"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Lifetime"
+msgstr "ライフタイム"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Subscription"
+msgstr "サブスクリプション"
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier}"
+msgstr "サポーター {tier}"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter status alone does not unlock Premium features."
+msgstr "サポーターのステータスだけでは Premium 機能は利用できません。"
+
+#. Leave {device} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Activated on this device as “{device}”."
+msgstr "このデバイスで「{device}」として有効化されています。"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -828,11 +1041,6 @@ msgstr "LM Studio、Ollama、vLLM、クラウドサービスなど、OpenAIのAP
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs
-msgid "The keyring could not be read: {error}"
-msgstr "キーリングを読み取れませんでした: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
 msgid "No connection to the desktop: {error}"
 msgstr "デスクトップに接続できません: {error}"
 
@@ -865,6 +1073,10 @@ msgstr "APIキーをキーリングに保存できませんでした: {error}"
 #: crates/typewhisper/src/app.rs
 msgid "Still transcribing a recording from Recovery."
 msgstr "復元の録音をまだ文字起こししています。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Still transcribing for another app."
+msgstr "別のアプリのためにまだ文字起こししています。"
 
 #: crates/typewhisper/src/app.rs
 msgid "TypeWhisper is restarting."
@@ -2156,6 +2368,46 @@ msgid "Usage Statistics"
 msgstr "利用統計"
 
 #: crates/typewhisper/src/pages/advanced.rs
+msgid "Enable API Server"
+msgstr "APIサーバーを有効にする"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Advanced automation interface for local tools. Disabled by default and bound to 127.0.0.1 only."
+msgstr "ローカルツール向けの高度な自動化インターフェースです。初期状態では無効で、127.0.0.1 のみにバインドされます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Require API Token"
+msgstr "APIトークンを必須にする"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Clients must send the API token as a bearer token. The command line tool and other local tools read it from api-discovery.json in TypeWhisper's data folder."
+msgstr "クライアントは API トークンを Bearer トークンとして送信する必要があります。コマンドラインツールやその他のローカルツールは、TypeWhisper のデータフォルダにある api-discovery.json からトークンを読み取ります。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Without a token, any app you run on this computer can start dictation and transcribe audio through the API."
+msgstr "トークンがない場合、このコンピューターで実行するどのアプリでも API を通じて音声入力を開始し、音声を文字起こしできます。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy API Token"
+msgstr "API トークンをコピー"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "API Server"
+msgstr "APIサーバー"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Command Line Tool"
+msgstr "コマンドラインツール"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Requires the API server to be running. The CLI tool connects to TypeWhisper's API for fast transcription without model cold starts."
+msgstr "稼働中のAPIサーバーが必要です。CLIツールはTypeWhispers APIに接続し、モデルのウォームアップなしで高速な文字起こしを実行します。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Examples"
+msgstr "アプリケーション例"
+
+#: crates/typewhisper/src/pages/advanced.rs
 msgid "Set a spoken language to configure punctuation behavior."
 msgstr "句読点の動作を設定するには、話す言語を設定してください。"
 
@@ -2182,6 +2434,44 @@ msgstr "デスクトップが Esc でのキャンセルにキーを割り当て�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "デスクトップのキーボード設定で別のショートカットが Esc を使っています。そこで Esc を解除すると Esc でキャンセルできます。「キャンセル」のホットキーでは引き続きキャンセルできます。"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Installed at {path}"
+msgstr "{path} にインストール済み"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Flatpak apps cannot add commands to your system. Run the tool through Flatpak, or add this alias to your shell's startup file:"
+msgstr "Flatpak アプリはシステムにコマンドを追加できません。Flatpak 経由でツールを実行するか、シェルの起動ファイルに次のエイリアスを追加してください:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Show help:"
+msgstr "ヘルプの表示:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Check status:"
+msgstr "ステータスを確認:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe audio:"
+msgstr "音声認識:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe with language:"
+msgstr "音声で音声認識:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "JSON output:"
+msgstr "JSON出力:"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "List models:"
+msgstr "モデル一覧:"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy {name} command"
+msgstr "「{name}」のコマンドをコピー"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native"
@@ -3134,6 +3424,26 @@ msgid "Delete History"
 msgstr "履歴を削除"
 
 #: crates/typewhisper/src/pages/home.rs
+msgid "See Licensing"
+msgstr "ライセンスを確認"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "See licensing on the website"
+msgstr "ウェブサイトでライセンスを確認"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Not Now"
+msgstr "今はしない"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Need commercial license terms?"
+msgstr "商用ライセンス条項が必要ですか？"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Pricing, lifetime options, procurement, and support are clearer on the website."
+msgstr "料金、買い切りオプション、調達、サポートについてはウェブサイトで詳しく確認できます。"
+
+#: crates/typewhisper/src/pages/home.rs
 msgid "View all statistics"
 msgstr "すべての統計を見る"
 
@@ -3190,6 +3500,51 @@ msgstr "認証を待っています…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "{percent}%"
 msgstr "{percent}%"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Refresh Status"
+msgstr "状態を更新"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Deactivate on This Device…"
+msgstr "このデバイスで無効にする…"
+
+#. Leave {suffix} as it is.
+#: crates/typewhisper/src/pages/license.rs
+msgid "Key ending in {suffix}"
+msgstr "末尾が {suffix} のキー"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "License Key"
+msgstr "ライセンスキー"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Activate"
+msgstr "有効化"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Enter a commercial or supporter key from your purchase email. TypeWhisper detects which kind it is."
+msgstr "購入時のメールに記載された商用キーまたはサポーターキーを入力してください。TypeWhisper が種類を判別します。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "See Plans"
+msgstr "プランを見る"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Prices, lifetime licenses and what each plan includes, on the TypeWhisper website."
+msgstr "料金、ライフタイムライセンス、各プランの内容を TypeWhisper のウェブサイトで確認できます。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Manage Purchases"
+msgstr "購入の管理"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Subscriptions, invoices and your keys, in Polar's customer portal."
+msgstr "サブスクリプション、請求書、キーを Polar のカスタマーポータルで管理できます。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Plans and Purchases"
+msgstr "プランと購入"
 
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Input Device"
@@ -3485,6 +3840,70 @@ msgstr "エンジンとして選択できません。"
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"
 msgstr "互換性なし"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Sync Dictionary & Snippets"
+msgstr "辞書とスニペットを同期"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Keeps your personal terms and text snippets available across your devices."
+msgstr "個人用の用語とテキストスニペットを複数のデバイスで利用できます。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Learn from Corrections"
+msgstr "修正から学習"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Remembers confident edits after insertion and improves future text."
+msgstr "挿入後の確実な修正を記憶し、今後の文章を改善します。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Speaker Detection"
+msgstr "話者検出"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "See who said what in recordings and transcribed files."
+msgstr "録音や文字起こししたファイルで、誰が何を話したかを確認できます。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Meeting Automation"
+msgstr "ミーティング自動化"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Reminds you before a scheduled meeting or starts recording automatically when you join."
+msgstr "予定したミーティングの前に通知するか、参加時に自動で録音を開始します。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium access"
+msgstr "Premiumアクセス"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Manage License…"
+msgstr "ライセンスを管理…"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features"
+msgstr "Premium 機能"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features come to Linux one at a time. An active commercial license unlocks each one as it arrives."
+msgstr "Premium 機能は Linux に順次追加されます。有効な商用ライセンスがあれば、追加され次第それぞれ利用できます。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Coming later"
+msgstr "今後対応"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Not unlocked"
+msgstr "未解除"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Supporter active · Premium not unlocked"
+msgstr "サポーター有効 · Premium未解除"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Commercial license active"
+msgstr "商用ライセンスが有効"
 
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"

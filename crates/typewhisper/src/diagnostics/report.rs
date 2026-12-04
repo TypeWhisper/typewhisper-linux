@@ -65,6 +65,9 @@ const SETTINGS: &[&str] = &[
     settings::SETUP_WIZARD_COMPLETED,
     settings::DIAGNOSTIC_LOG_ENABLED,
     settings::DIAGNOSTIC_LOG_RETENTION_DAYS,
+    settings::API_SERVER_ENABLED,
+    settings::API_SERVER_PORT,
+    settings::API_SERVER_REQUIRES_AUTHENTICATION,
 ];
 
 /// The known settings that are set, by key.
@@ -344,6 +347,8 @@ mod tests {
                 "selectedLanguage": "de",
                 "modelAutoUnloadSeconds": 300,
                 "preserveClipboard": true,
+                "apiServerEnabled": true,
+                "apiServerPort": 8979,
                 "selectedModelId": "my model with spaces",
                 "terminalAppBundleIdentifiers": ["org.gnome.Ptyxis"],
                 "plugin.com.typewhisper.groq.apiKeyHint": "secret",
@@ -360,6 +365,8 @@ mod tests {
                 "selectedLanguage": "de",
                 "preserveClipboard": true,
                 "modelAutoUnloadSeconds": 300,
+                "apiServerEnabled": true,
+                "apiServerPort": 8979,
             })
         );
         std::fs::remove_dir_all(dir).unwrap();
