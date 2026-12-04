@@ -894,8 +894,12 @@ fn watch(shared: &Shared, child: &Mutex<Child>, mut waiting: Option<Waiting>) {
 ///
 /// A plugin that sleeps, blocks or deadlocks does not wait for a CPU, and one
 /// that loops on cores that nothing else needs hardly does, so both run out
-/// of time as before. The deadline moves to [`Armed::latest`] at most. Where
-/// the kernel does not count the waits, the limits run in wall time.
+/// of time as before. The deadline moves to [`Armed::latest`] at most.
+///
+/// Where the kernel does not count the waits, the limits run in wall time: a
+/// kernel without `CONFIG_SCHED_INFO` has no `schedstat`, and one before 5.14
+/// without schedstats or delay accounting writes zeros. Distribution kernels
+/// count them.
 struct Waiting {
     read: WaitReader,
     pid: u32,
@@ -1799,8 +1803,11 @@ mod tests {
 
     #[test]
     fn a_background_plugin_on_a_busy_cpu_is_not_stopped() {
-        // Without the kernel's count of the waits the limit is wall time.
-        if !Path::new("/proc/thread-self/schedstat").exists() {
+        // Without the kernel's count of the waits the limit is wall time. A
+        // kernel that does not count them writes zeros, see `Waiting`.
+        let counted = std::fs::read_to_string("/proc/thread-self/schedstat")
+            .is_ok_and(|schedstat| schedstat.trim() != "0 0 0");
+        if !counted {
             return;
         }
         // The loop next to the plugin runs at the test's priority, which
