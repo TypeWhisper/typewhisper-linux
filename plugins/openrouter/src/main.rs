@@ -508,4 +508,77 @@ mod tests {
         assert_eq!(error["data"]["detail"], "Insufficient credits");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn keeps_the_effort_of_a_model_that_takes_every_effort() {
+        use tw_cloud_llm::Service;
+        // OpenRouter's list says `null`: the model takes every effort.
+        let listed = json!({"data": [
+            {"id": "some/thinker", "name": "Some: Thinker",
+             "architecture": {"modality": "text->text"},
+             "reasoning": {"supported_efforts": null, "default_effort": "medium"}}
+        ]});
+        let (url, received) = fake_service(vec![
+            ok(listed),
+            ok(json!({"choices": [{"message": {"content": "Eins."}, "finish_reason": "stop"}]})),
+            ok(json!({"choices": [{"message": {"content": "Zwei."}, "finish_reason": "stop"}]})),
+        ]);
+        let fetched = language_models::OpenRouterModels::at(&format!("{url}/api/v1"))
+            .fetch_models("sk-or-test")
+            .unwrap()
+            .unwrap();
+        received.recv().unwrap();
+        let kept: Vec<Value> = fetched
+            .iter()
+            .map(|m| {
+                json!({"id": m.id, "name": m.name, "efforts": m.efforts,
+                       "defaultEffort": m.default_effort})
+            })
+            .collect();
+        let dir = data_dir("every-effort", json!(kept));
+        let mut plugin = with_language_models(&url);
+        let process = |params: Value| (tw_plugin_protocol::LLM_PROCESS, params);
+        let replies = cloud::testing::exchange(
+            &mut plugin,
+            &[
+                (
+                    "initialize",
+                    json!({"protocolVersion": 1, "dataDir": dir.to_str().unwrap()}),
+                ),
+                (
+                    tw_plugin_protocol::SETTINGS_UPDATE,
+                    json!({"values": {"selectedLLMModel": "some/thinker",
+                                      "reasoningEfforts": {"some/thinker": "xhigh"}},
+                           "secrets": {"api-key": "sk-or-test"}}),
+                ),
+                process(json!({"providerId": "OpenRouter", "model": "some/thinker",
+                               "effort": "max", "systemPrompt": "Fix it.", "userText": "eins"})),
+                process(
+                    json!({"providerId": "OpenRouter", "systemPrompt": "Fix it.",
+                           "userText": "zwei"}),
+                ),
+            ],
+        );
+        // The host keeps a workflow's effort the model lists.
+        let provider = &tw_plugin_protocol::LlmProvider::list(&replies[1]["result"])[0];
+        let efforts: Vec<&str> = provider
+            .efforts_for(Some("some/thinker"))
+            .unwrap()
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(
+            efforts,
+            ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(provider.models[0].default_effort.as_deref(), Some("xhigh"));
+        // The plugin sends the workflow's effort, else the saved one.
+        assert_eq!(replies[2]["result"], json!({"text": "Eins."}));
+        let request = sent(&received.recv().unwrap());
+        assert_eq!(request["reasoning"], json!({"effort": "max"}));
+        assert_eq!(replies[3]["result"], json!({"text": "Zwei."}));
+        let request = sent(&received.recv().unwrap());
+        assert_eq!(request["reasoning"], json!({"effort": "xhigh"}));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

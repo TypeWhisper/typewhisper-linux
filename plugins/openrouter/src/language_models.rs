@@ -37,8 +37,9 @@ const MODELS: &[Model] = &[
     },
 ];
 
-/// The efforts the macOS plugin knows, lowest first. Others in the list are
-/// left out rather than shown as raw IDs.
+/// The efforts the macOS plugin knows, lowest first, which are also all
+/// those OpenRouter takes. Others in the list are left out rather than shown
+/// as raw IDs.
 const EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// Words in the IDs of models without a modality that do not write text, as
@@ -185,18 +186,8 @@ fn text_models(json: &Value) -> Vec<FetchedModel> {
         .filter_map(|model| {
             let id = model["id"].as_str()?;
             let name = model["name"].as_str().unwrap_or(id);
-            let listed: Vec<&str> = model["reasoning"]["supported_efforts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
             Some(FetchedModel {
-                efforts: EFFORTS
-                    .iter()
-                    .filter(|effort| listed.contains(effort))
-                    .map(|effort| (*effort).to_owned())
-                    .collect(),
+                efforts: efforts(&model["reasoning"]),
                 default_effort: model["reasoning"]["default_effort"]
                     .as_str()
                     .map(str::to_owned),
@@ -219,6 +210,29 @@ fn text_models(json: &Value) -> Vec<FetchedModel> {
     });
     models.dedup_by(|a, b| a.id == b.id);
     models
+}
+
+/// The efforts a model's reasoning entry offers, lowest first, as OpenRouter
+/// documents `supported_efforts`: without it, none; `null`, all of them; else
+/// those it lists. A model that must reason does not take `none`.
+fn efforts(reasoning: &Value) -> Vec<String> {
+    let listed: Vec<&str> = match reasoning.get("supported_efforts") {
+        None => return Vec::new(),
+        Some(Value::Null) => EFFORTS.to_vec(),
+        Some(listed) => listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect(),
+    };
+    let mandatory = reasoning["mandatory"].as_bool() == Some(true);
+    EFFORTS
+        .iter()
+        .filter(|effort| listed.contains(effort))
+        .filter(|effort| !(mandatory && **effort == "none"))
+        .map(|effort| (*effort).to_owned())
+        .collect()
 }
 
 /// A model that answers with text: its modality says so, or without one, its
@@ -278,6 +292,30 @@ mod tests {
                 (true, Some(128_000), Some(400_000)),
                 (false, None, None)
             ]
+        );
+    }
+
+    #[test]
+    fn tells_efforts_left_out_from_all_efforts() {
+        let offered = |reasoning: Value| efforts(&reasoning);
+        // No reasoning entry, or one without `supported_efforts`: none.
+        assert!(offered(Value::Null).is_empty());
+        assert!(offered(json!({"mandatory": true})).is_empty());
+        // `null`: every effort OpenRouter takes.
+        assert_eq!(
+            offered(json!({"supported_efforts": null})),
+            ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+        );
+        // A model that must reason does not take `none`.
+        assert_eq!(
+            offered(json!({"supported_efforts": null, "mandatory": true})),
+            ["minimal", "low", "medium", "high", "xhigh", "max"]
+        );
+        // An empty list: none; a list: those it names, lowest first.
+        assert!(offered(json!({"supported_efforts": []})).is_empty());
+        assert_eq!(
+            offered(json!({"supported_efforts": ["high", "medium", "low", "minimal"]})),
+            ["minimal", "low", "medium", "high"]
         );
     }
 
