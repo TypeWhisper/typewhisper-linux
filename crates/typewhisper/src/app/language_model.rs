@@ -763,20 +763,30 @@ async fn relist(app: &Rc<App>, keys: bool) -> (Vec<Provider>, Option<String>) {
         let found = list(app.as_ref(), generation, keys).await;
         keyring = keyring.or_else(|| found.keyring.clone());
         let failed = found.failed();
-        let mut models = app.language_models.borrow_mut();
-        if models.generation == generation {
+        let kept = {
+            let mut models = app.language_models.borrow_mut();
             let models = &mut *models;
-            providers = merge_listing(
-                models.providers.as_deref(),
-                &mut models.observed,
-                found,
-                began,
-            );
-            models.providers = Some(providers.clone());
-            models.incomplete = failed.then(Instant::now);
+            if models.generation == generation {
+                providers = merge_listing(
+                    models.providers.as_deref(),
+                    &mut models.observed,
+                    found,
+                    began,
+                );
+                models.providers = Some(providers.clone());
+                models.incomplete = failed.then(Instant::now);
+                true
+            } else {
+                providers = found.providers();
+                false
+            }
+        };
+        if kept {
+            // Before a request that asked for the list picks its language
+            // model.
+            super::workflows::providers_listed(app);
             break;
         }
-        providers = found.providers();
     }
     (providers, keyring)
 }
@@ -1560,12 +1570,17 @@ async fn choose_for(
     providers: &mut Vec<Provider>,
     wanted: &Wanted,
 ) -> Result<(Provider, Option<String>, Option<String>), Stop> {
-    let default = super::workflows::default_model(app);
+    // The providers were listed, maybe a while ago, and the default may
+    // have changed since: the recommended language model becomes the
+    // default one first, if it is still to.
+    super::workflows::providers_listed(app);
+    let mut default = super::workflows::default_model(app);
     let chosen = request.provider_id.as_deref();
-    let default_id = default.as_ref().map(|d| d.provider_id.as_str());
-    let choice =
-        |providers: &[Provider]| choose(providers, chosen, default_id, |p| refusal(app, p));
-    let mut found = choice(providers);
+    let choice = |providers: &[Provider], default: Option<&ModelChoice>| {
+        let default = default.map(|d| d.provider_id.as_str());
+        choose(providers, chosen, default, |p| refusal(app, p))
+    };
+    let mut found = choice(providers, default.as_ref());
     // Listed without the keyring, a provider that needs a key does not know
     // it has one; the first that is ready may be one of them. The keyring
     // may ask to be unlocked, once.
@@ -1575,8 +1590,12 @@ async fn choose_for(
         if !wanted() {
             return Err(NOT_WANTED.to_owned().into());
         }
-        found = choice(providers);
+        // With its key, the recommended language model's provider may be
+        // ready now, and the list made it the default one.
+        default = super::workflows::default_model(app);
+        found = choice(providers, default.as_ref());
     }
+    let default_id = default.as_ref().map(|d| d.provider_id.as_str());
     let provider = match found {
         Ok(provider) => provider,
         Err(Some(refusal)) => return Err(refusal.text().into()),

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 use tw_platform::i18n::{n_, tr, tr_with};
-use tw_platform::settings;
+use tw_platform::settings::{self, Settings};
 use tw_plugin_protocol::Temperature;
 use tw_workflows::{
     self as wf, ModelChoice, PromptContext, TemperatureSetting, Template, TriggerKind, Workflow,
@@ -493,51 +493,81 @@ fn show_default_model(app: &App) {
     app.filling_pickers.set(false);
 }
 
+/// The language models were listed, also for a request that then picks
+/// one: the recommended language model may become the default one now, as
+/// macOS applies it once the plugins are loaded, so that the request
+/// already uses it. The rows show it when it did.
+pub(super) fn providers_listed(app: &App) {
+    if apply_recommendation(app) {
+        show_default_model(app);
+    }
+}
+
 /// Saves the recommended language model as the default one, once, as on
-/// macOS: for a user who kept the app's own default, once its provider is
-/// set up, and the user can change it then. See
-/// [`wf::keeps_built_in_default`].
-fn apply_recommendation(app: &App) {
-    {
-        let settings = app.settings.borrow();
-        if settings.bool(settings::MANAGED_LLM_RECOMMENDATION_APPLIED, false)
-            || !wf::keeps_built_in_default(
-                settings.value(wf::DEFAULT_MODELS),
-                settings.value(wf::DEFAULT_MODEL_AUTOMATIC),
-            )
-        {
-            return;
+/// macOS: see [`recommendation_values`]. True when it did.
+fn apply_recommendation(app: &App) -> bool {
+    if !recommendation_pending(&app.settings.borrow()) {
+        return false;
+    }
+    let recommended = language_model::recommended(app);
+    let Some(values) = recommendation_values(&app.settings.borrow(), recommended, new_id()) else {
+        return false;
+    };
+    match app.settings.borrow_mut().set_values(values) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("typewhisper: the recommended language model could not be saved: {error}");
+            false
         }
     }
-    // A provider that is not set up would fail every request; a later
-    // change of the language models tries again.
-    let Some(Ok((provider, model))) = language_model::recommended(app) else {
-        return;
-    };
+}
+
+/// Whether the recommended language model may still become the default
+/// one: it never did, and the user kept the app's own default, see
+/// [`wf::keeps_built_in_default`].
+fn recommendation_pending(settings: &Settings) -> bool {
+    !settings.bool(settings::MANAGED_LLM_RECOMMENDATION_APPLIED, false)
+        && wf::keeps_built_in_default(
+            settings.value(wf::DEFAULT_MODELS),
+            settings.value(wf::DEFAULT_MODEL_AUTOMATIC),
+        )
+}
+
+/// The settings that make the recommended language model, `recommended` as
+/// it resolves among the providers listed, the default one with the entry
+/// ID `id`, as on macOS: once, for a user who kept the app's own default,
+/// and once its provider is set up, as one that is not would fail every
+/// request. The user can change it then. `None` when it does not apply now;
+/// a later list of the language models tries again.
+fn recommendation_values(
+    settings: &Settings,
+    recommended: Option<Result<(Provider, String), crate::managed::Refusal>>,
+    id: String,
+) -> Option<Vec<(&'static str, serde_json::Value)>> {
+    if !recommendation_pending(settings) {
+        return None;
+    }
+    let (provider, model) = recommended?.ok()?;
     if !provider.info.ready {
-        return;
+        return None;
     }
     let choice = ModelChoice {
-        id: new_id(),
+        id,
         provider_id: provider.info.id,
         model_id: Some(model),
         effort_id: None,
     };
-    let list = {
-        let settings = app.settings.borrow();
-        wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice)
-    };
-    let saved = app.settings.borrow_mut().set_values(vec![
-        (wf::DEFAULT_MODELS, list),
+    Some(vec![
+        (
+            wf::DEFAULT_MODELS,
+            wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice),
+        ),
         (wf::DEFAULT_MODEL_AUTOMATIC, serde_json::Value::Null),
         (
             settings::MANAGED_LLM_RECOMMENDATION_APPLIED,
             serde_json::Value::Bool(true),
         ),
-    ]);
-    if let Err(error) = saved {
-        eprintln!("typewhisper: the recommended language model could not be saved: {error}");
-    }
+    ])
 }
 
 /// Saves the default model the rows show. `model` when only its model changed.
@@ -854,6 +884,86 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_recommended_language_model_is_saved_before_a_request_picks_one() {
+        use super::language_model::tests::of_plugin;
+        use crate::managed::Refusal;
+        let temp = TempDir::new("recommended");
+        let open_settings = |name: &str| Settings::load_from(temp.0.join(name));
+        let claude = of_plugin("Claude", "com.typewhisper.claude");
+        let groq = of_plugin("Groq", "com.typewhisper.groq");
+        let providers = [claude, groq.clone()];
+        let model = "llama-3.3-70b-versatile";
+        let recommended = |provider: &Provider| Some(Ok((provider.clone(), model.to_owned())));
+        let default_of = |settings: &Settings| {
+            wf::default_model(
+                settings.value(wf::DEFAULT_MODELS),
+                settings.value(wf::DEFAULT_MODEL_AUTOMATIC),
+            )
+        };
+        let picked = |settings: &Settings| {
+            let default = default_of(settings);
+            let default = default.as_ref().map(|d| d.provider_id.as_str());
+            language_model::resolve(&providers, None, default).map(|p| p.info.id.clone())
+        };
+        // Without a default of the user's, Automatic picks the first
+        // provider that is ready.
+        let mut fresh = open_settings("fresh.json");
+        assert_eq!(picked(&fresh), Some("Claude".to_owned()));
+        // Once the providers are listed, the recommendation is saved, so
+        // the request picks it, with its model.
+        let values = recommendation_values(&fresh, recommended(&groq), "1".to_owned()).unwrap();
+        fresh.set_values(values).unwrap();
+        assert_eq!(picked(&fresh), Some("Groq".to_owned()));
+        let default = default_of(&fresh).unwrap();
+        assert_eq!(default.model_id.as_deref(), Some(model));
+        assert!(fresh.bool(settings::MANAGED_LLM_RECOMMENDATION_APPLIED, false));
+        assert!(!recommendation_pending(&fresh));
+        // Saved to disk, so a later start keeps it.
+        let reread = open_settings("fresh.json");
+        assert_eq!(picked(&reread), Some("Groq".to_owned()));
+        // Once only, also after the user goes back to the app's default.
+        fresh
+            .set_values(vec![(wf::DEFAULT_MODELS, serde_json::json!([]))])
+            .unwrap();
+        assert_eq!(
+            recommendation_values(&fresh, recommended(&groq), "2".to_owned()),
+            None
+        );
+        // Not while its provider is not set up, nor for a pair that cannot
+        // be used or providers that are not listed yet: a later list tries
+        // again.
+        let waiting = open_settings("waiting.json");
+        let mut unready = groq.clone();
+        unready.info.ready = false;
+        assert_eq!(
+            recommendation_values(&waiting, recommended(&unready), "3".to_owned()),
+            None
+        );
+        assert_eq!(
+            recommendation_values(
+                &waiting,
+                Some(Err(Refusal::LlmModelMissing)),
+                "3".to_owned()
+            ),
+            None
+        );
+        assert_eq!(recommendation_values(&waiting, None, "3".to_owned()), None);
+        assert!(recommendation_pending(&waiting));
+        // Not for a user who chose Automatic.
+        let mut automatic = open_settings("automatic.json");
+        automatic
+            .set_values(vec![(
+                wf::DEFAULT_MODEL_AUTOMATIC,
+                serde_json::Value::Bool(true),
+            )])
+            .unwrap();
+        assert_eq!(
+            recommendation_values(&automatic, recommended(&groq), "4".to_owned()),
+            None
+        );
     }
 
     #[test]
