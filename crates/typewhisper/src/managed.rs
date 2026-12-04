@@ -170,16 +170,6 @@ impl Pair {
             None => (&self.provider, None),
         }
     }
-
-    /// Whether the language model pair names the provider with this ID and
-    /// name of the plugin `plugin`, in any letter case. A pair that names
-    /// only the plugin names each of its providers here; it applies only to
-    /// a plugin with one, which the app checks with the providers listed.
-    pub fn names_llm_provider(&self, plugin: &str, id: &str, name: &str) -> bool {
-        let (named, provider) = self.components();
-        named.eq_ignore_ascii_case(plugin)
-            && provider.is_none_or(|p| p.eq_ignore_ascii_case(id) || p.eq_ignore_ascii_case(name))
-    }
 }
 
 /// What the managed settings of one snapshot allow.
@@ -484,29 +474,23 @@ impl Restrictions {
             .or_else(|| self.cloud_text(locality))
     }
 
-    /// Why a workflow's text may not go to the provider with this ID and
-    /// name of this plugin, with this `model`, right before it is sent:
-    /// [`Self::llm`], and while a pair is enforced any other provider or
-    /// model, also none, which leaves the model to the provider. As the
-    /// enforced pair's check on macOS before a request is sent. A blocked
-    /// pair refuses every request.
+    /// Why a workflow's text may not go to the language model provider
+    /// `provider` of this plugin right before it is sent: [`Self::llm`],
+    /// and a blocked pair refuses every request. An enforced pair lets text
+    /// go only to the provider and model it resolves to among the providers
+    /// listed, which the app checks, as macOS checks a request against the
+    /// resolved pair and not against its text.
     pub fn llm_request(
         &self,
         id: &str,
+        provider: &str,
         locality: &str,
         categories: &[String],
-        (provider, name): (&str, &str),
-        model: Option<&str>,
     ) -> Option<Refusal> {
         if self.llm_pair_blocked {
             return Some(Refusal::Blocked);
         }
-        self.llm(id, provider, locality, categories).or_else(|| {
-            let pair = self.llm_enforced.as_ref()?;
-            let names = pair.names_llm_provider(id, provider, name)
-                && model.is_some_and(|model| model.eq_ignore_ascii_case(&pair.model));
-            (!names).then_some(Refusal::LlmProvider)
-        })
+        self.llm(id, provider, locality, categories)
     }
 
     /// The language model enforced for every workflow, and why it cannot be
@@ -1570,21 +1554,10 @@ mod tests {
             pair("com.typewhisper.claude:").components(),
             ("com.typewhisper.claude", None)
         );
-        let claude = pair("COM.TYPEWHISPER.CLAUDE");
-        assert!(claude.names_llm_provider("com.typewhisper.claude", "Claude", "Claude"));
-        assert!(!claude.names_llm_provider("com.typewhisper.groq", "Groq", "Groq"));
-        // By the provider's ID or its name, as macOS.
-        let profile = pair("com.typewhisper.openai-compatible:LM Studio");
-        let compatible = "com.typewhisper.openai-compatible";
-        assert!(profile.names_llm_provider(compatible, "p1", "LM Studio"));
-        assert!(
-            pair("com.typewhisper.openai-compatible:P1").names_llm_provider(
-                compatible,
-                "p1",
-                "LM Studio"
-            )
+        assert_eq!(
+            pair("com.typewhisper.openai-compatible:LM Studio").components(),
+            ("com.typewhisper.openai-compatible", Some("LM Studio"))
         );
-        assert!(!profile.names_llm_provider(compatible, "p2", "Ollama"));
     }
 
     #[test]
@@ -1664,7 +1637,7 @@ mod tests {
     }
 
     #[test]
-    fn an_enforced_language_model_refuses_every_other_request() {
+    fn an_enforced_language_model_locks_the_choice() {
         let llm = strings(&["llm"]);
         let both = strings(&["transcription", "llm"]);
         let claude = "com.typewhisper.claude";
@@ -1674,28 +1647,13 @@ mod tests {
         }));
         assert!(r.locks_llm());
         assert!(matches!(r.llm_pair(), Some(Ok(pair)) if pair.model == "claude-sonnet-4-6"));
-        let request = |id: &str, provider: (&str, &str), model: Option<&str>| {
-            r.llm_request(id, "cloud", &both, provider, model)
-        };
-        let named = ("Claude", "Claude");
-        assert_eq!(request(claude, named, Some("claude-sonnet-4-6")), None);
-        assert_eq!(request(claude, named, Some("Claude-Sonnet-4-6")), None);
-        // Another model, the provider's own, another provider.
-        assert_eq!(
-            request(claude, named, Some("claude-opus-5")),
-            Some(Refusal::LlmProvider)
-        );
-        assert_eq!(request(claude, named, None), Some(Refusal::LlmProvider));
-        assert_eq!(
-            request(
-                "com.typewhisper.groq",
-                ("Groq", "Groq"),
-                Some("claude-sonnet-4-6")
-            ),
-            Some(Refusal::LlmProvider)
-        );
-        // Other providers stay offered; the pair takes their place.
+        // Other providers stay offered; the pair takes their place, and the
+        // app holds each request to the pair as it resolves.
         assert_eq!(r.llm("com.typewhisper.groq", "Groq", "cloud", &both), None);
+        assert_eq!(
+            r.llm_request("com.typewhisper.groq", "Groq", "cloud", &both),
+            None
+        );
         // The engine is not the pair's.
         assert!(!r.locks_engine());
         assert!(!r.engines_differ(&Restrictions::default()));
@@ -1706,13 +1664,7 @@ mod tests {
             "AllowCloudTextProcessing": false,
         }));
         assert_eq!(
-            r.llm_request(
-                claude,
-                "cloud",
-                &llm,
-                ("Claude", "Claude"),
-                Some("claude-sonnet-4-6")
-            ),
+            r.llm_request(claude, "Claude", "cloud", &llm),
             Some(Refusal::CloudText)
         );
     }
@@ -1720,7 +1672,6 @@ mod tests {
     #[test]
     fn an_incomplete_language_model_pair_refuses_every_request() {
         let both = strings(&["transcription", "llm"]);
-        let groq = ("Groq", "Groq");
         for broken in [
             json!({"LlmProviderId": "com.typewhisper.groq"}),
             json!({"LlmProviderId": "com.typewhisper.groq", "LlmModelId": 1}),
@@ -1729,13 +1680,13 @@ mod tests {
             assert!(r.locks_llm());
             assert_eq!(r.llm_pair(), Some(Err(Refusal::Blocked)));
             assert_eq!(
-                r.llm_request("com.typewhisper.groq", "cloud", &both, groq, Some("llama")),
+                r.llm_request("com.typewhisper.groq", "Groq", "cloud", &both),
                 Some(Refusal::Blocked)
             );
         }
         let unreadable = Restrictions::new(&validate(Reading::Unreadable("x".to_owned())));
         assert_eq!(
-            unreadable.llm_request("local.llm", "local", &strings(&["llm"]), ("L", "L"), None),
+            unreadable.llm_request("local.llm", "L", "local", &strings(&["llm"])),
             Some(Refusal::Blocked)
         );
     }
@@ -1755,10 +1706,9 @@ mod tests {
         assert_eq!(
             r.llm_request(
                 "com.typewhisper.claude",
+                "Claude",
                 "cloud",
-                &strings(&["llm"]),
-                ("Claude", "Claude"),
-                None
+                &strings(&["llm"])
             ),
             None
         );

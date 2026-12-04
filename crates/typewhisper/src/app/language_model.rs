@@ -59,6 +59,13 @@ const NOT_WANTED: &str = "The request is no longer wanted.";
 /// of the moment, so no text goes out with superseded ones. Once the
 /// request went out, a change no longer stops the run. Not shown.
 const CHANGED: &str = "The plugin or its settings changed.";
+/// Why a run stops whose provider or model is no longer the one the
+/// enforced language model resolves to, such as after the managed settings
+/// enforced another: a request that has not gone out starts over, as
+/// [`CHANGED`], and goes where a new one would. Once it went out, its answer
+/// is not used, as macOS refuses a request to another than the enforced
+/// pair. Not shown.
+const OTHER_PAIR: &str = "The enforced language model changed.";
 
 /// Counts the plugins' answers that list their providers. Each is counted
 /// while its plugin's process is held, so per plugin the count follows the
@@ -145,6 +152,11 @@ impl Gate {
         if self.sent && why == CHANGED {
             return;
         }
+        let why = match why.as_str() {
+            OTHER_PAIR if self.sent => Refusal::LlmProvider.text(),
+            OTHER_PAIR => CHANGED.to_owned(),
+            _ => why,
+        };
         self.why.get_or_insert(why);
     }
 
@@ -175,8 +187,6 @@ enum Purpose {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Target {
     provider: String,
-    /// The provider's name, which an enforced pair may name it by.
-    name: String,
     /// `None` leaves it to the provider.
     model: Option<String>,
 }
@@ -1254,27 +1264,59 @@ fn may_use(
 
 /// The plugin with the ID `id` as it is now, when it may run for `purpose`,
 /// and for a workflow's text for its `target`: [`may_use`] for the app's
-/// plugins and managed settings of the moment.
+/// plugins and managed settings of the moment, and [`enforced_allows`] for
+/// the enforced language model as it resolves now. Why not, in the app's
+/// language, or [`CHANGED`] or [`OTHER_PAIR`] when the request is to start
+/// over.
 fn eligible(
     app: &App,
     id: &str,
     purpose: Purpose,
     target: Option<&Target>,
 ) -> Result<InstalledPlugin, String> {
-    may_use(llm_plugins(app), id, |plugin| match (purpose, target) {
+    let restrictions = app.restrictions();
+    let plugin = may_use(llm_plugins(app), id, |plugin| match (purpose, target) {
         (Purpose::List, _) => app.plugin_refusal(&plugin.manifest.id),
         (Purpose::Text, None) => app.text_refusal(plugin),
         (Purpose::Text, Some(target)) => {
             let m = &plugin.manifest;
-            app.restrictions().llm_request(
-                &m.id,
-                &m.locality,
-                &m.categories,
-                (&target.provider, &target.name),
-                target.model.as_deref(),
-            )
+            restrictions.llm_request(&m.id, &target.provider, &m.locality, &m.categories)
         }
-    })
+    })?;
+    if let (Purpose::Text, Some(target)) = (purpose, target)
+        && restrictions.llm_pair().is_some()
+    {
+        enforced_allows(enforced(app), &plugin.manifest.id, target)?;
+    }
+    Ok(plugin)
+}
+
+/// Whether the enforced language model, as it resolves now (`enforced`, see
+/// [`pair_choice`]), lets a workflow's text go to `target`, a provider of
+/// the plugin `plugin_id`. As macOS checks a request against the resolved
+/// pair, and not against its text: only its provider and model may get
+/// the text, and a pair that cannot be used refuses with its reason, such
+/// as one that names a plugin with two providers. Another provider or
+/// model makes the request start over, [`OTHER_PAIR`], and so do providers
+/// that are not known, as after a change, [`CHANGED`], so that the request
+/// is held to the rules a new one is. Only while a pair is enforced.
+fn enforced_allows(
+    enforced: Option<Result<(Provider, String), Refusal>>,
+    plugin_id: &str,
+    target: &Target,
+) -> Result<(), String> {
+    match enforced {
+        Some(Ok((provider, model)))
+            if provider.plugin_id == plugin_id
+                && provider.info.id == target.provider
+                && target.model.as_deref() == Some(model.as_str()) =>
+        {
+            Ok(())
+        }
+        Some(Ok(_)) => Err(OTHER_PAIR.to_owned()),
+        Some(Err(refusal)) => Err(refusal.text()),
+        None => Err(CHANGED.to_owned()),
+    }
 }
 
 /// The plugin with the ID `id` as it is now, held for a run for `purpose`
@@ -1454,13 +1496,19 @@ impl From<String> for Stop {
     }
 }
 
+/// Why a run may not go on: it starts over for [`CHANGED`] and
+/// [`OTHER_PAIR`], and fails for any other reason.
+fn stop_for(why: String) -> Stop {
+    if why == CHANGED || why == OTHER_PAIR {
+        Stop::StartOver
+    } else {
+        Stop::Failed(why)
+    }
+}
+
 /// What the gate of a run that ended says: nothing when it stayed open.
 fn gate_result(why: Option<String>) -> Result<(), Stop> {
-    match why {
-        None => Ok(()),
-        Some(why) if why == CHANGED => Err(Stop::StartOver),
-        Some(why) => Err(Stop::Failed(why)),
-    }
+    why.map_or(Ok(()), |why| Err(stop_for(why)))
 }
 
 /// One go of [`process`].
@@ -1482,10 +1530,10 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
     let effort = effort_for(&provider.info, model.as_deref(), effort);
     let target = Target {
         provider: provider.info.id.clone(),
-        name: provider.info.name.clone(),
         model: model.clone(),
     };
-    let plugin = eligible(app, &provider.plugin_id, Purpose::Text, Some(&target))?;
+    let plugin =
+        eligible(app, &provider.plugin_id, Purpose::Text, Some(&target)).map_err(stop_for)?;
     let llm = LlmRequest {
         provider_id: provider.info.id.clone(),
         model,
@@ -1530,7 +1578,8 @@ async fn attempt(app: &Rc<App>, request: &Request, wanted: &Wanted) -> Result<St
         Purpose::Text,
         Some(target),
         Some(Rc::clone(wanted)),
-    )?;
+    )
+    .map_err(stop_for)?;
     let plugin = as_listed(plugin, held)?;
     let generation = app.language_models.borrow().generation;
     let call = (LLM_PROCESS, params, timeout + PLUGIN_MARGIN);
@@ -2171,6 +2220,140 @@ pub(super) mod tests {
             id(choose(&providers, Some(COMPATIBLE), None, refused)),
             Ok("p1".into())
         );
+    }
+
+    fn target(provider: &str, model: Option<&str>) -> Target {
+        Target {
+            provider: provider.to_owned(),
+            model: model.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_request_goes_only_where_the_enforced_language_model_resolves_to() {
+        let (plugins, providers) = pair_setup();
+        let enforced = |provider: &str, model: &str, listed: bool| {
+            let pair = Pair {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+            };
+            pair_choice(
+                &Restrictions::default(),
+                Ok(&pair),
+                &plugins,
+                |_| true,
+                listed.then_some(providers.as_slice()),
+            )
+        };
+        let ollama = "com.typewhisper.openai-compatible:Ollama";
+        let p2 = target("p2", Some("gemma"));
+        // The profile the pair names by its name, with the model as the
+        // provider lists it.
+        assert_eq!(
+            enforced_allows(enforced(ollama, "GEMMA", true), COMPATIBLE, &p2),
+            Ok(())
+        );
+        // Another profile, another model, or none: the request starts
+        // over and goes where a new one would.
+        let other = Err(OTHER_PAIR.to_owned());
+        assert_eq!(
+            enforced_allows(
+                enforced("com.typewhisper.openai-compatible:p1", "gemma", true),
+                COMPATIBLE,
+                &p2
+            ),
+            other
+        );
+        assert_eq!(
+            enforced_allows(
+                enforced(ollama, "gemma", true),
+                COMPATIBLE,
+                &target("p2", Some("llama"))
+            ),
+            other
+        );
+        assert_eq!(
+            enforced_allows(
+                enforced(ollama, "gemma", true),
+                COMPATIBLE,
+                &target("p2", None)
+            ),
+            other
+        );
+        // The plugin alone, which has two profiles: its ID names p2 too,
+        // but the pair names none of them, so the request is refused as a
+        // new one is.
+        assert_eq!(
+            enforced_allows(enforced(COMPATIBLE, "gemma", true), COMPATIBLE, &p2),
+            Err(Refusal::LlmProviderUnnamed.text())
+        );
+        // Before the providers are listed again, as after a change, the
+        // request starts over.
+        assert_eq!(
+            enforced_allows(enforced(ollama, "gemma", false), COMPATIBLE, &p2),
+            Err(CHANGED.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_waiting_request_is_held_to_the_enforced_language_model_as_it_resolves() {
+        let (plugins, providers) = pair_setup();
+        // The managed settings change to enforce the pair `provider` and
+        // gemma while a request for the profile p2 waits for its plugin.
+        let enforce = |provider: &str| {
+            let pair = Pair {
+                provider: provider.to_owned(),
+                model: "gemma".to_owned(),
+            };
+            let plugins = plugins.clone();
+            let providers = providers.clone();
+            move |runs: &mut Vec<Waiting>| {
+                for run in runs.iter_mut() {
+                    run.plugin_id = COMPATIBLE.to_owned();
+                    run.target = Some(target("p2", Some("gemma")));
+                }
+                refuse_waiting(runs, |run| {
+                    let resolved = pair_choice(
+                        &Restrictions::default(),
+                        Ok(&pair),
+                        &plugins,
+                        |_| true,
+                        Some(&providers),
+                    );
+                    enforced_allows(resolved, &run.plugin_id, run.target.as_ref()?).err()
+                });
+            }
+        };
+        let gate = |change: &dyn Fn(&mut Vec<Waiting>)| {
+            let refused = Refused::default();
+            let mut runs = vec![waiting("cloud", Purpose::Text, &refused, None)];
+            change(&mut runs);
+            gate_result(take_gate(&refused))
+        };
+        let p2 = "com.typewhisper.openai-compatible:p2";
+        // Still the pair's provider and model: the text goes out.
+        let send = enforce(p2);
+        assert_eq!(send_behind_a_slow_request(|_, runs| send(runs)).len(), 2);
+        assert_eq!(gate(&send), Ok(()));
+        // OpenAI Compatible alone, with two profiles: the plugin gets
+        // neither settings nor text, and the request fails for the reason
+        // a new one gets.
+        let unnamed = enforce(COMPATIBLE);
+        assert!(send_behind_a_slow_request(|_, runs| unnamed(runs)).is_empty());
+        assert_eq!(
+            gate(&unnamed),
+            Err(Stop::Failed(Refusal::LlmProviderUnnamed.text()))
+        );
+        // Another profile: nothing goes out, and the request starts over,
+        // to go where a new one would.
+        let other = enforce("com.typewhisper.openai-compatible:p1");
+        assert!(send_behind_a_slow_request(|_, runs| other(runs)).is_empty());
+        assert_eq!(gate(&other), Err(Stop::StartOver));
+        // Once the text went out, it is not sent again, and the answer is
+        // not used.
+        let (noted, gate, _) = change_while_the_plugin_answers(other);
+        assert_eq!(noted.len(), 2);
+        assert_eq!(gate, Err(Stop::Failed(Refusal::LlmProvider.text())));
     }
 
     #[test]
