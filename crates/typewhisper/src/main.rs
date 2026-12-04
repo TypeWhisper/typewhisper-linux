@@ -8,6 +8,7 @@ mod dbusmenu;
 mod diagnostics;
 mod dictionary;
 mod engine_setup;
+mod engine_threads;
 mod error_log_window;
 mod file_queue;
 mod formatting;
@@ -98,14 +99,6 @@ fn main() -> gtk::glib::ExitCode {
         gtk::glib::OptionFlags::NONE,
         gtk::glib::OptionArg::None,
         &tw_platform::i18n::tr("Start without opening the window, as at login"),
-        None,
-    );
-    application.add_main_option(
-        app::FILES_OPTION,
-        gtk::glib::Char::from(0),
-        gtk::glib::OptionFlags::NONE,
-        gtk::glib::OptionArg::None,
-        &tw_platform::i18n::tr("Open File Transcription"),
         None,
     );
     launch::add_options(&application);

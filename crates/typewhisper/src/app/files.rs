@@ -423,7 +423,9 @@ async fn run_batch(app: Rc<App>, run: Run) {
         set_current(&app, id, State::Transcribing);
         let began = Instant::now();
         let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
-        let options = run.options.clone();
+        // Checked with the audio: the dictionary terms stay on the computer
+        // where the managed settings keep text there now.
+        let options = app.sendable_options(&run.engine, run.options.clone());
         let source = run.source.clone();
         let text_languages = run.text_languages.clone();
         let processing = run.processing.clone();
@@ -613,12 +615,13 @@ async fn read(app: &App, run: &Run, id: u64, path: PathBuf) -> Result<Vec<f32>, 
 
 /// Starts the batch's own plugin process with the engine and model of
 /// Dictation, as the engine setup does: its settings and keys, then the
-/// model.
+/// model. The process runs in the background, so a dictation meanwhile gets
+/// the cores first.
 async fn start_plugin(app: &App, run: &Run) -> Result<Plugin, CallError> {
     let engine = run.engine.clone();
     let started = gio::spawn_blocking(move || {
         let data = tw_platform::plugin_data_dir(&engine.manifest.id).map_err(|e| e.to_string())?;
-        PluginProcess::start(&engine, &data, env!("CARGO_PKG_VERSION"))
+        PluginProcess::start_in_background(&engine, &data, env!("CARGO_PKG_VERSION"))
             .map(|(process, _)| process)
             .map_err(|e| e.to_string())
     })

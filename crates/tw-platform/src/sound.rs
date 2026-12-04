@@ -531,62 +531,6 @@ type SfReadfFloat = unsafe extern "C" fn(*mut c_void, *mut f32, i64) -> i64;
 type SfClose = unsafe extern "C" fn(*mut c_void) -> c_int;
 type SfStrerror = unsafe extern "C" fn(*mut c_void) -> *const c_char;
 
-/// A file that libsndfile reads, a block of frames at a time, for files
-/// longer than a sound, such as audio to transcribe.
-pub(crate) struct SoundFile {
-    library: &'static Sndfile,
-    file: *mut c_void,
-    pub(crate) rate: u32,
-    pub(crate) channels: usize,
-}
-
-impl SoundFile {
-    pub(crate) fn open(path: &Path) -> Result<Self, String> {
-        let library = sndfile()?;
-        let name = CString::new(path.as_os_str().as_bytes()).map_err(|e| format!("{e}"))?;
-        let mut info = SfInfo::default();
-        // SAFETY: as in `Clip::from_file`.
-        let file = unsafe { (library.open)(name.as_ptr(), SFM_READ, &mut info) };
-        if file.is_null() {
-            // SAFETY: sf_strerror(NULL) describes the last failed open.
-            let reason = unsafe { CStr::from_ptr((library.strerror)(std::ptr::null_mut())) };
-            return Err(reason.to_string_lossy().into_owned());
-        }
-        // Owns the handle from here on, so that an early return closes it.
-        let mut opened = Self {
-            library,
-            file,
-            rate: 0,
-            channels: 0,
-        };
-        opened.channels = usize::try_from(info.channels)
-            .ok()
-            .filter(|c| (1..=64).contains(c))
-            .ok_or("unsupported number of channels")?;
-        opened.rate = u32::try_from(info.samplerate)
-            .ok()
-            .filter(|r| (1000..=768_000).contains(r))
-            .ok_or("unsupported sample rate")?;
-        Ok(opened)
-    }
-
-    /// Fills `buffer` with interleaved frames; returns how many frames it
-    /// read, 0 at the end. The buffer holds a whole number of frames.
-    pub(crate) fn read(&mut self, buffer: &mut [f32]) -> usize {
-        let frames = (buffer.len() / self.channels.max(1)) as i64;
-        // SAFETY: the buffer holds `frames` frames of `channels` samples.
-        let read = unsafe { (self.library.readf_float)(self.file, buffer.as_mut_ptr(), frames) };
-        read.max(0) as usize
-    }
-}
-
-impl Drop for SoundFile {
-    fn drop(&mut self) {
-        // SAFETY: `file` came from sf_open and is closed once.
-        unsafe { (self.library.close)(self.file) };
-    }
-}
-
 /// The functions of libsndfile the app calls.
 struct Sndfile {
     open: SfOpen,

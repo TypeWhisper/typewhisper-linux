@@ -801,6 +801,27 @@ pub fn default_model(value: Option<&Value>, automatic: Option<&Value>) -> Option
     default_models(value).into_iter().next()
 }
 
+/// The provider ID of macOS's built-in language model, Apple Intelligence,
+/// which its default language models start with.
+pub const APPLE_INTELLIGENCE: &str = "appleIntelligence";
+
+/// Whether the default language model is still the app's own, so that a
+/// recommended one may take its place, as on macOS: Linux shows Automatic,
+/// which the user did not choose (`automatic`, the value of
+/// [`DEFAULT_MODEL_AUTOMATIC`]), and [`DEFAULT_MODELS`], its `value`, is
+/// empty or holds only macOS's own default, Apple Intelligence without a
+/// model.
+pub fn keeps_built_in_default(value: Option<&Value>, automatic: Option<&Value>) -> bool {
+    if automatic.and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    match default_models(value).as_slice() {
+        [] => true,
+        [only] => only.provider_id == APPLE_INTELLIGENCE && only.model_id.is_none(),
+        _ => false,
+    }
+}
+
 /// [`DEFAULT_MODELS`] with its first entry set to `choice`. Linux shows only
 /// the first entry; the others stay as macOS wrote them, and so do fields
 /// of the first one that this version does not know. A new entry gets `id`.

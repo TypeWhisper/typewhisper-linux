@@ -194,7 +194,7 @@ impl WorkflowsPage {
 
     /// Shows the language models workflows can use: `providers` after
     /// "Automatic", the chosen one, and the models of the chosen provider
-    /// after its own default.
+    /// after its own default. `managed` locks the choice and says why.
     pub fn show_models(
         &self,
         providers: &[String],
@@ -202,6 +202,7 @@ impl WorkflowsPage {
         models: &[String],
         model: u32,
         description: &str,
+        managed: Option<&str>,
     ) {
         let mut titles = vec![tr("Automatic")];
         titles.extend(providers.iter().cloned());
@@ -209,8 +210,12 @@ impl WorkflowsPage {
         let mut titles = vec![tr("Provider Default")];
         titles.extend(models.iter().cloned());
         super::set_choices(&self.default_model, &titles, model);
-        self.default_model.set_sensitive(provider > 0);
-        self.default_provider.set_sensitive(!providers.is_empty());
+        let locked = managed.is_some();
+        self.default_model.set_sensitive(provider > 0 && !locked);
+        self.default_provider
+            .set_sensitive(!providers.is_empty() && !locked);
+        self.default_provider
+            .set_subtitle(managed.unwrap_or_default());
         self.models_group.set_description(Some(description));
     }
 }

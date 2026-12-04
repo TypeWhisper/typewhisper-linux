@@ -67,10 +67,10 @@ RPM_MINIMUM_VERSIONS = [
     "(libadwaita >= 1.7 or libadwaita-1-0 >= 1.7)",
 ]
 
-# File Transcription reads files with GStreamer's plugins, which no soname
-# names. Base has the decoding pipeline, Ogg, Vorbis and Opus; Good has WAV,
-# FLAC, MP3, MP4 and Matroska; libav adds AAC and WMA. Fedora and openSUSE
-# name them differently.
+# File Transcription and the HTTP API read files with GStreamer's plugins,
+# which no soname names. Base has the decoding pipeline, Ogg, Vorbis and Opus;
+# Good has WAV, FLAC, MP3, MP4 and Matroska; libav adds AAC and WMA. Fedora
+# and openSUSE name them differently.
 GSTREAMER_DEPENDS = {
     "deb": ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"],
     "rpm": [

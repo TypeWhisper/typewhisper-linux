@@ -209,6 +209,15 @@ impl ServerProfiles {
         *self.rows.borrow_mut() = rows;
     }
 
+    /// The IDs of the profiles, which are the IDs of their language models.
+    pub fn ids(&self) -> Vec<String> {
+        self.profiles
+            .borrow()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
     /// The server URL of a profile.
     pub fn base_url(&self, profile_id: &str) -> Option<String> {
         self.profiles

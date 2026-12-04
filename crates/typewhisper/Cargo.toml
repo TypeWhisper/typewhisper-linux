@@ -19,6 +19,8 @@ tw-licensing.workspace = true
 tw-plugin-host.workspace = true
 tw-plugin-protocol.workspace = true
 tw-openai-compatible.workspace = true
+# Whisper's language names, which cloud plugins may report instead of codes.
+tw-openai-transcription.workspace = true
 tw-plugin-catalog.workspace = true
 tw-workflows.workspace = true
 async-channel = "2"

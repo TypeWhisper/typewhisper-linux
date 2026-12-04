@@ -615,6 +615,36 @@ fn replaces_only_the_first_default_language_model() {
 }
 
 #[test]
+fn a_recommended_language_model_replaces_only_the_apps_own_default() {
+    let keeps = |value: Value, automatic: Option<Value>| {
+        keeps_built_in_default(Some(&value), automatic.as_ref())
+    };
+    // Nothing chosen on Linux, or macOS's own default.
+    assert!(keeps_built_in_default(None, None));
+    assert!(keeps(json!([]), None));
+    assert!(keeps(
+        json!([{"id": "1", "providerId": "appleIntelligence"}]),
+        None
+    ));
+    assert!(keeps(json!([]), Some(Value::Null)));
+    // Automatic chosen on Linux, a model of Apple Intelligence, another
+    // provider or more than one entry.
+    assert!(!keeps(json!([]), Some(json!(true))));
+    assert!(!keeps(
+        json!([{"id": "1", "providerId": "appleIntelligence", "modelId": "x"}]),
+        None
+    ));
+    assert!(!keeps(json!([{"id": "1", "providerId": "Groq"}]), None));
+    assert!(!keeps(
+        json!([
+            {"id": "1", "providerId": "appleIntelligence"},
+            {"id": "2", "providerId": "Groq"}
+        ]),
+        None
+    ));
+}
+
+#[test]
 fn automatic_leaves_the_macos_fallbacks_alone() {
     let stored = json!([
         {"id": "1", "providerId": "Groq"},

@@ -360,6 +360,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Encodes a second and a half of a 440 Hz tone at half scale, stereo at
+    /// 44.1 kHz, with the GStreamer elements in `encoder`.
+    fn encode(path: &Path, encoder: &str) {
+        init().unwrap();
+        let description = format!(
+            "audiotestsrc num-buffers=15 samplesperbuffer=4410 freq=440 volume=0.5 \
+             ! audio/x-raw,rate=44100,channels=2 ! audioconvert ! audioresample \
+             ! {encoder} ! filesink location={}",
+            path.display()
+        );
+        let pipeline = gst::parse::launch(&description).expect(encoder);
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let end = pipeline.bus().unwrap().timed_pop_filtered(
+            gst::ClockTime::from_seconds(30),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        );
+        pipeline.set_state(gst::State::Null).unwrap();
+        assert_eq!(
+            end.map(|m| m.type_()),
+            Some(gst::MessageType::Eos),
+            "{encoder}"
+        );
+    }
+
+    #[test]
+    fn reads_the_compressed_formats_that_libsndfile_read() {
+        let dir = temp_dir("compressed");
+        for (name, encoder) in [
+            ("tone.flac", "flacenc"),
+            ("tone.ogg", "vorbisenc ! oggmux"),
+            ("tone.opus", "opusenc ! oggmux"),
+            ("tone.mp3", "lamemp3enc"),
+        ] {
+            let path = dir.join(name);
+            encode(&path, encoder);
+            let samples = decode(&path, &AtomicBool::new(false), |_| {}).unwrap();
+            let expected = (SAMPLE_RATE as f64 * 1.5) as usize;
+            // Lossy codecs add a frame or two at the edges.
+            assert!(
+                samples.len().abs_diff(expected) < 1600,
+                "{name}: {}",
+                samples.len()
+            );
+            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!((0.4..0.6).contains(&peak), "{name}: {peak}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn stops_when_cancelled() {
         let dir = temp_dir("cancel");

@@ -519,15 +519,15 @@ msgstr "{provider}（不可用）"
 msgid "The plugin of the language model is turned off or no longer installed."
 msgstr "该语言模型的插件已关闭或已不再安装。"
 
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The language model “{provider}” is not available. Choose another one for the workflow."
-msgstr "语言模型“{provider}”不可用。请为该工作流选择其他模型。"
-
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} 的回答中没有任何文本。"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
+msgstr "语言模型“{provider}”不可用。请为该工作流选择其他模型。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
@@ -1109,6 +1109,10 @@ msgstr "在除这些以外的所有应用中运行。"
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Run Test"
 msgstr "运行测试"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Cancel Test"
+msgstr "取消测试"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Insert Example"
@@ -1925,6 +1929,11 @@ msgstr "选择一个条目"
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr "选择一个条目以阅读和编辑文本，或查看其详细信息。"
 
+#. Leave {id} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "No History entry has the ID {id}."
+msgstr "没有 ID 为 {id} 的历史记录条目。"
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
 msgstr "保存更改？"
@@ -2604,6 +2613,46 @@ msgid "Chinese"
 msgstr "中文"
 
 #: crates/typewhisper/src/launch.rs
+msgid "Open the settings window"
+msgstr "打开设置窗口"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Home"
+msgstr "打开首页"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Statistics"
+msgstr "打开统计数据"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Dictionary"
+msgstr "打开词典"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open Snippets"
+msgstr "打开快捷短语"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr "打开历史记录与同步"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History, or the entry with the ID that follows"
+msgstr "打开历史记录，或其后 ID 对应的条目"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the setup wizard"
+msgstr "打开设置向导"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show About TypeWhisper"
+msgstr "显示“关于 TypeWhisper”"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open File Transcription"
+msgstr "打开文件转录"
+
+#: crates/typewhisper/src/launch.rs
 msgid "[FILE…]"
 msgstr "[文件…]"
 
@@ -2612,16 +2661,17 @@ msgid "Open the page with this name, such as dictation or hotkeys"
 msgstr "打开指定名称的页面，例如 dictation 或 hotkeys"
 
 #: crates/typewhisper/src/launch.rs
-msgid "Open History & Sync"
-msgstr "打开历史记录与同步"
-
-#: crates/typewhisper/src/launch.rs
-msgid "Show the setup steps"
-msgstr "显示设置步骤"
+msgid "Open File Transcription with this file"
+msgstr "用此文件打开文件转录"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Files open on File Transcription and cannot be combined with another page."
 msgstr "文件会在文件转录中打开，不能与其他页面同时指定。"
+
+#. Leave {id} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Not a History entry ID: {id}"
+msgstr "不是历史记录条目 ID：{id}"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Choose one page to open."
@@ -2635,10 +2685,6 @@ msgstr "未知页面：{name}。页面：{pages}。"
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
 msgstr "像登录时一样启动，不打开窗口"
-
-#: crates/typewhisper/src/main.rs
-msgid "Open File Transcription"
-msgstr "打开文件转录"
 
 #: crates/typewhisper/src/managed.rs
 msgid "Managed by your organization."
@@ -2683,6 +2729,26 @@ msgstr "你的组织要求的转写提供方已关闭。"
 #: crates/typewhisper/src/managed.rs
 msgid "The transcription model your organization requires is not offered by this provider."
 msgstr "此提供方不提供你的组织要求的转写模型。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this language model provider."
+msgstr "你的组织不允许此语言模型提供方。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is not installed."
+msgstr "你的组织要求的语言模型提供方未安装。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is turned off."
+msgstr "你的组织要求的语言模型提供方已关闭。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization's language model provider does not name one of this plugin's providers."
+msgstr "你的组织指定的语言模型提供方未指明此插件的某个提供方。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model your organization requires is not offered by this provider."
+msgstr "此提供方不提供你的组织要求的语言模型。"
 
 #: crates/typewhisper/src/managed.rs
 msgid "The managed settings could not be read. Managed features wait until they can be read again."

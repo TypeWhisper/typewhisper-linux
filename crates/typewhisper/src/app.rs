@@ -55,6 +55,7 @@ use crate::engine_setup::{
     AutoUnload, CallError, Configured, Effect, Ending, EngineSetup, ForDictation, Found, Idle,
     Input, ModelAction, ModelInfo, ModelState, Outcome, Request, Started, Step,
 };
+use crate::engine_threads;
 use crate::error_log_window::ErrorLogWindow;
 use crate::formatting;
 use crate::hotkeys::{
@@ -153,6 +154,10 @@ thread_local! {
     /// Set at a first start until the first activation, which then opens
     /// the setup wizard instead of the settings.
     static SETUP_DUE: RefCell<Option<Weak<App>>> = const { RefCell::new(None) };
+    /// Set when a start opened a window of its own, History or the setup
+    /// wizard, until the first activation, which then leaves the settings
+    /// closed.
+    static OWN_WINDOW: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The window and the pages whose content the app keeps up to date.
@@ -411,10 +416,12 @@ enum Delivered {
 
 /// With `--background`, as the autostart file starts it, the app starts
 /// without opening its window. When it runs already, that start leaves it as
-/// it is; any other start opens its window, on the page that `--page`,
-/// `--history`, `--setup` or `--files` asks for, or on File Transcription
-/// with the files given. A page or files come first, so that a start with
-/// `--background` and files opens the window as well.
+/// it is; any other start opens its window, on the page that `--page` or an
+/// option of the Windows app such as `--dashboard` asks for, or on File
+/// Transcription with the files given. `--history` and `--setup` open the
+/// History window and the setup wizard instead. A page, a window or files
+/// come first, so that a start with `--background` and files opens the
+/// window as well.
 pub fn handle_local_options(
     application: &adw::Application,
     options: &glib::VariantDict,
@@ -426,25 +433,38 @@ pub fn handle_local_options(
             return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
         }
     };
-    match launch::destination(options, FILES_OPTION, !paths.is_empty()) {
+    match launch::destination(options, &paths) {
         Err(message) => {
             eprintln!("typewhisper: {message}");
             return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
         }
         Ok(Some(Destination::Files)) if !paths.is_empty() => {
             let paths: Vec<gio::File> = paths.iter().map(gio::File::for_commandline_arg).collect();
-            return in_app(application, |application| application.open(&paths, ""));
+            return in_app(application, false, |application| {
+                application.open(&paths, "")
+            });
         }
         Ok(Some(Destination::Files)) => {
-            return in_app(application, |application| {
+            return in_app(application, false, |application| {
                 application.activate_action(files::OPEN_PAGE, None)
             });
         }
         Ok(Some(Destination::Page(page))) => {
-            return in_app(application, |application| {
+            // The setup wizard is a window of its own.
+            let own_window = page == launch::SETUP;
+            return in_app(application, own_window, |application| {
                 application.activate_action(launch::SHOW_PAGE, Some(&page.to_variant()))
             });
         }
+        Ok(Some(Destination::History(id))) => {
+            let id = id.unwrap_or_default();
+            return in_app(application, true, |application| {
+                application.activate_action(launch::SHOW_HISTORY, Some(&id.to_variant()))
+            });
+        }
+        // The window opens as at a start without options, also with
+        // `--background`.
+        Ok(Some(Destination::Settings)) => return std::ops::ControlFlow::Continue(()),
         Ok(None) => {}
     }
     let option = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
@@ -463,14 +483,13 @@ pub fn handle_local_options(
     std::ops::ControlFlow::Continue(())
 }
 
-/// `--files` opens File Transcription, as on Windows.
-pub const FILES_OPTION: &str = "files";
-
 /// Does `request` in the app that runs, or in this one, which then goes on.
 /// Files given are among the options, so GLib leaves opening them to the
-/// app.
+/// app. When `request` opens a window of its own, the activation that
+/// follows in this one leaves the settings closed.
 fn in_app(
     application: &adw::Application,
+    own_window: bool,
     request: impl FnOnce(&adw::Application),
 ) -> std::ops::ControlFlow<glib::ExitCode> {
     if let Err(error) = application.register(gio::Cancellable::NONE) {
@@ -481,6 +500,7 @@ fn in_app(
     if application.is_remote() {
         return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
     }
+    OWN_WINDOW.set(own_window);
     std::ops::ControlFlow::Continue(())
 }
 
@@ -751,6 +771,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if page == window::WORKFLOWS {
                 workflows::shown(&app);
             }
+            if page == window::ADVANCED {
+                managed::shown(&app);
+            }
             if page == window::LICENSE {
                 license::shown(&app);
             }
@@ -906,7 +929,8 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     glib::spawn_future_local(initialize(app, bus));
 }
 
-/// The action that opens the page a start asked for, see `launch`.
+/// The actions that open the page or the History entry a start asked for,
+/// see `launch`.
 fn add_show_page(app: &Rc<App>) {
     let Some(application) = app.ui.window.window.application() else {
         return;
@@ -921,6 +945,16 @@ fn add_show_page(app: &Rc<App>) {
         }
     ));
     application.add_action(&show);
+    let history = gio::SimpleAction::new(launch::SHOW_HISTORY, Some(glib::VariantTy::STRING));
+    history.connect_activate(glib::clone!(
+        #[weak]
+        app,
+        move |_, id| {
+            let id: String = id.and_then(|id| id.get()).unwrap_or_default();
+            show_history(&app, &id);
+        }
+    ));
+    application.add_action(&history);
 }
 
 /// Opens the window on the page `name`. Other programs can ask for it over
@@ -933,11 +967,33 @@ fn show_page(app: &Rc<App>, name: &str) {
     if page == launch::SETUP {
         discover::forget_pending_page(app);
         setup::open(app, crate::setup_wizard::Step::Welcome);
+    } else if page == launch::ABOUT {
+        show_about(app, None);
     } else if window::plugin_of(&page).is_some() {
         app.present(None, None);
         discover::show_plugin_page(app, &page);
     } else {
         app.present(Some(&page), None);
+    }
+}
+
+/// Opens the History window, on the entry `id` unless it is empty. Other
+/// programs can ask for it over the bus as well, so the ID is checked again.
+fn show_history(app: &Rc<App>, id: &str) {
+    if id.is_empty() {
+        usage::open_window(app, None, None);
+    } else if launch::is_entry_id(id) {
+        usage::open_window(app, Some(id), None);
+    } else {
+        eprintln!("typewhisper: {id:?} is no History entry ID");
+    }
+}
+
+/// Opens the settings window with About over it.
+fn show_about(app: &Rc<App>, token: Option<String>) {
+    app.present(None, token);
+    if let Some(application) = app.ui.window.window.application() {
+        application.activate_action("about", None);
     }
 }
 
@@ -1011,12 +1067,18 @@ fn bind_setting(app: &Rc<App>, row: &adw::SwitchRow, key: &'static str, default:
 }
 
 pub fn activate(application: &adw::Application) {
+    let own_window = OWN_WINDOW.replace(false);
     if IN_BACKGROUND.replace(false) {
         return;
     }
     // At the first start the wizard opens first, as on macOS.
     if let Some(app) = SETUP_DUE.take().and_then(|app| app.upgrade()) {
         setup::resume(&app);
+        return;
+    }
+    // The start opened History or the setup wizard, which the settings
+    // would cover.
+    if own_window {
         return;
     }
     // Review windows belong to the app as well; activating it opens the settings.
@@ -1722,7 +1784,8 @@ impl App {
     }
 
     /// What the next dictation asks of the engine: the spoken language and the
-    /// task, as far as the model in use takes them, and the dictionary terms.
+    /// task, as far as the model in use takes them, and the dictionary terms,
+    /// which [`dictation_options`] may leave out where the audio goes.
     /// The text keeps the selected languages also where the engine takes
     /// none.
     fn transcription_options(&self) -> Asked {
@@ -1957,6 +2020,22 @@ impl App {
         )
     }
 
+    /// `options` as they may go with audio to `engine` now, see
+    /// [`crate::managed::Restrictions::sendable_options`]: the dictionary
+    /// terms stay on the computer where the managed settings keep text
+    /// there. File Transcription calls this right before a file's audio goes
+    /// out, as macOS checks in its `transcribe`; dictations, recovered
+    /// recordings and the API's transcriptions go through
+    /// [`dictation_options`].
+    fn sendable_options(
+        &self,
+        engine: &InstalledPlugin,
+        options: TranscriptionOptions,
+    ) -> TranscriptionOptions {
+        self.restrictions()
+            .sendable_options(&engine.manifest.locality, options)
+    }
+
     /// Why the managed settings do not let text go to this plugin now, such
     /// as a dictation to a workflow's language model. Checked right before
     /// the text is sent, as for audio.
@@ -1980,7 +2059,7 @@ impl App {
                 .filter(|_| is_transcription(&page.plugin))
                 .map(|refusal| refusal.text());
             let language_models = restrictions
-                .text(&page.id, &manifest.locality, &manifest.categories)
+                .llm_plugin(&page.id, &manifest.locality, &manifest.categories)
                 .filter(|_| plugin.is_none() && language_model::offers_models(&page.plugin))
                 .map(|refusal| refusal.text());
             page.show_managed(plugin, engine, language_models);
@@ -2365,12 +2444,7 @@ fn choose_from_menu(app: &Rc<App>, id: &str, token: Option<String>) {
         Action::History => usage::open_window(app, None, token),
         Action::Settings => app.present(Some(window::HOME), token),
         Action::ErrorLog => support::show_error_log(app, token),
-        Action::About => {
-            app.present(None, token);
-            if let Some(application) = app.ui.window.window.application() {
-                application.activate_action("about", None);
-            }
-        }
+        Action::About => show_about(app, token),
         Action::Quit => {
             if let Some(application) = app.ui.window.window.application() {
                 application.quit();
@@ -4303,7 +4377,7 @@ async fn load_model(
             &plugin,
             &source,
             "transcription.loadModel",
-            json!({"modelId": model.id, "threads": 4}),
+            json!({"modelId": model.id, "threads": engine_threads::for_local_engine()}),
         )
     })
     .await
@@ -4942,9 +5016,10 @@ async fn transcribe_dictation(
         text_languages,
     } = asked;
     // The managed settings may have changed while the user spoke.
-    if let Some(refused) = dictation_refusal(app) {
-        return (Err(refused), Some(id), None);
-    }
+    let options = match dictation_options(app, options) {
+        Ok(options) => options,
+        Err(refusal) => return (Err(CallError::Failed(refusal.text())), Some(id), None),
+    };
     // The text runs through the steps with the settings and the engine of
     // the moment the model is ready.
     let processing = Processing {
@@ -5100,17 +5175,18 @@ impl Processing {
     }
 }
 
-/// Why the managed settings no longer let a dictation's audio go to the
-/// engine that runs and the model it has loaded, checked right before it is
-/// sent.
-fn dictation_refusal(app: &App) -> Option<CallError> {
-    let (engine, model) = {
-        let setup = app.setup.borrow();
-        let (engine, model) = setup.running()?;
-        (engine.clone(), model.map(str::to_owned))
-    };
-    app.audio_refusal(&engine, model.as_deref())
-        .map(|refusal| CallError::Failed(refusal.text()))
+/// What the managed settings let a dictation send to the engine that runs
+/// and the model it has loaded, checked right before it is sent, see
+/// [`crate::managed::Restrictions::dictation_options`]: why they no longer
+/// let its audio go there, else `options` without the dictionary terms
+/// where these have to stay on the computer.
+fn dictation_options(
+    app: &App,
+    options: TranscriptionOptions,
+) -> Result<TranscriptionOptions, crate::managed::Refusal> {
+    let setup = app.setup.borrow();
+    app.restrictions()
+        .dictation_options(setup.running(), options)
 }
 
 /// The plugin for the dictation that runs, and its ID, once the model the
@@ -5363,14 +5439,16 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         // before the audio goes to the engine, once it is read.
         let ready = samples.and_then(|samples| {
             let (plugin, _) = plugin?;
-            dictation_refusal(&app).map_or(Ok((plugin, samples)), Err)
+            let options = dictation_options(&app, options)
+                .map_err(|refusal| CallError::Failed(refusal.text()))?;
+            Ok((plugin, samples, options))
         });
         let transcribed = match ready {
-            Ok((plugin, samples)) => gio::spawn_blocking(move || -> Result<_, CallError> {
+            Ok((plugin, audio, options)) => gio::spawn_blocking(move || -> Result<_, CallError> {
                 let result = plugin
                     .lock()
                     .map_err(|_| CallError::Lost)?
-                    .transcribe_with(&samples, &options)
+                    .transcribe_with(&audio, &options)
                     .map_err(|e| CallError::from_plugin(e, &source))?;
                 // As on macOS, numbers, dates and times as in every
                 // transcription. Of the other steps for dictations, only the

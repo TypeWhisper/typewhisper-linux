@@ -626,10 +626,13 @@ impl HistoryWindow {
         }
     }
 
-    /// Opens the window, with the entry `id` if it is given.
+    /// Opens the window, with the entry `id` if it is given. An ID that no
+    /// entry has, as one typed on the command line may be, leaves the
+    /// window as it was and says so.
     pub fn present(&self, id: Option<&str>, token: Option<String>) {
-        if let Some(id) = id {
-            if self.entry(id).is_some() && self.position_of(id).is_none() {
+        let known = id.map(|id| self.stored_id(id));
+        if let Some(Some(id)) = &known {
+            if self.position_of(id).is_none() {
                 // Not among the search results: show them all.
                 self.search.set_text("");
                 self.fill_list();
@@ -644,6 +647,27 @@ impl HistoryWindow {
             self.window.set_startup_id(&token);
         }
         self.window.present();
+        if let (Some(id), Some(None)) = (id, known) {
+            self.toast(&tw_platform::i18n::tr_with(
+                "No History entry has the ID {id}.",
+                &[("id", id)],
+            ));
+        }
+    }
+
+    /// The ID of the entry that `id` names, as the entry has it: an ID
+    /// typed on the command line may differ in case.
+    fn stored_id(&self, id: &str) -> Option<String> {
+        let entries = self.entries.borrow();
+        entries
+            .iter()
+            .find(|e| e.record.id == id)
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|e| e.record.id.eq_ignore_ascii_case(id))
+            })
+            .map(|e| e.record.id.clone())
     }
 
     fn entry(&self, id: &str) -> Option<Entry> {
