@@ -15,6 +15,7 @@
 //! version; on a tie a system copy wins.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
@@ -304,6 +305,9 @@ struct Limits {
     /// length of its audio.
     transcribe_base: Duration,
     transcribe_per_audio: u32,
+    /// How often the watchdog of a background plugin reads how long the
+    /// plugin's threads waited for a CPU, see [`Waiting`].
+    wait_check: Duration,
 }
 
 impl Limits {
@@ -321,6 +325,8 @@ impl Limits {
         // also covers a CPU many times slower and a cold first call.
         transcribe_base: Duration::from_secs(30),
         transcribe_per_audio: 1,
+        // A second late at most, against limits of 30 s and more.
+        wait_check: Duration::from_secs(1),
     };
 
     fn of(&self, method: &str) -> Limit {
@@ -370,6 +376,12 @@ const SAMPLE_RATE: u64 = 16_000;
 const MOST_TRANSCRIBE_BASE: Duration = Duration::from_secs(600);
 const MOST_TRANSCRIBE_PER_AUDIO: u32 = 10;
 
+/// A call to a background plugin ends at the latest after this many times
+/// its limit, however long the plugin's threads waited for a CPU. Otherwise
+/// a plugin that loops while other work keeps the cores busy, or that starts
+/// more busy threads than there are cores, would never run out of time.
+const BACKGROUND_STRETCH: u32 = 10;
+
 /// How long the plugin has before the host gives up on it.
 #[derive(Debug, Clone, Copy)]
 enum Limit {
@@ -386,6 +398,35 @@ impl Limit {
             Limit::Total(d) | Limit::Silence(d) => d,
         }
     }
+}
+
+/// Reads how long each thread of the plugin process, by thread ID, has
+/// waited for a CPU so far. [`kernel_waits`] asks the kernel; tests make
+/// their own.
+type WaitReader = Box<dyn FnMut(u32) -> Vec<(u32, Duration)> + Send>;
+
+/// The waits of the threads of process `pid`, as the kernel counts them.
+fn kernel_waits(pid: u32) -> Vec<(u32, Duration)> {
+    thread_waits(&Path::new("/proc").join(pid.to_string()).join("task"))
+}
+
+/// How long each thread under `task_dir`, in the shape of
+/// `/proc/<pid>/task`, has waited for a CPU so far: the second field of its
+/// `schedstat`, the nanoseconds it was ready to run while others ran. Empty
+/// when the kernel does not say.
+fn thread_waits(task_dir: &Path) -> Vec<(u32, Duration)> {
+    let Ok(threads) = std::fs::read_dir(task_dir) else {
+        return Vec::new();
+    };
+    threads
+        .flatten()
+        .filter_map(|thread| {
+            let id = thread.file_name().to_str()?.parse().ok()?;
+            let schedstat = std::fs::read_to_string(thread.path().join("schedstat")).ok()?;
+            let waited = schedstat.split_whitespace().nth(1)?.parse().ok()?;
+            Some((id, Duration::from_nanos(waited)))
+        })
+        .collect()
 }
 
 /// Lets the process run at nice 19. Linux keeps the nice value per thread,
@@ -425,7 +466,7 @@ impl PluginProcess {
         data_dir: &Path,
         host_version: &str,
     ) -> Result<(Self, Value), PluginError> {
-        Self::start_with(plugin, data_dir, host_version, Limits::DEFAULT, false)
+        Self::start_with(plugin, data_dir, host_version, Limits::DEFAULT, None)
     }
 
     /// Starts the plugin like [`Self::start`], at the lowest CPU priority
@@ -433,20 +474,26 @@ impl PluginProcess {
     /// Transcription. Two local engines that each use every core at the same
     /// priority slow each other down many times over; this way the dictation
     /// takes the cores while it runs, and the background work the rest.
+    ///
+    /// The time the plugin's threads wait for a CPU meanwhile does not count
+    /// against its limits, see [`Waiting`].
     pub fn start_in_background(
         plugin: &InstalledPlugin,
         data_dir: &Path,
         host_version: &str,
     ) -> Result<(Self, Value), PluginError> {
-        Self::start_with(plugin, data_dir, host_version, Limits::DEFAULT, true)
+        let waits: WaitReader = Box::new(kernel_waits);
+        Self::start_with(plugin, data_dir, host_version, Limits::DEFAULT, Some(waits))
     }
 
+    /// Starts the plugin in the background when `background` reads its
+    /// threads' waits.
     fn start_with(
         plugin: &InstalledPlugin,
         data_dir: &Path,
         host_version: &str,
         limits: Limits,
-        background: bool,
+        background: Option<WaitReader>,
     ) -> Result<(Self, Value), PluginError> {
         if !plugin.is_compatible() {
             return Err(PluginError::Protocol(
@@ -466,14 +513,15 @@ impl PluginProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        if background {
+        if background.is_some() {
             lowest_priority(&mut command);
         }
         let mut child = command.spawn()?;
         let input = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let waiting = background.map(|read| Waiting::new(read, child.id(), limits.wait_check));
         let child = Arc::new(Mutex::new(child));
-        let watchdog = Watchdog::start(Arc::clone(&child))?;
+        let watchdog = Watchdog::start(Arc::clone(&child), waiting)?;
         let mut process = Self {
             child,
             input,
@@ -704,7 +752,9 @@ impl Drop for PluginProcess {
 }
 
 /// One thread per plugin process that kills the plugin when a deadline passes.
-/// Calls move the deadline; the thread sleeps until it is due.
+/// Calls move the deadline; the thread sleeps until it is due. For a plugin
+/// in the background it also wakes to move the deadline by the time the
+/// plugin waited for a CPU, see [`Waiting`].
 struct Watchdog {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -718,20 +768,35 @@ struct Shared {
 
 #[derive(Default)]
 struct WatchState {
-    deadline: Option<Instant>,
+    armed: Option<Armed>,
+    /// Counts the calls to `arm`.
+    arms: u64,
     /// The watchdog killed the plugin. It stays set, as the process is gone.
     fired: bool,
     stop: bool,
 }
 
+/// The limit of the call that runs.
+#[derive(Debug, Clone, Copy)]
+struct Armed {
+    limit: Duration,
+    /// The plugin is killed once this passes.
+    deadline: Instant,
+    /// How far the time a background plugin waited for a CPU can move the
+    /// deadline, see [`BACKGROUND_STRETCH`].
+    latest: Instant,
+    /// The call to `arm` that set this limit.
+    arm: u64,
+}
+
 impl Watchdog {
-    fn start(child: Arc<Mutex<Child>>) -> io::Result<Self> {
+    fn start(child: Arc<Mutex<Child>>, waiting: Option<Waiting>) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let thread = std::thread::Builder::new()
             .name("plugin-watchdog".into())
             .spawn({
                 let shared = Arc::clone(&shared);
-                move || watch(&shared, &child)
+                move || watch(&shared, &child, waiting)
             })?;
         Ok(Self {
             shared,
@@ -741,12 +806,25 @@ impl Watchdog {
 
     /// Kills the plugin unless `disarm` or another `arm` comes within `limit`.
     fn arm(&self, limit: Duration) {
-        lock(&self.shared.state).deadline = Some(Instant::now() + limit);
+        let now = Instant::now();
+        let deadline = now + limit;
+        let latest = now
+            .checked_add(limit.saturating_mul(BACKGROUND_STRETCH))
+            .unwrap_or(deadline);
+        let mut state = lock(&self.shared.state);
+        state.arms += 1;
+        state.armed = Some(Armed {
+            limit,
+            deadline,
+            latest,
+            arm: state.arms,
+        });
+        drop(state);
         self.shared.changed.notify_one();
     }
 
     fn disarm(&self) {
-        lock(&self.shared.state).deadline = None;
+        lock(&self.shared.state).armed = None;
     }
 
     fn fired(&self) -> bool {
@@ -764,10 +842,10 @@ impl Drop for Watchdog {
     }
 }
 
-fn watch(shared: &Shared, child: &Mutex<Child>) {
+fn watch(shared: &Shared, child: &Mutex<Child>, mut waiting: Option<Waiting>) {
     let mut state = lock(&shared.state);
     while !state.stop {
-        let Some(deadline) = state.deadline else {
+        let Some(mut armed) = state.armed else {
             state = shared
                 .changed
                 .wait(state)
@@ -775,20 +853,107 @@ fn watch(shared: &Shared, child: &Mutex<Child>) {
             continue;
         };
         let now = Instant::now();
-        if now < deadline {
+        let due = match &mut waiting {
+            Some(waiting) => {
+                let due = waiting.check(&mut armed, now);
+                state.armed = Some(armed);
+                due
+            }
+            None => armed.deadline,
+        };
+        if now < due {
             state = shared
                 .changed
-                .wait_timeout(state, deadline - now)
+                .wait_timeout(state, due - now)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
             continue;
         }
-        state.deadline = None;
+        state.armed = None;
         state.fired = true;
         drop(state);
         // The pipes close with the process, so the blocked read or write returns.
         let _ = lock(child).kill();
         state = lock(&shared.state);
+    }
+}
+
+/// The time a background plugin's threads waited for a CPU, which does not
+/// count against its limit. At nice 19 the plugin gets little CPU time while
+/// work at normal priority keeps the cores busy, and a transcription that
+/// finishes in time on idle cores can take many times as long.
+///
+/// The watchdog reads each thread's total wait from the kernel every
+/// [`Limits::wait_check`] and moves the deadline by the longest wait of one
+/// thread since the reading before: an engine's threads wait for each other,
+/// so the one that waits longest holds back the work. The kernel adds a wait
+/// to the total only when the thread gets a CPU again, at nice 19 next to a
+/// busy thread about every 200 ms, so a reading can bring in waiting from
+/// before the one before, or from before the call. The plugin therefore never
+/// has more than its full limit left.
+///
+/// A plugin that sleeps, blocks or deadlocks does not wait for a CPU, and one
+/// that loops on cores that nothing else needs hardly does, so both run out
+/// of time as before. The deadline moves to [`Armed::latest`] at most. Where
+/// the kernel does not count the waits, the limits run in wall time.
+struct Waiting {
+    read: WaitReader,
+    pid: u32,
+    every: Duration,
+    /// Each thread's total wait at the last reading.
+    last: HashMap<u32, Duration>,
+    /// When the waits were read last, during which call to `arm`.
+    read_at: Option<(Instant, u64)>,
+}
+
+impl Waiting {
+    fn new(read: WaitReader, pid: u32, every: Duration) -> Self {
+        Self {
+            read,
+            pid,
+            every,
+            last: HashMap::new(),
+            read_at: None,
+        }
+    }
+
+    /// Reads the waits if it is time and moves the deadline by them. Returns
+    /// when the watchdog looks again, or `now` when the plugin's time is up.
+    /// The watchdog stops the plugin only right after a reading, so that the
+    /// latest wait counts first.
+    fn check(&mut self, armed: &mut Armed, now: Instant) -> Instant {
+        // A new call's time starts now.
+        let same_call = match self.read_at {
+            Some((at, arm)) if arm == armed.arm => {
+                if now < at + self.every {
+                    return at + self.every;
+                }
+                true
+            }
+            _ => false,
+        };
+        let waits: HashMap<u32, Duration> = (self.read)(self.pid).into_iter().collect();
+        if same_call {
+            // A thread started since the last reading has waited only since then.
+            let longest = waits
+                .iter()
+                .map(|(thread, total)| {
+                    let before = self.last.get(thread).copied().unwrap_or_default();
+                    total.saturating_sub(before)
+                })
+                .max()
+                .unwrap_or_default();
+            armed.deadline = (armed.deadline + longest)
+                .min(now + armed.limit)
+                .min(armed.latest);
+        }
+        self.last = waits;
+        self.read_at = Some((now, armed.arm));
+        if now >= armed.deadline {
+            now
+        } else {
+            now + self.every
+        }
     }
 }
 
@@ -1016,7 +1181,7 @@ mod tests {
             "nice > niceness\ncat initialize.frame\nexec cat > /dev/null",
             &[("initialize.frame", response(1, json!({"models": []})))],
         );
-        let (process, _) = start_fake_with(&plugin, &root, FAST, true).unwrap();
+        let (process, _) = start_fake_with(&plugin, &root, FAST, &kernel).unwrap();
         let niceness = std::fs::read_to_string(root.join("fake/niceness")).unwrap();
         assert_eq!(niceness.trim(), "19");
         drop(process);
@@ -1045,6 +1210,7 @@ mod tests {
         download_silence: Duration::from_secs(1),
         transcribe_base: Duration::from_millis(300),
         transcribe_per_audio: 0,
+        wait_check: Duration::from_millis(50),
     };
 
     /// Longer than any test waits, so a plugin still sleeping proves that the
@@ -1088,18 +1254,25 @@ mod tests {
         root: &Path,
         limits: Limits,
     ) -> Result<(PluginProcess, Value), PluginError> {
-        start_fake_with(plugin, root, limits, false)
+        start_fake_with(plugin, root, limits, &|| None)
     }
 
+    /// Starts a fake plugin in the background when `background` gives a
+    /// reader of its waits.
     fn start_fake_with(
         plugin: &InstalledPlugin,
         root: &Path,
         limits: Limits,
-        background: bool,
+        background: &dyn Fn() -> Option<WaitReader>,
     ) -> Result<(PluginProcess, Value), PluginError> {
         for _ in 0..50 {
-            match PluginProcess::start_with(plugin, &root.join("data"), "0.1.0", limits, background)
-            {
+            match PluginProcess::start_with(
+                plugin,
+                &root.join("data"),
+                "0.1.0",
+                limits,
+                background(),
+            ) {
                 Err(PluginError::Io(e)) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -1474,5 +1647,219 @@ mod tests {
         let unchanged = Limits::DEFAULT.with_plugin_request(&json!({"models": []}));
         assert_eq!(unchanged.transcription(minute), Duration::from_secs(90));
         assert_eq!(unchanged.load_model, Limits::DEFAULT.load_model);
+    }
+
+    /// The waits as the kernel counts them, as in the app.
+    fn kernel() -> Option<WaitReader> {
+        Some(Box::new(kernel_waits))
+    }
+
+    /// Made-up waits of a plugin whose engine thread waited for a CPU
+    /// `share` of the time since the plugin started, next to an idle thread.
+    fn waiting(share: f64) -> impl Fn() -> Option<WaitReader> {
+        move || {
+            let started = Instant::now();
+            let read: WaitReader =
+                Box::new(move |_| vec![(1, started.elapsed().mul_f64(share)), (2, Duration::ZERO)]);
+            Some(read)
+        }
+    }
+
+    #[test]
+    fn reads_how_long_each_thread_waited() {
+        let root = temp_root("schedstat");
+        for (thread, schedstat) in [
+            ("100", "5000000 1500000000 12\n"),
+            ("101", "7 0 1\n"),
+            ("102", "garbage\n"),
+            ("self", "1 2 3\n"),
+        ] {
+            std::fs::create_dir_all(root.join(thread)).unwrap();
+            std::fs::write(root.join(thread).join("schedstat"), schedstat).unwrap();
+        }
+        std::fs::create_dir_all(root.join("103")).unwrap();
+        let mut waits = thread_waits(&root);
+        waits.sort_unstable();
+        assert_eq!(
+            waits,
+            [(100, Duration::from_millis(1500)), (101, Duration::ZERO)]
+        );
+        assert!(thread_waits(&root.join("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_background_plugin_gets_the_time_it_waited_for_a_cpu() {
+        let root = temp_root("waited");
+        // The model loads in 1.2 s, four times its limit.
+        let plugin = fake_plugin(
+            &root,
+            &format!("cat initialize.frame\nsleep 1.2\ncat loaded.frame\n{HANG}"),
+            &[
+                ("initialize.frame", response(1, json!({}))),
+                ("loaded.frame", response(2, json!({"loaded": true}))),
+            ],
+        );
+        // Busy cores leave it a tenth of the time.
+        let (mut process, _) = start_fake_with(&plugin, &root, FAST, &waiting(0.9)).unwrap();
+        let started = Instant::now();
+        let loaded = process.call("transcription.loadModel", json!({}), &mut |_, _| {});
+        assert_eq!(loaded.unwrap(), json!({"loaded": true}));
+        assert!(started.elapsed() > Duration::from_secs(1));
+        drop(process);
+
+        // In the foreground the limit is wall time, as before.
+        let (mut process, _) = start_fake(&plugin, &root, FAST).unwrap();
+        let loaded = process.call("transcription.loadModel", json!({}), &mut |_, _| {});
+        assert!(
+            matches!(loaded, Err(PluginError::TimedOut(_))),
+            "{loaded:?}"
+        );
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn stops_a_background_plugin_that_sleeps() {
+        let root = temp_root("background-silent");
+        let plugin = fake_plugin(
+            &root,
+            &format!("cat initialize.frame\n{HANG}"),
+            &[("initialize.frame", response(1, json!({})))],
+        );
+        // A plugin that sleeps or deadlocks waits for no CPU.
+        let (mut process, _) = start_fake_with(&plugin, &root, FAST, &waiting(0.0)).unwrap();
+        let started = Instant::now();
+        let loaded = process.call("transcription.loadModel", json!({}), &mut |_, _| {});
+        assert!(
+            matches!(loaded, Err(PluginError::TimedOut(_))),
+            "{loaded:?}"
+        );
+        assert!(started.elapsed() < FAST.load_model * BACKGROUND_STRETCH);
+        assert!(killed(&process));
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn stops_a_background_plugin_that_waits_forever() {
+        let root = temp_root("background-stretch");
+        let plugin = fake_plugin(
+            &root,
+            &format!("cat initialize.frame\n{HANG}"),
+            &[("initialize.frame", response(1, json!({})))],
+        );
+        // A loop on cores that stay busy, or more busy threads than cores.
+        let (mut process, _) = start_fake_with(&plugin, &root, FAST, &waiting(1.0)).unwrap();
+        let started = Instant::now();
+        let loaded = process.call("transcription.loadModel", json!({}), &mut |_, _| {});
+        assert!(
+            matches!(loaded, Err(PluginError::TimedOut(_))),
+            "{loaded:?}"
+        );
+        let stretched = FAST.load_model * BACKGROUND_STRETCH;
+        assert!(started.elapsed() >= stretched);
+        assert!(started.elapsed() < stretched * 2);
+        assert!(killed(&process));
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn stops_a_background_plugin_that_loops() {
+        let root = temp_root("background-loop");
+        let plugin = fake_plugin(
+            &root,
+            "cat initialize.frame\nwhile :; do :; done",
+            &[("initialize.frame", response(1, json!({})))],
+        );
+        let (mut process, _) = start_fake_with(&plugin, &root, FAST, &kernel).unwrap();
+        let started = Instant::now();
+        let loaded = process.call("transcription.loadModel", json!({}), &mut |_, _| {});
+        assert!(
+            matches!(loaded, Err(PluginError::TimedOut(_))),
+            "{loaded:?}"
+        );
+        // On idle cores right after the limit, on busy ones at the latest
+        // after the stretched limit.
+        assert!(started.elapsed() < FAST.load_model * BACKGROUND_STRETCH * 2);
+        assert!(killed(&process));
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// One CPU, for `sched_setaffinity`.
+    fn only_cpu(cpu: usize) -> libc::cpu_set_t {
+        // SAFETY: cpu_set_t is a plain bit set, and all zeros is empty.
+        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        // SAFETY: CPU_SET only writes a bit of `set`.
+        unsafe { libc::CPU_SET(cpu, &mut set) };
+        set
+    }
+
+    #[test]
+    fn a_background_plugin_on_a_busy_cpu_is_not_stopped() {
+        // Without the kernel's count of the waits the limit is wall time.
+        if !Path::new("/proc/thread-self/schedstat").exists() {
+            return;
+        }
+        // The loop next to the plugin runs at the test's priority, which
+        // needs to be well above the plugin's.
+        // SAFETY: getpriority has no preconditions.
+        if unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } > 10 {
+            return;
+        }
+        let root = temp_root("busy-cpu");
+        // The plugin loops until the test lets it answer.
+        let plugin = fake_plugin(
+            &root,
+            "cat initialize.frame\nwhile [ ! -e go ]; do :; done\nexec cat loaded.frame",
+            &[
+                ("initialize.frame", response(1, json!({}))),
+                ("loaded.frame", response(2, json!({"loaded": true}))),
+            ],
+        );
+        let (mut process, _) = start_fake_with(&plugin, &root, FAST, &kernel).unwrap();
+
+        // It shares one CPU with a loop at normal priority, which leaves it
+        // about 1.5 % of that CPU.
+        // SAFETY: sched_getcpu has no preconditions.
+        let cpu = unsafe { libc::sched_getcpu() };
+        let set = only_cpu(usize::try_from(cpu).unwrap_or(0));
+        let pid = lock(&process.child).id() as libc::pid_t;
+        let size = std::mem::size_of::<libc::cpu_set_t>();
+        // SAFETY: `set` is a valid CPU set of `size` bytes.
+        if unsafe { libc::sched_setaffinity(pid, size, &set) } != 0 {
+            return;
+        }
+        let mut busy = Command::new("sh");
+        busy.args(["-c", "while :; do :; done"]);
+        // SAFETY: the closure runs between fork and exec and only calls
+        // sched_setaffinity, which is async-signal-safe.
+        unsafe {
+            busy.pre_exec(move || {
+                libc::sched_setaffinity(0, size, &set);
+                Ok(())
+            });
+        }
+        let mut busy = busy.spawn().unwrap();
+
+        let go = plugin.dir.join("go");
+        let letting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1200));
+            std::fs::write(go, "").unwrap();
+        });
+        let started = Instant::now();
+        let limit = Duration::from_millis(500);
+        let loaded =
+            process.call_with_limit("transcription.loadModel", json!({}), limit, &mut |_, _| {});
+        let elapsed = started.elapsed();
+        let _ = busy.kill();
+        let _ = busy.wait();
+        letting.join().unwrap();
+        assert_eq!(loaded.unwrap(), json!({"loaded": true}));
+        assert!(elapsed > limit * 2, "{elapsed:?}");
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
