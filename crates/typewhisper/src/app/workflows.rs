@@ -388,6 +388,18 @@ fn listed_providers(app: &App) -> Vec<(String, String)> {
     language_model::choices(&known, &saved)
 }
 
+/// The default entry that picking the provider `id` in the rows keeps:
+/// `previous` when `id` names its provider, under either of its IDs, so
+/// that an entry saved by the plugin's ID, as Windows saves it, keeps that
+/// ID, its model and its effort.
+fn kept_by_choice<'a>(
+    known: &[Provider],
+    previous: Option<&'a ModelChoice>,
+    id: &str,
+) -> Option<&'a ModelChoice> {
+    previous.filter(|p| language_model::same(known, &p.provider_id, id))
+}
+
 fn provider(app: &App, id: &str) -> Option<Provider> {
     language_model::find(&language_model::known_providers(app)?, id).cloned()
 }
@@ -479,37 +491,28 @@ fn choose_default(app: &Rc<App>, model: bool) {
     let previous = wf::default_models(app.settings.borrow().value(wf::DEFAULT_MODELS))
         .into_iter()
         .next();
+    let known = language_model::known_providers(app).unwrap_or_default();
     let choice = (page.default_provider.selected() as usize)
         .checked_sub(1)
         .and_then(|i| providers.get(i))
         .map(|(id, _)| {
-            let same = previous.as_ref().is_some_and(|p| p.provider_id == *id);
+            let kept = kept_by_choice(&known, previous.as_ref(), id);
+            let same = kept.is_some();
             let current = provider(app, id);
-            let models = listed_models(
-                current.as_ref(),
-                previous
-                    .as_ref()
-                    .filter(|_| same)
-                    .and_then(|p| p.model_id.as_deref()),
-            );
+            let models = listed_models(current.as_ref(), kept.and_then(|p| p.model_id.as_deref()));
             let model_id = if model && same {
                 (page.default_model.selected() as usize)
                     .checked_sub(1)
                     .and_then(|i| models.get(i))
                     .map(|(id, _)| id.clone())
-            } else if same {
-                previous.as_ref().and_then(|p| p.model_id.clone())
             } else {
-                None
+                kept.and_then(|p| p.model_id.clone())
             };
             ModelChoice {
                 id: new_id(),
-                provider_id: id.clone(),
+                provider_id: kept.map_or_else(|| id.clone(), |p| p.provider_id.clone()),
                 model_id,
-                effort_id: previous
-                    .as_ref()
-                    .filter(|_| same)
-                    .and_then(|p| p.effort_id.clone()),
+                effort_id: kept.and_then(|p| p.effort_id.clone()),
             }
         });
     // Automatic keeps the macOS entries, so that the next one does not
@@ -714,6 +717,33 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn choosing_the_default_provider_again_keeps_an_entry_saved_by_plugin_id() {
+        use super::language_model::tests::of_plugin;
+        let known = [
+            of_plugin("Claude", "com.typewhisper.claude"),
+            of_plugin("Groq", "com.typewhisper.groq"),
+        ];
+        // Saved by Windows, under the plugin's ID.
+        let previous = ModelChoice {
+            id: "1".into(),
+            provider_id: "com.typewhisper.claude".into(),
+            model_id: Some("claude-haiku-4-5".into()),
+            effort_id: Some("low".into()),
+        };
+        // Automatic lists the row under the provider's own ID.
+        assert_eq!(
+            kept_by_choice(&known, Some(&previous), "Claude"),
+            Some(&previous)
+        );
+        assert_eq!(
+            kept_by_choice(&known, Some(&previous), "com.typewhisper.claude"),
+            Some(&previous)
+        );
+        assert_eq!(kept_by_choice(&known, Some(&previous), "Groq"), None);
+        assert_eq!(kept_by_choice(&known, None, "Claude"), None);
+    }
 
     #[test]
     fn text_the_dictionary_left_empty_skips_the_model() {
