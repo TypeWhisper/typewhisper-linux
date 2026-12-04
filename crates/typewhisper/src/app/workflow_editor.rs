@@ -59,22 +59,36 @@ impl Tested {
 /// The editor's test runs. At most one is current: the one the editor
 /// waits for, whose result it shows. A test that was cancelled, or that
 /// ran when the editor closed, is no longer wanted, and its answer is
-/// dropped when it comes.
+/// dropped when it comes. Once the editor closed, no test starts, also not
+/// one whose Run Test click was still queued.
 #[derive(Default)]
 struct TestRuns {
     /// Counts the tests started, so that each has its own number.
     started: Cell<u64>,
     /// The number of the test that runs.
     current: Cell<Option<u64>>,
+    /// Whether the editor closed.
+    closed: Cell<bool>,
 }
 
 impl TestRuns {
-    /// Starts a test and returns its number.
-    fn start(&self) -> u64 {
+    /// Starts a test and returns its number, or nothing once the editor
+    /// closed.
+    fn start(&self) -> Option<u64> {
+        if self.closed.get() {
+            return None;
+        }
         let run = self.started.get() + 1;
         self.started.set(run);
         self.current.set(Some(run));
-        run
+        Some(run)
+    }
+
+    /// Ends the tests when the editor closes: the one that runs is no
+    /// longer wanted, and none starts after.
+    fn close(&self) {
+        self.closed.set(true);
+        self.current.set(None);
     }
 
     /// Whether a test runs.
@@ -868,7 +882,7 @@ impl Editor {
             move |_| {
                 let editor = app.workflow_editor.borrow_mut().take();
                 if let Some(editor) = editor {
-                    editor.tests.cancel();
+                    editor.tests.close();
                 }
                 // A test that waits for its plugin sends no sample.
                 language_model::cancelled(&app);
@@ -1321,7 +1335,10 @@ impl Editor {
                 return;
             }
         };
-        let run = self.tests.start();
+        // The editor may have closed while this test waited to start.
+        let Some(run) = self.tests.start() else {
+            return;
+        };
         self.tested.take();
         self.result.set_visible(false);
         self.refresh();
@@ -1623,7 +1640,7 @@ mod tests {
     fn a_cancelled_test_shows_no_result() {
         let tests = TestRuns::default();
         assert!(!tests.running());
-        let first = tests.start();
+        let first = tests.start().expect("a test starts");
         assert!(tests.running());
         assert!(tests.wants(first));
         // Cancel, or closing the editor: the test is no longer wanted, so
@@ -1635,9 +1652,9 @@ mod tests {
         assert!(!tests.finish(first));
         // A new test starts right away. The first one's answer, which
         // comes later, neither shows nor ends it.
-        let first = tests.start();
+        let first = tests.start().expect("a test starts");
         assert!(tests.cancel());
-        let second = tests.start();
+        let second = tests.start().expect("a test starts");
         assert_ne!(first, second);
         assert!(!tests.finish(first));
         assert!(tests.running());
@@ -1646,6 +1663,15 @@ mod tests {
         assert!(tests.finish(second));
         assert!(!tests.running());
         assert!(!tests.finish(second));
+        // Closing the editor ends the test that runs, and no test starts
+        // after, also one whose click was queued before the editor closed.
+        let third = tests.start().expect("a test starts");
+        tests.close();
+        assert!(!tests.running());
+        assert!(!tests.wants(third));
+        assert!(!tests.finish(third));
+        assert_eq!(tests.start(), None);
+        assert!(!tests.running());
     }
 
     #[test]
