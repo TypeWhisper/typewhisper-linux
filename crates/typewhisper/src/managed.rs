@@ -451,6 +451,33 @@ impl Restrictions {
         options
     }
 
+    /// What a dictation may send to `running`, the engine that runs and the
+    /// model it has loaded, checked right before its audio goes: why
+    /// [`Self::audio`] refuses it, else `options` as
+    /// [`Self::sendable_options`] leaves them for the engine. Without an
+    /// engine that runs, nothing is refused and the engine counts as not
+    /// local. Recovered recordings and the API's transcriptions go the same
+    /// way.
+    pub fn dictation_options(
+        &self,
+        running: Option<(&InstalledPlugin, Option<&str>)>,
+        options: TranscriptionOptions,
+    ) -> Result<TranscriptionOptions, Refusal> {
+        let Some((engine, model)) = running else {
+            return Ok(self.sendable_options("", options));
+        };
+        let manifest = &engine.manifest;
+        match self.audio(
+            &manifest.id,
+            &manifest.locality,
+            &manifest.categories,
+            model,
+        ) {
+            Some(refusal) => Err(refusal),
+            None => Ok(self.sendable_options(&manifest.locality, options)),
+        }
+    }
+
     /// Why the enforced pair cannot be used, from what is installed: each
     /// engine's ID, locality and whether the user has its plugin on. The
     /// model is checked once the engine lists its models, see
@@ -852,6 +879,63 @@ mod tests {
         assert_eq!(sent(&broken, "local"), without_terms);
         let unreadable = Restrictions::new(&validate(Reading::Unreadable("x".to_owned())));
         assert_eq!(sent(&unreadable, "local"), without_terms);
+    }
+
+    #[test]
+    fn a_dictation_sends_the_terms_only_where_text_may_go() {
+        let asked = TranscriptionOptions {
+            language: Some("en".to_owned()),
+            prompt: Some("TypeWhisper".to_owned()),
+            ..TranscriptionOptions::default()
+        };
+        let without_terms = TranscriptionOptions {
+            prompt: None,
+            ..asked.clone()
+        };
+        let groq = engine("com.typewhisper.groq", "cloud");
+        let whisper = engine("com.typewhisper.whisper-cpp", "local");
+        let cloud = Some((&groq, Some("whisper-large-v3")));
+        let local = Some((&whisper, Some("small")));
+        // Dictations, recovered recordings and the API's transcriptions
+        // send the terms only to an engine that may get text.
+        let text = restrictions(json!({"AllowCloudTextProcessing": false}));
+        assert_eq!(
+            text.dictation_options(cloud, asked.clone()),
+            Ok(without_terms.clone())
+        );
+        assert_eq!(
+            text.dictation_options(local, asked.clone()),
+            Ok(asked.clone())
+        );
+        // Without an engine that runs, it is not known to be local.
+        assert_eq!(
+            text.dictation_options(None, asked.clone()),
+            Ok(without_terms)
+        );
+        let open = Restrictions::default();
+        assert_eq!(
+            open.dictation_options(cloud, asked.clone()),
+            Ok(asked.clone())
+        );
+        // Where the audio may not go, nothing goes.
+        let audio = restrictions(json!({"AllowCloudTranscription": false}));
+        assert_eq!(
+            audio.dictation_options(cloud, asked.clone()),
+            Err(Refusal::CloudAudio)
+        );
+        assert_eq!(
+            audio.dictation_options(local, asked.clone()),
+            Ok(asked.clone())
+        );
+        let enforced = restrictions(json!({
+            "TranscriptionProviderId": "com.typewhisper.whisper-cpp",
+            "TranscriptionModelId": "small",
+        }));
+        let tiny = Some((&whisper, Some("tiny")));
+        assert_eq!(
+            enforced.dictation_options(tiny, asked.clone()),
+            Err(Refusal::Managed)
+        );
     }
 
     #[test]

@@ -21,7 +21,7 @@ use tw_plugin_protocol::TranscriptionOptions;
 
 use super::{
     App, CallError, Ending, ModelState, Phase, Request as SetupRequest, apply_setup,
-    dictation_refusal, discover, is_cloud, plugin_for_dictation, start_recording, stop_recording,
+    dictation_options, discover, is_cloud, plugin_for_dictation, start_recording, stop_recording,
     support, text_processing, vocabulary,
 };
 use crate::api::discovery::{self, API_VERSION, DEFAULT_PORT};
@@ -878,7 +878,7 @@ fn engine_refusal(app: &App) -> Option<Response> {
 /// Why the managed settings do not let audio go to the engine in use and its
 /// model, as File Transcription checks before a batch, or leave no engine
 /// to use. A model that is not known yet is not refused here: the request
-/// waits for it or hears that it loads, and [`dictation_refusal`] checks it
+/// waits for it or hears that it loads, and [`dictation_options`] checks it
 /// right before the audio is sent.
 fn policy_refusal(app: &App) -> Option<Response> {
     let setup = app.setup.borrow();
@@ -962,8 +962,9 @@ fn engine_choice_refusal(app: &App, options: &Options) -> Option<Response> {
 }
 
 /// The options for the engine: the request's language and task, else those
-/// of Dictation, as on Windows, and the dictionary terms, as on macOS; with
-/// the languages of the text for the steps after the engine.
+/// of Dictation, as on Windows, and the dictionary terms, as on macOS, which
+/// [`dictation_options`] may leave out where the audio goes; with the
+/// languages of the text for the steps after the engine.
 fn engine_options(
     app: &App,
     options: &Options,
@@ -1195,13 +1196,18 @@ async fn transcribe_held(app: &Rc<App>, source: Source, options: &Options) -> Re
     let plugin = plugin_for_dictation(app, None, false).await;
     // The managed settings may have changed while the file was read or the
     // model loaded. As for a dictation, they apply right before the audio
-    // goes to the engine.
-    if plugin.is_ok()
-        && let Some(CallError::Failed(refusal)) = dictation_refusal(app)
-    {
-        app.request(SetupRequest::DictationEnded(Ending::Done));
-        return Response::error(403, &refusal);
-    }
+    // goes to the engine, also to the dictionary terms that go with it.
+    let engine_options = match &plugin {
+        Ok(_) => match dictation_options(app, engine_options) {
+            Ok(sent) => sent,
+            Err(refusal) => {
+                app.request(SetupRequest::DictationEnded(Ending::Done));
+                return policy_error(refusal);
+            }
+        },
+        // Nothing goes to the engine; its error answers.
+        Err(_) => engine_options,
+    };
     let began = Instant::now();
     let transcribed = gio::spawn_blocking(move || -> Result<(Value, String), CallError> {
         let (plugin, _) = plugin?;
