@@ -69,12 +69,14 @@ fn keeps_what_this_version_does_not_use() {
 #[test]
 fn writes_what_macos_needs_and_leaves_out_empty_exclusions() {
     let mut workflows = Workflows::default();
-    workflows.add(workflow(
-        "A",
-        "Clean",
-        Template::CleanedText,
-        Trigger::always(Vec::new()),
-    ));
+    workflows
+        .add(workflow(
+            "A",
+            "Clean",
+            Template::CleanedText,
+            Trigger::always(Vec::new()),
+        ))
+        .unwrap();
     let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
     let entry = &written["workflows"][0];
     assert_eq!(entry["behavior"], json!({"settings": {}, "fineTuning": ""}));
@@ -92,12 +94,14 @@ fn writes_what_macos_needs_and_leaves_out_empty_exclusions() {
     assert_eq!(entry["template"], json!("cleanedText"));
     assert_eq!(entry["isEnabled"], json!(true));
 
-    workflows.add(workflow(
-        "B",
-        "Clean elsewhere",
-        Template::CleanedText,
-        Trigger::always(vec!["org.gnome.Ptyxis".to_owned()]),
-    ));
+    workflows
+        .add(workflow(
+            "B",
+            "Clean elsewhere",
+            Template::CleanedText,
+            Trigger::always(vec!["org.gnome.Ptyxis".to_owned()]),
+        ))
+        .unwrap();
     let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
     assert_eq!(
         written["workflows"][1]["trigger"]["excludedAppBundleIdentifiers"],
@@ -117,11 +121,38 @@ fn keeps_entries_it_cannot_read() {
 }
 
 #[test]
+fn a_second_workflow_with_the_same_id_is_kept_but_not_listed() {
+    let first = mac_workflow();
+    let mut second = mac_workflow();
+    second["name"] = json!("Mail copy");
+    second["sortOrder"] = json!(1);
+    let stored = json!({"schemaVersion": 1, "workflows": [first, second.clone()]});
+    let mut workflows = Workflows::from_json(stored.to_string().as_bytes()).unwrap();
+    // One row, which opens and removes only the first.
+    assert_eq!(workflows.all().len(), 1);
+    assert_eq!(workflows.all()[0].name, "Mail");
+    let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
+    assert!(written["workflows"].as_array().unwrap().contains(&second));
+    assert!(workflows.remove("6F1C3D3E-0E4B-4D0B-9A51-0D6B1E2A3C4D"));
+    let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
+    assert_eq!(written["workflows"], json!([second]));
+    // Read again, the one left is listed.
+    let read = Workflows::from_json(workflows.to_json().as_bytes()).unwrap();
+    assert_eq!(read.all()[0].name, "Mail copy");
+}
+
+#[test]
 fn lists_by_order_then_name_and_reorders_like_macos() {
     let mut workflows = Workflows::default();
-    workflows.add(workflow("A", "alpha", Template::Summary, Trigger::manual()));
-    workflows.add(workflow("B", "Beta", Template::Summary, Trigger::manual()));
-    workflows.add(workflow("C", "gamma", Template::Summary, Trigger::manual()));
+    workflows
+        .add(workflow("A", "alpha", Template::Summary, Trigger::manual()))
+        .unwrap();
+    workflows
+        .add(workflow("B", "Beta", Template::Summary, Trigger::manual()))
+        .unwrap();
+    workflows
+        .add(workflow("C", "gamma", Template::Summary, Trigger::manual()))
+        .unwrap();
     let ids = |w: &Workflows| w.all().iter().map(|w| w.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&workflows), ["A", "B", "C"]);
     assert_eq!(workflows.get("C").unwrap().sort_order, 2);
@@ -159,25 +190,165 @@ fn lists_by_order_then_name_and_reorders_like_macos() {
 }
 
 #[test]
+fn a_new_name_keeps_the_place_among_equal_sort_orders() {
+    let tied = |id: &str, name: &str| Workflow {
+        sort_order: 0,
+        ..workflow(id, name, Template::Summary, Trigger::always(Vec::new()))
+    };
+    let mut workflows = Workflows::with(vec![tied("B", "Beta"), tied("A", "Alpha")]);
+    let ids = |w: &Workflows| w.all().iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&workflows), ["A", "B"]);
+    assert_eq!(workflows.matching(None).unwrap().workflow.id, "A");
+
+    let later = "2026-12-04T09:00:00.000Z";
+    let mut renamed = workflows.get("A").unwrap().clone();
+    renamed.name = "Zeta".to_owned();
+    renamed.updated_at = later.to_owned();
+    assert!(workflows.replace(renamed));
+    assert_eq!(ids(&workflows), ["A", "B"]);
+    assert_eq!(workflows.matching(None).unwrap().workflow.id, "A");
+    // The order is saved, so it is the same once the file is read again.
+    let read = Workflows::from_json(workflows.to_json().as_bytes()).unwrap();
+    assert_eq!(ids(&read), ["A", "B"]);
+    assert_eq!(read.get("B").unwrap().sort_order, 1);
+    assert_eq!(read.get("B").unwrap().updated_at, later);
+}
+
+#[test]
+fn a_new_name_keeps_the_workflows_where_they_are_among_unreadable_entries() {
+    let read = |entries: Vec<Value>| {
+        let stored = json!({"schemaVersion": 1, "workflows": entries});
+        Workflows::from_json(stored.to_string().as_bytes()).unwrap()
+    };
+    let at = |id: &str, name: &str, sort_order: i64| {
+        serde_json::to_value(Workflow {
+            sort_order,
+            ..workflow(id, name, Template::Summary, Trigger::always(Vec::new()))
+        })
+        .unwrap()
+    };
+    let orders = |w: &Workflows| w.all().iter().map(|w| w.sort_order).collect::<Vec<_>>();
+    let rename = |workflows: &mut Workflows, id: &str| {
+        let mut renamed = workflows.get(id).unwrap().clone();
+        renamed.name = "Zeta".to_owned();
+        assert!(workflows.replace(renamed));
+    };
+
+    // An entry from a newer version at 5 stays ahead of the tied two, and
+    // so does what comes after them.
+    let newer = json!({"name": "From a newer version", "sortOrder": 5});
+    let mut workflows = read(vec![
+        newer.clone(),
+        at("A", "Alpha", 10),
+        at("B", "Beta", 10),
+        at("C", "Gamma", 11),
+    ]);
+    rename(&mut workflows, "A");
+    assert_eq!(orders(&workflows), [10, 11, 12]);
+    let ids: Vec<&str> = workflows.all().iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["A", "B", "C"]);
+    let written: Value = serde_json::from_str(&workflows.to_json()).unwrap();
+    assert!(written["workflows"].as_array().unwrap().contains(&newer));
+
+    // An entry right after the tied two, listed before Beta at 11: numbering
+    // them would move Beta past it, so the numbers stay, as macOS keeps them.
+    let after = json!({"name": "Archive", "sortOrder": 11});
+    let mut workflows = read(vec![at("A", "Alpha", 10), at("B", "Beta", 10), after]);
+    rename(&mut workflows, "A");
+    assert_eq!(orders(&workflows), [10, 10]);
+    let ids: Vec<&str> = workflows.all().iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["B", "A"]);
+}
+
+#[test]
+fn adds_after_the_highest_sort_order_there_is() {
+    let mut workflows = Workflows::with(vec![
+        Workflow {
+            sort_order: i64::MAX,
+            ..workflow("A", "Last", Template::Summary, Trigger::manual())
+        },
+        Workflow {
+            sort_order: 4,
+            ..workflow("B", "First", Template::Summary, Trigger::manual())
+        },
+    ]);
+    workflows
+        .add(workflow("C", "New", Template::Summary, Trigger::manual()))
+        .unwrap();
+    let ids: Vec<&str> = workflows.all().iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["B", "A", "C"]);
+    let orders: Vec<i64> = workflows.all().iter().map(|w| w.sort_order).collect();
+    assert_eq!(orders, [0, 1, 2]);
+}
+
+#[test]
+fn adds_after_the_entries_it_cannot_read() {
+    let newer = json!({"name": "From a newer version", "sortOrder": 7});
+    let stored = json!({"schemaVersion": 1, "workflows": [newer, mac_workflow()]});
+    let mut workflows = Workflows::from_json(stored.to_string().as_bytes()).unwrap();
+    workflows
+        .add(workflow("C", "New", Template::Summary, Trigger::manual()))
+        .unwrap();
+    assert_eq!(workflows.get("C").unwrap().sort_order, 8);
+}
+
+#[test]
+fn adds_after_entries_it_cannot_read_also_at_the_sort_order_limit() {
+    let read = |entries: Value| {
+        let stored = json!({"schemaVersion": 1, "workflows": entries});
+        Workflows::from_json(stored.to_string().as_bytes()).unwrap()
+    };
+    let last = |sort_order: i64| Workflow {
+        sort_order,
+        ..workflow("A", "Last", Template::Summary, Trigger::manual())
+    };
+    // A readable workflow at the limit: they are numbered again, and the
+    // new one comes after the unreadable entry too.
+    let mut workflows = read(json!([
+        serde_json::to_value(last(i64::MAX)).unwrap(),
+        {"name": "From a newer version", "sortOrder": 7}
+    ]));
+    workflows
+        .add(workflow("C", "New", Template::Summary, Trigger::manual()))
+        .unwrap();
+    assert_eq!(workflows.get("A").unwrap().sort_order, 0);
+    assert_eq!(workflows.get("C").unwrap().sort_order, 8);
+    // An unreadable entry at the limit, which is written back as it is:
+    // nothing comes after it, so nothing is added.
+    let newer = json!({"name": "From a newer version", "sortOrder": i64::MAX});
+    let mut workflows = read(json!([serde_json::to_value(last(3)).unwrap(), newer]));
+    let before = workflows.to_json();
+    let added = workflows.add(workflow("C", "New", Template::Summary, Trigger::manual()));
+    assert_eq!(added, Err(SortOrderFull));
+    assert_eq!(workflows.to_json(), before);
+    let saved = workflows.change(
+        |list| list.add(workflow("C", "New", Template::Summary, Trigger::manual())),
+        |_| -> Result<(), SortOrderFull> { panic!("nothing to write") },
+    );
+    assert_eq!(saved, Err(SortOrderFull));
+    assert_eq!(workflows.to_json(), before);
+}
+
+#[test]
 fn keeps_a_change_only_when_it_is_saved() {
     let mut workflows = Workflows::default();
-    workflows.add(workflow("A", "alpha", Template::Summary, Trigger::manual()));
+    workflows
+        .add(workflow("A", "alpha", Template::Summary, Trigger::manual()))
+        .unwrap();
     let ids = |w: &Workflows| w.all().iter().map(|w| w.id.clone()).collect::<Vec<_>>();
     let draft = workflow("B", "Beta", Template::Summary, Trigger::manual());
 
     // A new workflow that could not be written is taken out again, so that
     // saving once more adds it once and cancelling leaves nothing behind.
-    let failed = workflows.change(|list| list.add(draft.clone()), |_| Err("disk full"));
+    let add = |list: &mut Workflows| list.add(draft.clone()).map_err(|_| "no room");
+    let failed = workflows.change(add, |_| Err("disk full"));
     assert_eq!(failed, Err("disk full"));
     assert_eq!(ids(&workflows), ["A"]);
     let mut written = String::new();
-    let saved = workflows.change(
-        |list| list.add(draft.clone()),
-        |list| {
-            written = list.to_json();
-            Ok::<(), &str>(())
-        },
-    );
+    let saved = workflows.change(add, |list| {
+        written = list.to_json();
+        Ok::<(), &str>(())
+    });
     assert_eq!(saved, Ok(()));
     assert_eq!(ids(&workflows), ["A", "B"]);
     assert_eq!(
@@ -191,6 +362,7 @@ fn keeps_a_change_only_when_it_is_saved() {
     let failed = workflows.change(
         |list| {
             list.replace(edited);
+            Ok(())
         },
         |_| Err("disk full"),
     );
@@ -201,24 +373,30 @@ fn keeps_a_change_only_when_it_is_saved() {
 #[test]
 fn matches_app_workflows_before_always_and_honours_exclusions() {
     let mut workflows = Workflows::default();
-    workflows.add(workflow(
-        "always",
-        "Always",
-        Template::CleanedText,
-        Trigger::always(vec!["org.gnome.Ptyxis".to_owned()]),
-    ));
-    workflows.add(workflow(
-        "editor",
-        "Editor",
-        Template::Summary,
-        Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]),
-    ));
-    workflows.add(workflow(
-        "manual",
-        "Manual",
-        Template::Json,
-        Trigger::manual(),
-    ));
+    workflows
+        .add(workflow(
+            "always",
+            "Always",
+            Template::CleanedText,
+            Trigger::always(vec!["org.gnome.Ptyxis".to_owned()]),
+        ))
+        .unwrap();
+    workflows
+        .add(workflow(
+            "editor",
+            "Editor",
+            Template::Summary,
+            Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]),
+        ))
+        .unwrap();
+    workflows
+        .add(workflow(
+            "manual",
+            "Manual",
+            Template::Json,
+            Trigger::manual(),
+        ))
+        .unwrap();
 
     fn matched(workflows: &Workflows, app: Option<&str>) -> Option<(String, MatchKind)> {
         workflows
@@ -248,32 +426,86 @@ fn matches_app_workflows_before_always_and_honours_exclusions() {
 }
 
 #[test]
+fn only_app_workflows_run_for_apps_of_their_own() {
+    let editor = "org.gnome.TextEditor".to_owned();
+    let mut manual = Trigger::manual();
+    manual.app_bundle_identifiers = vec![editor.clone()];
+    let mut hotkey = Trigger::manual();
+    hotkey.kind = "hotkey".to_owned();
+    hotkey.hotkeys = vec![json!({"keyCode": 2})];
+    hotkey.app_bundle_identifiers = vec![editor.clone()];
+    let mut always = Trigger::always(vec![editor.clone()]);
+    always.app_bundle_identifiers = vec![editor.clone()];
+    let workflows = Workflows::with(vec![
+        Workflow {
+            sort_order: 0,
+            ..workflow("manual", "Manual", Template::Summary, manual)
+        },
+        Workflow {
+            sort_order: 1,
+            ..workflow("hotkey", "Hotkey", Template::Summary, hotkey)
+        },
+        Workflow {
+            sort_order: 2,
+            ..workflow("always", "Always", Template::Summary, always)
+        },
+    ]);
+    // The Manual and Hotkey workflows do not start, and the Always one
+    // keeps its exclusion.
+    assert!(workflows.matching(Some(&editor)).is_none());
+    assert_eq!(
+        workflows
+            .matching(Some("org.kde.kate"))
+            .unwrap()
+            .workflow
+            .id,
+        "always"
+    );
+}
+
+#[test]
+fn reads_the_file_through_serde() {
+    let stored = json!({"schemaVersion": 1, "workflows": [mac_workflow()]});
+    let workflows: Workflows = serde_json::from_value(stored).unwrap();
+    assert_eq!(workflows.all()[0].name, "Mail");
+    assert!(serde_json::from_value::<Workflows>(json!({"workflows": []})).is_err());
+}
+
+#[test]
 fn skips_triggers_that_cannot_start_and_website_workflows() {
     let mut workflows = Workflows::default();
-    workflows.add(workflow(
-        "empty",
-        "No apps",
-        Template::Summary,
-        Trigger::apps(Vec::new()),
-    ));
+    workflows
+        .add(workflow(
+            "empty",
+            "No apps",
+            Template::Summary,
+            Trigger::apps(Vec::new()),
+        ))
+        .unwrap();
     let mut website = Trigger::apps(vec!["org.mozilla.firefox".to_owned()]);
     website.website_patterns = vec!["github.com".to_owned()];
-    workflows.add(workflow("site", "GitHub", Template::Summary, website));
+    workflows
+        .add(workflow("site", "GitHub", Template::Summary, website))
+        .unwrap();
     assert!(workflows.matching(Some("org.mozilla.firefox")).is_none());
 
     // The first Always workflow in the user's order wins.
-    workflows.add(workflow(
-        "second",
-        "B",
-        Template::Summary,
-        Trigger::always(Vec::new()),
-    ));
-    workflows.add(workflow(
-        "third",
-        "A",
-        Template::Summary,
-        Trigger::always(Vec::new()),
-    ));
+    workflows
+        .add(workflow(
+            "second",
+            "B",
+            Template::Summary,
+            Trigger::always(Vec::new()),
+        ))
+        .unwrap();
+    workflows
+        .add(workflow(
+            "third",
+            "A",
+            Template::Summary,
+            Trigger::always(Vec::new()),
+        ))
+        .unwrap();
     assert_eq!(workflows.matching(None).unwrap().workflow.id, "second");
 }
 
@@ -366,24 +598,36 @@ fn replaces_only_the_first_default_language_model() {
         {"id": "2", "providerId": "Gemini"}
     ]);
     assert_eq!(
-        with_default_model(Some(&stored), Some(choice("Groq", None))),
+        with_default_model(Some(&stored), choice("Groq", None)),
         json!([
             {"id": "1", "providerId": "Groq", "future": 1},
             {"id": "2", "providerId": "Gemini"}
         ])
     );
     assert_eq!(
-        with_default_model(Some(&stored), Some(choice("lm-studio", Some("gemma"))))[0],
+        with_default_model(Some(&stored), choice("lm-studio", Some("gemma")))[0],
         json!({"id": "NEW", "providerId": "lm-studio", "modelId": "gemma", "future": 1})
     );
     assert_eq!(
-        with_default_model(Some(&stored), None),
-        json!([{"id": "2", "providerId": "Gemini"}])
-    );
-    assert_eq!(
-        with_default_model(None, Some(choice("lm-studio", None))),
+        with_default_model(None, choice("lm-studio", None)),
         json!([{"id": "NEW", "providerId": "lm-studio"}])
     );
+}
+
+#[test]
+fn automatic_leaves_the_macos_fallbacks_alone() {
+    let stored = json!([
+        {"id": "1", "providerId": "Groq"},
+        {"id": "2", "providerId": "Gemini"}
+    ]);
+    let provider = |automatic: Option<Value>| {
+        default_model(Some(&stored), automatic.as_ref()).map(|m| m.provider_id)
+    };
+    assert_eq!(provider(None).as_deref(), Some("Groq"));
+    assert_eq!(provider(Some(json!(false))).as_deref(), Some("Groq"));
+    // Automatic does not make the next macOS fallback the default.
+    assert_eq!(provider(Some(json!(true))), None);
+    assert_eq!(default_model(None, None), None);
 }
 
 #[test]

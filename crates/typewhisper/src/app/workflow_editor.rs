@@ -28,6 +28,34 @@ const EXAMPLE: &str = n_(
     "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks",
 );
 
+/// What a test's result was made with.
+struct Tested {
+    sample: String,
+    draft: Workflow,
+    /// The language models' generation, for the settings of the plugins
+    /// and the managed settings.
+    generation: u64,
+    /// The dictation language, which the prompt names.
+    language: Option<String>,
+}
+
+impl Tested {
+    /// Whether a result made with this still holds for what the editor
+    /// shows now.
+    fn holds_for(
+        &self,
+        sample: &str,
+        draft: &Workflow,
+        generation: u64,
+        language: Option<&str>,
+    ) -> bool {
+        self.sample == sample
+            && self.draft == *draft
+            && self.generation == generation
+            && self.language.as_deref() == language
+    }
+}
+
 pub(super) struct Editor {
     app: Weak<App>,
     dialog: adw::Dialog,
@@ -45,6 +73,10 @@ pub(super) struct Editor {
     effort: adw::ComboRow,
     temperature_mode: adw::ComboRow,
     temperature: adw::SpinRow,
+    /// The temperature the rows showed when the editor opened. Until the
+    /// user changes it, the stored fields stay as they are, also a mode
+    /// this version does not know.
+    opened_temperature: TemperatureSetting,
     format: adw::ComboRow,
     trigger: adw::ToggleGroup,
     trigger_note: gtk::Label,
@@ -75,6 +107,16 @@ pub(super) struct Editor {
     /// count.
     filling: Cell<bool>,
     testing: Cell<bool>,
+    /// Set once the editor closed: as on macOS, a test that runs then is
+    /// no longer wanted.
+    closed: Cell<bool>,
+    /// What the result shown was made with; the result goes once it
+    /// changes.
+    tested: RefCell<Option<Tested>>,
+    /// The workflow as the editor showed it when it opened, which may
+    /// write the stored one in its own way, such as an output format of
+    /// "JSON" as `json`. Only a change from this asks before Cancel.
+    unchanged: RefCell<Option<Workflow>>,
     _apps: RefCell<Option<(Rc<TerminalApps>, Rc<TerminalApps>)>>,
 }
 
@@ -125,18 +167,22 @@ fn own_choices(
     }
 }
 
-/// Writes the language model the rows show into the workflow: a model and
-/// effort only with a provider of its own, as macOS saves them.
+/// Writes the language model the rows show into the workflow. A model and
+/// an effort without a provider of their own are not sent, as on macOS: the
+/// default language model's own count. Like macOS, the file keeps them while
+/// the user leaves the provider alone, as for a workflow that had none,
+/// `original`, and the rows cannot change them.
 fn set_language_model(
     w: &mut Workflow,
     uses_model: bool,
+    original: Option<&str>,
     provider: Option<String>,
     model: Option<String>,
     effort: Option<String>,
 ) {
-    let own = uses_model && provider.is_some();
-    w.behavior.cloud_model = model.filter(|_| own);
-    w.behavior.effort_id = effort.filter(|_| own);
+    let keeps_model = uses_model && (provider.is_some() || original.is_none());
+    w.behavior.cloud_model = model.filter(|_| keeps_model);
+    w.behavior.effort_id = effort.filter(|_| keeps_model);
     w.behavior.provider_id = provider.filter(|_| uses_model);
 }
 
@@ -293,6 +339,29 @@ pub(super) fn open(app: &Rc<App>, workflow: Workflow, is_new: bool) {
     editor.dialog.present(Some(&app.ui.window.window));
 }
 
+/// The dictation language in use may have changed: the open editor hides
+/// a test result made with another one and shows the prompt anew.
+pub(super) fn language_changed(app: &App) {
+    let editor = app.workflow_editor.borrow().clone();
+    if let Some(editor) = editor {
+        editor.refresh();
+    }
+}
+
+/// The dictation language a test names in its prompt, as a dictation would.
+fn dictation_language(app: &App) -> Option<String> {
+    let asked = app.transcription_options();
+    tested_language(asked.options.translate, asked.text_languages.language)
+}
+
+/// The language a test's prompt names for a dictation in `language`, as
+/// for a dictation: English when the dictation translates.
+fn tested_language(translate: bool, language: Option<String>) -> Option<String> {
+    super::workflow_languages(translate, None, language.as_deref())
+        .1
+        .map(str::to_owned)
+}
+
 /// The language models changed: the open editor lists them anew.
 pub(super) fn providers_changed(app: &Rc<App>) {
     let editor = app.workflow_editor.borrow().clone();
@@ -393,38 +462,12 @@ impl Editor {
             model_group.add(row);
         }
 
-        let mut formats: Vec<Option<String>> = vec![None];
-        formats.extend(
-            wf::output_formats()
-                .iter()
-                .map(|(v, _)| Some((*v).to_owned())),
-        );
-        let stored_format = w
-            .output
-            .format
-            .as_deref()
-            .map(str::trim)
-            .filter(|f| !f.is_empty());
-        if let Some(stored) = stored_format
-            && !formats
-                .iter()
-                .flatten()
-                .any(|f| f.eq_ignore_ascii_case(stored))
-        {
-            formats.push(Some(stored.to_owned()));
-        }
+        let (formats, selected) = format_choices(w.output.format.as_deref());
         let format = combo(&tr("Output Format"), "");
         let titles: Vec<String> = formats
             .iter()
             .map(|f| f.as_deref().map_or_else(|| tr("None"), format_title))
             .collect();
-        let selected = stored_format
-            .and_then(|s| {
-                formats
-                    .iter()
-                    .position(|f| f.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(s)))
-            })
-            .unwrap_or(0);
         crate::pages::set_choices(&format, &titles, selected as u32);
         let output = adw::PreferencesGroup::builder()
             .title(tr("Output"))
@@ -649,8 +692,9 @@ impl Editor {
             .child(&view)
             .build();
 
-        let apps = w.trigger.app_bundle_identifiers.clone();
-        let excluded = w.trigger.excluded_app_bundle_identifiers.clone();
+        let apps = initial_apps(&w.trigger);
+        let excluded = initial_excluded(&w.trigger);
+        let opened_temperature = temperature_of(temperature_mode.selected(), temperature.value());
         let editor = Rc::new(Self {
             app: Rc::downgrade(app),
             dialog: dialog.clone(),
@@ -668,6 +712,7 @@ impl Editor {
             effort,
             temperature_mode,
             temperature,
+            opened_temperature,
             format,
             trigger,
             trigger_note,
@@ -693,6 +738,9 @@ impl Editor {
             formats,
             filling: Cell::new(false),
             testing: Cell::new(false),
+            closed: Cell::new(false),
+            tested: RefCell::default(),
+            unchanged: RefCell::default(),
             _apps: RefCell::default(),
         });
 
@@ -837,14 +885,20 @@ impl Editor {
             #[weak]
             app,
             move |_| {
-                app.workflow_editor.borrow_mut().take();
+                let editor = app.workflow_editor.borrow_mut().take();
+                if let Some(editor) = editor {
+                    editor.closed.set(true);
+                }
+                // A test that waits for its plugin sends no sample.
+                language_model::cancelled(&app);
             }
         ));
 
         editor.show_providers();
         editor.refresh();
-        // The language models may not be known yet, or a plugin may have
-        // fetched its models since.
+        *editor.unchanged.borrow_mut() = Some(editor.draft());
+        // The language models may not be known yet, a plugin did not answer
+        // a while ago, or it may have fetched its models since.
         workflows::shown(app);
         editor
     }
@@ -947,6 +1001,9 @@ impl Editor {
                 Self::chosen(&self.models, &self.model),
                 Self::chosen(&self.efforts, &self.effort),
             ),
+            // The default language model chosen again: as on macOS, a model
+            // and an effort of the workflow's own go.
+            Some(Some(_)) if provider_id.is_none() => (None, None),
             // At first and for another provider: the workflow's own choices,
             // if it chose that provider.
             _ => own_choices(
@@ -970,7 +1027,10 @@ impl Editor {
         self.filling.set(false);
         self.show_efforts(effort);
 
+        // Without a provider of the workflow's own, the default language
+        // model's model and effort count.
         self.model.set_sensitive(provider_id.is_some());
+        self.effort.set_sensitive(provider_id.is_some());
         let temperature = provider.as_ref().is_none_or(|p| p.info.temperature);
         self.temperature_mode.set_visible(temperature);
         self.provider
@@ -989,11 +1049,7 @@ impl Editor {
     }
 
     fn temperature_setting(&self) -> TemperatureSetting {
-        match self.temperature_mode.selected() {
-            1 => TemperatureSetting::ProviderDefault,
-            2 => TemperatureSetting::Custom(self.temperature.value()),
-            _ => TemperatureSetting::Inherit,
-        }
+        temperature_of(self.temperature_mode.selected(), self.temperature.value())
     }
 
     /// The workflow as the editor shows it, as macOS's `WorkflowDraft`
@@ -1024,12 +1080,9 @@ impl Editor {
         let target = self.target.text().trim().to_owned();
         if template == Template::Translation && !target.is_empty() {
             w.behavior.set_setting(wf::TARGET_LANGUAGE, &target);
-            // Linux translates with the language model; a macOS workflow
-            // keeps its choice.
-            let processor = processor
-                .and_then(|p| p.as_str().map(str::to_owned))
-                .unwrap_or_else(|| "llmPrompt".to_owned());
-            w.behavior.set_setting("translationProcessor", &processor);
+            if let Some(processor) = translation_processor(processor.as_ref(), self.is_new) {
+                w.behavior.set_setting("translationProcessor", &processor);
+            }
         }
         let tone = Tone::ALL
             .get(self.tone.selected() as usize)
@@ -1050,12 +1103,17 @@ impl Editor {
         set_language_model(
             &mut w,
             uses_model,
+            self.original.language_model().0,
             Self::chosen(&self.providers, &self.provider),
             Self::chosen(&self.models, &self.model),
             Self::chosen(&self.efforts, &self.effort),
         );
         if uses_model {
-            w.behavior.set_temperature(self.temperature_setting());
+            keep_or_set_temperature(
+                &mut w.behavior,
+                self.opened_temperature,
+                self.temperature_setting(),
+            );
         }
         w.output.format = self
             .formats
@@ -1065,31 +1123,15 @@ impl Editor {
             .filter(|_| uses_model);
 
         let original = &self.original.trigger;
+        let kept = original.kind();
         let mut trigger = match self.trigger_mode().as_str() {
-            ALWAYS => {
-                let mut trigger = Trigger::always(self.excluded.borrow().clone());
-                trigger.excluded_website_patterns = original.excluded_website_patterns.clone();
-                trigger
-            }
+            ALWAYS => always_trigger(original, self.excluded.borrow().clone()),
+            // The same kind as before: what the editor does not show, such
+            // as hotkeys from macOS, stays.
+            MANUAL if kept == Some(TriggerKind::Manual) => original.clone(),
+            // Another kind starts afresh, as macOS writes it.
             MANUAL => Trigger::manual(),
-            _ => {
-                let mut trigger = original.clone();
-                trigger.app_bundle_identifiers = self.apps.borrow().clone();
-                trigger.excluded_app_bundle_identifiers.clear();
-                trigger.excluded_website_patterns.clear();
-                // As macOS picks the kind of an automatic trigger.
-                let kind = if !trigger.app_bundle_identifiers.is_empty() {
-                    TriggerKind::App
-                } else if !trigger.website_patterns.is_empty() {
-                    TriggerKind::Website
-                } else if !trigger.hotkeys.is_empty() {
-                    TriggerKind::Hotkey
-                } else {
-                    TriggerKind::App
-                };
-                trigger.kind = kind.raw().to_owned();
-                trigger
-            }
+            _ => automatic_trigger(original, self.apps.borrow().clone()),
         };
         trigger.extra = original.extra.clone();
         w.trigger = trigger;
@@ -1142,6 +1184,11 @@ impl Editor {
                     ("apps", &app_names(&trigger.excluded_app_bundle_identifiers)),
                 ],
             ),
+            // As on macOS, a workflow with websites runs only on them.
+            _ if !trigger.website_patterns.is_empty() => tr_with(
+                "{name} runs as {template} only on websites, which Linux does not support yet.",
+                &[("name", name), ("template", &template)],
+            ),
             _ if trigger.app_bundle_identifiers.is_empty() => tr_with(
                 "{name} runs as {template} once you select apps.",
                 &[("name", name), ("template", &template)],
@@ -1157,13 +1204,13 @@ impl Editor {
         }
     }
 
-    /// The prompt the draft sends for a test, or why it sends none.
-    fn test_prompt(&self, app: &App, draft: &Workflow) -> Result<String, String> {
-        let language = app.transcription_options().text_languages.language;
+    /// The prompt the draft sends for a test in the dictation language
+    /// `language`, or why it sends none.
+    fn test_prompt(&self, draft: &Workflow, language: Option<&str>) -> Result<String, String> {
         let format = wf::resolved_output_format(draft.output.format.as_deref(), None, false);
         let context = PromptContext {
             detected_language: None,
-            configured_language: workflows::configured_language(draft, language.as_deref()),
+            configured_language: workflows::configured_language(draft, language),
             output_format: format.as_deref(),
             vocabulary: &[],
         };
@@ -1184,13 +1231,15 @@ impl Editor {
         let mode = self.trigger_mode();
         self.apps_group.set_visible(mode == AUTOMATIC);
         self.excluded_group.set_visible(mode == ALWAYS);
-        let original = &self.original.trigger;
-        let elsewhere = !original.website_patterns.is_empty() || !original.hotkeys.is_empty();
+        let trigger = &draft.trigger;
         let note = match mode.as_str() {
             MANUAL => tr("It never runs automatically after dictation."),
             ALWAYS => tr("Runs when no workflow for the app in front matches."),
-            _ if elsewhere => tr(
-                "The websites and hotkeys this workflow has from macOS are kept, but Linux does not use them yet.",
+            _ if !trigger.website_patterns.is_empty() => tr(
+                "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here.",
+            ),
+            _ if !trigger.hotkeys.is_empty() => tr(
+                "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet.",
             ),
             _ => String::new(),
         };
@@ -1202,6 +1251,18 @@ impl Editor {
         self.review.set_label(&self.review_text(&draft));
 
         let sample = text_of(&self.sample);
+        // A result belongs to the sample and the settings it was made with,
+        // also those of the plugins and the managed settings, and to the
+        // dictation language its prompt names.
+        let generation = language_model::generation(&app);
+        let language = dictation_language(&app);
+        let current = self.tested.borrow().as_ref().is_some_and(|tested| {
+            tested.holds_for(&sample, &draft, generation, language.as_deref())
+        });
+        if !current {
+            self.tested.take();
+            self.result.set_visible(false);
+        }
         let words =
             wf::short_dictation_words(app.settings.borrow().integer(wf::SHORT_DICTATION_WORDS));
         self.short_note
@@ -1217,13 +1278,15 @@ impl Editor {
         self.prompt_box.set_visible(showing);
         if showing {
             self.prompt
-                .set_label(&match self.test_prompt(&app, &draft) {
+                .set_label(&match self.test_prompt(&draft, language.as_deref()) {
                     Ok(prompt) | Err(prompt) => prompt,
                 });
         }
     }
 
-    fn show_result(&self, success: bool, text: &str) {
+    /// Shows the result of a test made with `tested`, until that changes.
+    fn show_result(&self, success: bool, text: &str, tested: Tested) {
+        *self.tested.borrow_mut() = Some(tested);
         let (icon, tone) = if success {
             ("object-select-symbolic", "success")
         } else {
@@ -1246,11 +1309,19 @@ impl Editor {
         if self.testing.get() || sample.trim().is_empty() {
             return;
         }
+        let generation = language_model::generation(&app);
+        let language = dictation_language(&app);
         let draft = self.draft();
-        let prompt = match self.test_prompt(&app, &draft) {
+        let prompt = match self.test_prompt(&draft, language.as_deref()) {
             Ok(prompt) => prompt,
             Err(error) => {
-                self.show_result(false, &error);
+                let tested = Tested {
+                    sample,
+                    draft,
+                    generation,
+                    language,
+                };
+                self.show_result(false, &error, tested);
                 return;
             }
         };
@@ -1258,21 +1329,44 @@ impl Editor {
         self.running.set_visible(true);
         self.result.set_visible(false);
         self.refresh();
-        let answer =
-            language_model::process(&app, workflows::request(&draft, prompt, sample.trim())).await;
+        let request = workflows::request(&draft, prompt, sample.trim());
+        let wanted: language_model::Wanted = {
+            let editor = Rc::downgrade(&self);
+            Rc::new(move || editor.upgrade().is_some_and(|editor| !editor.closed.get()))
+        };
+        let answer = language_model::process(&app, request, wanted).await;
+        if self.closed.get() {
+            return;
+        }
         self.testing.set(false);
         self.running.set_visible(false);
-        match answer {
-            Ok(text) => self.show_result(true, &draft.finished_result(&text)),
-            Err(error) => self.show_result(false, &error),
-        }
+        // The sample, the settings or the language may have changed
+        // meanwhile: then the refresh hides the result. A request starts
+        // over with new settings until its text goes out. Once it went
+        // out, its answer is kept and shown, although it was made with the
+        // settings in use when the sample went out. A failure, such as for
+        // a plugin that a change turned off, holds for the settings the
+        // test began with.
+        let (success, text, generation) = match answer {
+            Ok(text) => (
+                true,
+                draft.finished_result(&text),
+                language_model::generation(&app),
+            ),
+            Err(error) => (false, error, generation),
+        };
+        let tested = Tested {
+            sample,
+            draft,
+            generation,
+            language,
+        };
+        self.show_result(success, &text, tested);
         self.refresh();
     }
 
     fn is_dirty(&self) -> bool {
-        let mut draft = self.draft();
-        draft.updated_at = self.original.updated_at.clone();
-        self.is_new || draft != self.original
+        unsaved(self.is_new, self.unchanged.borrow().as_ref(), &self.draft())
     }
 
     fn save(&self) {
@@ -1288,9 +1382,14 @@ impl Editor {
         // A workflow that could not be saved leaves the list as it was, so
         // that saving again adds it once and discarding drops it.
         let saved = workflows::change(&app, |list| {
-            if self.is_new || !list.replace(draft.clone()) {
-                list.add(draft);
+            if !self.is_new && list.replace(draft.clone()) {
+                return Ok(());
             }
+            list.add(draft).map_err(|wf::SortOrderFull| {
+                tr(
+                    "The workflow cannot be added after the workflows from a newer version of TypeWhisper. Reorder the workflows in that version, then try again.",
+                )
+            })
         });
         match saved {
             Ok(()) => self.dialog.force_close(),
@@ -1321,16 +1420,329 @@ impl Editor {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        if workflows::confirm_delete(&app, &self.original.id, Some(&self.dialog)).await {
-            self.dialog.force_close();
+        match workflows::confirm_delete(&app, &self.original.id, Some(&self.dialog)).await {
+            Ok(true) => self.dialog.force_close(),
+            Ok(false) => {}
+            Err(error) => self.toast(&error),
         }
     }
 }
 
+/// The output formats the editor offers, `None` first, with the stored one
+/// at the end when it is none of them, and the index of the stored one,
+/// found without regard to case.
+fn format_choices(stored: Option<&str>) -> (Vec<Option<String>>, usize) {
+    let mut formats: Vec<Option<String>> = vec![None];
+    formats.extend(
+        wf::output_formats()
+            .iter()
+            .map(|(v, _)| Some((*v).to_owned())),
+    );
+    let stored = stored.map(str::trim).filter(|f| !f.is_empty());
+    let position = |formats: &[Option<String>], stored: &str| {
+        formats
+            .iter()
+            .position(|f| f.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(stored)))
+    };
+    let Some(stored) = stored else {
+        return (formats, 0);
+    };
+    let selected = match position(&formats, stored) {
+        Some(index) => index,
+        None => {
+            formats.push(Some(stored.to_owned()));
+            formats.len() - 1
+        }
+    };
+    (formats, selected)
+}
+
+/// Whether Cancel asks before it drops the editor's `draft`: for a new
+/// workflow, and for one that changed since the editor opened, `unchanged`.
+fn unsaved(is_new: bool, unchanged: Option<&Workflow>, draft: &Workflow) -> bool {
+    is_new || unchanged.is_none_or(|unchanged| unchanged != draft)
+}
+
+/// The apps the editor starts with for an Automatic trigger: those of the
+/// workflow's trigger, unless it is Manual. As macOS turns the parts of a
+/// Manual trigger off, a Dictation Only workflow that opens as Automatic
+/// runs in no app the user did not select, and saving it unchanged asks for
+/// one.
+fn initial_apps(trigger: &Trigger) -> Vec<String> {
+    if trigger.kind() == Some(TriggerKind::Manual) {
+        Vec::new()
+    } else {
+        trigger.app_bundle_identifiers.clone()
+    }
+}
+
+/// The apps the editor starts with as excluded from an Always trigger:
+/// those of the workflow's trigger when it is Always. Only Always uses
+/// exclusions, and as macOS opens other kinds with them off, what another
+/// kind kept of them does not carry into Always.
+fn initial_excluded(trigger: &Trigger) -> Vec<String> {
+    if trigger.kind() == Some(TriggerKind::Global) {
+        trigger.excluded_app_bundle_identifiers.clone()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The trigger an Always choice saves with the excluded `apps`, from the
+/// workflow's trigger, `original`. An Always trigger keeps what the editor
+/// does not show, such as hotkeys from macOS and excluded websites. Another
+/// kind starts afresh without exclusions, as macOS writes it.
+fn always_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
+    let mut trigger = if original.kind() == Some(TriggerKind::Global) {
+        original.clone()
+    } else {
+        Trigger::always(Vec::new())
+    };
+    trigger.excluded_app_bundle_identifiers = apps;
+    trigger
+}
+
+/// The trigger an Automatic choice saves with the selected `apps`, from the
+/// workflow's trigger, `original`. What the editor does not show, such as
+/// hotkeys from macOS, stays, except from a Manual trigger, which starts
+/// afresh as macOS writes it.
+fn automatic_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
+    let mut trigger = if original.kind() == Some(TriggerKind::Manual) {
+        Trigger::apps(Vec::new())
+    } else {
+        original.clone()
+    };
+    trigger.app_bundle_identifiers = apps;
+    trigger.excluded_app_bundle_identifiers.clear();
+    trigger.excluded_website_patterns.clear();
+    // As macOS picks the kind of an automatic trigger.
+    let kind = if !trigger.app_bundle_identifiers.is_empty() {
+        TriggerKind::App
+    } else if !trigger.website_patterns.is_empty() {
+        TriggerKind::Website
+    } else if !trigger.hotkeys.is_empty() {
+        TriggerKind::Hotkey
+    } else {
+        TriggerKind::App
+    };
+    trigger.kind = kind.raw().to_owned();
+    trigger
+}
+
+/// The temperature the rows show: the mode's position, and the value of a
+/// custom one.
+fn temperature_of(mode: u32, value: f64) -> TemperatureSetting {
+    match mode {
+        1 => TemperatureSetting::ProviderDefault,
+        2 => TemperatureSetting::Custom(value),
+        _ => TemperatureSetting::Inherit,
+    }
+}
+
+/// Sets the temperature `chosen` in `behavior` when it is not the one the
+/// editor `opened` with. Otherwise the stored fields stay, as macOS's
+/// editor keeps them: a mode this version does not know, which shows as
+/// the provider's setting, or a value outside the rows' range. Choosing
+/// another temperature, also the provider's setting, writes it.
+fn keep_or_set_temperature(
+    behavior: &mut wf::Behavior,
+    opened: TemperatureSetting,
+    chosen: TemperatureSetting,
+) {
+    if chosen != opened {
+        behavior.set_temperature(chosen);
+    }
+}
+
+/// The translation processor a Translation workflow saves: its own, else
+/// `llmPrompt` for a new one, as Linux translates with the language model.
+/// One that has none keeps none, which macOS reads as `llmPrompt` too, so
+/// that opening it changes nothing.
+fn translation_processor(stored: Option<&serde_json::Value>, is_new: bool) -> Option<String> {
+    stored
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| is_new.then(|| "llmPrompt".to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::language_model::tests::of_plugin;
     use super::*;
+
+    #[test]
+    fn an_untouched_workflow_with_a_format_in_capitals_closes_without_asking() {
+        let mut stored = Workflow::new(
+            "A".to_owned(),
+            "Export".to_owned(),
+            Template::Json,
+            Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]),
+            "2026-12-04T09:00:00.000Z",
+        );
+        stored.output.format = Some("JSON".to_owned());
+        // The editor selects `json` for it.
+        let (formats, selected) = format_choices(stored.output.format.as_deref());
+        assert_eq!(formats[selected].as_deref(), Some("json"));
+        assert!(!formats.iter().flatten().any(|f| f == "JSON"));
+        let mut opened = stored.clone();
+        opened.output.format = formats[selected].clone();
+        assert_ne!(opened, stored);
+        // Untouched, Cancel closes without asking.
+        assert!(!unsaved(false, Some(&opened), &opened.clone()));
+        // A new name or format asks.
+        let mut renamed = opened.clone();
+        renamed.name = "JSON Export".to_owned();
+        assert!(unsaved(false, Some(&opened), &renamed));
+        let mut markdown = opened.clone();
+        markdown.output.format = Some("markdown".to_owned());
+        assert!(unsaved(false, Some(&opened), &markdown));
+        // A new workflow always asks.
+        assert!(unsaved(true, Some(&opened), &opened.clone()));
+        // A format the editor does not know is offered as it is.
+        let (formats, selected) = format_choices(Some(" yaml "));
+        assert_eq!(formats[selected].as_deref(), Some("yaml"));
+        assert_eq!(format_choices(None).1, 0);
+        assert_eq!(format_choices(Some("  ")).1, 0);
+    }
+
+    #[test]
+    fn a_test_result_goes_once_the_dictation_language_changes() {
+        let draft = Workflow::new(
+            "A".to_owned(),
+            "Cleaned Text".to_owned(),
+            Template::CleanedText,
+            Trigger::apps(Vec::new()),
+            "2026-12-04T09:00:00.000Z",
+        );
+        let tested = Tested {
+            sample: "Hello".to_owned(),
+            draft: draft.clone(),
+            generation: 3,
+            language: Some("de".to_owned()),
+        };
+        assert!(tested.holds_for("Hello", &draft, 3, Some("de")));
+        // Another language from the status menu: the prompt names it.
+        assert!(!tested.holds_for("Hello", &draft, 3, Some("fr")));
+        assert!(!tested.holds_for("Hello", &draft, 3, None));
+        assert!(!tested.holds_for("Hello!", &draft, 3, Some("de")));
+        assert!(!tested.holds_for("Hello", &draft, 4, Some("de")));
+    }
+
+    #[test]
+    fn a_test_names_english_for_a_dictation_that_translates() {
+        let german = || Some("de".to_owned());
+        assert_eq!(tested_language(false, german()).as_deref(), Some("de"));
+        assert_eq!(tested_language(false, None), None);
+        // As a dictation tells the workflow, whatever language was chosen.
+        assert_eq!(tested_language(true, german()).as_deref(), Some("en"));
+        assert_eq!(tested_language(true, None).as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn a_temperature_the_user_leaves_alone_stays_as_stored() {
+        let stored = |mode: &str, value: Option<f64>| wf::Behavior {
+            temperature_mode_raw: Some(mode.to_owned()),
+            temperature_value: value,
+            ..wf::Behavior::default()
+        };
+        // From a newer version: the rows show the provider's setting.
+        let newer = stored("adaptive", Some(0.7));
+        assert_eq!(newer.temperature(), TemperatureSetting::Inherit);
+        let mut saved = newer.clone();
+        keep_or_set_temperature(&mut saved, newer.temperature(), temperature_of(0, 0.3));
+        assert_eq!(saved, newer);
+        // Above the rows' range: shown as 2, saved as stored.
+        let high = stored("custom", Some(3.5));
+        let opened = temperature_of(2, 2.0);
+        assert_eq!(high.temperature(), opened);
+        let mut saved = high.clone();
+        keep_or_set_temperature(&mut saved, opened, temperature_of(2, 2.0));
+        assert_eq!(saved, high);
+        // The user picks the provider's setting: both fields go.
+        let mut saved = high.clone();
+        keep_or_set_temperature(&mut saved, opened, temperature_of(0, 2.0));
+        assert_eq!(saved.temperature_mode_raw, None);
+        assert_eq!(saved.temperature_value, None);
+        // Or another value.
+        let mut saved = newer.clone();
+        keep_or_set_temperature(&mut saved, newer.temperature(), temperature_of(2, 0.5));
+        assert_eq!(saved.temperature(), TemperatureSetting::Custom(0.5));
+    }
+
+    #[test]
+    fn a_manual_trigger_brings_no_apps_into_automatic() {
+        // Imported: Dictation Only, Manual, with an app and a website.
+        let mut manual = Trigger::manual();
+        manual.app_bundle_identifiers = vec!["org.gnome.TextEditor".to_owned()];
+        manual.website_patterns = vec!["example.com".to_owned()];
+        let apps = initial_apps(&manual);
+        assert!(apps.is_empty());
+        // Opened as Automatic and saved unchanged: no app or website to run
+        // in, which the editor refuses until the user selects an app.
+        let saved = automatic_trigger(&manual, apps);
+        assert_eq!(saved.kind(), Some(TriggerKind::App));
+        assert!(saved.app_bundle_identifiers.is_empty() && saved.website_patterns.is_empty());
+        // The user selects an app.
+        let chosen = automatic_trigger(&manual, vec!["org.gnome.Ptyxis".to_owned()]);
+        assert_eq!(chosen.app_bundle_identifiers, ["org.gnome.Ptyxis"]);
+        // An App trigger keeps its apps and what the editor does not show.
+        let mut app = Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]);
+        app.website_patterns = vec!["example.com".to_owned()];
+        assert_eq!(initial_apps(&app), ["org.gnome.TextEditor"]);
+        let kept = automatic_trigger(&app, Vec::new());
+        assert_eq!(kept.kind(), Some(TriggerKind::Website));
+        assert_eq!(kept.website_patterns, ["example.com"]);
+    }
+
+    #[test]
+    fn only_an_always_trigger_brings_its_exclusions_into_always() {
+        // An App trigger with exclusions left over, such as from a file
+        // edited by hand: they do not show up when the user picks Always,
+        // and saving does not keep them.
+        let mut app = Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]);
+        app.excluded_app_bundle_identifiers = vec!["org.gnome.Ptyxis".to_owned()];
+        app.excluded_website_patterns = vec!["example.com".to_owned()];
+        let excluded = initial_excluded(&app);
+        assert!(excluded.is_empty());
+        let always = always_trigger(&app, excluded);
+        assert_eq!(always.kind(), Some(TriggerKind::Global));
+        assert!(always.excluded_app_bundle_identifiers.is_empty());
+        assert!(always.excluded_website_patterns.is_empty());
+        assert!(always.app_bundle_identifiers.is_empty());
+        // Manual too.
+        let mut manual = Trigger::manual();
+        manual.excluded_app_bundle_identifiers = vec!["org.gnome.Ptyxis".to_owned()];
+        assert!(initial_excluded(&manual).is_empty());
+        // The user excludes an app after picking Always.
+        let chosen = always_trigger(&manual, vec!["org.gnome.Console".to_owned()]);
+        assert_eq!(
+            chosen.excluded_app_bundle_identifiers,
+            ["org.gnome.Console"]
+        );
+        // An Always trigger keeps its exclusions and the websites the
+        // editor does not show.
+        let mut global = Trigger::always(vec!["org.gnome.Ptyxis".to_owned()]);
+        global.excluded_website_patterns = vec!["example.com".to_owned()];
+        assert_eq!(initial_excluded(&global), ["org.gnome.Ptyxis"]);
+        let kept = always_trigger(&global, initial_excluded(&global));
+        assert_eq!(kept, global);
+    }
+
+    #[test]
+    fn a_translation_keeps_its_processor_or_its_lack_of_one() {
+        let apple = json!("appleTranslate");
+        assert_eq!(
+            translation_processor(Some(&apple), false).as_deref(),
+            Some("appleTranslate")
+        );
+        assert_eq!(translation_processor(None, false), None);
+        assert_eq!(
+            translation_processor(None, true).as_deref(),
+            Some("llmPrompt")
+        );
+    }
 
     fn providers() -> [Provider; 2] {
         [
@@ -1381,7 +1793,7 @@ mod tests {
         let claude = ids[row(&ids, "com.typewhisper.claude")].clone();
         let (model, effort) = own_choices(&providers, claude.as_deref(), original);
         let mut draft = workflow.clone();
-        set_language_model(&mut draft, true, claude, model, effort);
+        set_language_model(&mut draft, true, original.0, claude, model, effort);
         assert_eq!(draft, workflow);
         assert_eq!(
             draft.language_model(),
@@ -1424,19 +1836,37 @@ mod tests {
 
     #[test]
     fn saves_a_model_and_effort_only_with_a_provider_of_its_own() {
+        // The default language model chosen instead of the workflow's own.
         let mut workflow = from_windows();
         set_language_model(
             &mut workflow,
             true,
+            Some("com.typewhisper.claude"),
             None,
             Some("claude-opus-4-8".into()),
             Some("high".into()),
         );
         assert_eq!(workflow.language_model(), (None, None, None));
+        // A workflow that had no provider keeps what the file says, as
+        // macOS does.
+        let mut workflow = from_windows();
+        set_language_model(
+            &mut workflow,
+            true,
+            None,
+            None,
+            Some("claude-opus-4-8".into()),
+            Some("high".into()),
+        );
+        assert_eq!(
+            workflow.language_model(),
+            (None, Some("claude-opus-4-8"), Some("high"))
+        );
         let mut workflow = from_windows();
         set_language_model(
             &mut workflow,
             false,
+            Some("com.typewhisper.claude"),
             Some("Groq".into()),
             Some("llama".into()),
             None,

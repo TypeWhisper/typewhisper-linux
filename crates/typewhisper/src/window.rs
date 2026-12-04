@@ -2,7 +2,7 @@
 //! page and the page it selects. A page without content yet says that it comes
 //! later; once a page module exists, its page takes the placeholder's place.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -13,12 +13,20 @@ use crate::APP_ID;
 
 pub const HOME: &str = "home";
 pub const GENERAL: &str = "general";
+pub const APPEARANCE: &str = "appearance";
 pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
+pub const FILE_TRANSCRIPTION: &str = "file-transcription";
+pub const HISTORY: &str = "history";
+pub const STATISTICS: &str = "statistics";
 pub const ADVANCED: &str = "advanced";
 pub const DISCOVER_PLUGINS: &str = "discover-plugins";
+pub const DICTIONARY: &str = "dictionary";
+pub const SNIPPETS: &str = "snippets";
 pub const WORKFLOWS: &str = "workflows";
+pub const PREMIUM: &str = "premium";
+pub const LICENSE: &str = "license";
 
 /// The built-in pages in the macOS app's order: name, title and icon. A line
 /// separates the sections, without headings, as on macOS and Windows. The
@@ -28,7 +36,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
     &[
         (GENERAL, n_("General"), "applications-system-symbolic"),
         (
-            "appearance",
+            APPEARANCE,
             n_("Appearance"),
             "applications-graphics-symbolic",
         ),
@@ -40,7 +48,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
         (RECOVERY, n_("Recovery"), "document-revert-symbolic"),
         (HOTKEYS, n_("Hotkeys"), "input-keyboard-symbolic"),
         (
-            "file-transcription",
+            FILE_TRANSCRIPTION,
             n_("File Transcription"),
             "text-x-generic-symbolic",
         ),
@@ -49,23 +57,23 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
     ],
     &[
         (
-            "history",
+            HISTORY,
             n_("History & Sync"),
             "document-open-recent-symbolic",
         ),
         (
-            "statistics",
+            STATISTICS,
             n_("Statistics"),
             "x-office-presentation-symbolic",
         ),
         (
-            "dictionary",
+            DICTIONARY,
             n_("Dictionary"),
             "tools-check-spelling-symbolic",
         ),
-        ("snippets", n_("Snippets"), "insert-text-symbolic"),
+        (SNIPPETS, n_("Snippets"), "insert-text-symbolic"),
         (WORKFLOWS, n_("Workflows"), "system-run-symbolic"),
-        ("premium", n_("Premium"), "starred-symbolic"),
+        (PREMIUM, n_("Premium"), "starred-symbolic"),
     ],
     &[(
         DISCOVER_PLUGINS,
@@ -74,7 +82,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
     )],
     &[
         (ADVANCED, n_("Advanced"), "preferences-system-symbolic"),
-        ("license", n_("License"), "application-certificate-symbolic"),
+        (LICENSE, n_("License"), "application-certificate-symbolic"),
     ],
 ];
 /// The section that ends with the plugins' pages.
@@ -84,6 +92,13 @@ const PLUGIN_SECTION: usize = 3;
 const LATER: &str = n_("This page is coming in a later version.");
 /// Narrower windows show the sidebar or a page, not both.
 const NARROW: f64 = 600.0;
+
+/// The names of the built-in pages, in the sidebar's order.
+pub fn page_names() -> impl Iterator<Item = &'static str> {
+    SECTIONS
+        .iter()
+        .flat_map(|section| section.iter().map(|(name, _, _)| *name))
+}
 
 /// The name of a plugin's page.
 pub fn plugin_page(id: &str) -> String {
@@ -139,6 +154,27 @@ pub enum Mark {
 
 type Shown = Box<dyn Fn(&str)>;
 
+/// Tells the pages the user picks in the sidebar from those the app opens.
+#[derive(Default)]
+struct Picking {
+    /// How many selections of the app run.
+    opening: Cell<u32>,
+}
+
+impl Picking {
+    /// Runs `select` as the app's selection.
+    fn by_app(&self, select: impl FnOnce()) {
+        self.opening.set(self.opening.get() + 1);
+        select();
+        self.opening.set(self.opening.get() - 1);
+    }
+
+    /// Whether a page selected now is the user's choice.
+    fn by_user(&self) -> bool {
+        self.opening.get() == 0
+    }
+}
+
 pub struct SettingsWindow {
     pub window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
@@ -150,6 +186,9 @@ pub struct SettingsWindow {
     entries: Rc<RefCell<Vec<Entry>>>,
     /// Called with the name of each page the sidebar selects.
     shown: RefCell<Vec<Shown>>,
+    /// Called with the name of each page the user picks in the sidebar.
+    picked: RefCell<Vec<Shown>>,
+    picking: Picking,
 }
 
 impl SettingsWindow {
@@ -161,9 +200,16 @@ impl SettingsWindow {
             .css_classes(["navigation-sidebar"])
             .build();
         sidebar.update_property(&[gtk::accessible::Property::Label(&tr("Settings"))]);
+        // As on macOS, the setup wizard and the Error Log open from the app.
+        let tools = gio::Menu::new();
+        tools.append(Some(&tr("TypeWhisper Setup")), Some("app.setup"));
+        tools.append(Some(&tr("Error Log")), Some("app.error-log"));
+        let about = gio::Menu::new();
+        about.append(Some(&tr("About TypeWhisper")), Some("app.about"));
+        about.append(Some(&tr("Quit")), Some("app.quit"));
         let menu = gio::Menu::new();
-        menu.append(Some(&tr("About TypeWhisper")), Some("app.about"));
-        menu.append(Some(&tr("Quit")), Some("app.quit"));
+        menu.append_section(None, &tools);
+        menu.append_section(None, &about);
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text(tr("Main Menu"))
@@ -237,6 +283,8 @@ impl SettingsWindow {
             sidebar,
             entries: Rc::default(),
             shown: RefCell::default(),
+            picked: RefCell::default(),
+            picking: Picking::default(),
         });
         let entries = Rc::clone(&this.entries);
         this.sidebar.set_header_func(move |row, before| {
@@ -281,6 +329,9 @@ impl SettingsWindow {
                 for shown in this.shown.borrow().iter() {
                     shown(&name);
                 }
+                if this.picking.by_user() {
+                    this.notify_picked(&name);
+                }
             }
         ));
         // A list box moves the focus from row to row with Tab, and each row
@@ -307,15 +358,27 @@ impl SettingsWindow {
         ));
         this.sidebar.add_controller(keys);
         // In a narrow window, choosing a page opens it; arrow keys only move
-        // the selection.
+        // the selection. A click on the page that is open picks it again.
         this.sidebar.connect_row_activated(glib::clone!(
             #[weak]
             this,
-            move |_, _| this.split.set_show_content(true)
+            move |_, row| {
+                this.split.set_show_content(true);
+                let name = this
+                    .entries
+                    .borrow()
+                    .iter()
+                    .find(|e| &e.row == row)
+                    .map(|e| e.name.clone());
+                if let Some(name) = name {
+                    this.notify_picked(&name);
+                }
+            }
         ));
         let first = this.entries.borrow().first().map(|e| e.row.clone());
         if let Some(first) = first {
-            this.sidebar.select_row(Some(&first));
+            this.picking
+                .by_app(|| this.sidebar.select_row(Some(&first)));
             gtk::prelude::GtkWindowExt::set_focus(&this.window, Some(&first));
         }
         this
@@ -364,7 +427,7 @@ impl SettingsWindow {
             // The focus would otherwise move on to the next row and open it.
             gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
         }
-        self.sidebar.remove(&entry.row);
+        self.picking.by_app(|| self.sidebar.remove(&entry.row));
         if let Some(page) = self.stack.child_by_name(&name) {
             self.stack.remove(&page);
         }
@@ -477,7 +540,8 @@ impl SettingsWindow {
             entries.insert(position, entry);
             position
         };
-        self.sidebar.insert(&row, position as i32);
+        self.picking
+            .by_app(|| self.sidebar.insert(&row, position as i32));
         self.sidebar.invalidate_headers();
     }
 
@@ -495,7 +559,7 @@ impl SettingsWindow {
         // A focused control on the page that closes would make GTK move the
         // focus on by one once the new page shows.
         gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
-        self.sidebar.select_row(Some(&row));
+        self.picking.by_app(|| self.sidebar.select_row(Some(&row)));
         self.split.set_show_content(true);
         self.focus_page();
     }
@@ -522,9 +586,37 @@ impl SettingsWindow {
         self.shown.borrow_mut().push(Box::new(shown));
     }
 
+    /// Calls `picked` with the name of each page the user picks in the
+    /// sidebar, by a click or the keyboard; not for a page that [`show`]
+    /// opens.
+    ///
+    /// [`show`]: Self::show
+    pub fn connect_picked(&self, picked: impl Fn(&str) + 'static) {
+        self.picked.borrow_mut().push(Box::new(picked));
+    }
+
+    fn notify_picked(&self, name: &str) {
+        for picked in self.picked.borrow().iter() {
+            picked(name);
+        }
+    }
+
     pub fn toast(&self, text: &str) {
         self.toasts
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+    }
+
+    /// What says an announcement to a screen reader: the window while it
+    /// shows, else the toast overlay inside it. GTK 4.20 sends nothing for a
+    /// window once it is closed, but still does for a widget in it that a
+    /// screen reader has seen, as libadwaita's toasts in a closed window are
+    /// said. Before the window first shows, nothing is said either way.
+    pub fn speaker(&self) -> gtk::Widget {
+        if self.window.is_visible() {
+            self.window.clone().upcast()
+        } else {
+            self.toasts.clone().upcast()
+        }
     }
 
     /// A toast whose text wraps to more lines, for a notice that must be
@@ -643,6 +735,19 @@ fn show_about(window: &adw::ApplicationWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_the_users_pages_from_those_the_app_opens() {
+        let picking = Picking::default();
+        assert!(picking.by_user());
+        picking.by_app(|| {
+            assert!(!picking.by_user());
+            // Nested, as when a page that opens adds a plugin's page.
+            picking.by_app(|| assert!(!picking.by_user()));
+            assert!(!picking.by_user());
+        });
+        assert!(picking.by_user());
+    }
 
     #[test]
     fn names_plugin_pages_by_id() {

@@ -339,8 +339,8 @@ impl SpokenLanguageGroup {
                 .icon_name(icon)
                 .tooltip_text(tooltip)
                 .valign(gtk::Align::Center)
-                .css_classes(["flat"])
                 .build();
+            button.add_css_class("flat");
             button.update_property(&[gtk::accessible::Property::Label(&label)]);
             row.add_suffix(&button);
             button
@@ -438,10 +438,8 @@ impl SpokenLanguageGroup {
             ));
         }
 
-        let done = gtk::Button::builder()
-            .label(tr("Done"))
-            .css_classes(["suggested-action"])
-            .build();
+        let done = gtk::Button::with_label(&tr("Done"));
+        done.add_css_class("suggested-action");
         let header = adw::HeaderBar::builder()
             .show_start_title_buttons(false)
             .show_end_title_buttons(false)

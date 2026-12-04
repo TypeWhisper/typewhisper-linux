@@ -1,4 +1,9 @@
 {
+  "assemblyai": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.AssemblyAI",
+    "detailsURL": "https://www.typewhisper.com/addons/assemblyai/",
+    "packageName": "typewhisper-plugin-assemblyai"
+  },
   "cerebras": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Cerebras",
     "detailsURL": "https://www.typewhisper.com/addons/cerebras/",
@@ -10,6 +15,35 @@
     "iconURL": "https://www.typewhisper.com/brand-logos/claude-ai/logo.svg",
     "packageName": "typewhisper-plugin-claude"
   },
+  "cohere": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Cohere",
+    "detailsURL": "https://www.typewhisper.com/addons/cohere/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/cohere/logo.svg",
+    "packageName": "typewhisper-plugin-cohere"
+  },
+  "deepgram": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Deepgram",
+    "detailsURL": "https://www.typewhisper.com/addons/deepgram/",
+    "packageName": "typewhisper-plugin-deepgram"
+  },
+  "elevenlabs": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.ElevenLabs",
+    "detailsURL": "https://www.typewhisper.com/addons/elevenlabs/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/elevenlabs/logo.svg",
+    "packageName": "typewhisper-plugin-elevenlabs"
+  },
+  "gemini": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Gemini",
+    "detailsURL": "https://www.typewhisper.com/addons/gemini/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/gemini/logo.svg",
+    "packageName": "typewhisper-plugin-gemini"
+  },
+  "gladia": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Gladia",
+    "detailsURL": "https://www.typewhisper.com/addons/gladia/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/gladia/logo.svg",
+    "packageName": "typewhisper-plugin-gladia"
+  },
   "groq": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Groq",
     "detailsURL": "https://www.typewhisper.com/addons/groq/",
@@ -20,6 +54,17 @@
       "formats": ["deb", "rpm"]
     }
   },
+  "mistral": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Mistral",
+    "detailsURL": "https://www.typewhisper.com/addons/mistral/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/mistral/logo.svg",
+    "packageName": "typewhisper-plugin-mistral"
+  },
+  "openai": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.OpenAI",
+    "detailsURL": "https://www.typewhisper.com/addons/openai/",
+    "packageName": "typewhisper-plugin-openai"
+  },
   "openai-compatible": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.OpenAICompatible",
     "detailsURL": "https://www.typewhisper.com/addons/openai-compatible/",
@@ -28,6 +73,11 @@
       "name": "typewhisper-plugin-openai-compatible",
       "formats": ["deb", "rpm"]
     }
+  },
+  "openrouter": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.OpenRouter",
+    "detailsURL": "https://www.typewhisper.com/addons/openrouter/",
+    "packageName": "typewhisper-plugin-openrouter"
   },
   "parakeet": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Parakeet",
@@ -38,6 +88,12 @@
       "formats": ["deb", "rpm"]
     }
   },
+  "speechmatics": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.Speechmatics",
+    "detailsURL": "https://www.typewhisper.com/addons/speechmatics/",
+    "iconURL": "https://www.typewhisper.com/brand-logos/speechmatics/logo.png",
+    "packageName": "typewhisper-plugin-speechmatics"
+  },
   "whisper-cpp": {
     "addon": "com.typewhisper.TypeWhisper.Plugin.Whisper",
     "detailsURL": "https://www.typewhisper.com/addons/whisper-cpp/",
@@ -46,5 +102,10 @@
       "name": "typewhisper-plugin-whisper",
       "formats": ["deb", "rpm"]
     }
+  },
+  "xai": {
+    "addon": "com.typewhisper.TypeWhisper.Plugin.XAI",
+    "detailsURL": "https://www.typewhisper.com/addons/xai-grok/",
+    "packageName": "typewhisper-plugin-xai"
   }
 }

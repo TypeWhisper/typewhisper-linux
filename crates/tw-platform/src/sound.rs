@@ -169,6 +169,7 @@ impl Clip {
 /// A sound that plays. Dropping it lets the sound play to its end.
 pub struct Playback {
     stopped: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
 }
 
 impl Playback {
@@ -176,30 +177,55 @@ impl Playback {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
+
+    /// Whether the sound has ended: played out, stopped or failed.
+    pub fn finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
+    }
 }
 
 /// Plays `clip` on the default output, on a thread of its own. `name` is
 /// what the desktop's sound settings call the stream.
 pub fn play(clip: Arc<Clip>, name: &str) -> Playback {
+    play_within(clip, name, PLAY_TIMEOUT)
+}
+
+/// Plays a recording of any length, such as a dictation's in History, as
+/// [`play`] plays a sound. Unlike a sound from a file, the clip is not cut.
+pub fn play_recording(clip: Arc<Clip>, name: &str) -> Playback {
+    let timeout = PLAY_TIMEOUT + clip.duration();
+    play_within(clip, name, timeout)
+}
+
+fn play_within(clip: Arc<Clip>, name: &str, timeout: Duration) -> Playback {
     let stopped = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stopped);
+    let done = Arc::clone(&finished);
     let name = name.to_owned();
     let spawned = std::thread::Builder::new()
         .name("tw-sound".into())
         .spawn(move || {
-            if let Err(error) = play_now(&clip, &name, &flag) {
+            if let Err(error) = play_now(&clip, &name, &flag, timeout) {
                 eprintln!("typewhisper: playing the sound \"{name}\": {error}");
             }
+            done.store(true, Ordering::Release);
         });
     if let Err(error) = spawned {
         eprintln!("typewhisper: the sound cannot be played: {error}");
+        finished.store(true, Ordering::Release);
     }
-    Playback { stopped }
+    Playback { stopped, finished }
 }
 
-/// Plays the clip to its end or until `stopped`.
-fn play_now(clip: &Clip, name: &str, stopped: &AtomicBool) -> Result<(), String> {
-    let deadline = Instant::now() + PLAY_TIMEOUT;
+/// Plays the clip to its end or until `stopped`, giving up after `timeout`.
+fn play_now(
+    clip: &Clip,
+    name: &str,
+    stopped: &AtomicBool,
+    timeout: Duration,
+) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
     let mut mainloop = Mainloop::new().ok_or("no main loop")?;
     let mut client = Proplist::new().ok_or("no property list")?;
     let _ = client.set_str(properties::APPLICATION_NAME, "TypeWhisper");
@@ -504,6 +530,62 @@ type SfOpen = unsafe extern "C" fn(*const c_char, c_int, *mut SfInfo) -> *mut c_
 type SfReadfFloat = unsafe extern "C" fn(*mut c_void, *mut f32, i64) -> i64;
 type SfClose = unsafe extern "C" fn(*mut c_void) -> c_int;
 type SfStrerror = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+
+/// A file that libsndfile reads, a block of frames at a time, for files
+/// longer than a sound, such as audio to transcribe.
+pub(crate) struct SoundFile {
+    library: &'static Sndfile,
+    file: *mut c_void,
+    pub(crate) rate: u32,
+    pub(crate) channels: usize,
+}
+
+impl SoundFile {
+    pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        let library = sndfile()?;
+        let name = CString::new(path.as_os_str().as_bytes()).map_err(|e| format!("{e}"))?;
+        let mut info = SfInfo::default();
+        // SAFETY: as in `Clip::from_file`.
+        let file = unsafe { (library.open)(name.as_ptr(), SFM_READ, &mut info) };
+        if file.is_null() {
+            // SAFETY: sf_strerror(NULL) describes the last failed open.
+            let reason = unsafe { CStr::from_ptr((library.strerror)(std::ptr::null_mut())) };
+            return Err(reason.to_string_lossy().into_owned());
+        }
+        // Owns the handle from here on, so that an early return closes it.
+        let mut opened = Self {
+            library,
+            file,
+            rate: 0,
+            channels: 0,
+        };
+        opened.channels = usize::try_from(info.channels)
+            .ok()
+            .filter(|c| (1..=64).contains(c))
+            .ok_or("unsupported number of channels")?;
+        opened.rate = u32::try_from(info.samplerate)
+            .ok()
+            .filter(|r| (1000..=768_000).contains(r))
+            .ok_or("unsupported sample rate")?;
+        Ok(opened)
+    }
+
+    /// Fills `buffer` with interleaved frames; returns how many frames it
+    /// read, 0 at the end. The buffer holds a whole number of frames.
+    pub(crate) fn read(&mut self, buffer: &mut [f32]) -> usize {
+        let frames = (buffer.len() / self.channels.max(1)) as i64;
+        // SAFETY: the buffer holds `frames` frames of `channels` samples.
+        let read = unsafe { (self.library.readf_float)(self.file, buffer.as_mut_ptr(), frames) };
+        read.max(0) as usize
+    }
+}
+
+impl Drop for SoundFile {
+    fn drop(&mut self) {
+        // SAFETY: `file` came from sf_open and is closed once.
+        unsafe { (self.library.close)(self.file) };
+    }
+}
 
 /// The functions of libsndfile the app calls.
 struct Sndfile {

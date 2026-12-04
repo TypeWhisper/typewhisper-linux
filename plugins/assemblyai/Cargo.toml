@@ -1,0 +1,14 @@
+[package]
+name = "tw-plugin-assemblyai"
+description = "AssemblyAI cloud transcription plugin for TypeWhisper, with the AssemblyAI-STT-3.7 and Universal-2 models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tw-cloud-plugin.workspace = true
+tw-openai-transcription.workspace = true
+serde_json.workspace = true

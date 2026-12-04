@@ -1,0 +1,12 @@
+{
+  "id": "com.typewhisper.xai",
+  "name": "xAI / Grok",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-xai",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"}
+}

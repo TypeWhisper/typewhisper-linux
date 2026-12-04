@@ -159,20 +159,31 @@ fn parse_integer(words: &[String], start: usize) -> Option<Integer> {
     let mut total: i64 = 0;
     let mut index = start;
     let mut previous_scale = i64::MAX;
+    let mut largest_scale = 0;
     while index < words.len() {
         let group = parse_group(words, index);
         let scale_index = group.map_or(index, |(_, next)| next);
-        if let Some((scale, singular)) = words.get(scale_index).and_then(|word| scale_value(word))
+        let following_scale = words.get(scale_index).and_then(|word| scale_value(word));
+        if let Some((scale, singular)) = following_scale
             && scale < previous_scale
             && (group.is_some() || singular)
         {
             let count = group.map_or(1, |(value, _)| value);
             total = total.saturating_add(count.saturating_mul(scale));
             previous_scale = scale;
+            largest_scale = largest_scale.max(scale);
             index = scale_index + 1;
             continue;
         }
-        if let Some((value, next)) = group {
+        // "tysiąc dwa tysiące": a group before a scale that cannot follow
+        // the ones before counts that scale, so the number ends before the
+        // group. The macOS app writes "1002 tysiące". Before a larger scale,
+        // as in "dwa tysiące trzysta milionów", the count keeps its value.
+        let counts_repeated_scale =
+            following_scale.is_some_and(|(scale, _)| scale <= largest_scale);
+        if let Some((value, next)) = group
+            && !counts_repeated_scale
+        {
             total = total.saturating_add(value);
             index = next;
         }

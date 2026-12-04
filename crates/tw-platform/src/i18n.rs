@@ -2,7 +2,7 @@
 //!
 //! As in the macOS app's string catalog, the English text is the message ID, so
 //! a text without a translation shows in English. `tools/i18n/update-translations.py`
-//! collects the texts passed to [`tr`], [`tr_with`] and [`n_`] into `po/`, and the
+//! collects the texts passed to [`tr`], [`tr_with`], [`tr_plural`] and [`n_`] into `po/`, and the
 //! build compiles the catalogs to `<prefix>/share/locale/<language>/LC_MESSAGES/typewhisper.mo`.
 //! The app sets the C library's locale from the environment itself, as GTK
 //! would, so that an app language chosen on General can take the system's
@@ -302,6 +302,15 @@ pub fn tr_with(text: &str, values: &[(&str, &str)]) -> String {
     fill(tr(text), values)
 }
 
+/// Translates the text for `count`, in English `singular` for 1 and `plural`
+/// otherwise, and fills its placeholders as [`tr_with`] does. A language picks
+/// its own plural form for `count`, so both texts keep the number as a
+/// placeholder: in some languages, 21 takes the form of 1.
+pub fn tr_plural(singular: &str, plural: &str, count: usize, values: &[(&str, &str)]) -> String {
+    let count = u32::try_from(count).unwrap_or(u32::MAX);
+    fill(gettextrs::ngettext(singular, plural, count), values)
+}
+
 /// Marks `text` for translation without translating it, for constants that are
 /// translated with [`tr`] where they are shown.
 pub const fn n_(text: &'static str) -> &'static str {
@@ -410,6 +419,21 @@ mod tests {
         assert_eq!(languages_for(true, false, c), "de");
         // An app language without a locale that translates leaves English.
         assert_eq!(languages_for(false, true, de), "C");
+    }
+
+    #[test]
+    fn picks_the_english_plural_without_a_catalog() {
+        let words = |count: usize| {
+            tr_plural(
+                "{count} word",
+                "{count} words",
+                count,
+                &[("count", &count.to_string())],
+            )
+        };
+        assert_eq!(words(1), "1 word");
+        assert_eq!(words(0), "0 words");
+        assert_eq!(words(21), "21 words");
     }
 
     #[test]

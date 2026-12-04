@@ -9,6 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
 #. Leave {error} as it is.
 #: crates/tw-platform/src/audio.rs
@@ -55,7 +56,7 @@ msgstr "TypeWhisper 无权输入。请在桌面的对话框中允许远程交互
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper 无权使用剪贴板。请在桌面的对话框中允许访问剪贴板。"
 
-#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs
+#: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
 msgstr "已取消"
 
@@ -66,6 +67,63 @@ msgstr "Ctrl"
 #: crates/tw-platform/src/shortcuts.rs
 msgid "Shift"
 msgstr "Shift"
+
+#: crates/typewhisper/src/announce.rs crates/typewhisper/src/sounds.rs
+msgid "Recording started"
+msgstr "录音已开始"
+
+#: crates/typewhisper/src/announce.rs
+msgid "Recording stopped after silence, transcribing"
+msgstr "检测到静音，录音已停止，正在转录"
+
+#: crates/typewhisper/src/announce.rs
+msgid "Recording stopped, transcribing"
+msgstr "录音已停止，正在转录"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete, {count} word"
+msgid_plural "Transcription complete, {count} words"
+msgstr[0] "转录完成，共 {count} 字"
+
+#. Leave {reason} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Error: {reason}"
+msgstr "错误: {reason}"
+
+#. Leave {done} and {total} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "Transcription complete: {done} of {total} file"
+msgid_plural "Transcription complete: {done} of {total} files"
+msgstr[0] "转录完成：{total} 个文件中的 {done} 个"
+
+#. Leave {failed} as it is.
+#: crates/typewhisper/src/announce.rs
+msgid "{failed} failed"
+msgid_plural "{failed} failed"
+msgstr[0] "{failed} 个失败"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+msgid "The setting could not be saved: {error}"
+msgstr "无法保存设置：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/appearance.rs
+msgid "The indicator could not be hidden in screen recordings and screen shares: {error}"
+msgstr "无法在屏幕录制和屏幕共享中隐藏指示器：{error}"
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Indicator preview"
+msgstr "指示器预览"
+
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+msgid "Ready"
+msgstr "已就绪"
+
+#: crates/typewhisper/src/app/appearance.rs
+msgid "Polish Dictation"
+msgstr "润色听写"
 
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
@@ -189,7 +247,7 @@ msgstr "GNOME Software 或 Discover 无法打开该附加组件。请改为在�
 msgid "Close"
 msgstr "关闭"
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
 msgid "Copy"
 msgstr "复制"
 
@@ -205,11 +263,6 @@ msgstr "请在听写完成后重启 TypeWhisper。"
 #: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
 msgstr "无法重启 TypeWhisper：{error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
-msgid "The setting could not be saved: {error}"
-msgstr "无法保存设置：{error}"
 
 #: crates/typewhisper/src/app/feedback.rs
 msgid "Sound files"
@@ -232,6 +285,99 @@ msgstr "自定义声音文件夹不可用。"
 msgid "The sound could not be added: {error}"
 msgstr "无法添加声音：{error}"
 
+#: crates/typewhisper/src/app/files.rs
+msgid "Some files were left out. Only audio and video files can be transcribed."
+msgstr "部分文件已被略过。只能转录音频和视频文件。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Audio and video files"
+msgstr "音频和视频文件"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Choose Files"
+msgstr "选择文件"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
+msgid "Copied to clipboard"
+msgstr "已复制到剪贴板"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The file could not be read."
+msgstr "无法读取该文件。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+msgid "The plugin host crashed."
+msgstr "插件主机崩溃了。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
+msgid "An API key is required for transcription."
+msgstr "转录需要 API 密钥。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app.rs
+msgid "The speech model stopped unexpectedly."
+msgstr "语音模型意外停止。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "GStreamer is not available: {error}"
+msgstr "GStreamer 不可用：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file could not be read: {error}"
+msgstr "无法读取文件：{error}"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "This is not an audio or video file."
+msgstr "这不是音频或视频文件。"
+
+#. Leave {codec} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The system lacks the {codec} to read this file."
+msgstr "系统缺少读取此文件所需的 {codec}。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The system lacks a decoder for the audio of this file."
+msgstr "系统缺少此文件音频的解码器。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "The file has no audio."
+msgstr "此文件没有音频。"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Couldn't save the transcript automatically. Choose an auto-save folder."
+msgstr "无法自动保存转录。请选择自动保存文件夹。"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All"
+msgstr "导出全部"
+
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export Transcript"
+msgstr "导出转录"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "The file dialog could not be opened: {error}"
+msgstr "无法打开文件对话框：{error}"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Select Auto-Save Folder"
+msgstr "选择自动保存文件夹"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "Export Failed"
+msgstr "导出失败"
+
+#. Leave {files} as it is.
+#: crates/typewhisper/src/app/files.rs
+msgid "These transcripts weren't saved:\n{files}"
+msgstr "以下转录未保存：\n{files}"
+
+#: crates/typewhisper/src/app/files.rs
+msgid "OK"
+msgstr "好"
+
 #: crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
 msgstr "TypeWhisper 会在登录时启动，让听写快捷键立即可用。"
@@ -252,6 +398,10 @@ msgstr "稍后"
 msgid "Restart Now"
 msgstr "立即重启"
 
+#: crates/typewhisper/src/app/general.rs
+msgid "the desktop did not answer in time"
+msgstr "桌面未及时响应"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/general.rs
 msgid "Launch at Login could not be changed: {error}"
@@ -264,6 +414,25 @@ msgstr "桌面不允许 TypeWhisper 在登录时启动。"
 #: crates/typewhisper/src/app/general.rs
 msgid "The desktop did not allow the change, so TypeWhisper still starts at login. Remove it in the desktop's autostart or background app settings."
 msgstr "桌面不允许此更改，因此 TypeWhisper 仍会在登录时启动。请在桌面的自动启动或后台应用设置中将其移除。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "The API server could not start: {error}"
+msgstr "API 服务器无法启动：{error}"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Port {port} is in use by another program."
+msgstr "端口 {port} 已被其他程序占用。"
+
+#. Leave {port} as it is.
+#: crates/typewhisper/src/app/http_api.rs
+msgid "Running on port {port}"
+msgstr "正在端口 {port} 上运行"
+
+#: crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Not running"
+msgstr "未运行"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/app/installer.rs
@@ -346,14 +515,14 @@ msgstr "尚未设置语言模型。请在带有语言模型的插件（例如 Cl
 msgid "{provider} (not available)"
 msgstr "{provider}（不可用）"
 
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The plugin of the language model is turned off or no longer installed."
+msgstr "该语言模型的插件已关闭或已不再安装。"
+
 #. Leave {provider} as it is.
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The language model “{provider}” is not available. Choose another one for the workflow."
 msgstr "语言模型“{provider}”不可用。请为该工作流选择其他模型。"
-
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The plugin of the language model is no longer installed."
-msgstr "该语言模型的插件已不再安装。"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
@@ -361,7 +530,7 @@ msgid "{engine} answered without any text."
 msgstr "{engine} 的回答中没有任何文本。"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
 msgid "The keyring could not be read: {error}"
 msgstr "无法读取密钥环：{error}"
 
@@ -388,6 +557,195 @@ msgstr "{engine} 请求超时。请重试。"
 #: crates/typewhisper/src/app/language_model.rs
 msgid "The {plugin} plugin stopped: {error}"
 msgstr "{plugin} 插件已停止：{error}"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license is active."
+msgstr "许可证有效。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer knows this activation, so the license was removed from this device."
+msgstr "Polar 已不再识别此激活，因此已从此设备移除许可证。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "The license could not be saved in the keyring: {error}"
+msgstr "无法将许可证保存到密钥环：{error}"
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Commercial License"
+msgstr "商业许可证"
+
+#: crates/typewhisper/src/app/license.rs crates/typewhisper/src/pages/license.rs
+msgid "Supporter"
+msgstr "支持者"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate {license}?"
+msgstr "要停用{license}吗？"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This releases this device's activation, so the key can be used on another device. Your subscription or purchase is not cancelled."
+msgstr "这会释放此设备的激活，以便在其他设备上使用该密钥。你的订阅或购买不会被取消。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Keep Active"
+msgstr "保持启用"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Deactivate"
+msgstr "停用"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The license was deactivated on this device."
+msgstr "已在此设备上停用许可证。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar no longer grants this license. Renew it in Polar's customer portal or enter another key."
+msgstr "Polar 已不再授予此许可证。请在 Polar 的客户门户中续订，或输入其他密钥。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This key is valid, but not for a TypeWhisper license."
+msgstr "此密钥有效，但不是 TypeWhisper 许可证的密钥。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "TypeWhisper could not check this license with the licensing service for too long. Connect to the internet and select Refresh Status to use it again."
+msgstr "TypeWhisper 已太久无法通过许可服务检查此许可证。请连接互联网并选择“刷新状态”以重新使用。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "An activation that TypeWhisper still has to end could not be saved in the keyring. TypeWhisper tries again while it is running. Until then, the activation may take up one of the key's devices; you can also release it in Polar's customer portal."
+msgstr "TypeWhisper 仍需结束的一个激活无法保存到密钥环。TypeWhisper 运行期间会再次尝试。在此之前，该激活可能会占用此密钥的一个设备名额；你也可以在 Polar 的客户门户中释放它。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar does not know this key. Check it against your purchase email."
+msgstr "Polar 无法识别此密钥。请对照你的购买邮件进行核对。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Polar cannot activate this key: it is revoked or expired, or it is active on as many devices as its plan allows. Deactivate it on another device first."
+msgstr "Polar 无法激活此密钥：它已被撤销或已过期，或已在其方案允许的最大设备数上激活。请先在其他设备上停用它。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "This version of TypeWhisper can no longer reach the licensing service. Update TypeWhisper to activate or check licenses."
+msgstr "此版本的 TypeWhisper 已无法连接许可服务。请更新 TypeWhisper 以激活或检查许可证。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service could not be reached. Check your internet connection and try again."
+msgstr "无法连接许可服务。请检查你的互联网连接后重试。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "The licensing service answered with an error. Try again later."
+msgstr "许可服务返回了错误。请稍后重试。"
+
+#. Leave {license} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "{license} activated on this device."
+msgstr "已在此设备上激活{license}。"
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier} activated. Thank you for supporting TypeWhisper!"
+msgstr "已激活支持者 {tier}。感谢你支持 TypeWhisper！"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual"
+msgstr "个人版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team"
+msgstr "团队版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise"
+msgstr "企业版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Individual License"
+msgstr "个人版许可证"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Team License"
+msgstr "团队版许可证"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Enterprise License"
+msgstr "企业版许可证"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Bronze"
+msgstr "铜牌"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Silver"
+msgstr "银牌"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Gold"
+msgstr "金牌"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Up to {count} devices"
+msgstr "最多 {count} 台设备"
+
+#. Leave {date} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Checked {date}"
+msgstr "检查于 {date}"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work on up to {count} devices, with non-GPL terms, invoices and support."
+msgstr "已获得在最多 {count} 台设备上用于工作的许可，包括非 GPL 条款、发票和支持。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Licensed for work, with non-GPL terms, invoices and support."
+msgstr "已获得用于工作的许可，包括非 GPL 条款、发票和支持。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "A lifetime license: it does not expire."
+msgstr "终身版许可证：永不过期。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "License Expired"
+msgstr "许可证已过期"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Open source under GPLv3"
+msgstr "基于 GPLv3 开源"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Dictation stays free and open source. Using TypeWhisper for work with non-GPL terms, invoices and support takes a commercial license, which also unlocks Premium."
+msgstr "听写功能仍然免费且开源。若要在工作中以非 GPL 条款使用 TypeWhisper 并获得发票和支持，需要商业许可证，它也会解锁高级版。"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Active"
+msgstr "已启用"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Expired"
+msgstr "已过期"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Lifetime"
+msgstr "终身版"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Subscription"
+msgstr "订阅"
+
+#. Leave {tier} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter {tier}"
+msgstr "支持者 {tier}"
+
+#: crates/typewhisper/src/app/license.rs
+msgid "Supporter status alone does not unlock Premium features."
+msgstr "仅有支持者身份不会解锁高级版功能。"
+
+#. Leave {device} as it is.
+#: crates/typewhisper/src/app/license.rs
+msgid "Activated on this device as “{device}”."
+msgstr "已在此设备上以“{device}”激活。"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -416,6 +774,141 @@ msgstr "系统默认"
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "卸载 {plugin} 也会移除 {packages}。请使用软件包管理器将其移除。"
 
+#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Recording"
+msgstr "录音"
+
+#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
+msgid "Transcribing…"
+msgstr "正在转录…"
+
+#: crates/typewhisper/src/app/setup.rs
+msgid "You're all set!"
+msgstr "一切就绪！"
+
+#: crates/typewhisper/src/app/setup.rs
+msgid "TypeWhisper is ready to help you work faster."
+msgstr "TypeWhisper 已准备就绪，可以帮助你提高效率。"
+
+#: crates/typewhisper/src/app/setup.rs
+msgid "Try it out"
+msgstr "试用"
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/app/setup.rs
+msgid "Press {key} and say something. The text appears in the field above."
+msgstr "按 {key} 并说些什么。文字会显示在上方的字段中。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The error log could not be cleared: {error}"
+msgstr "无法清空错误日志：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostic log could not be cleaned up: {error}"
+msgstr "无法清理诊断日志：{error}"
+
+#: crates/typewhisper/src/app/support.rs
+msgid "Diagnostic log deleted."
+msgstr "诊断日志已删除。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostic log could not be deleted: {error}"
+msgstr "无法删除诊断日志：{error}"
+
+#: crates/typewhisper/src/app/support.rs crates/typewhisper/src/error_log_window.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Export Diagnostics"
+msgstr "导出诊断信息"
+
+#: crates/typewhisper/src/app/support.rs crates/typewhisper/src/pages/mod.rs
+msgid "JSON files"
+msgstr "JSON 文件"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "Diagnostics exported to {file}"
+msgstr "诊断信息已导出到 {file}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostics could not be exported: {error}"
+msgstr "无法导出诊断信息：{error}"
+
+#: crates/typewhisper/src/app/support.rs
+msgid "Export Diagnostic Log"
+msgstr "导出诊断日志"
+
+#: crates/typewhisper/src/app/support.rs
+msgid "Log files"
+msgstr "日志文件"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "Diagnostic log exported to {file}"
+msgstr "诊断日志已导出到 {file}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/support.rs
+msgid "The diagnostic log could not be exported: {error}"
+msgstr "无法导出诊断日志：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "The transcription could not be saved to History: {error}"
+msgstr "无法将转录保存到历史记录：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "History could not be saved: {error}"
+msgstr "无法保存历史记录：{error}"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Delete All History?"
+msgstr "删除所有历史记录？"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "This deletes all history stored on this computer. This cannot be undone."
+msgstr "这将删除此电脑上存储的所有历史记录。此操作无法撤销。"
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "取消"
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/server_profiles.rs
+msgid "Delete"
+msgstr "删除"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "History deleted."
+msgstr "历史记录已删除。"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "History could not be deleted."
+msgstr "无法删除历史记录。"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Clear Usage Statistics?"
+msgstr "要清除使用统计数据吗？"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "This will permanently delete aggregate word, app, time-saved, and activity statistics. Transcription history entries are unchanged."
+msgstr "此操作将永久删除词数、应用、节省时间和活动的汇总统计数据。转写历史记录不会更改。"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Clear Statistics"
+msgstr "清除统计数据"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/usage.rs
+msgid "The statistics could not be cleared: {error}"
+msgstr "无法清除统计数据：{error}"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Unknown"
+msgstr "未知"
+
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "um so i think we should move the meeting to thursday at three, no wait, at four, and can you ask anna to bring the slides. thanks"
 msgstr "嗯我觉得我们应该把会议改到周四三点，不对等一下，四点，还有你能让安娜把幻灯片带来吗。谢谢"
@@ -424,11 +917,11 @@ msgstr "嗯我觉得我们应该把会议改到周四三点，不对等一下，
 msgid "Default Language Model"
 msgstr "默认语言模型"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/microphone.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs
 msgid "Off"
 msgstr "关闭"
 
-#: crates/typewhisper/src/app/workflow_editor.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/indicator.rs
 msgid "Minimal"
 msgstr "最小"
 
@@ -452,7 +945,7 @@ msgstr "超高"
 msgid "Max"
 msgstr "最大"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/workflows.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/workflows.rs plugins/elevenlabs/manifest.json
 msgid "Automatic"
 msgstr "自动"
 
@@ -524,7 +1017,7 @@ msgstr "给语言模型的额外规则，例如“使用英式拼写。”"
 msgid "Provider"
 msgstr "提供商"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/status_menu.rs
 msgid "Model"
 msgstr "模型"
 
@@ -564,7 +1057,7 @@ msgstr "语言模型"
 msgid "Output Format"
 msgstr "输出格式"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/sounds.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/managed.rs crates/typewhisper/src/sounds.rs
 msgid "None"
 msgstr "无"
 
@@ -584,7 +1077,7 @@ msgstr "手动"
 msgid "Always"
 msgstr "始终"
 
-#: crates/typewhisper/src/app/workflow_editor.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/snippets.rs
 msgid "Trigger"
 msgstr "触发"
 
@@ -624,7 +1117,7 @@ msgstr "显示提示词"
 msgid "A real dictation this short is inserted without AI processing. The test still runs it."
 msgstr "这么短的真实听写会不经 AI 处理直接插入。测试仍会运行它。"
 
-#: crates/typewhisper/src/app/workflow_editor.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Try It Out"
 msgstr "试用"
 
@@ -644,17 +1137,9 @@ msgstr "这是工作流保存前的当前内容预览。"
 msgid "Delete Workflow"
 msgstr "删除工作流"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "取消"
-
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Save"
 msgstr "保存"
-
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs
-msgid "Copied to clipboard"
-msgstr "已复制到剪贴板"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "The default language model on Workflows."
@@ -693,6 +1178,11 @@ msgstr "{name} 始终作为 {template} 运行，{apps} 除外。"
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} only on websites, which Linux does not support yet."
+msgstr "{name} 仅在网站上作为 {template} 运行，Linux 暂不支持网站。"
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "{name} runs as {template} once you select apps."
 msgstr "选择应用后，{name} 将作为 {template} 运行。"
 
@@ -714,8 +1204,12 @@ msgid "Runs when no workflow for the app in front matches."
 msgstr "当没有与前台应用匹配的工作流时运行。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "The websites and hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
-msgstr "此工作流来自 macOS 的网站和快捷键会被保留，但 Linux 暂不使用它们。"
+msgid "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here."
+msgstr "它仅在来自 macOS 的网站上运行，在你选择的应用中也是如此。Linux 暂不支持网站，因此它不会在此运行。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
+msgstr "此工作流来自 macOS 的快捷键会被保留，但 Linux 暂不使用它们。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Hide Prompt"
@@ -725,7 +1219,11 @@ msgstr "隐藏提示词"
 msgid "Result"
 msgstr "结果"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "The workflow cannot be added after the workflows from a newer version of TypeWhisper. Reorder the workflows in that version, then try again."
+msgstr "无法将此工作流添加到更新版本的 TypeWhisper 的工作流之后。请先在该版本中重新排列工作流，然后重试。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard Changes?"
 msgstr "放弃更改？"
 
@@ -733,11 +1231,11 @@ msgstr "放弃更改？"
 msgid "The changes to this workflow are not saved."
 msgstr "此工作流的更改尚未保存。"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Keep Editing"
 msgstr "继续编辑"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard"
 msgstr "放弃"
 
@@ -840,10 +1338,6 @@ msgstr "要删除工作流吗？"
 msgid "“{name}” is removed from the workflows."
 msgstr "“{name}”将从工作流中移除。"
 
-#: crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/server_profiles.rs
-msgid "Delete"
-msgstr "删除"
-
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Looking for language models…"
 msgstr "正在查找语言模型…"
@@ -859,6 +1353,11 @@ msgstr "未选择语言模型的工作流会使用此模型。“自动”会使
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Processing…"
 msgstr "处理中…"
+
+#. Leave {reason} as it is.
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Workflow post-processing failed. The text was used without AI processing. {reason}"
+msgstr "工作流后处理失败。已使用未经 AI 处理的文本。{reason}"
 
 #: crates/typewhisper/src/app.rs
 msgid "Runs offline with no API key."
@@ -879,10 +1378,6 @@ msgstr "无引擎"
 #: crates/typewhisper/src/app.rs
 msgid "Starting…"
 msgstr "正在启动…"
-
-#: crates/typewhisper/src/app.rs
-msgid "The speech model stopped unexpectedly."
-msgstr "语音模型意外停止。"
 
 #. Leave {size} as it is.
 #: crates/typewhisper/src/app.rs
@@ -905,10 +1400,6 @@ msgstr "正在加载模型…"
 msgid "This server profile still needs a server URL and a transcription model."
 msgstr "此服务器配置文件还需要服务器 URL 和转录模型。"
 
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
-msgid "An API key is required for transcription."
-msgstr "转录需要 API 密钥。"
-
 #. Leave {server} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "Sends recordings to {server}."
@@ -921,14 +1412,6 @@ msgstr "已卸载以释放内存。下次听写时会重新加载。"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/status_menu.rs
 msgid "No connection to the desktop"
 msgstr "未连接到桌面"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/advanced.rs
-msgid "Recording"
-msgstr "录音"
-
-#: crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
-msgid "Transcribing…"
-msgstr "正在转录…"
 
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/status_menu.rs
 msgid "Dictation hotkeys paused"
@@ -1053,6 +1536,11 @@ msgstr "服务器"
 msgid "Servers with OpenAI's API, such as LM Studio, Ollama, vLLM or a cloud service. Each profile has its own URL, API key and models."
 msgstr "提供 OpenAI API 的服务器，例如 LM Studio、Ollama、vLLM 或云服务。每个配置文件都有自己的 URL、API 密钥和模型。"
 
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app.rs
+msgid "No connection to the desktop: {error}"
+msgstr "无法连接到桌面：{error}"
+
 #. Leave {add_on} as it is.
 #: crates/typewhisper/src/app.rs
 msgid "No speech engine is installed. Install an engine add-on, such as {add_on}, which runs offline with no API key."
@@ -1071,10 +1559,6 @@ msgid "API key removed."
 msgstr "API 密钥已移除。"
 
 #: crates/typewhisper/src/app.rs
-msgid "The plugin host crashed."
-msgstr "插件主机崩溃了。"
-
-#: crates/typewhisper/src/app.rs
 msgid "The installed speech engines do not run with this version of TypeWhisper. Their plugin pages say why."
 msgstr "已安装的语音引擎无法在此版本的 TypeWhisper 中运行。原因见各插件页面。"
 
@@ -1086,6 +1570,10 @@ msgstr "无法将 API 密钥保存到密钥环：{error}"
 #: crates/typewhisper/src/app.rs
 msgid "Still transcribing a recording from Recovery."
 msgstr "仍在转录“恢复”中的录音。"
+
+#: crates/typewhisper/src/app.rs
+msgid "Still transcribing for another app."
+msgstr "仍在为另一个应用转录。"
 
 #: crates/typewhisper/src/app.rs
 msgid "TypeWhisper is restarting."
@@ -1104,12 +1592,12 @@ msgid "The speech model stopped. Starting it again…"
 msgstr "语音模型已停止，正在重新启动…"
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription inserted."
-msgstr "AI 后处理失败。已插入原始转录。"
+msgid "Inserted without AI processing."
+msgstr "已插入，未经 AI 处理。"
 
 #: crates/typewhisper/src/app.rs
-msgid "AI post-processing failed. Raw transcription copied to the clipboard."
-msgstr "AI 后处理失败。已将原始转录复制到剪贴板。"
+msgid "Copied to the clipboard without AI processing."
+msgstr "已复制到剪贴板，未经 AI 处理。"
 
 #: crates/typewhisper/src/app.rs
 msgid "AI post-processing failed."
@@ -1154,7 +1642,7 @@ msgid "A recording could not be deleted: {error}"
 msgstr "无法删除录音：{error}"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
 msgstr "无法读取录音：{error}"
 
@@ -1267,12 +1755,32 @@ msgstr "API 密钥"
 msgid "Remove API key"
 msgstr "移除 API 密钥"
 
+#: crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
+msgid "Transcription"
+msgstr "转录"
+
+#: crates/typewhisper/src/diagnostics/error_log.rs
+msgid "Insertion"
+msgstr "插入"
+
+#: crates/typewhisper/src/diagnostics/error_log.rs
+msgid "Prompt"
+msgstr "提示词"
+
+#: crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Plugin"
+msgstr "插件"
+
+#: crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/window.rs
+msgid "General"
+msgstr "通用"
+
 #. Leave {model} as it is.
 #: crates/typewhisper/src/engine_setup.rs
 msgid "{model} (English)"
 msgstr "{model}（英语）"
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/recovery.rs
+#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
 msgid "Never"
 msgstr "从不"
 
@@ -1303,6 +1811,139 @@ msgstr "1小时后"
 #: crates/typewhisper/src/engine_setup.rs
 msgid "All installed speech engines are disabled. Enable one on its plugin page."
 msgstr "已安装的语音引擎均已禁用。请在插件页面上启用一个。"
+
+#: crates/typewhisper/src/error_log_window.rs
+msgid "No errors recorded."
+msgstr "未记录错误。"
+
+#: crates/typewhisper/src/error_log_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/status_menu.rs crates/typewhisper/src/window.rs
+msgid "Error Log"
+msgstr "错误日志"
+
+#: crates/typewhisper/src/error_log_window.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Clear All"
+msgstr "全部清除"
+
+#: crates/typewhisper/src/history.rs
+msgid "Unlimited"
+msgstr "无限制"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/recovery.rs
+msgid "30 days"
+msgstr "30 天"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "60 days"
+msgstr "60 天"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "90 days"
+msgstr "90 天"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/recovery.rs
+msgid "180 days"
+msgstr "180 天"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/transcript_export.rs
+msgid "Markdown (.md)"
+msgstr "Markdown (.md)"
+
+#: crates/typewhisper/src/history.rs crates/typewhisper/src/transcript_export.rs
+msgid "Plain Text (.txt)"
+msgstr "纯文本（.txt）"
+
+#: crates/typewhisper/src/history.rs
+msgid "JSON (.json)"
+msgstr "JSON (.json)"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Search History"
+msgstr "搜索历史记录"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Audio available"
+msgstr "有音频"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/status_menu.rs
+msgid "History"
+msgstr "历史记录"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No History Yet"
+msgstr "尚无历史记录"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Your saved transcriptions will appear here."
+msgstr "你保存的转录会显示在这里。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No Results"
+msgstr "无结果"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No history entries match the current search and filters."
+msgstr "没有历史记录符合当前搜索和筛选条件。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Export as…"
+msgstr "导出为…"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Play"
+msgstr "播放"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
+msgid "Language"
+msgstr "语言"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+msgid "Engine"
+msgstr "引擎"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Words"
+msgstr "字数"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/indicator.rs
+msgid "App"
+msgstr "App"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/plugin.rs
+msgid "Details"
+msgstr "详细信息"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Select an Entry"
+msgstr "选择一个条目"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Choose an entry to read and edit its text or inspect its details."
+msgstr "选择一个条目以阅读和编辑文本，或查看其详细信息。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Save Changes?"
+msgstr "保存更改？"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Save or discard your changes before leaving this entry."
+msgstr "离开此条目前，请保存或放弃更改。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Delete Entry?"
+msgstr "删除条目？"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "This cannot be undone."
+msgstr "此操作无法撤销。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file could not be saved: {error}"
+msgstr "无法保存文件：{error}"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/file_transcription.rs
+msgid "Stop"
+msgstr "停止"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Start and stop dictation"
@@ -1376,7 +2017,7 @@ msgstr "将最近一次转录插入当前应用。"
 msgid "Cancel dictation with Esc while it runs"
 msgstr "用 Esc 取消正在进行的听写"
 
-#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/mod.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
 msgid "Set Up"
 msgstr "设置"
 
@@ -1450,6 +2091,82 @@ msgstr "再次按 Esc 取消录音"
 msgid "Press Esc again to cancel transcription"
 msgstr "再次按 Esc 取消转录"
 
+#: crates/typewhisper/src/indicator.rs
+msgid "Standard"
+msgstr "标准"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Compact"
+msgstr "紧凑"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A pill with the status, the time and the waveform."
+msgstr "显示状态、时间和波形的胶囊。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "A slimmer pill with the same content."
+msgstr "内容相同、更窄的胶囊。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only the status and the right side, in a small capsule."
+msgstr "仅在小胶囊中显示状态和右侧内容。"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Active Screen"
+msgstr "当前屏幕"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Primary Screen"
+msgstr "主屏幕"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Recording Indicator"
+msgstr "录音指示器"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Timer"
+msgstr "计时器"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Waveform"
+msgstr "波形"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Workflow"
+msgstr "工作流"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Always visible"
+msgstr "始终显示"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Only during activity"
+msgstr "仅在活动时"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Left"
+msgstr "左上"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Center"
+msgstr "顶部居中"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Top Right"
+msgstr "右上"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Left"
+msgstr "左下"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Center"
+msgstr "底部居中"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Bottom Right"
+msgstr "右下"
+
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
 msgstr "TypeWhisper：取消听写（Esc）"
@@ -1485,7 +2202,7 @@ msgstr "南非荷兰语"
 msgid "Amharic"
 msgstr "阿姆哈拉语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Arabic"
 msgstr "阿拉伯语"
 
@@ -1541,19 +2258,19 @@ msgstr "威尔士语"
 msgid "Danish"
 msgstr "丹麦语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "German"
 msgstr "德语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Greek"
 msgstr "希腊语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "English"
 msgstr "英语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Spanish"
 msgstr "西班牙语"
 
@@ -1577,7 +2294,7 @@ msgstr "芬兰语"
 msgid "Faroese"
 msgstr "法罗语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "French"
 msgstr "法语"
 
@@ -1629,11 +2346,11 @@ msgstr "印度尼西亚语"
 msgid "Icelandic"
 msgstr "冰岛语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Italian"
 msgstr "意大利语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Japanese"
 msgstr "日语"
 
@@ -1657,7 +2374,7 @@ msgstr "高棉语"
 msgid "Kannada"
 msgstr "卡纳达语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Korean"
 msgstr "韩语"
 
@@ -1725,7 +2442,7 @@ msgstr "缅甸语"
 msgid "Nepali"
 msgstr "尼泊尔语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Dutch"
 msgstr "荷兰语"
 
@@ -1745,7 +2462,7 @@ msgstr "奥克语"
 msgid "Punjabi"
 msgstr "旁遮普语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Polish"
 msgstr "波兰语"
 
@@ -1753,7 +2470,7 @@ msgstr "波兰语"
 msgid "Pashto"
 msgstr "普什图语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Portuguese"
 msgstr "葡萄牙语"
 
@@ -1857,7 +2574,7 @@ msgstr "乌尔都语"
 msgid "Uzbek"
 msgstr "乌兹别克语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Vietnamese"
 msgstr "越南语"
 
@@ -1877,13 +2594,147 @@ msgstr "约鲁巴语"
 msgid "Cantonese"
 msgstr "粤语"
 
-#: crates/typewhisper/src/languages.rs
+#: crates/typewhisper/src/languages.rs plugins/cohere/manifest.json
 msgid "Chinese"
 msgstr "中文"
+
+#: crates/typewhisper/src/launch.rs
+msgid "[FILE…]"
+msgstr "[文件…]"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open the page with this name, such as dictation or hotkeys"
+msgstr "打开指定名称的页面，例如 dictation 或 hotkeys"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Open History & Sync"
+msgstr "打开历史记录与同步"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Show the setup steps"
+msgstr "显示设置步骤"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Files open on File Transcription and cannot be combined with another page."
+msgstr "文件会在文件转录中打开，不能与其他页面同时指定。"
+
+#: crates/typewhisper/src/launch.rs
+msgid "Choose one page to open."
+msgstr "请只选择一个要打开的页面。"
+
+#. Leave {name} and {pages} as it is.
+#: crates/typewhisper/src/launch.rs
+msgid "Unknown page: {name}. Pages: {pages}."
+msgstr "未知页面：{name}。页面：{pages}。"
 
 #: crates/typewhisper/src/main.rs
 msgid "Start without opening the window, as at login"
 msgstr "像登录时一样启动，不打开窗口"
+
+#: crates/typewhisper/src/main.rs
+msgid "Open File Transcription"
+msgstr "打开文件转录"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Managed by your organization."
+msgstr "由你的组织管理。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "This waits until your organization's settings can be applied."
+msgstr "这将等待，直到可以应用你所在组织的设置。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this plugin."
+msgstr "你的组织不允许此插件。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this transcription provider."
+msgstr "你的组织不允许此转写提供方。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow audio to be transcribed outside this computer."
+msgstr "你的组织不允许在这台电脑之外转写音频。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow text to be processed outside this computer."
+msgstr "你的组织不允许在这台电脑之外处理文本。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow plugin downloads."
+msgstr "你的组织不允许下载插件。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow model downloads."
+msgstr "你的组织不允许下载模型。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is not installed."
+msgstr "你的组织要求的转写提供方未安装。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription provider your organization requires is turned off."
+msgstr "你的组织要求的转写提供方已关闭。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The transcription model your organization requires is not offered by this provider."
+msgstr "此提供方不提供你的组织要求的转写模型。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The managed settings could not be read. Managed features wait until they can be read again."
+msgstr "无法读取受管理的设置。受管理的功能将等待，直到可以再次读取。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization manages these settings on this computer."
+msgstr "你的组织在这台电脑上管理这些设置。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "No settings are managed on this computer."
+msgstr "这台电脑上没有受管理的设置。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Enforced"
+msgstr "强制"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Invalid value; the setting stays blocked"
+msgstr "值无效；该设置保持锁定"
+
+#: crates/typewhisper/src/managed.rs crates/typewhisper/src/setup_wizard.rs
+msgid "Recommended"
+msgstr "推荐"
+
+#: crates/typewhisper/src/managed.rs
+msgid "On"
+msgstr "开启"
+
+#: crates/typewhisper/src/managed.rs
+msgid "External"
+msgstr "外部"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Check only"
+msgstr "仅检查"
+
+#: crates/typewhisper/src/managed.rs
+msgid "User-initiated"
+msgstr "用户发起"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Stable"
+msgstr "稳定版"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Daily"
+msgstr "每日版"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Release Candidate"
+msgstr "候选发布版"
+
+#. Leave {time} as it is.
+#: crates/typewhisper/src/managed.rs
+msgid "Last checked {time}"
+msgstr "上次检查：{time}"
 
 #: crates/typewhisper/src/output.rs
 msgid "Insert directly"
@@ -1958,8 +2809,52 @@ msgid "Skip AI post-processing"
 msgstr "跳过 AI 后处理"
 
 #: crates/typewhisper/src/pages/advanced.rs
-msgid "Dictations with fewer words than this skip the language model of the matching workflow, which still controls the output. 0 turns this off."
-msgstr "字数少于此值的听写会跳过匹配工作流的语言模型，输出仍由该工作流控制。设为 0 可关闭此功能。"
+msgid "Dictations with fewer words than this skip the language model of the matching workflow and are processed as usual without AI. 0 turns this off."
+msgstr "字数少于此值的听写会跳过匹配工作流的语言模型，照常处理，不经 AI。设为 0 可关闭此功能。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Show"
+msgstr "显示"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Errors TypeWhisper recorded, such as failed dictations."
+msgstr "TypeWhisper 记录的错误，例如失败的听写。"
+
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Export…"
+msgstr "导出…"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Creates a JSON support report with app, system, desktop, permission, plugin, settings and audio device diagnostics. It contains no API keys, dictated text or audio. Microphone names may contain personal names."
+msgstr "创建一份 JSON 格式的支持报告，包含应用、系统、桌面、权限、插件、设置和音频设备的诊断信息。其中不含 API 密钥、听写文本或音频。麦克风名称可能包含人名。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep diagnostic log"
+msgstr "保留诊断日志"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Records dictation steps, timings, settings choices such as the engine, and error types on this device. It never contains dictated text, clipboard contents, window titles, file names or error messages, and it is never sent automatically. Turning the log off deletes it."
+msgstr "在本设备上记录听写步骤、耗时、引擎等设置选择以及错误类型。它绝不包含听写文本、剪贴板内容、窗口标题、文件名或错误消息，也绝不会自动发送。关闭日志会将其删除。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Keep entries for"
+msgstr "条目保留时间"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Older entries are deleted automatically."
+msgstr "较旧的条目会自动删除。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Diagnostic Log"
+msgstr "诊断日志"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Export the log and attach it when you contact support."
+msgstr "联系支持时，请导出日志并附上。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Support Diagnostics"
+msgstr "支持诊断"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Strategy"
@@ -1972,6 +2867,54 @@ msgstr "测试 口语标点…"
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Spoken Punctuation"
 msgstr "口语标点"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Clear Usage Statistics"
+msgstr "清除使用统计数据"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Statistics"
+msgstr "使用统计"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Enable API Server"
+msgstr "启用 API 服务器"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Advanced automation interface for local tools. Disabled by default and bound to 127.0.0.1 only."
+msgstr "面向本地工具的高级自动化接口。默认已停用，仅绑定到 127.0.0.1。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Require API Token"
+msgstr "要求 API 令牌"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Clients must send the API token as a bearer token. The command line tool and other local tools read it from api-discovery.json in TypeWhisper's data folder."
+msgstr "客户端必须以 Bearer 令牌的形式发送 API 令牌。命令行工具和其他本地工具会从 TypeWhisper 数据文件夹中的 api-discovery.json 读取令牌。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Without a token, any app you run on this computer can start dictation and transcribe audio through the API."
+msgstr "没有令牌时，你在这台电脑上运行的任何应用都可以通过 API 开始听写并转录音频。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy API Token"
+msgstr "复制 API 令牌"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "API Server"
+msgstr "API 服务器"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Command Line Tool"
+msgstr "命令行工具"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Requires the API server to be running. The CLI tool connects to TypeWhisper's API for fast transcription without model cold starts."
+msgstr "需要先运行 API 服务器。CLI 工具通过 TypeWhisper API 进行快速转录，避免模型冷启动。"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Usage Examples"
+msgstr "使用示例"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Set a spoken language to configure punctuation behavior."
@@ -2000,6 +2943,44 @@ msgstr "桌面没有为用 Esc 取消分配按键。请在其键盘设置中分�
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Another shortcut in the desktop's keyboard settings uses Esc. Free Esc there to cancel with it; the Cancel hotkey still cancels."
 msgstr "桌面键盘设置中的另一个快捷键占用了 Esc。请在那里释放 Esc 以用它取消；“取消”快捷键仍可取消。"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Installed at {path}"
+msgstr "已安装在 {path}"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Flatpak apps cannot add commands to your system. Run the tool through Flatpak, or add this alias to your shell's startup file:"
+msgstr "Flatpak 应用无法向系统添加命令。请通过 Flatpak 运行该工具，或将此别名添加到 shell 的启动文件中："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Show help:"
+msgstr "显示帮助："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Check status:"
+msgstr "检查状态："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe audio:"
+msgstr "转录音频："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Transcribe with language:"
+msgstr "转录语言："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "JSON output:"
+msgstr "JSON 输出："
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "List models:"
+msgstr "模型列表："
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Copy {name} command"
+msgstr "复制“{name}”命令"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Native"
@@ -2067,25 +3048,165 @@ msgstr "使用回退"
 msgid "Native Works"
 msgstr "原生功能"
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Default Engine"
-msgstr "默认引擎"
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Managed Settings"
+msgstr "受管理的设置"
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Download"
-msgstr "下载"
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Refresh"
+msgstr "刷新"
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Loading"
-msgstr "加载中"
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "TypeWhisper checks again every 30 seconds and when it becomes active."
+msgstr "TypeWhisper 每 30 秒以及在变为活动状态时会重新检查。"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Ready"
-msgstr "已就绪"
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/recovery.rs
+msgid "1 day"
+msgstr "1 天"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/status_menu.rs
-msgid "Engine"
-msgstr "引擎"
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "3 days"
+msgstr "3 天"
+
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/recovery.rs
+msgid "7 days"
+msgstr "7 天"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "14 days"
+msgstr "14 天"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Immediately"
+msgstr "立即"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "0.5 seconds"
+msgstr "0.5 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1 second"
+msgstr "1 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "1.5 seconds"
+msgstr "1.5 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "2 seconds"
+msgstr "2 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "3 seconds"
+msgstr "3 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "5 seconds"
+msgstr "5 秒"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Style"
+msgstr "风格"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Visibility"
+msgstr "可见性"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Result Preview Duration"
+msgstr "结果预览时长"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "How long the indicator shows that the text was inserted."
+msgstr "指示器显示文本已插入的时长。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Indicator"
+msgstr "指示器"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "While this page is open, the indicator shows a preview."
+msgstr "此页面打开时，指示器会显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Display"
+msgstr "显示"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Left Side"
+msgstr "左侧"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Right Side"
+msgstr "右侧"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Swap Left and Right"
+msgstr "交换左右"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Reset Layout"
+msgstr "重置布局"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Layout"
+msgstr "布局"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show indicator in screen recordings and screen shares"
+msgstr "在屏幕录制和屏幕共享中显示指示器"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Turn this off to hide the indicator from supported capture apps while keeping it visible on your display."
+msgstr "关闭后，指示器不会出现在受支持的屏幕录制应用中，但仍会显示在你的屏幕上。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Screen Recording"
+msgstr "屏幕录制"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Also shows between dictations."
+msgstr "在两次听写之间也会显示。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows while a dictation runs."
+msgstr "在听写进行时显示。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Shows only errors and text copied to the clipboard."
+msgstr "仅显示错误和已复制到剪贴板的文本。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Where you work, picked when the indicator appears."
+msgstr "你正在使用的屏幕，在指示器出现时选定。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The screen the desktop names as primary."
+msgstr "桌面指定的主屏幕。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Minimal shows only the right side."
+msgstr "极简样式仅显示右侧。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The GNOME Shell extension needs an update"
+msgstr "GNOME Shell 扩展需要更新"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Until then, the indicator keeps its old look and ignores these settings."
+msgstr "在此之前，指示器保持原来的外观，并忽略这些设置。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "No indicator on this desktop"
+msgstr "此桌面上没有指示器"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
+msgstr "在 GNOME 上，由 TypeWhisper 的 GNOME Shell 扩展显示指示器。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Position"
+msgstr "位置"
 
 #: crates/typewhisper/src/pages/dictation.rs
 msgid "Stop recording after silence"
@@ -2115,7 +3236,7 @@ msgstr "保留剪贴板内容"
 msgid "Restores your clipboard after text insertion. Without this, your clipboard contains the transcribed text after dictation."
 msgstr "在文本插入后恢复你的剪贴板。如果不启用此选项，听写后剪贴板中将包含转录文本。"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/snippets.rs
 msgid "Clipboard"
 msgstr "剪贴板"
 
@@ -2183,21 +3304,216 @@ msgstr "在一到两个词的短语中保留模型的标点。关闭时，会移
 msgid "Output Formatting"
 msgstr "输出格式化"
 
-#: crates/typewhisper/src/pages/dictation.rs
+#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Permissions"
 msgstr "权限"
 
-#: crates/typewhisper/src/pages/dictation.rs crates/typewhisper/src/pages/discover.rs
-msgid "Restart"
-msgstr "重新启动"
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "All"
+msgstr "全部"
 
-#: crates/typewhisper/src/pages/dictation.rs
-msgid "Try Again"
-msgstr "重试"
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms"
+msgstr "词条"
 
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs
-msgid "Transcription"
-msgstr "转录"
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Corrections"
+msgstr "修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Dictionary filter"
+msgstr "词典筛选"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Add Term"
+msgstr "添加词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Add Correction"
+msgstr "添加修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Import…"
+msgstr "导入…"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs
+msgid "More"
+msgstr "更多"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Search…"
+msgstr "搜索…"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms help only on engines that support transcription-time biasing. Corrections always run after transcription and apply across engines."
+msgstr "词条仅在支持转录时偏置的引擎上有效。词典纠正始终在转录后运行，并适用于所有引擎。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary could not be loaded"
+msgstr "无法加载词典"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The dictionary file was damaged"
+msgstr "词典文件已损坏"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Engine Support"
+msgstr "引擎支持"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms depend on engine support. Corrections always run after transcription."
+msgstr "词条功能取决于引擎支持情况；修正始终在转录后执行。"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file still could not be loaded."
+msgstr "仍无法加载该文件。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No dictionary entries"
+msgstr "暂无词典条目"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No search results"
+msgstr "无搜索结果"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Try a different search term or filter."
+msgstr "请尝试其他搜索词或筛选条件。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "No entries for this filter"
+msgstr "当前筛选条件下没有条目"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "{original}, removed"
+msgstr "{original}，删除"
+
+#. Leave {original} and {replacement} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "{original}, replaced with {replacement}"
+msgstr "{original}，替换为{replacement}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Term"
+msgstr "词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Correction"
+msgstr "修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Regular expression"
+msgstr "正则表达式"
+
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Case sensitive"
+msgstr "区分大小写"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Enable {original}"
+msgstr "启用{original}"
+
+#. Leave {original} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Delete {original}"
+msgstr "删除{original}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Could not save the dictionary entry."
+msgstr "无法保存词典条目。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms + Corrections"
+msgstr "词条和修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "This engine currently uses Dictionary Corrections only."
+msgstr "此引擎当前仅使用“词典纠正”功能。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Corrections only"
+msgstr "仅修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
+msgstr "默认关闭，因为词典词条可能导致此引擎跳过部分听写内容。转录后的词典修正在任何情况下都会生效。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Send Dictionary Terms to {engine}"
+msgstr "将词典词条发送到{engine}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Select a dictionary JSON file to import."
+msgstr "选择要导入的词典 JSON 文件。"
+
+#. Leave {imported} and {skipped} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Entries imported: {imported}. Duplicates skipped: {skipped}."
+msgstr "已导入条目：{imported}。已跳过重复项：{skipped}。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Terms requires plugin setting"
+msgstr "词条功能需要插件设置"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The file is not a valid dictionary JSON file."
+msgstr "该文件不是有效的词典 JSON 文件。"
+
+#. Leave {field} as it is.
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Missing required field: {field}"
+msgstr "缺少必填字段：{field}"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The file contains no dictionary entries."
+msgstr "文件中没有词典条目。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "New Term"
+msgstr "新建词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "New Correction"
+msgstr "新建修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Edit Term"
+msgstr "编辑词条"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Edit Correction"
+msgstr "编辑修正"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Correct Text"
+msgstr "修正文本"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Wrong Text"
+msgstr "错误文本"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Regex pattern"
+msgstr "正则表达式模式"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Original text cannot be empty"
+msgstr "原始文本不能为空"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "Invalid regular expression."
+msgstr "正则表达式无效。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "An entry with this original and matching mode already exists."
+msgstr "已存在具有相同原文和匹配模式的条目。"
+
+#: crates/typewhisper/src/pages/dictionary.rs
+msgid "The changes to this entry are not saved."
+msgstr "对此条目的更改尚未保存。"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "LLM"
@@ -2279,7 +3595,7 @@ msgstr "1 个可用"
 msgid "{count} available"
 msgstr "{count} 个可用"
 
-#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/window.rs
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/window.rs
 msgid "Discover Plugins"
 msgstr "发现插件"
 
@@ -2343,18 +3659,194 @@ msgstr "安装…"
 msgid "Copy Command"
 msgstr "复制命令"
 
+#: crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/engine.rs
+msgid "Restart"
+msgstr "重新启动"
+
 #. Leave {count} as it is.
 #: crates/typewhisper/src/pages/discover.rs
 msgid "{count} Functions"
 msgstr "{count} 个功能"
 
+#: crates/typewhisper/src/pages/engine.rs
+msgid "Default Engine"
+msgstr "默认引擎"
+
+#: crates/typewhisper/src/pages/engine.rs
+msgid "Download"
+msgstr "下载"
+
+#: crates/typewhisper/src/pages/engine.rs
+msgid "Loading"
+msgstr "加载中"
+
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
+msgid "Try Again"
+msgstr "重试"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Set up an engine on Dictation to transcribe files."
+msgstr "请先在“听写”中设置引擎，才能转录文件。"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Open Dictation"
+msgstr "打开听写"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Choose Files…"
+msgstr "选择文件…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Drop audio or video files here"
+msgstr "将音频或视频文件拖到此处"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "or"
+msgstr "或"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Add Files…"
+msgstr "添加文件…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Copy All Text"
+msgstr "复制全部文本"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as Text"
+msgstr "全部导出为文本"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as Markdown"
+msgstr "全部导出为 Markdown"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as SRT"
+msgstr "全部导出为 SRT"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export All as VTT"
+msgstr "全部导出为 VTT"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcribe All"
+msgstr "全部转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcribe All uses the engine, the model and the spoken language set on Dictation."
+msgstr "“全部转录”使用“听写”中设置的引擎、模型和口语语言。"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save transcripts"
+msgstr "自动保存转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Saves each file transcribed at the top of this page when it finishes."
+msgstr "在本页顶部转录的每个文件完成后自动保存。"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save format"
+msgstr "自动保存格式"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-save folder"
+msgstr "自动保存文件夹"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Select Folder…"
+msgstr "选择文件夹…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Select Auto-Save Folder…"
+msgstr "选择自动保存文件夹…"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Auto-Save"
+msgstr "自动保存"
+
+#. Leave {processed} and {total} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "{processed} of {total} files"
+msgstr "{processed}/{total} 个文件"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "No folder selected"
+msgstr "未选择文件夹"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Next to the original file"
+msgstr "与原始文件相同的位置"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Forget the Auto-Save Folder"
+msgstr "取消自动保存文件夹"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Save Next to the Original File"
+msgstr "保存到原始文件旁边"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Copy the transcript of {file}"
+msgstr "复制 {file} 的转录"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Export the transcript of {file}"
+msgstr "导出 {file} 的转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr "移除"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Remove {file}"
+msgstr "移除 {file}"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Transcript of {file}"
+msgstr "{file} 的转录"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Waiting"
+msgstr "等待中"
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Done"
+msgstr "完成"
+
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/sounds.rs
+msgid "Error"
+msgstr "错误"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Loading audio"
+msgstr "正在加载音频"
+
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Loading audio {percent}%"
+msgstr "正在加载音频 {percent}%"
+
+#. Leave {audio} and {seconds} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Audio {audio} s · processed in {seconds} s"
+msgstr "音频 {audio} 秒 · 处理用时 {seconds} 秒"
+
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "No text found"
+msgstr "未找到文本"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/pages/file_transcription.rs
+msgid "Saved as {file}"
+msgstr "已保存为 {file}"
+
 #: crates/typewhisper/src/pages/general.rs
 msgid "App Language"
 msgstr "应用语言"
-
-#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
-msgid "Language"
-msgstr "语言"
 
 #: crates/typewhisper/src/pages/general.rs
 msgid "Launch at Login"
@@ -2369,14 +3861,106 @@ msgid "Startup"
 msgstr "启动"
 
 #: crates/typewhisper/src/pages/general.rs
+msgid "Open Setup Wizard"
+msgstr "打开设置向导"
+
+#: crates/typewhisper/src/pages/general.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/window.rs
+msgid "TypeWhisper Setup"
+msgstr "TypeWhisper 设置"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Walks through permissions, the hotkey, the engine and a first dictation."
+msgstr "引导你完成权限、快捷键、引擎设置和第一次听写。"
+
+#: crates/typewhisper/src/pages/general.rs
+msgid "Setup"
+msgstr "设置"
+
+#: crates/typewhisper/src/pages/general.rs
 msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
 msgstr "系统没有可用于翻译的区域设置，因此文本仍为英文。请安装 UTF-8 区域设置（例如 en_US.UTF-8），然后重启 TypeWhisper。"
 
-#: crates/typewhisper/src/pages/home.rs
-msgid "Last Transcription"
-msgstr "上一次转录"
+#: crates/typewhisper/src/pages/history.rs
+msgid "Open History"
+msgstr "打开历史记录"
 
-#: crates/typewhisper/src/pages/hotkeys.rs
+#: crates/typewhisper/src/pages/history.rs
+msgid "Search, review, edit, export, and delete your transcriptions in a dedicated window."
+msgstr "在专用窗口中搜索、查看、编辑、导出和删除你的转录。"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "History Workspace"
+msgstr "历史记录工作区"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Save history"
+msgstr "保存历史记录"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Save audio with transcriptions"
+msgstr "保存转录及音频"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Auto-delete after"
+msgstr "自动删除时间"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Local History"
+msgstr "本地历史记录"
+
+#: crates/typewhisper/src/pages/history.rs
+msgid "Delete History"
+msgstr "删除历史记录"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "See Licensing"
+msgstr "查看许可说明"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "See licensing on the website"
+msgstr "在网站上查看许可说明"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Not Now"
+msgstr "暂不"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Need commercial license terms?"
+msgstr "需要商业许可证条款？"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Pricing, lifetime options, procurement, and support are clearer on the website."
+msgstr "定价、终身版选项、采购和支持信息在网站上更清楚。"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "View all statistics"
+msgstr "查看全部统计数据"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Avg. WPM"
+msgstr "平均每分钟字数"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Apps Used"
+msgstr "使用的应用"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/statistics.rs
+msgid "Time Saved"
+msgstr "节省时间"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "Your Activity"
+msgstr "你的活动"
+
+#: crates/typewhisper/src/pages/home.rs
+msgid "View all history"
+msgstr "查看全部历史记录"
+
+#: crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/hotkeys.rs
+msgid "Recent Transcriptions"
+msgstr "最近转录"
+
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Change…"
 msgstr "更改…"
 
@@ -2384,13 +3968,9 @@ msgstr "更改…"
 msgid "Hotkeys"
 msgstr "快捷键"
 
-#: crates/typewhisper/src/pages/hotkeys.rs
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
 msgid "The keys are assigned in the desktop's settings."
 msgstr "按键在桌面的设置中分配。"
-
-#: crates/typewhisper/src/pages/hotkeys.rs
-msgid "Recent Transcriptions"
-msgstr "最近转录"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/pages/job.rs
@@ -2409,6 +3989,51 @@ msgstr "正在等待身份验证…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "{percent}%"
 msgstr "{percent}%"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Refresh Status"
+msgstr "刷新状态"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Deactivate on This Device…"
+msgstr "在此设备上停用…"
+
+#. Leave {suffix} as it is.
+#: crates/typewhisper/src/pages/license.rs
+msgid "Key ending in {suffix}"
+msgstr "以 {suffix} 结尾的密钥"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "License Key"
+msgstr "许可证密钥"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Activate"
+msgstr "启用"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Enter a commercial or supporter key from your purchase email. TypeWhisper detects which kind it is."
+msgstr "输入购买邮件中的商业密钥或支持者密钥。TypeWhisper 会识别其类型。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "See Plans"
+msgstr "查看方案"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Prices, lifetime licenses and what each plan includes, on the TypeWhisper website."
+msgstr "在 TypeWhisper 网站上查看价格、终身版许可证以及各方案包含的内容。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Manage Purchases"
+msgstr "管理购买项目"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Subscriptions, invoices and your keys, in Polar's customer portal."
+msgstr "在 Polar 的客户门户中管理订阅、发票和你的密钥。"
+
+#: crates/typewhisper/src/pages/license.rs
+msgid "Plans and Purchases"
+msgstr "方案和购买"
 
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Input Device"
@@ -2466,7 +4091,7 @@ msgstr "麦克风电平"
 msgid "Test Microphone"
 msgstr "测试麦克风"
 
-#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
 msgid "Microphone"
 msgstr "麦克风"
 
@@ -2512,6 +4137,38 @@ msgstr "停止预览"
 #: crates/typewhisper/src/pages/microphone.rs
 msgid "Automatic (Whisper Mode)"
 msgstr "自动（Whisper 模式）"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not open its data folder: {error}"
+msgstr "TypeWhisper 无法打开其数据文件夹：{error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper saves no changes here until the problem is fixed."
+msgstr "在问题解决之前，TypeWhisper 不会保存此处的更改。"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper could not read {path}: {error}"
+msgstr "TypeWhisper 无法读取 {path}：{error}"
+
+#. Leave {error} and {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "{path} is damaged and could not be moved aside: {error}"
+msgstr "{path} 已损坏，且无法移到一旁：{error}"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper leaves the file as it is and saves no changes here until the problem is fixed."
+msgstr "在问题解决之前，TypeWhisper 不会改动该文件，也不会保存此处的更改。"
+
+#: crates/typewhisper/src/pages/mod.rs
+msgid "Dismiss"
+msgstr "关闭"
+
+#. Leave {path} as it is.
+#: crates/typewhisper/src/pages/mod.rs
+msgid "TypeWhisper moved it to {path} and started a new, empty one."
+msgstr "TypeWhisper 已将其移到 {path}，并新建了一个空文件。"
 
 #: crates/typewhisper/src/pages/mod.rs
 msgid "Keyboard and Clipboard Access"
@@ -2612,17 +4269,9 @@ msgstr "不会运行，也不会作为引擎提供。"
 msgid "It does not run."
 msgstr "不会运行。"
 
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Details"
-msgstr "详细信息"
-
-#: crates/typewhisper/src/pages/plugin.rs
+#: crates/typewhisper/src/pages/plugin.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Enabled"
 msgstr "已启用"
-
-#: crates/typewhisper/src/pages/plugin.rs
-msgid "Plugin"
-msgstr "插件"
 
 #: crates/typewhisper/src/pages/plugin.rs
 msgid "Update"
@@ -2666,8 +4315,80 @@ msgid "Install its package with your package manager to update it."
 msgstr "请用你的软件包管理器安装其软件包以进行更新。"
 
 #: crates/typewhisper/src/pages/plugin.rs
+msgid "Its language models are not offered to workflows."
+msgstr "其语言模型不会提供给工作流。"
+
+#: crates/typewhisper/src/pages/plugin.rs
+msgid "It is not offered as an engine."
+msgstr "不会作为引擎提供。"
+
+#: crates/typewhisper/src/pages/plugin.rs
 msgid "Not compatible"
 msgstr "不兼容"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Sync Dictionary & Snippets"
+msgstr "同步词典和文本片段"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Keeps your personal terms and text snippets available across your devices."
+msgstr "让你的个人术语和文本片段可在不同设备上使用。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Learn from Corrections"
+msgstr "从修正中学习"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Remembers confident edits after insertion and improves future text."
+msgstr "记住插入后的明确修改，并改进今后的文本。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Speaker Detection"
+msgstr "说话人检测"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "See who said what in recordings and transcribed files."
+msgstr "查看录音和已转写文件中谁说了什么。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Meeting Automation"
+msgstr "会议自动化"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Reminds you before a scheduled meeting or starts recording automatically when you join."
+msgstr "在预定会议前提醒你，或在你加入时自动开始录音。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium access"
+msgstr "高级版访问权限"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Manage License…"
+msgstr "管理许可证…"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features"
+msgstr "高级版功能"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Premium features come to Linux one at a time. An active commercial license unlocks each one as it arrives."
+msgstr "高级版功能将逐一登陆 Linux。有效的商业许可证会在每项功能推出时将其解锁。"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Coming later"
+msgstr "即将推出"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Not unlocked"
+msgstr "尚未解锁"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Supporter active · Premium not unlocked"
+msgstr "支持者状态已激活 · 高级版尚未解锁"
+
+#: crates/typewhisper/src/pages/premium.rs
+msgid "Commercial license active"
+msgstr "商业许可证已激活"
 
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"
@@ -2718,6 +4439,105 @@ msgstr "转录 {date} 的录音"
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Discard the recording from {date}"
 msgstr "丢弃 {date} 的录音"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Add Snippet"
+msgstr "添加快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Create snippets to automatically expand short triggers into longer text"
+msgstr "创建快捷短语，将简短触发词自动展开为完整文本"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "No snippets yet"
+msgstr "暂无快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets could not be loaded"
+msgstr "无法加载快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The snippets file was damaged"
+msgstr "快捷短语文件已损坏"
+
+#. Leave {replacement} and {trigger} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "{trigger}, expands to {replacement}"
+msgstr "{trigger}，展开为{replacement}"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Could not save the snippet."
+msgstr "无法保存快捷短语。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Select a snippets JSON file to import."
+msgstr "选择要导入的快捷短语 JSON 文件。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The file contains no snippets."
+msgstr "文件中没有快捷短语。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The file is not a valid snippets JSON file."
+msgstr "该文件不是有效的快捷短语 JSON 文件。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Replacement"
+msgstr "替换"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Dynamic Placeholders"
+msgstr "动态占位符"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Click to insert a placeholder:"
+msgstr "点击插入占位符："
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Date"
+msgstr "日期"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Time"
+msgstr "时间"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Clipboard content"
+msgstr "剪贴板内容"
+
+#. Leave {example} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "e.g. {example}"
+msgstr "例如：{example}"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Click to insert"
+msgstr "点击插入"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Insert {name} placeholder"
+msgstr "插入{name}占位符"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Edit Snippet"
+msgstr "编辑快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "New Snippet"
+msgstr "新建快捷短语"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "Trigger and replacement cannot be empty"
+msgstr "触发词和替换文本不能为空"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "A snippet with this trigger already exists."
+msgstr "已存在使用此触发词的快捷短语。"
+
+#: crates/typewhisper/src/pages/snippets.rs
+msgid "The changes to this snippet are not saved."
+msgstr "对此快捷短语的更改尚未保存。"
 
 #: crates/typewhisper/src/pages/sound.rs
 msgid "Play sound feedback"
@@ -2809,7 +4629,7 @@ msgstr "翻译为英语"
 msgid "Task"
 msgstr "任务"
 
-#: crates/typewhisper/src/pages/spoken_language.rs
+#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Spoken Language"
 msgstr "口语语言"
 
@@ -2831,10 +4651,6 @@ msgstr "上移 {language}"
 msgid "Move {language} down"
 msgstr "下移 {language}"
 
-#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr "移除"
-
 #. Leave {language} as it is.
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Remove {language}"
@@ -2848,13 +4664,124 @@ msgstr "搜索语言…"
 msgid "No languages found"
 msgstr "未找到语言"
 
-#: crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Done"
-msgstr "完成"
-
 #: crates/typewhisper/src/pages/spoken_language.rs
 msgid "Select Languages"
 msgstr "选择语言"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Mon"
+msgstr "周一"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Tue"
+msgstr "周二"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Wed"
+msgstr "周三"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Thu"
+msgstr "周四"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Fri"
+msgstr "周五"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Sat"
+msgstr "周六"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Sun"
+msgstr "周日"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Recording Time"
+msgstr "录音时长"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Week"
+msgstr "周"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Month"
+msgstr "月"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "All Time"
+msgstr "全部时间"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Period"
+msgstr "时间段"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Your statistics will appear here after your first transcription."
+msgstr "首次转录后，你的统计数据将显示在此处。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Days Active"
+msgstr "活跃天数"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Current Streak"
+msgstr "当前连续天数"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Longest Streak"
+msgstr "最长连续天数"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Transcriptions"
+msgstr "转录"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Activity"
+msgstr "活动"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No activity in this period."
+msgstr "此时间段暂无活动。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Top Apps"
+msgstr "常用应用"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No activity for this period."
+msgstr "此时间段暂无活动。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Usage by Time of Day"
+msgstr "时段使用情况"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Models Used"
+msgstr "使用的模型"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Transcriptions: {count}"
+msgstr "转录次数：{count}"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No app usage data for this period."
+msgstr "此时间段暂无应用使用数据。"
+
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "No transcription data for this period."
+msgstr "此时间段暂无转录数据。"
+
+#. Leave {day} and {metric} and {peak} and {total} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "Activity chart, {metric}, {total} in total, peak {peak} on {day}."
+msgstr "活动图表，{metric}，共 {total}，峰值 {peak}（{day}）。"
+
+#. Leave {days} as it is.
+#: crates/typewhisper/src/pages/statistics.rs
+msgid "{days}d"
+msgstr "{days}天"
 
 #: crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
 msgid "Workflows"
@@ -2885,37 +4812,9 @@ msgstr "启用 {workflow}"
 msgid "Edit"
 msgstr "编辑"
 
-#: crates/typewhisper/src/pages/workflows.rs
-msgid "More"
-msgstr "更多"
-
 #: crates/typewhisper/src/recovery.rs
 msgid "Immediately (disable recovery)"
 msgstr "立即（停用恢复）"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "1 day"
-msgstr "1 天"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "7 days"
-msgstr "7 天"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "30 days"
-msgstr "30 天"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "60 days"
-msgstr "60 天"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "90 days"
-msgstr "90 天"
-
-#: crates/typewhisper/src/recovery.rs
-msgid "180 days"
-msgstr "180 天"
 
 #: crates/typewhisper/src/review.rs
 msgid "Dictation result"
@@ -3166,6 +5065,165 @@ msgstr "服务器配置文件不完整。请输入其服务器 URL 和转录模�
 msgid "The OpenAI-compatible plugin stopped: {error}"
 msgstr "OpenAI 兼容插件已停止：{error}"
 
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Welcome"
+msgstr "欢迎"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Hotkey"
+msgstr "快捷键"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Finish"
+msgstr "完成"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Welcome to TypeWhisper"
+msgstr "欢迎使用 TypeWhisper"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose Your Hotkey"
+msgstr "选择快捷键"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Engine & Language"
+msgstr "引擎和语言"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Set up voice typing in a few simple steps."
+msgstr "只需几步，即可开始语音输入。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "TypeWhisper needs access to work on your desktop."
+msgstr "TypeWhisper 需要访问权限才能在你的桌面上工作。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Start and stop dictation without leaving your app."
+msgstr "无需离开当前应用，即可开始或停止听写。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Local engines run offline; cloud providers can wait."
+msgstr "本地引擎可离线运行；云服务提供商可以稍后再设置。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Press your hotkey and say something."
+msgstr "按下快捷键，说点什么试试。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Speak naturally"
+msgstr "自然说话"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Press a hotkey and talk in any app."
+msgstr "按下快捷键，即可在任何应用中说话输入。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Type instantly"
+msgstr "即时输入"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Your words appear as text right away."
+msgstr "说完即刻转换为文字。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "GNOME Shell Extension"
+msgstr "GNOME Shell 扩展"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Shows the recording indicator and the status menu in the top bar, and lets Esc cancel a dictation."
+msgstr "在顶栏显示录音指示器和状态菜单，并可用 Esc 取消听写。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Enable"
+msgstr "启用"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Not enabled"
+msgstr "未启用"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Also used for dictation. You can change it later on the Dictation page."
+msgstr "也用于听写。之后可以在“听写”页面中更改。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Cloud providers can be added later in Settings."
+msgstr "可以稍后在“设置”中添加云服务提供商。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Try dictation text field"
+msgstr "听写测试输入框"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Press your hotkey and dictate. Inserted text appears here."
+msgstr "按下快捷键开始听写，识别出的文字会显示在这里。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Setup progress"
+msgstr "设置进度"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Back"
+msgstr "返回"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Skip Setup"
+msgstr "跳过设置"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Continue"
+msgstr "继续"
+
+#. Leave {count} and {index} and {title} as it is.
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Step {index} of {count}, {title}"
+msgstr "第 {index} 步，共 {count} 步，{title}"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Completed"
+msgstr "已完成"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Current"
+msgstr "当前"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Upcoming"
+msgstr "待设置"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Complete Setup"
+msgstr "完成设置"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Finish Later"
+msgstr "稍后完成"
+
+#. Leave {microphone} as it is.
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Required to capture your voice. Dictations record from {microphone}."
+msgstr "用于录制你的声音。听写从 {microphone} 录音。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Required to capture your voice. No microphone is connected."
+msgstr "用于录制你的声音。未连接麦克风。"
+
+#. Leave {key} as it is.
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Your hotkey: {key}"
+msgstr "你的快捷键：{key}"
+
+#: crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+msgid "Auto-detect"
+msgstr "自动检测"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "KDE Plasma asks in its own dialogs: allow remote control to paste text, and the global shortcuts for the hotkeys. You can change both later in the System Settings."
+msgstr "KDE Plasma 会在自己的对话框中询问：允许远程控制以粘贴文字，并允许用于快捷键的全局快捷键。两者都可以稍后在系统设置中更改。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "The desktop asks in its own dialogs. You can change your choices later in its settings."
+msgstr "桌面会在自己的对话框中询问。你可以稍后在其设置中更改选择。"
+
 #: crates/typewhisper/src/silence.rs
 msgid "Stopping in 1 second. Keep talking to continue."
 msgstr "1 秒后停止。继续说话即可继续录音。"
@@ -3176,16 +5234,8 @@ msgid "Stopping in {seconds} seconds. Keep talking to continue."
 msgstr "{seconds} 秒后停止。继续说话即可继续录音。"
 
 #: crates/typewhisper/src/sounds.rs
-msgid "Recording started"
-msgstr "录音已开始"
-
-#: crates/typewhisper/src/sounds.rs
 msgid "Transcription success"
 msgstr "转录成功"
-
-#: crates/typewhisper/src/sounds.rs
-msgid "Error"
-msgstr "错误"
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Recording Start"
@@ -3237,6 +5287,10 @@ msgid "Pause Dictation Hotkeys"
 msgstr "暂停听写快捷键"
 
 #: crates/typewhisper/src/status_menu.rs
+msgid "Transcribe File…"
+msgstr "转录文件…"
+
+#: crates/typewhisper/src/status_menu.rs
 msgid "Copy Last Transcription"
 msgstr "复制上次转录"
 
@@ -3256,10 +5310,6 @@ msgstr "退出"
 #: crates/typewhisper/src/status_menu.rs
 msgid "{microphone} (disconnected)"
 msgstr "{microphone}（未连接）"
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Auto-detect"
-msgstr "自动检测"
 
 #. Leave {language} as it is.
 #: crates/typewhisper/src/status_menu.rs
@@ -3300,13 +5350,17 @@ msgstr "将“{app_id}”添加为应用 ID"
 msgid "Select Apps"
 msgstr "选择应用"
 
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Subtitles with timecodes (.srt)"
+msgstr "带时间码的字幕 (.srt)"
+
+#: crates/typewhisper/src/transcript_export.rs
+msgid "Subtitles with timecodes (.vtt)"
+msgstr "带时间码的字幕 (.vtt)"
+
 #: crates/typewhisper/src/window.rs
 msgid "Home"
 msgstr "首页"
-
-#: crates/typewhisper/src/window.rs
-msgid "General"
-msgstr "通用"
 
 #: crates/typewhisper/src/window.rs
 msgid "Appearance"
@@ -3381,6 +5435,102 @@ msgstr "源代码"
 msgid "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx."
 msgstr "依据 {license} 授权。TypeWhisper 使用 sherpa-onnx 提供的 int8 ONNX 转换版本。"
 
+#: plugins/assemblyai/manifest.json
+msgid "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026."
+msgstr "Sync 在你停止后立即返回文本。Dictation 还会去除填充词，并修正标点和大小写。Async 费用最低，但需要几秒钟。Universal-2、超过 20 分钟或包含超过 100 个词典术语的听写，以及失败的请求都使用 Async。AssemblyAI 2026 年 11 月的标价。"
+
+#: plugins/assemblyai/manifest.json
+msgid "Sync ($0.30/h)"
+msgstr "Sync（$0.30/小时）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Dictation ($0.62/h)"
+msgstr "Dictation（$0.62/小时）"
+
+#: plugins/assemblyai/manifest.json
+msgid "Async ($0.21/h)"
+msgstr "Async（$0.21/小时）"
+
+#: plugins/cohere/manifest.json
+msgid "Default language"
+msgstr "默认语言"
+
+#: plugins/cohere/manifest.json
+msgid "Cohere Transcribe cannot detect the spoken language. Dictations without a chosen language use this one."
+msgstr "Cohere Transcribe 无法识别所说的语言。未选择语言的听写会使用此语言。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Clean transcript"
+msgstr "清理转录"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Remove filler words and false starts."
+msgstr "移除填充词和错误开头。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Audio events"
+msgstr "音频事件"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Include events such as laughter in the transcript."
+msgstr "在转录中包含笑声等事件。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Speaker count"
+msgstr "说话人数"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Expected speakers in the recording."
+msgstr "录音中预计的说话人数。"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Dictionary terms"
+msgstr "词典术语"
+
+#: plugins/elevenlabs/manifest.json
+msgid "Use the dictionary terms to improve recognition."
+msgstr "使用词典术语提高识别准确度。"
+
+#: plugins/gemini/manifest.json
+msgid "Transcription mode"
+msgstr "转录模式"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim keeps filler words, repetitions and self-corrections. Smart cleans up and formats the text."
+msgstr "逐字模式保留语气词、重复内容和说话时的改口。智能模式会整理文本并调整格式。"
+
+#: plugins/gemini/manifest.json
+msgid "Verbatim"
+msgstr "逐字"
+
+#: plugins/gemini/manifest.json
+msgid "Smart"
+msgstr "智能"
+
+#: plugins/openai/manifest.json
+msgid "Transcription Context"
+msgstr "转录上下文"
+
+#: plugins/openai/manifest.json
+msgid "For GPT Transcribe: the topic, setting or other context of your recordings. Language hints and dictionary terms are added automatically."
+msgstr "用于 GPT Transcribe：录音的主题、环境或其他上下文。语言提示和词典术语会自动添加。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Region"
+msgstr "区域"
+
+#: plugins/speechmatics/manifest.json
+msgid "Where Speechmatics processes your recordings."
+msgstr "Speechmatics 处理你的录音的位置。"
+
+#: plugins/speechmatics/manifest.json
+msgid "Europe"
+msgstr "欧洲"
+
+#: plugins/speechmatics/manifest.json
+msgid "United States"
+msgstr "美国"
+
 #: packaging/com.typewhisper.TypeWhisper.desktop.in
 msgid "TypeWhisper"
 msgstr "TypeWhisper"
@@ -3409,18 +5559,62 @@ msgstr "支持 25 种欧洲语言的本地语音识别"
 msgid "Local speech recognition for 99 languages"
 msgstr "支持 99 种语言的本地语音识别"
 
-#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
-msgid "Cloud speech recognition and language models on Groq"
-msgstr "Groq 上的云端语音识别和语言模型"
-
-#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Claude.metainfo.xml.in
-msgid "Anthropic's Claude models for workflows"
-msgstr "用于工作流的 Anthropic Claude 模型"
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.AssemblyAI.metainfo.xml.in
+msgid "Cloud speech recognition with AssemblyAI"
+msgstr "通过 AssemblyAI 进行云端语音识别"
 
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cerebras.metainfo.xml.in
 msgid "Cerebras' fast language models for workflows"
 msgstr "用于工作流的 Cerebras 快速语言模型"
 
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Claude.metainfo.xml.in
+msgid "Anthropic's Claude models for workflows"
+msgstr "用于工作流的 Anthropic Claude 模型"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Cohere.metainfo.xml.in
+msgid "Cloud speech recognition with Cohere"
+msgstr "通过 Cohere 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Deepgram.metainfo.xml.in
+msgid "Cloud speech recognition with Deepgram"
+msgstr "通过 Deepgram 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.ElevenLabs.metainfo.xml.in
+msgid "Cloud speech recognition with ElevenLabs"
+msgstr "通过 ElevenLabs 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gemini.metainfo.xml.in
+msgid "Cloud speech recognition with Gemini"
+msgstr "通过 Gemini 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Gladia.metainfo.xml.in
+msgid "Cloud speech recognition with Gladia"
+msgstr "通过 Gladia 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Groq.metainfo.xml.in
+msgid "Cloud speech recognition and language models on Groq"
+msgstr "Groq 上的云端语音识别和语言模型"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Mistral.metainfo.xml.in
+msgid "Cloud speech recognition with Mistral"
+msgstr "通过 Mistral 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAI.metainfo.xml.in
+msgid "Cloud speech recognition with OpenAI"
+msgstr "通过 OpenAI 进行云端语音识别"
+
 #: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenAICompatible.metainfo.xml.in
 msgid "Speech recognition and language models from OpenAI-compatible servers"
 msgstr "来自 OpenAI 兼容服务器的语音识别和语言模型"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.OpenRouter.metainfo.xml.in
+msgid "Cloud speech recognition with OpenRouter"
+msgstr "通过 OpenRouter 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.Speechmatics.metainfo.xml.in
+msgid "Cloud speech recognition with Speechmatics"
+msgstr "通过 Speechmatics 进行云端语音识别"
+
+#: packaging/flatpak/com.typewhisper.TypeWhisper.Plugin.XAI.metainfo.xml.in
+msgid "Cloud speech recognition with xAI"
+msgstr "通过 xAI 进行云端语音识别"

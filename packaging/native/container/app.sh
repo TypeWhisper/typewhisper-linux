@@ -20,13 +20,13 @@ case "$format" in
     # appstream brings the ITS rules that msgfmt needs to translate the metadata.
     apt-get install -y -qq --no-install-recommends \
       build-essential ca-certificates curl pkg-config gettext appstream dpkg-dev python3 \
-      libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev libpulse-dev > /dev/null
+      libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev libpulse-dev libgstreamer1.0-dev > /dev/null
     ;;
   rpm)
     zypper --non-interactive --quiet refresh
     zypper --non-interactive --quiet install --no-recommends \
       gcc gcc-c++ curl tar gzip pkg-config gettext-tools AppStream python3 rpm-build \
-      gtk4-devel libadwaita-devel libpulse-devel meson ninja wayland-devel wayland-protocols-devel
+      gtk4-devel libadwaita-devel libpulse-devel gstreamer-devel meson ninja wayland-devel wayland-protocols-devel
     ;;
   *)
     echo "usage: app.sh deb|rpm" >&2
@@ -59,6 +59,18 @@ fi
 cd /src
 cargo build --release --locked -p typewhisper
 install -Dm755 "$CARGO_TARGET_DIR/release/typewhisper" "$files/usr/bin/typewhisper"
+# The command line tool's completions, where each shell looks for them.
+if [ "$format" = deb ]; then
+  zsh_completions=usr/share/zsh/vendor-completions
+else
+  zsh_completions=usr/share/zsh/site-functions
+fi
+for completion in bash:usr/share/bash-completion/completions/typewhisper \
+  zsh:$zsh_completions/_typewhisper fish:usr/share/fish/vendor_completions.d/typewhisper.fish; do
+  install -d "$files/$(dirname "${completion#*:}")"
+  "$files/usr/bin/typewhisper" completions "${completion%%:*}" > "$files/${completion#*:}"
+  chmod 644 "$files/${completion#*:}"
+done
 tools/i18n/build-catalogs.sh "$files/usr/share/locale"
 tools/i18n/translate-packaging.sh /cache/translated
 install -Dm644 /cache/translated/com.typewhisper.TypeWhisper.desktop \

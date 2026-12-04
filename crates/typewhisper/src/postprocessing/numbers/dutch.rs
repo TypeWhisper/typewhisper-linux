@@ -1,11 +1,11 @@
 //! `DutchNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
         "nul" => 0,
-        "een" => 1,
+        "een" | NUMERAL_ONE => 1,
         "twee" => 2,
         "drie" => 3,
         "vier" => 4,
@@ -95,6 +95,11 @@ fn parse_integer(
     let mut index = start;
     let mut consumed = false;
     let mut last_was_plain_small_number = false;
+    // Where the count before a "honderd" starts, and the group before it.
+    let mut count: Option<(usize, i64)> = None;
+    // Where the words after the last scale start, with the group a word
+    // with a thousand in it holds after its thousand.
+    let mut after_scale: Option<(usize, i64)> = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -102,7 +107,9 @@ fn parse_integer(
         if word == "en"
             && let Some((value, next)) =
                 parse_optional_and_remainder(words, index, current, scales.total())
+            && scales.continues(current, value)
         {
+            count = None;
             current = current.saturating_add(value);
             index = next;
             consumed = true;
@@ -117,19 +124,39 @@ fn parse_integer(
         }
         if let Some(scale) = scale_value(word) {
             if !scales.push(current, scale, true) {
+                // "duizend twee duizend": the group after the last scale
+                // counts this one, so the number ends before that group.
+                // In "tweeduizenddriehonderd duizend" the first word keeps its
+                // hundreds, so the number ends after it with 2300.
+                if let Some((after, group)) = after_scale {
+                    current = group;
+                    index = after;
+                }
                 break;
             }
             current = 0;
             index += 1;
+            after_scale = Some((index, 0));
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
         if word == "honderd" {
-            current = current.max(1).saturating_mul(100);
+            let Some(group) = scales.times_hundred(current) else {
+                // "tweehonderd drie honderd": the count belongs to this
+                // honderd, so the number ends before it.
+                if let Some((start, before)) = count {
+                    index = start;
+                    current = before;
+                }
+                break;
+            };
+            current = group;
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
 
@@ -144,9 +171,33 @@ fn parse_integer(
         let Some((value, next)) = parse_segment(words, index, allow_article_one) else {
             break;
         };
-        if last_was_plain_small_number {
+        // A zero is a number of its own, so "duizend nul" ends before it.
+        // The macOS app writes 1000.
+        if value == 0 {
+            if !consumed {
+                index = next;
+                consumed = true;
+            }
             break;
         }
+        // "tweeduizend drie duizend" is 2000 and 3000, as "twee duizend drie
+        // duizend" is. The macOS app adds the words and writes 2003000.
+        if next == index + 1 && words[index].contains("duizend") {
+            let Some(group) = scales.push_thousands_word(current, value) else {
+                break;
+            };
+            current = group;
+            index = next;
+            after_scale = Some((index, group));
+            consumed = true;
+            last_was_plain_small_number = false;
+            count = None;
+            continue;
+        }
+        if last_was_plain_small_number || !scales.continues(current, value) {
+            break;
+        }
+        count = (value < 100).then_some((index, current));
         current = current.saturating_add(value);
         index = next;
         consumed = true;
@@ -190,17 +241,29 @@ fn parse_under_hundred_words(
     direct_value(word, allow_article_one).map(|direct| (direct, start + 1))
 }
 
+/// A number in one word, such as "tweeduizenddriehonderdvierentwintig". It
+/// has one "duizend" and one "honderd" at most, so "duizendduizend" is no
+/// number, and less than a thousand after "duizend". The macOS app reads the
+/// rest after each scale as a number of its own, one call deeper each time,
+/// and a long enough word overflows the stack.
 fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
-    if let Some(direct) = direct_value(word, allow_article_one) {
-        return Some(direct);
-    }
     if let Some((prefix, suffix)) = word.split_once("duizend") {
         let prefix = if prefix.is_empty() {
             1
         } else {
-            parse_compound(prefix, true)?
+            parse_hundreds(prefix, true)?
         };
-        return Some(prefix * 1_000 + compound_suffix_value(suffix)?);
+        let suffix =
+            compound_suffix_value(suffix, parse_hundreds).filter(|suffix| *suffix < 1_000)?;
+        return Some(prefix * 1_000 + suffix);
+    }
+    parse_hundreds(word, allow_article_one)
+}
+
+/// A number in one word without "duizend", such as "driehonderdvier".
+fn parse_hundreds(word: &str, allow_article_one: bool) -> Option<i64> {
+    if let Some(direct) = direct_value(word, allow_article_one) {
+        return Some(direct);
     }
     if let Some((prefix, suffix)) = word.split_once("honderd") {
         let prefix = if prefix.is_empty() {
@@ -208,7 +271,7 @@ fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
         } else {
             parse_under_hundred(prefix, true)?
         };
-        return Some(prefix * 100 + compound_suffix_value(suffix)?);
+        return Some(prefix * 100 + compound_suffix_value(suffix, parse_under_hundred)?);
     }
     parse_under_hundred(word, allow_article_one)
 }
@@ -225,16 +288,17 @@ fn parse_under_hundred(word: &str, allow_article_one: bool) -> Option<i64> {
     })
 }
 
-/// What follows "duizend" or "honderd" in one word; "en" there joins only
-/// the values up to twelve, as in "honderdeneen".
-fn compound_suffix_value(suffix: &str) -> Option<i64> {
+/// What follows "duizend" or "honderd" in one word, as `parse` reads the
+/// numbers below that scale; "en" there joins only the values up to twelve,
+/// as in "honderdeneen".
+fn compound_suffix_value(suffix: &str, parse: fn(&str, bool) -> Option<i64>) -> Option<i64> {
     if suffix.is_empty() {
         return Some(0);
     }
     if let Some(remainder) = suffix.strip_prefix("en") {
-        return parse_compound(remainder, true).filter(|value| *value <= 12);
+        return parse(remainder, true).filter(|value| *value <= 12);
     }
-    parse_compound(suffix, true)
+    parse(suffix, true)
 }
 
 /// "en" and a value up to twelve after "honderd" or a scale, as in "honderd
@@ -259,13 +323,12 @@ fn parse_optional_and_remainder(
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while let Some(digit) = words.get(index).and_then(|word| unit_value(word, true)) {
-        digits.push_str(&digit.to_string());
-        index += 1;
-    }
-    (digits, index)
+    decimal_digits(
+        words,
+        start,
+        |word| unit_value(word, true),
+        |index| parse_segment(words, index, true),
+    )
 }
 
 fn direct_value(word: &str, allow_article_one: bool) -> Option<i64> {
@@ -274,10 +337,11 @@ fn direct_value(word: &str, allow_article_one: bool) -> Option<i64> {
         .or_else(|| tens_value(word))
 }
 
-/// "een" counts as 1 only where the article makes no sense.
+/// "een" counts as 1 only where the article makes no sense; "één" always
+/// does.
 fn unit_value(word: &str, allow_article_one: bool) -> Option<i64> {
     let value = unit_values(word)?;
-    if value == 1 && !allow_article_one {
+    if word == "een" && !allow_article_one {
         return None;
     }
     Some(value)
@@ -309,14 +373,21 @@ fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
     words.get(index).is_some_and(|word| word == "een") && is_decimal_part(index + 1, words)
 }
 
-/// "komma" and a digit. Without the digit, "een komma" is "a comma".
+/// "komma" and its digits. Without them, "een komma" is "a comma".
 fn is_decimal_part(index: usize, words: &[String]) -> bool {
     words.get(index).is_some_and(|word| word == "komma")
-        && words
-            .get(index + 1)
-            .is_some_and(|word| unit_value(word, true).is_some())
+        && !parse_decimal_digits(words, index + 1).0.is_empty()
 }
 
+/// "één", the numeral one, as `normalize_word` gives it.
+const NUMERAL_ONE: &str = "\u{e9}\u{e9}n";
+
+/// Folds accents, except those of "één", which tell the numeral from the
+/// article "een". The macOS app folds both, so "Ik heb er één" stays.
 pub(super) fn normalize_word(word: &str) -> String {
-    fold_latin(word)
+    let folded = fold_latin(word);
+    if folded == "een" && word.to_lowercase() != "een" {
+        return NUMERAL_ONE.to_owned();
+    }
+    folded
 }

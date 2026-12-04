@@ -408,7 +408,7 @@ fn spoken_dates_require_capitalized_may_and_march() {
         "they march third into battle"
     );
     assert_eq!(dates("May first", &["en"]), "May 1");
-    assert_eq!(dates("March 15", &["en"]), "March 15");
+    assert_eq!(dates("March fifteenth", &["en"]), "March 15");
 }
 
 #[test]
@@ -427,5 +427,52 @@ fn spoken_dates_follow_number_normalization_setting() {
 #[test]
 fn spoken_dates_keep_possessives_and_join_with_one_space() {
     assert_eq!(dates("July 4th's parade", &["en"]), "July 4th's parade");
+    assert_eq!(
+        dates("July 4th\u{2019}s parade", &["en"]),
+        "July 4th\u{2019}s parade"
+    );
+    assert_eq!(dates("July 4th at noon", &["en"]), "July 4 at noon");
     assert_eq!(dates("July\t4th", &["en"]), "July 4");
+}
+
+// Linux addition: at the start of a sentence, "May" with a day in words is
+// a date only where the phrase ends or a word that dates take follows. The
+// macOS app writes "May 1 impressions".
+#[test]
+fn spoken_dates_read_may_at_a_sentence_start_from_what_follows() {
+    for (spoken, expected) in [
+        (
+            "May first impressions guide us?",
+            "May first impressions guide us?",
+        ),
+        (
+            "Well. May first impressions count",
+            "Well. May first impressions count",
+        ),
+        ("May first at noon works", "May 1 at noon works"),
+        ("May first is a holiday", "May 1 is a holiday"),
+        ("May first.", "May 1."),
+        ("May first", "May 1"),
+        ("We meet on May first", "We meet on May 1"),
+        ("May 1st impressions", "May 1 impressions"),
+        ("July first impressions", "July 1 impressions"),
+    ] {
+        assert_eq!(dates(spoken, &["en"]), expected, "{spoken}");
+    }
+}
+
+// Linux addition: a range whose end has its colon already gets one at the
+// start too. The macOS app leaves "9.00".
+#[test]
+fn time_ranges_accept_an_end_with_a_colon() {
+    assert_eq!(
+        time("von 9.00 bis 17:00 Uhr", &["de"]),
+        "von 9:00 bis 17:00 Uhr"
+    );
+    assert_eq!(time("9.00-17:00 Uhr", &["de"]), "9:00-17:00 Uhr");
+    assert_eq!(time("von 9.00 bis 17:00", &["de"]), "von 9.00 bis 17:00");
+    assert_eq!(
+        time("von 9.00 bis 17:75 Uhr", &["de"]),
+        "von 9.00 bis 17:75 Uhr"
+    );
 }

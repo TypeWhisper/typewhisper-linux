@@ -79,7 +79,8 @@ fn repeated_normalization_keeps_language_rules_and_aliases_separate() {
 
 #[test]
 fn long_whitespace_runs_preserve_mixed_script_spacing() {
-    let spaces = " \t\n".repeat(1000);
+    // The macOS test has line breaks in these runs too and joins the lines.
+    let spaces = " \t".repeat(1000);
     assert_eq!(full(&format!("ciao{spaces}mondo"), "it"), "ciao mondo");
     assert_eq!(
         selective(&format!("ciao{spaces}mondo"), "it"),
@@ -90,6 +91,51 @@ fn long_whitespace_runs_preserve_mixed_script_spacing() {
         "メモ（重要）"
     );
     assert_eq!(full(&format!("確認？{spaces}next"), "ja"), "確認？ next");
+
+    // Linux addition: the line breaks of a long run stay.
+    let lines = " \t\n".repeat(1000);
+    let breaks = "\n".repeat(1000);
+    assert_eq!(
+        full(&format!("ciao{lines}mondo"), "it"),
+        format!("ciao{breaks}mondo")
+    );
+    assert_eq!(
+        selective(&format!("ciao{lines}mondo"), "it"),
+        format!("ciao{lines}mondo")
+    );
+    assert_eq!(
+        full(&format!("メモ（{lines}重要{lines}）"), "ja"),
+        format!("メモ（{breaks}重要）{breaks}")
+    );
+    assert_eq!(
+        full(&format!("確認？{lines}next"), "ja"),
+        format!("確認？{breaks}next")
+    );
+}
+
+// Linux addition: a line break stays where the text has it, and the spaces
+// next to it go. Punctuation that attaches to the word before it goes
+// before the line break. The macOS app makes each run of whitespace one
+// space, so a spoken command joins the lines.
+#[test]
+fn line_breaks_stay_around_spoken_punctuation() {
+    for (spoken, expected) in [
+        ("ciao virgola\nmondo", "ciao,\nmondo"),
+        ("ciao virgola \n mondo", "ciao,\nmondo"),
+        ("ciao virgola\r\nmondo", "ciao,\r\nmondo"),
+        ("ciao\nvirgola mondo", "ciao,\nmondo"),
+        ("ciao virgola mondo\n\nsecondo", "ciao, mondo\n\nsecondo"),
+        ("ciao virgola mondo\n", "ciao, mondo\n"),
+        ("aperta parentesi\nciao chiusa parentesi", "(\nciao)"),
+    ] {
+        assert_eq!(selective(spoken, "it"), expected, "{spoken:?}");
+    }
+    assert_eq!(full("ciao\nmondo", "it"), "ciao\nmondo");
+    assert_eq!(
+        full("メモ\n鍵かっこ開く 重要 鍵かっこ閉じる", "ja"),
+        "メモ\n「重要」"
+    );
+    assert_eq!(bundled("done period\nnext line", "en"), "done.\nnext line");
 }
 
 #[test]
@@ -352,4 +398,53 @@ fn rule_sets_with_unknown_values_are_refused() {
         r#"{"phrase":"a","replacement":"b","category":"quotes","spacing":"both"}"#
     ));
     assert!(RuleSet::from_json(r#"{"language":"x","rules":[]}"#).is_none());
+}
+
+// Linux addition: where the engine may write punctuation itself, a one-word
+// full stop that a lower-case word or a number follows is the noun. The
+// macOS app writes "the trial. ends tomorrow".
+#[test]
+fn automatic_keeps_a_full_stop_word_inside_a_sentence() {
+    let automatic = |text: &str, language: &str| normalize(text, language, Mode::Selective);
+    for (text, language) in [
+        ("the trial period ends tomorrow", "en"),
+        ("class period 3 starts", "en"),
+        ("mettiamo a punto il piano", "it"),
+        ("Treffen um Punkt acht", "de"),
+    ] {
+        assert_eq!(automatic(text, language), text, "{language}: {text}");
+    }
+    assert_eq!(automatic("done period", "en"), "done.");
+    assert_eq!(automatic("done period. Next", "en"), "done. Next");
+    assert_eq!(automatic("done period Next one", "en"), "done. Next one");
+    assert_eq!(
+        automatic("she said open quote hello close quote period", "en"),
+        "she said \"hello\"."
+    );
+    assert_eq!(automatic("va bene punto", "it"), "va bene.");
+    // Explicit commands keep working.
+    assert_eq!(automatic("done full stop and more", "en"), "done. and more");
+    assert_eq!(automatic("trial period comma", "en"), "trial period,");
+    // Fallback applies the rules everywhere, as on macOS.
+    assert_eq!(
+        bundled("the trial period ends tomorrow", "en"),
+        "the trial. ends tomorrow"
+    );
+}
+
+// Linux addition: what a rule wrote is no punctuation of the engine's for
+// the rules after it. The macOS app writes one "." for "period full stop".
+#[test]
+fn commands_with_different_words_each_give_their_character() {
+    for mode in [Mode::Full, Mode::Selective] {
+        assert_eq!(normalize("period full stop", "en", mode), "..");
+        assert_eq!(normalize("full stop period", "en", mode), "..");
+        assert_eq!(
+            normalize("wow exclamation point exclamation mark", "en", mode),
+            "wow!!"
+        );
+        // The engine's own punctuation still counts once.
+        assert_eq!(normalize("done period.", "en", mode), "done.");
+        assert_eq!(normalize("done full stop.", "en", mode), "done.");
+    }
 }

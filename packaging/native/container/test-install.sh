@@ -75,9 +75,23 @@ for file in /usr/share/applications/com.typewhisper.TypeWhisper.desktop \
   /usr/share/metainfo/com.typewhisper.TypeWhisper.metainfo.xml \
   /usr/share/icons/hicolor/scalable/apps/com.typewhisper.TypeWhisper.svg \
   /usr/share/locale/de/LC_MESSAGES/typewhisper.mo \
-  /usr/share/gnome-shell/extensions/typewhisper@typewhisper.com/metadata.json; do
+  /usr/share/gnome-shell/extensions/typewhisper@typewhisper.com/metadata.json \
+  /usr/share/bash-completion/completions/typewhisper \
+  /usr/share/fish/vendor_completions.d/typewhisper.fish; do
   test -f "$file" || { echo "$file is missing" >&2; exit 1; }
 done
+if [ "$family" = deb ]; then
+  test -f /usr/share/zsh/vendor-completions/_typewhisper
+else
+  test -f /usr/share/zsh/site-functions/_typewhisper
+fi
+# The command line tool runs without the app, and says that nothing listens.
+cli_status=0
+typewhisper status > /dev/null 2>&1 || cli_status=$?
+if [ "$cli_status" != 2 ]; then
+  echo "typewhisper status exited with $cli_status, expected 2 without the app" >&2
+  exit 1
+fi
 
 found=()
 for folder in /usr/lib/typewhisper/plugins/*/; do
@@ -87,9 +101,14 @@ for folder in /usr/lib/typewhisper/plugins/*/; do
   done
   found+=("$(basename "$folder")")
 done
-# The plugins that container/plugins.sh packages, in the order the folders list.
-expected=(com.typewhisper.cerebras com.typewhisper.claude com.typewhisper.groq
-  com.typewhisper.openai-compatible com.typewhisper.parakeet com.typewhisper.whisper-cpp)
+# The plugins that container/plugins.sh packages.
+expected=(com.typewhisper.assemblyai com.typewhisper.cerebras com.typewhisper.claude
+  com.typewhisper.cohere com.typewhisper.deepgram com.typewhisper.elevenlabs com.typewhisper.gemini
+  com.typewhisper.gladia com.typewhisper.groq com.typewhisper.openai com.typewhisper.openai-compatible
+  com.typewhisper.openrouter com.typewhisper.parakeet com.typewhisper.speechmatics
+  com.typewhisper.voxtral com.typewhisper.whisper-cpp com.typewhisper.xai)
+mapfile -t found < <(printf '%s\n' "${found[@]}" | LC_ALL=C sort)
+mapfile -t expected < <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort)
 if [ "${found[*]}" != "${expected[*]}" ]; then
   echo "Expected the plugins ${expected[*]} in /usr/lib/typewhisper/plugins, found ${found[*]}" >&2
   exit 1

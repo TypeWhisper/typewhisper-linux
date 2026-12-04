@@ -23,11 +23,13 @@ pub enum Offer {
     Restart,
     /// Why this installation cannot have the plugin.
     Unavailable(Unavailable),
+    /// Why the managed settings do not let the user install it.
+    Refused(String),
 }
 
 impl Offer {
     pub fn is_available(&self) -> bool {
-        !matches!(self, Offer::Unavailable(_))
+        !matches!(self, Offer::Unavailable(_) | Offer::Refused(_))
     }
 }
 
@@ -282,6 +284,7 @@ mod tests {
                     Offer::Download { size } => format!("download {size}"),
                     Offer::Restart => "restart".into(),
                     Offer::Unavailable(reason) => format!("{reason:?}"),
+                    Offer::Refused(reason) => reason.clone(),
                 };
                 format!("{}: {offer}", row.entry.name)
             })
@@ -305,17 +308,25 @@ mod tests {
         assert_eq!(
             table(&rows),
             [
+                "AssemblyAI: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.AssemblyAI",
                 "Cerebras: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Cerebras",
                 "Claude: restart",
+                "Cohere: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Cohere",
                 "Deepgram: DownloadsDisabled",
+                "ElevenLabs: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.ElevenLabs",
                 "File Memory: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FileMemory",
                 "Filler Words: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.FillerWords",
                 "Gemini: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Gemini",
+                "Gladia: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Gladia",
+                "Mistral: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Mistral",
                 "NVIDIA Canary: NeedsNewerApp { min_host_version: Some(Version([1, 0, 0])) }",
                 "OpenAI: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.OpenAI",
+                "OpenRouter: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.OpenRouter",
                 "Qwen3 ASR: Architecture",
+                "Speechmatics: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Speechmatics",
                 "Supertonic: PackageForm",
                 "Webhook: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.Webhook",
+                "xAI / Grok: add-on: flatpak install --user com.typewhisper.TypeWhisper.Plugin.XAI",
             ]
         );
         assert_eq!(
@@ -323,7 +334,7 @@ mod tests {
             Counts {
                 installed: 4,
                 updates: 1,
-                available: 7
+                available: 15
             }
         );
     }
@@ -344,15 +355,18 @@ mod tests {
         let rows = rows(&catalog, &context);
         let offers: Vec<_> = rows.iter().map(|r| r.offer.clone()).collect();
         assert_eq!(
-            offers[..4],
+            offers[..7],
             [
+                Offer::Command("sudo dnf install typewhisper-plugin-assemblyai".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-cerebras".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-claude".into()),
+                Offer::Command("sudo dnf install typewhisper-plugin-cohere".into()),
                 Offer::Command("sudo dnf install typewhisper-plugin-deepgram".into()),
+                Offer::Command("sudo dnf install typewhisper-plugin-elevenlabs".into()),
                 Offer::Unavailable(Unavailable::PackageForm),
             ]
         );
-        assert_eq!(rows[3].entry.name, "File Memory");
+        assert_eq!(rows[6].entry.name, "File Memory");
         let arch = host(Installation::ArchLinux);
         let context = Context {
             host: &arch,
@@ -477,14 +491,7 @@ mod tests {
         };
         assert_eq!(
             shown(&cloud_llm, "en"),
-            [
-                "Cerebras",
-                "Claude",
-                "Gemini",
-                "Groq",
-                "OpenAI",
-                "OpenAI Compatible"
-            ]
+            ["Cerebras", "Claude", "Groq", "OpenAI Compatible"]
         );
         let search = |query: &str| Filter {
             query: query.into(),
@@ -497,7 +504,7 @@ mod tests {
         // Functions in the app's words and the catalog's; the author.
         assert_eq!(shown(&search("nachbearb"), "de"), ["Filler Words"]);
         assert_eq!(shown(&search("post-proc"), "de"), ["Filler Words"]);
-        assert_eq!(shown(&search("typewhisper"), "en").len(), 15);
+        assert_eq!(shown(&search("typewhisper"), "en").len(), 23);
         assert_eq!(shown(&search("anthropic"), "en"), ["Claude"]);
     }
 
@@ -528,7 +535,7 @@ mod tests {
         );
         assert_eq!(
             function_options(&rows, Hosting::Cloud),
-            ["transcription", "llm", "tts", "action"]
+            ["transcription", "llm", "action"]
         );
         let mut filter = Filter {
             functions: BTreeSet::from(["memory".to_owned(), "llm".to_owned()]),
@@ -556,7 +563,7 @@ mod tests {
             .into_iter()
             .map(|row| row.entry.name)
             .collect();
-        assert_eq!(names[..3], ["aardvark", "Cerebras", "Claude"]);
+        assert_eq!(names[..3], ["aardvark", "AssemblyAI", "Cerebras"]);
     }
 
     #[test]

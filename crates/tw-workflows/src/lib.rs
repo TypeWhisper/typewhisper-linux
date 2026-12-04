@@ -8,7 +8,7 @@
 
 mod prompt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -28,8 +28,13 @@ pub const INSTRUCTION: &str = "instruction";
 pub const INPUT_LANGUAGE: &str = "inputLanguage";
 
 /// The settings key of the language models workflows use when they choose
-/// none, in order. Linux uses the first one, see [`default_models`].
+/// none, in order. Linux uses the first one, see [`default_model`].
 pub const DEFAULT_MODELS: &str = "llmFallbackPriorityList";
+/// The settings key, Linux only, that is true while workflows that choose no
+/// language model use the first provider that is set up ("Automatic"). The
+/// entries of [`DEFAULT_MODELS`] stay as macOS wrote them meanwhile, so
+/// that none of them becomes the default.
+pub const DEFAULT_MODEL_AUTOMATIC: &str = "workflowDefaultModelAutomatic";
 /// The settings key of the word count below which a dictation skips the
 /// language model, as on macOS. 0 never skips it.
 pub const SHORT_DICTATION_WORDS: &str = "workflowShortTranscriptionMinimumWords";
@@ -461,6 +466,11 @@ struct Stored {
     extra: Map<String, Value>,
 }
 
+/// Why a workflow cannot be added: an entry this version cannot read has
+/// the highest sort order there is, so no workflow can come after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SortOrderFull;
+
 /// The workflows in the order the user gave them.
 #[derive(Clone, Debug, Default)]
 pub struct Workflows {
@@ -470,15 +480,30 @@ pub struct Workflows {
     extra: Map<String, Value>,
 }
 
+impl<'de> Deserialize<'de> for Workflows {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Stored::deserialize(deserializer).map(Self::from_stored)
+    }
+}
+
 impl Workflows {
     pub fn from_json(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        let stored: Stored = serde_json::from_slice(bytes)?;
-        let mut workflows = Vec::new();
+        serde_json::from_slice(bytes)
+    }
+
+    /// A workflow with the ID of one before it, such as from a file edited
+    /// by hand, is kept as an entry this version cannot read: the editor
+    /// and the list find a workflow by its ID, so a second one could be
+    /// neither edited nor removed on its own.
+    fn from_stored(stored: Stored) -> Self {
+        let mut workflows: Vec<Workflow> = Vec::new();
         let mut unreadable = Vec::new();
         for entry in stored.workflows {
             match serde_json::from_value::<Workflow>(entry.clone()) {
-                Ok(workflow) => workflows.push(workflow),
-                Err(_) => unreadable.push(entry),
+                Ok(workflow) if !workflows.iter().any(|w| w.id == workflow.id) => {
+                    workflows.push(workflow);
+                }
+                _ => unreadable.push(entry),
             }
         }
         let mut this = Self {
@@ -487,7 +512,7 @@ impl Workflows {
             extra: stored.extra,
         };
         this.sort();
-        Ok(this)
+        this
     }
 
     pub fn to_json(&self) -> String {
@@ -529,16 +554,15 @@ impl Workflows {
     }
 
     /// Applies `edit` and keeps the result only when `write` stores it, so
-    /// that a change that could not be saved leaves the workflows as they
-    /// were.
+    /// that a change that could not be made or saved leaves the workflows
+    /// as they were.
     pub fn change<E>(
         &mut self,
-        edit: impl FnOnce(&mut Self),
+        edit: impl FnOnce(&mut Self) -> Result<(), E>,
         write: impl FnOnce(&Self) -> Result<(), E>,
     ) -> Result<(), E> {
         let before = self.clone();
-        edit(self);
-        let written = write(self);
+        let written = edit(self).and_then(|()| write(self));
         if written.is_err() {
             *self = before;
         }
@@ -549,28 +573,124 @@ impl Workflows {
         self.workflows.iter().find(|w| w.id == id)
     }
 
-    /// Adds `workflow` after the others.
-    pub fn add(&mut self, mut workflow: Workflow) {
-        workflow.sort_order = self
+    /// Adds `workflow` after the others, also those this version cannot
+    /// read, as macOS adds one after the highest sort order of all. When
+    /// that is the highest there is, the workflows are numbered again first
+    /// and the new one comes after them and the unreadable entries. An
+    /// unreadable entry at the highest sort order there is keeps it, as it
+    /// is written back unchanged, so then nothing is added.
+    pub fn add(&mut self, mut workflow: Workflow) -> Result<(), SortOrderFull> {
+        let unreadable = self
+            .unreadable
+            .iter()
+            .filter_map(|entry| entry.get("sortOrder").and_then(Value::as_i64))
+            .max();
+        let last = self
             .workflows
             .iter()
             .map(|w| w.sort_order)
-            .max()
-            .map_or(0, |max| max + 1);
+            .chain(unreadable)
+            .max();
+        workflow.sort_order = match last.map(|max| max.checked_add(1)) {
+            None => 0,
+            Some(Some(next)) => next,
+            Some(None) => {
+                let after_unreadable = match unreadable {
+                    Some(i64::MAX) => return Err(SortOrderFull),
+                    Some(order) => order + 1,
+                    None => 0,
+                };
+                self.renumber(&workflow.updated_at);
+                (self.workflows.len() as i64).max(after_unreadable)
+            }
+        };
         self.workflows.push(workflow);
         self.sort();
+        Ok(())
     }
 
     /// Puts `workflow` in place of the one with its ID, keeping that one's
     /// place. False when there is none.
     pub fn replace(&mut self, mut workflow: Workflow) -> bool {
-        let Some(slot) = self.workflows.iter_mut().find(|w| w.id == workflow.id) else {
+        let Some(index) = self.workflows.iter().position(|w| w.id == workflow.id) else {
             return false;
         };
-        workflow.sort_order = slot.sort_order;
-        *slot = workflow;
-        self.sort();
+        workflow.sort_order = self.workflows[index].sort_order;
+        let tied = self
+            .workflows
+            .iter()
+            .enumerate()
+            .any(|(i, w)| i != index && w.sort_order == workflow.sort_order);
+        let now = workflow.updated_at.clone();
+        self.workflows[index] = workflow;
+        // Workflows with the same sort order are listed by name, so a new
+        // name could move this one past the others. Numbers of their own
+        // keep the order, also once the file is read again.
+        if tied {
+            self.separate_ties(&now);
+            self.sort();
+        }
         true
+    }
+
+    /// Gives workflows that share a sort order numbers of their own, in the
+    /// order they are listed: each moves up only as far as the one before
+    /// it needs. Entries this version cannot read keep their numbers, as
+    /// they are written back unchanged. When a workflow would move past one
+    /// of them, the numbers stay as they are, as macOS keeps them on a
+    /// rename, so that no workflow runs before or after such an entry in a
+    /// version that reads it. Those whose number changes are updated at
+    /// `now`.
+    fn separate_ties(&mut self, now: &str) {
+        // Their place in the list, as `sort` would give it.
+        let fixed: Vec<(i64, String)> = self
+            .unreadable
+            .iter()
+            .filter_map(|entry| {
+                let order = entry.get("sortOrder").and_then(Value::as_i64)?;
+                let name = entry.get("name").and_then(Value::as_str).unwrap_or("");
+                Some((order, name.to_lowercase()))
+            })
+            .collect();
+        let mut orders = Vec::with_capacity(self.workflows.len());
+        let mut previous: Option<i64> = None;
+        for workflow in &self.workflows {
+            let order = match previous {
+                Some(previous) if previous >= workflow.sort_order => {
+                    match previous.checked_add(1) {
+                        Some(order) => order,
+                        None => return,
+                    }
+                }
+                _ => workflow.sort_order,
+            };
+            let name = workflow.name.to_lowercase();
+            let was = (workflow.sort_order, name.clone());
+            let moved = (order, name);
+            if fixed.iter().any(|entry| was < *entry && moved >= *entry) {
+                return;
+            }
+            orders.push(order);
+            previous = Some(order);
+        }
+        for (workflow, order) in self.workflows.iter_mut().zip(orders) {
+            if workflow.sort_order != order {
+                workflow.sort_order = order;
+                workflow.updated_at = now.to_owned();
+            }
+        }
+    }
+
+    /// Numbers the workflows from 0 in their order. Those whose number
+    /// changes are updated at `now`.
+    fn renumber(&mut self, now: &str) {
+        for (index, workflow) in self.workflows.iter_mut().enumerate() {
+            let order = index as i64;
+            if workflow.sort_order != order {
+                workflow.sort_order = order;
+                workflow.updated_at = now.to_owned();
+            }
+        }
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
@@ -614,13 +734,18 @@ impl Workflows {
     /// The workflow for a dictation into the app `app_id`, as macOS's
     /// `matchWorkflow` without websites: an enabled workflow for the app,
     /// else an enabled Always workflow that does not exclude it. Among
-    /// several, the first in the user's order wins.
+    /// several, the first in the user's order wins. Only an App trigger runs
+    /// for its apps. macOS writes apps for no other kind, so that a Hotkey,
+    /// Always or Manual workflow from elsewhere neither starts by itself nor
+    /// skips its exclusions.
     pub fn matching(&self, app_id: Option<&str>) -> Option<Match<'_>> {
         let app_id = app_id.map(normalized_app_id).unwrap_or_default();
         let enabled = || self.workflows.iter().filter(|w| w.is_enabled);
         let for_app = enabled().find(|w| {
             w.active_trigger().is_some_and(|t| {
-                t.website_patterns.is_empty() && contains_app(&t.app_bundle_identifiers, &app_id)
+                t.kind() == Some(TriggerKind::App)
+                    && t.website_patterns.is_empty()
+                    && contains_app(&t.app_bundle_identifiers, &app_id)
             })
         });
         if let Some(workflow) = for_app {
@@ -666,21 +791,26 @@ pub fn default_models(value: Option<&Value>) -> Vec<ModelChoice> {
         .collect()
 }
 
-/// [`DEFAULT_MODELS`] with its first entry set to `choice`, or removed
-/// without one. Linux shows only the first entry; the others stay as macOS
-/// wrote them, and so do fields of the first one that this version does not
-/// know. A new entry gets `id`.
-pub fn with_default_model(value: Option<&Value>, choice: Option<ModelChoice>) -> Value {
+/// The language model workflows use when they choose none: the first entry
+/// of [`DEFAULT_MODELS`], the value of that key, unless `automatic`, the
+/// value of [`DEFAULT_MODEL_AUTOMATIC`], is set. `None` for Automatic.
+pub fn default_model(value: Option<&Value>, automatic: Option<&Value>) -> Option<ModelChoice> {
+    if automatic.and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    default_models(value).into_iter().next()
+}
+
+/// [`DEFAULT_MODELS`] with its first entry set to `choice`. Linux shows only
+/// the first entry; the others stay as macOS wrote them, and so do fields
+/// of the first one that this version does not know. A new entry gets `id`.
+/// Automatic is [`DEFAULT_MODEL_AUTOMATIC`] instead, which leaves the
+/// entries as they are.
+pub fn with_default_model(value: Option<&Value>, choice: ModelChoice) -> Value {
     let mut entries: Vec<Value> = value.and_then(Value::as_array).cloned().unwrap_or_default();
     let first = entries
         .iter()
         .position(|entry| default_models(Some(&Value::Array(vec![entry.clone()]))).len() == 1);
-    let Some(choice) = choice else {
-        if let Some(first) = first {
-            entries.remove(first);
-        }
-        return Value::Array(entries);
-    };
     let mut entry = first
         .map(|i| entries[i].clone())
         .and_then(|e| match e {

@@ -99,9 +99,10 @@ impl RecoveryPage {
         let discard_all = gtk::Button::builder()
             .label(tr("Discard All"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat", "destructive-action"])
             .visible(false)
             .build();
+        discard_all.add_css_class("flat");
+        discard_all.add_css_class("destructive-action");
         let recordings = adw::PreferencesGroup::builder()
             .title(tr("Recordings"))
             .description(tr(
@@ -254,8 +255,8 @@ impl RecoveryPage {
             .icon_name("user-trash-symbolic")
             .tooltip_text(tr("Discard"))
             .valign(gtk::Align::Center)
-            .css_classes(["flat"])
             .build();
+        discard.add_css_class("flat");
         discard.update_property(&[gtk::accessible::Property::Label(&tr_with(
             "Discard the recording from {date}",
             &[("date", &date)],

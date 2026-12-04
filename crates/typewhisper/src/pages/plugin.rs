@@ -125,12 +125,25 @@ pub struct PluginPage {
     active: gtk::Box,
     /// The model the engine runs, while this plugin is the engine.
     model_row: adw::ActionRow,
-    /// The plugin's own group, such as its API key. It shows only while the
-    /// plugin can run, as macOS hides the settings of a disabled plugin.
-    settings: Option<adw::PreferencesGroup>,
+    /// The plugin's own groups, such as its API key and the options its
+    /// manifest lists. They show only while the plugin can run, as macOS hides
+    /// the settings of a disabled plugin.
+    settings: Vec<adw::PreferencesGroup>,
     /// Why the plugin does not run.
     notices: adw::PreferencesGroup,
     disabled_row: adw::ActionRow,
+    /// Why the managed settings refuse the plugin, it as an engine, or its
+    /// language models.
+    managed_row: adw::ActionRow,
+    /// The managed settings refuse the plugin: it is off, whatever the
+    /// switch was set to, and the switch is locked.
+    refused: Cell<bool>,
+    /// The managed settings refuse it as an engine.
+    engine_refused: Cell<bool>,
+    /// The managed settings refuse its language models to workflows.
+    models_refused: Cell<bool>,
+    /// Whether the user has the plugin on.
+    user_enabled: Cell<bool>,
     enabled: adw::SwitchRow,
     /// Set while the app sets the switch, so that only the user's changes
     /// count.
@@ -172,13 +185,13 @@ fn removed_in_software() -> String {
 
 impl PluginPage {
     /// `engine` is true for a transcription plugin that can run here.
-    /// `summary` says what using it means; `settings` is the plugin's own
-    /// group, such as its API key.
+    /// `summary` says what using it means; `settings` are the plugin's own
+    /// groups, such as its API key.
     pub fn new(
         plugin: &InstalledPlugin,
         engine: bool,
         summary: &str,
-        settings: Option<&adw::PreferencesGroup>,
+        settings: &[adw::PreferencesGroup],
     ) -> Self {
         let manifest = &plugin.manifest;
         let image = gtk::Image::builder()
@@ -221,9 +234,9 @@ impl PluginPage {
         // folder.
         let source = gtk::Box::builder()
             .spacing(6)
-            .css_classes(["dim-label"])
             .tooltip_text(plugin.dir.display().to_string())
             .build();
+        source.add_css_class("dim-label");
         source.append(&gtk::Image::from_icon_name("package-x-generic-symbolic"));
         source.append(
             &gtk::Label::builder()
@@ -256,6 +269,9 @@ impl PluginPage {
             "system-shutdown-symbolic",
         );
         notices.add(&disabled_row);
+        let managed_row = row("", "", "changes-prevent-symbolic");
+        managed_row.set_visible(false);
+        notices.add(&managed_row);
 
         let summary = adw::ActionRow::builder()
             .title(summary)
@@ -307,8 +323,8 @@ impl PluginPage {
         let page = adw::PreferencesPage::new();
         page.add(&head_group);
         page.add(&notices);
-        if let Some(settings) = settings {
-            page.add(settings);
+        for group in settings {
+            page.add(group);
         }
         page.add(&details);
         page.add(&plugin_group);
@@ -318,9 +334,14 @@ impl PluginPage {
             use_button,
             active,
             model_row,
-            settings: settings.cloned(),
+            settings: settings.to_vec(),
             notices,
             disabled_row,
+            managed_row,
+            refused: Cell::new(false),
+            engine_refused: Cell::new(false),
+            models_refused: Cell::new(false),
+            user_enabled: Cell::new(true),
             enabled,
             showing: Rc::default(),
             compatible: plugin.is_compatible(),
@@ -523,13 +544,62 @@ impl PluginPage {
     /// Shows whether the plugin is on. A plugin that is off, or cannot run
     /// here, says so and hides its settings.
     pub fn show_enabled(&self, enabled: bool) {
+        self.user_enabled.set(enabled);
+        self.refresh_enabled();
+    }
+
+    /// Shows why the managed settings refuse the plugin (`plugin`), or only
+    /// as an engine (`engine`) or its language models to workflows
+    /// (`language_models`). A refused plugin shows as off, with its switch
+    /// locked, as on macOS; the user's setting stays for later.
+    pub fn show_managed(
+        &self,
+        plugin: Option<String>,
+        engine: Option<String>,
+        language_models: Option<String>,
+    ) {
+        self.refused.set(plugin.is_some());
+        self.engine_refused.set(engine.is_some());
+        self.models_refused.set(language_models.is_some());
+        let models = || tr("Its language models are not offered to workflows.");
+        let shown = match (&plugin, &engine, &language_models) {
+            (Some(reason), ..) => Some((reason, tr("It does not run."))),
+            (None, Some(reason), None) => Some((reason, tr("It is not offered as an engine."))),
+            (None, Some(reason), Some(_)) => Some((
+                reason,
+                format!("{} {}", tr("It is not offered as an engine."), models()),
+            )),
+            (None, None, Some(reason)) => Some((reason, models())),
+            (None, None, None) => None,
+        };
+        match shown {
+            Some((reason, subtitle)) => {
+                self.managed_row.set_title(reason);
+                self.managed_row.set_subtitle(&subtitle);
+                self.managed_row.set_visible(true);
+            }
+            None => self.managed_row.set_visible(false),
+        }
+        self.enabled.set_subtitle(&if plugin.is_some() {
+            crate::managed::managed_text()
+        } else {
+            String::new()
+        });
+        self.refresh_enabled();
+    }
+
+    fn refresh_enabled(&self) {
+        let enabled = self.user_enabled.get() && !self.refused.get();
         self.showing.set(true);
         self.enabled.set_active(enabled);
         self.showing.set(false);
-        self.disabled_row.set_visible(!enabled);
-        self.notices.set_visible(!enabled || !self.compatible);
-        if let Some(settings) = &self.settings {
-            settings.set_visible(enabled && self.compatible);
+        self.disabled_row
+            .set_visible(!self.user_enabled.get() && !self.refused.get());
+        let managed = self.refused.get() || self.engine_refused.get() || self.models_refused.get();
+        self.notices
+            .set_visible(!enabled || !self.compatible || managed);
+        for group in &self.settings {
+            group.set_visible(enabled && self.compatible);
         }
         self.refresh_engine_controls();
     }
@@ -567,9 +637,13 @@ impl PluginPage {
 
     fn refresh_engine_controls(&self) {
         let sensitive = self.engine_controls.get();
+        let refused = self.refused.get();
         if let Some(use_button) = &self.use_button {
-            use_button.set_sensitive(sensitive && self.enabled.is_active());
-            self.enabled.set_sensitive(sensitive);
+            use_button
+                .set_sensitive(sensitive && self.enabled.is_active() && !self.engine_refused.get());
+            self.enabled.set_sensitive(sensitive && !refused);
+        } else {
+            self.enabled.set_sensitive(!refused);
         }
     }
 }

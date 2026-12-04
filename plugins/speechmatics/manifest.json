@@ -1,0 +1,25 @@
+{
+  "id": "com.typewhisper.speechmatics",
+  "name": "Speechmatics",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-speechmatics",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"},
+  "settings": [
+    {
+      "key": "region",
+      "type": "choice",
+      "default": "eu",
+      "title": "Region",
+      "description": "Where Speechmatics processes your recordings.",
+      "options": [
+        {"value": "eu", "title": "Europe"},
+        {"value": "us", "title": "United States"}
+      ]
+    }
+  ]
+}

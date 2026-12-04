@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tw_plugin_protocol::{
     CAPABILITY_SETTINGS, Frame, Manifest, PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE,
-    SpokenLanguages, TranscriptionOptions, read_frame, write_frame,
+    SpokenLanguages, TranscriptionOptions, read_frame, reserved_id, write_frame,
 };
 
 /// Mount point of the `com.typewhisper.TypeWhisper.Plugin` extension point.
@@ -191,8 +191,12 @@ pub fn discover(dirs: &[(PathBuf, Origin)], host: Host<'_>) -> Vec<InstalledPlug
             let Ok(manifest) = serde_json::from_str::<Manifest>(&text) else {
                 continue;
             };
-            // An older protocol than the first is no plugin of ours.
-            if manifest.protocol_version < PROTOCOL_VERSION || !is_inside(&manifest.executable) {
+            // An older protocol than the first is no plugin of ours. An ID the
+            // app keeps for itself would share its secrets in the keyring.
+            if manifest.protocol_version < PROTOCOL_VERSION
+                || !is_inside(&manifest.executable)
+                || reserved_id(&manifest.id)
+            {
                 continue;
             }
             let candidate = InstalledPlugin {
@@ -469,6 +473,12 @@ impl PluginProcess {
         &self.spoken_languages
     }
 
+    /// Stops the plugin from another thread, such as when the user cancels a
+    /// long transcription. The protocol has no request for that.
+    pub fn stopper(&self) -> Stopper {
+        Stopper(Arc::clone(&self.child))
+    }
+
     /// True when the plugin takes [`PluginSettings`].
     pub fn takes_settings(&self) -> bool {
         self.capabilities.iter().any(|c| c == CAPABILITY_SETTINGS)
@@ -618,6 +628,19 @@ impl PluginProcess {
                 }
             }
         }
+    }
+}
+
+/// Ends a plugin process from outside the thread that calls it, see
+/// [`PluginProcess::stopper`]. The call that waits for the plugin returns an
+/// error, and the process cannot be used after that.
+#[derive(Clone)]
+pub struct Stopper(Arc<Mutex<Child>>);
+
+impl Stopper {
+    pub fn stop(&self) {
+        // The pipes close with the process, so a blocked read or write returns.
+        let _ = lock(&self.0).kill();
     }
 }
 
@@ -798,6 +821,31 @@ mod tests {
         write_plugin(&root, "a", "1.0.0", "../../bin/sh");
         write_plugin(&root, "b", "1.0.0", "/bin/sh");
         assert!(discover(&[(root.clone(), Origin::Catalog)], HOST).is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_a_plugin_with_an_id_the_app_keeps_for_itself() {
+        let root = temp_root("reserved");
+        for (folder, id) in [
+            ("license", "com.typewhisper.license"),
+            ("below", "com.typewhisper.license.keys"),
+            ("example", "com.typewhisper.example"),
+        ] {
+            write_manifest(
+                &root,
+                folder,
+                json!({
+                    "id": id, "name": "Example", "version": "1.0.0", "protocolVersion": 1,
+                    "minHostVersion": "0.1.0", "executable": "bin/example",
+                    "categories": ["transcription"], "locality": "cloud",
+                    "architectures": ["x64", "arm64"]
+                }),
+            );
+        }
+        let found = discover(&[(root.clone(), Origin::Catalog)], HOST);
+        let ids: Vec<_> = found.iter().map(|p| p.manifest.id.as_str()).collect();
+        assert_eq!(ids, ["com.typewhisper.example"]);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1073,6 +1121,42 @@ mod tests {
         let loaded = process.call("transcription.loadModel", json!({}), &mut |_, _| {});
         assert!(matches!(loaded, Err(PluginError::TimedOut(m)) if m == "transcription.loadModel"));
         assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(killed(&process));
+        drop(process);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn another_thread_can_stop_a_plugin_that_transcribes() {
+        let root = temp_root("stopper");
+        let plugin = fake_plugin(
+            &root,
+            &format!("cat initialize.frame begin.frame\n{HANG}"),
+            &[
+                ("initialize.frame", response(1, json!({}))),
+                ("begin.frame", response(2, json!({}))),
+            ],
+        );
+        let patient = Limits {
+            transcribe_base: Duration::from_secs(10),
+            ..FAST
+        };
+        let (mut process, _) = start_fake(&plugin, &root, patient).unwrap();
+        let stopper = process.stopper();
+        let stopping = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            stopper.stop();
+        });
+        let started = Instant::now();
+        let transcribed = process.transcribe(&[0.0; 16_000], None);
+        stopping.join().unwrap();
+        // Not the watchdog: the stopper ended it long before the limit. The
+        // audio or the wait for the answer breaks off, whichever ran.
+        assert!(matches!(
+            transcribed,
+            Err(PluginError::Protocol(_) | PluginError::Io(_))
+        ));
+        assert!(started.elapsed() < Duration::from_secs(5));
         assert!(killed(&process));
         drop(process);
         let _ = std::fs::remove_dir_all(root);

@@ -53,8 +53,13 @@ stage_plugin() {
   install -Dm644 -t "$stage/$slug/licenses" LICENSE "packaging/licenses/$slug-crates.txt"
 }
 
-for entry in cerebras:com.typewhisper.cerebras claude:com.typewhisper.claude groq:com.typewhisper.groq \
-  openai-compatible:com.typewhisper.openai-compatible parakeet:com.typewhisper.parakeet; do
+for entry in assemblyai:com.typewhisper.assemblyai cerebras:com.typewhisper.cerebras \
+  claude:com.typewhisper.claude cohere:com.typewhisper.cohere \
+  deepgram:com.typewhisper.deepgram elevenlabs:com.typewhisper.elevenlabs gemini:com.typewhisper.gemini \
+  gladia:com.typewhisper.gladia groq:com.typewhisper.groq mistral:com.typewhisper.voxtral \
+  openai:com.typewhisper.openai openai-compatible:com.typewhisper.openai-compatible \
+  openrouter:com.typewhisper.openrouter parakeet:com.typewhisper.parakeet \
+  speechmatics:com.typewhisper.speechmatics xai:com.typewhisper.xai; do
   slug=${entry%%:*} id=${entry#*:}
   SHERPA_ONNX_LIB_DIR=/app/plugins/Parakeet/lib cargo build --release --locked -p "tw-plugin-$slug"
   install -Dm755 "$CARGO_TARGET_DIR/release/tw-plugin-$slug" \
@@ -98,6 +103,6 @@ for folder in "$stage"/*/files/usr/lib/typewhisper/plugins/*/; do
   done
 done
 
-for slug in cerebras claude groq openai-compatible parakeet whisper-cpp; do
+for slug in assemblyai cerebras claude cohere deepgram elevenlabs gemini gladia groq mistral openai openai-compatible openrouter parakeet speechmatics whisper-cpp xai; do
   python3 packaging/native/packages.py plugin "$slug" "$stage/$slug" /out --arch "$ARCH"
 done

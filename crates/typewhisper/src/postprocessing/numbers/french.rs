@@ -1,6 +1,6 @@
 //! `FrenchNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
@@ -89,6 +89,10 @@ fn parse_integer(
     let mut index = start;
     let mut consumed = false;
     let mut last_was_plain_small_number = false;
+    // Where the count before a "cent" starts, and the group before it.
+    let mut count: Option<(usize, i64)> = None;
+    // Where the words after the last scale word start.
+    let mut after_scale = None;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -101,19 +105,37 @@ fn parse_integer(
         }
         if let Some(scale) = scale_value(word) {
             if !scales.push(current, scale, true) {
+                // "mille deux mille": the group after the last scale counts
+                // this one, so the number ends before that group.
+                if let Some(after_scale) = after_scale {
+                    current = 0;
+                    index = after_scale;
+                }
                 break;
             }
             current = 0;
             index += 1;
+            after_scale = Some(index);
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
         if matches!(word, "cent" | "cents") {
-            current = current.max(1).saturating_mul(100);
+            let Some(group) = scales.times_hundred(current) else {
+                // "deux cent trois cents": the count belongs to this cent,
+                // so the number ends before it.
+                if let Some((start, before)) = count {
+                    index = start;
+                    current = before;
+                }
+                break;
+            };
+            current = group;
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            count = None;
             continue;
         }
 
@@ -128,9 +150,20 @@ fn parse_integer(
         let Some((value, next)) = parse_under_hundred(words, index, allow_article_one) else {
             break;
         };
-        if last_was_plain_small_number && value < 10 {
+        // A zero is a number of its own: "zéro vingt" is two numbers, and
+        // "mille zéro" ends before the zero. The macOS app writes 20 and
+        // 1000.
+        if value == 0 {
+            if !consumed {
+                index = next;
+                consumed = true;
+            }
             break;
         }
+        if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
+            break;
+        }
+        count = Some((index, current));
         current = current.saturating_add(value);
         index = next;
         consumed = true;
@@ -155,12 +188,14 @@ fn parse_under_hundred(
 ) -> Option<(i64, usize)> {
     let word = words.get(start)?.as_str();
 
-    if word == "quatre"
-        && words
-            .get(start + 1)
-            .is_some_and(|next| matches!(next.as_str(), "vingt" | "vingts"))
-    {
-        return Some(append_remainder(80, words, start + 2));
+    if word == "quatre" {
+        match words.get(start + 1).map(String::as_str) {
+            Some("vingt") => return Some(append_remainder(80, words, start + 2)),
+            // The plural ends the number, so in "quatre-vingts et un ami"
+            // the "et un" stays. The macOS app writes "81 ami".
+            Some("vingts") => return Some((80, start + 2)),
+            _ => {}
+        }
     }
     if word == "dix"
         && let Some(unit) = words.get(start + 1).and_then(|next| unit_value(next, true))
@@ -224,13 +259,12 @@ fn append_remainder(base: i64, words: &[String], start: usize) -> (i64, usize) {
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while let Some(digit) = words.get(index).and_then(|word| unit_value(word, true)) {
-        digits.push_str(&digit.to_string());
-        index += 1;
-    }
-    (digits, index)
+    decimal_digits(
+        words,
+        start,
+        |word| unit_value(word, true),
+        |index| parse_under_hundred(words, index, true),
+    )
 }
 
 fn decimal_separator(word: &str) -> Option<char> {
@@ -278,9 +312,7 @@ fn allows_article_one(
 fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
     words.get(index).is_some_and(|word| word == "un")
         && words.get(index + 1).is_some_and(|word| word == "virgule")
-        && words
-            .get(index + 2)
-            .is_some_and(|word| unit_value(word, true).is_some())
+        && !parse_decimal_digits(words, index + 2).0.is_empty()
 }
 
 pub(super) fn normalize_word(word: &str) -> String {

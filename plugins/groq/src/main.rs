@@ -232,8 +232,9 @@ impl Plugin {
         Ok(json!({
             "requestId": pending.request_id,
             "text": transcript.text,
-            "language": transcript.language,
+            "language": transcript.language.as_deref().map(openai::language_code),
             "noSpeechProbability": transcript.no_speech_probability(),
+            "segments": transcript.timed_segments(),
             "audioMs": audio.as_millis() as u64,
             "decodeMs": started.elapsed().as_millis() as u64
         }))
@@ -514,7 +515,8 @@ mod tests {
         let reply = dictate(&mut plugin, Some("de"), Some("TypeWhisper"));
         assert_eq!(reply["result"]["text"], "Hallo Welt.");
         assert_eq!(reply["result"]["requestId"], "dictation");
-        assert_eq!(reply["result"]["language"], "German");
+        // Groq names the language; the app reads its code.
+        assert_eq!(reply["result"]["language"], "de");
         assert_eq!(reply["result"]["audioMs"], 200);
 
         let (head, content) = received.recv().unwrap();

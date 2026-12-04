@@ -1,7 +1,8 @@
 //! Workflows, as on macOS: kept in `workflows.json` in the format of the
 //! macOS backup, listed and edited on Workflows, and run after a dictation
-//! in place of the macOS pipeline's language model step (300), between the
-//! steps before and after it.
+//! as the macOS pipeline's language model step (300), with the dictionary
+//! pass before it (250), between the rules (`postprocessing::apply_rules`)
+//! and the snippets (`postprocessing::apply_vocabulary`).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -16,7 +17,9 @@ use tw_workflows::{
 };
 
 use super::language_model::{self, Provider};
-use super::{App, workflow_editor};
+use super::{App, support, workflow_editor};
+use crate::diagnostics::error_log::Category;
+use crate::dictionary::{self, Storage};
 use crate::pages::workflows::{Request, RowView};
 use crate::terminals;
 
@@ -43,43 +46,30 @@ pub(super) struct Processed {
     pub text: String,
     /// The language model failed, so the text is the dictation without it.
     pub failed: bool,
+    /// The IDs of the dictionary corrections that changed the text before
+    /// the language model, which count once the dictation is done.
+    pub previewed: Vec<String>,
+    /// The language model wrote code, which goes into the field as it is:
+    /// app-aware formatting would change the case of its first word or
+    /// drop a final period to fit the text around the cursor.
+    pub as_written: bool,
 }
 
-fn path() -> std::io::Result<PathBuf> {
-    Ok(tw_platform::data_dir()?.join(wf::FILE))
-}
-
-/// The saved workflows. A file this version cannot read is kept beside the
-/// new one, not overwritten.
-pub(super) fn load() -> Workflows {
-    let Ok(path) = path() else {
-        return Workflows::default();
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Workflows::default();
-        }
-        Err(error) => {
-            eprintln!("typewhisper: {} could not be read: {error}", path.display());
-            return Workflows::default();
-        }
-    };
-    Workflows::from_json(&bytes).unwrap_or_else(|error| {
-        eprintln!("typewhisper: {} could not be read: {error}", path.display());
-        let _ = std::fs::rename(&path, path.with_extension("json.unreadable"));
-        Workflows::default()
-    })
-}
-
-fn write(workflows: &Workflows) -> Result<(), String> {
-    let path = path().map_err(|e| e.to_string())?;
-    tw_platform::files::write_private(&path, workflows.to_json().as_bytes())
-        .map_err(|e| e.to_string())
-}
-
-fn save(app: &App) -> Result<(), String> {
-    write(&app.workflows.borrow())
+/// The saved workflows in `dir`, the app's data folder or why there is
+/// none, and their file. A damaged file is moved aside to
+/// `workflows.json.damaged`, or `-2` and so on, so that an earlier copy
+/// stays. A file that cannot be read or moved aside is never written over:
+/// saving fails until the app reads it at the next start.
+fn open(dir: Result<PathBuf, String>) -> (Storage, Workflows) {
+    let (storage, workflows) = Storage::open::<Workflows>(dir, wf::FILE);
+    if let Some(error) = storage.load_error() {
+        eprintln!(
+            "typewhisper: {} could not be read: {:?}",
+            error.path.display(),
+            error.problem
+        );
+    }
+    (storage, workflows.unwrap_or_default())
 }
 
 /// Why the workflows could not be saved, in the app's language.
@@ -90,21 +80,26 @@ fn not_saved(error: &str) -> String {
     )
 }
 
-/// Saves the workflows and shows them, or says why they could not be saved.
-pub(super) fn saved(app: &Rc<App>) -> Result<(), String> {
-    let result = save(app).map_err(|error| not_saved(&error));
-    refresh(app);
-    result
+/// Changes the workflows with `edit` and saves them. A change that cannot
+/// be made or saved is taken back, and the error says why.
+fn try_change(
+    app: &App,
+    edit: impl FnOnce(&mut Workflows) -> Result<(), String>,
+) -> Result<(), String> {
+    let file = app.workflows_file.borrow();
+    app.workflows.borrow_mut().change(edit, |workflows| {
+        file.write(&workflows.to_json())
+            .map_err(|error| not_saved(&error.to_string()))
+    })
 }
 
 /// Changes the workflows with `edit`, saves and shows them. A change that
-/// cannot be saved is taken back, and the error says why.
-pub(super) fn change(app: &Rc<App>, edit: impl FnOnce(&mut Workflows)) -> Result<(), String> {
-    let result = app
-        .workflows
-        .borrow_mut()
-        .change(edit, write)
-        .map_err(|error| not_saved(&error));
+/// cannot be made or saved is taken back, and the error says why.
+pub(super) fn change(
+    app: &Rc<App>,
+    edit: impl FnOnce(&mut Workflows) -> Result<(), String>,
+) -> Result<(), String> {
+    let result = try_change(app, edit);
     refresh(app);
     result
 }
@@ -225,7 +220,9 @@ pub(super) fn refresh(app: &App) {
 }
 
 pub(super) fn start(app: &Rc<App>) {
-    *app.workflows.borrow_mut() = load();
+    let (file, workflows) = open(dictionary::data_dir());
+    *app.workflows_file.borrow_mut() = file;
+    *app.workflows.borrow_mut() = workflows;
     refresh(app);
     let weak = Rc::downgrade(app);
     app.ui.workflows.connect(move |request| {
@@ -258,7 +255,7 @@ pub(super) fn start(app: &Rc<App>) {
                 .borrow_mut()
                 .set_integer(wf::SHORT_DICTATION_WORDS, words);
             if let Err(error) = saved {
-                app.toast(&tr_with(
+                app.notice(&tr_with(
                     "The setting could not be saved: {error}",
                     &[("error", &error.to_string())],
                 ));
@@ -267,7 +264,7 @@ pub(super) fn start(app: &Rc<App>) {
     ));
 }
 
-/// Workflows or a workflow opened: the language models are asked for again,
+/// Workflows or the editor opened: the language models are asked for again,
 /// as a plugin may have fetched its models since it last answered.
 pub(super) fn shown(app: &Rc<App>) {
     language_model::refresh(app);
@@ -295,29 +292,57 @@ fn handle(app: &Rc<App>, request: Request) {
             }
         }
         Request::Enable(id, enabled) => {
-            let changed = app.workflows.borrow_mut().set_enabled(&id, enabled, &now());
-            if changed && let Err(error) = save(app) {
-                app.toast(&not_saved(&error));
+            let unchanged = app
+                .workflows
+                .borrow()
+                .get(&id)
+                .is_none_or(|w| w.is_enabled == enabled);
+            if unchanged {
+                return;
+            }
+            // The switch shows the change already. One that could not be
+            // saved is taken back, and the list shows it again once the
+            // switch is done.
+            if let Err(error) = try_change(app, |list| {
+                list.set_enabled(&id, enabled, &now());
+                Ok(())
+            }) {
+                app.notice(&error);
+                glib::idle_add_local_once(glib::clone!(
+                    #[weak]
+                    app,
+                    move || refresh(&app)
+                ));
             }
         }
         Request::Move(id, offset) => {
-            let moved = app.workflows.borrow_mut().move_by(&id, offset, &now());
-            if moved && let Err(error) = saved(app) {
-                app.toast(&error);
+            if let Err(error) = change(app, |list| {
+                list.move_by(&id, offset, &now());
+                Ok(())
+            }) {
+                app.notice(&error);
             }
         }
         Request::Delete(id) => {
             let app = Rc::clone(app);
-            glib::spawn_future_local(async move { confirm_delete(&app, &id, None).await });
+            glib::spawn_future_local(async move {
+                if let Err(error) = confirm_delete(&app, &id, None).await {
+                    app.notice(&error);
+                }
+            });
         }
     }
 }
 
 /// Asks before a workflow is deleted, over `parent` or the window. Returns
-/// whether it was.
-pub(super) async fn confirm_delete(app: &Rc<App>, id: &str, parent: Option<&adw::Dialog>) -> bool {
+/// whether it was, or why it could not be saved without it; it stays then.
+pub(super) async fn confirm_delete(
+    app: &Rc<App>,
+    id: &str,
+    parent: Option<&adw::Dialog>,
+) -> Result<bool, String> {
     let Some(name) = app.workflows.borrow().get(id).map(|w| w.name.clone()) else {
-        return false;
+        return Ok(false);
     };
     let alert = adw::AlertDialog::new(
         Some(&tr("Delete Workflow?")),
@@ -335,20 +360,23 @@ pub(super) async fn confirm_delete(app: &Rc<App>, id: &str, parent: Option<&adw:
         None => alert.choose_future(Some(&app.ui.window.window)).await,
     };
     if answer != "delete" {
-        return false;
+        return Ok(false);
     }
-    app.workflows.borrow_mut().remove(id);
-    if let Err(error) = saved(app) {
-        app.toast(&error);
-    }
-    true
+    change(app, |list| {
+        list.remove(id);
+        Ok(())
+    })
+    .map(|()| true)
 }
 
-/// The language model that workflows use when they choose none.
+/// The language model that workflows use when they choose none; `None` for
+/// Automatic.
 pub(super) fn default_model(app: &App) -> Option<ModelChoice> {
-    wf::default_models(app.settings.borrow().value(wf::DEFAULT_MODELS))
-        .into_iter()
-        .next()
+    let settings = app.settings.borrow();
+    wf::default_model(
+        settings.value(wf::DEFAULT_MODELS),
+        settings.value(wf::DEFAULT_MODEL_AUTOMATIC),
+    )
 }
 
 /// The providers as the default model rows list them: the known ones, and a
@@ -407,14 +435,24 @@ fn show_default_model(app: &App) {
         .and_then(|d| d.model_id.as_deref())
         .and_then(|m| models.iter().position(|(id, _)| id == m))
         .map_or(0, |i| i as u32 + 1);
-    let description = match &known {
-        None => tr("Looking for language models…"),
-        Some(list) if list.is_empty() => tr(
+    // As on macOS, the providers the managed settings refuse are not
+    // listed; the page says why.
+    let refused = language_model::managed_refusal(app).map(|refusal| refusal.text());
+    let description = match (&known, refused) {
+        (None, _) => tr("Looking for language models…"),
+        (Some(list), Some(refused)) if list.is_empty() => refused,
+        (Some(list), None) if list.is_empty() => tr(
             "No language models found. Install a plugin with language models, such as Claude or Groq, from Discover Plugins, or add a server profile with a language model on the OpenAI Compatible page.",
         ),
-        Some(_) => tr(
-            "Workflows that choose no language model use this one. Automatic uses the first one that is set up.",
-        ),
+        (Some(_), refused) => {
+            let description = tr(
+                "Workflows that choose no language model use this one. Automatic uses the first one that is set up.",
+            );
+            match refused {
+                Some(refused) => format!("{description} {refused}"),
+                None => description,
+            }
+        }
     };
     let names: Vec<String> = providers.into_iter().map(|(_, name)| name).collect();
     let model_names: Vec<String> = models.into_iter().map(|(_, name)| name).collect();
@@ -436,7 +474,11 @@ fn choose_default(app: &Rc<App>, model: bool) {
     }
     let page = &app.ui.workflows;
     let providers = listed_providers(app);
-    let previous = default_model(app);
+    // The entry a choice replaces, also while Automatic is chosen: picking
+    // its provider again keeps its model and effort.
+    let previous = wf::default_models(app.settings.borrow().value(wf::DEFAULT_MODELS))
+        .into_iter()
+        .next();
     let choice = (page.default_provider.selected() as usize)
         .checked_sub(1)
         .and_then(|i| providers.get(i))
@@ -470,16 +512,24 @@ fn choose_default(app: &Rc<App>, model: bool) {
                     .and_then(|p| p.effort_id.clone()),
             }
         });
-    let value = {
-        let settings = app.settings.borrow();
-        wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice)
+    // Automatic keeps the macOS entries, so that the next one does not
+    // become the default.
+    let values = match choice {
+        Some(choice) => {
+            let list = {
+                let settings = app.settings.borrow();
+                wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice)
+            };
+            vec![
+                (wf::DEFAULT_MODELS, list),
+                (wf::DEFAULT_MODEL_AUTOMATIC, serde_json::Value::Null),
+            ]
+        }
+        None => vec![(wf::DEFAULT_MODEL_AUTOMATIC, serde_json::Value::Bool(true))],
     };
-    let saved = app
-        .settings
-        .borrow_mut()
-        .set_values(vec![(wf::DEFAULT_MODELS, value)]);
+    let saved = app.settings.borrow_mut().set_values(values);
     if let Err(error) = saved {
-        app.toast(&tr_with(
+        app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
@@ -491,6 +541,14 @@ fn choose_default(app: &Rc<App>, model: bool) {
 
 fn short_dictation_words(app: &App) -> u32 {
     wf::short_dictation_words(app.settings.borrow().integer(wf::SHORT_DICTATION_WORDS))
+}
+
+/// Whether a dictation's text, as the dictionary corrected it, skips the
+/// language model: it is short, as on macOS, or the corrections left nothing
+/// of it. macOS sends such empty text to the model, which can then write
+/// something from nothing; here the dictation counts as no speech.
+fn skips_model(corrected: &str, short_words: u32) -> bool {
+    corrected.trim().is_empty() || wf::is_short_dictation(corrected, short_words)
 }
 
 /// A workflow's temperature as the plugin takes it; `None` leaves it to the
@@ -533,12 +591,21 @@ pub(super) fn configured_language<'a>(
         .or(dictation)
 }
 
+/// Whether a workflow's output format, as resolved for the app, is code.
+fn is_code(format: Option<&str>) -> bool {
+    format.is_some_and(|format| format.trim().eq_ignore_ascii_case("code"))
+}
+
 /// Runs the workflow for a dictation into `destination` on its text, as
 /// macOS does after its steps before the language model: the first enabled
-/// workflow for the app, else the first that runs always. Dictation Only and
-/// short dictations keep the text. When the language model fails, the text
-/// stays as it was, as on macOS. `run` is the dictation, which may be
-/// cancelled meanwhile.
+/// workflow for the app, else the first that runs always. A workflow with a
+/// language model first corrects the text with the dictionary, without its
+/// regular expressions (250). Dictation Only, short dictations and text that
+/// the corrections left empty then keep the text. When the language model
+/// fails or the managed settings refuse it, the text stays as it was before
+/// both steps and the Error Log keeps the reason, as on macOS. `run` is the
+/// dictation, which may be cancelled meanwhile: then no text goes to the
+/// language model.
 pub(super) async fn process(
     app: &Rc<App>,
     text: String,
@@ -550,6 +617,8 @@ pub(super) async fn process(
     let unchanged = |text: String| Processed {
         text,
         failed: false,
+        previewed: Vec::new(),
+        as_written: false,
     };
     if text.trim().is_empty() {
         return unchanged(text);
@@ -561,9 +630,7 @@ pub(super) async fn process(
             None => return unchanged(text),
         }
     };
-    if !workflow.template().uses_language_model()
-        || wf::is_short_dictation(&text, short_dictation_words(app))
-    {
+    if !workflow.template().uses_language_model() {
         return unchanged(text);
     }
     let format = wf::resolved_output_format(
@@ -571,30 +638,168 @@ pub(super) async fn process(
         destination.app_id.as_deref(),
         destination.terminal,
     );
+    let (corrected, previewed, vocabulary) = {
+        let dictionary = app.vocabulary.dictionary.borrow();
+        let (corrected, previewed) = dictionary.preview_corrections(&text);
+        let vocabulary = dictionary.prompt_vocabulary(dictionary::PROMPT_VOCABULARY_MAX);
+        (corrected, previewed, vocabulary)
+    };
     let context = PromptContext {
         detected_language,
         configured_language: configured_language(&workflow, dictation_language),
         output_format: format.as_deref(),
-        vocabulary: &[],
+        vocabulary: &vocabulary,
     };
     let Some(prompt) = workflow.system_prompt(&context) else {
         return unchanged(text);
     };
-    if !app.state.borrow().runs.is_current(run) {
+    if skips_model(&corrected, short_dictation_words(app)) {
+        return Processed {
+            text: corrected,
+            failed: false,
+            previewed,
+            as_written: false,
+        };
+    }
+    let wanted: language_model::Wanted = {
+        let app = Rc::downgrade(app);
+        Rc::new(move || {
+            app.upgrade()
+                .is_some_and(|app| app.state.borrow().runs.is_current(run))
+        })
+    };
+    if !wanted() {
         return unchanged(text);
     }
     app.show_step(&tr("Processing…"));
-    match language_model::process(app, request(&workflow, prompt, &text)).await {
+    let request = request(&workflow, prompt, &corrected);
+    match language_model::process(app, request, Rc::clone(&wanted)).await {
         Ok(result) => Processed {
             text: workflow.finished_result(&result),
             failed: false,
+            previewed,
+            as_written: is_code(format.as_deref()),
         },
+        // Cancelled meanwhile: the dictation goes nowhere.
+        Err(_) if !wanted() => unchanged(text),
         Err(error) => {
             eprintln!(
                 "typewhisper: the workflow “{}” failed: {error}",
                 workflow.name
             );
-            Processed { text, failed: true }
+            // As on macOS, the Error Log keeps the failure with its reason,
+            // while the dictation goes on.
+            support::record_error(
+                app,
+                &tr_with(
+                    "Workflow post-processing failed. The text was used without AI processing. {reason}",
+                    &[("reason", &error)],
+                ),
+                Category::Prompt,
+            );
+            Processed {
+                text,
+                failed: true,
+                previewed: Vec::new(),
+                as_written: false,
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn text_the_dictionary_left_empty_skips_the_model() {
+        assert!(skips_model("", 0));
+        assert!(skips_model(" \n", 3));
+        assert!(skips_model("Thanks", 3));
+        assert!(!skips_model("Thanks", 0));
+        assert!(!skips_model("Thanks for the files", 3));
+    }
+
+    #[test]
+    fn only_code_goes_in_as_the_model_wrote_it() {
+        assert!(is_code(Some("code")));
+        assert!(is_code(Some("Code")));
+        // As a terminal or a code editor resolves "auto".
+        let resolved = wf::resolved_output_format(Some("auto"), None, true);
+        assert!(is_code(resolved.as_deref()));
+        assert!(!is_code(Some("plainText")));
+        assert!(!is_code(Some("markdown")));
+        assert!(!is_code(None));
+    }
+
+    /// A folder of its own for a test: made only where no folder is, and
+    /// removed once the test ends, also when it fails.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            loop {
+                let count = COUNT.fetch_add(1, Ordering::Relaxed);
+                let dir = std::env::temp_dir().join(format!(
+                    "tw-workflows-{name}-{}-{count}",
+                    std::process::id()
+                ));
+                match fs::create_dir(&dir) {
+                    Ok(()) => return Self(dir),
+                    // Another test run's: the next name.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => panic!("{}: {error}", dir.display()),
+                }
+            }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_earlier_ones() {
+        let temp = TempDir::new("damaged");
+        let dir = temp.0.clone();
+        let file = dir.join(wf::FILE);
+        fs::write(&file, "{ first").unwrap();
+        let (_, first) = open(Ok(dir.clone()));
+        fs::write(&file, "{ second").unwrap();
+        let (storage, second) = open(Ok(dir.clone()));
+        let earlier = fs::read_to_string(dir.join("workflows.json.damaged"));
+        let later = fs::read_to_string(dir.join("workflows.json.damaged-2"));
+        let saved = storage.write(&Workflows::default().to_json());
+        assert!(first.all().is_empty() && second.all().is_empty());
+        assert_eq!(earlier.unwrap(), "{ first");
+        assert_eq!(later.unwrap(), "{ second");
+        assert!(saved.is_ok());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        let temp = TempDir::new("unread");
+        let dir = temp.0.clone();
+        // A folder in the file's place cannot be read, by root either.
+        let file = dir.join(wf::FILE);
+        fs::create_dir(&file).unwrap();
+        let (storage, workflows) = open(Ok(dir.clone()));
+        let saved = storage.write(&workflows.to_json());
+        let kept = file.is_dir();
+        assert_eq!(
+            saved.map_err(|error| error.to_string()),
+            Err(format!(
+                "{} could not be read, so it is not written over",
+                file.display()
+            ))
+        );
+        assert!(kept);
     }
 }

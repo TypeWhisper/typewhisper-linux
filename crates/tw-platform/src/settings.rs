@@ -69,6 +69,17 @@ pub const TOGGLE_SILENCE_STOP_DURATION: &str = "toggleDictationSilenceStopDurati
 /// How many days recovery recordings stay: 1, 7, 30 (the default), 60, 90 or
 /// 180, 0 for ever, or -1 to write none. The macOS key and values.
 pub const DICTATION_RECOVERY_RETENTION_DAYS: &str = "dictationRecoveryRetentionDays";
+/// Save each file transcribed on File Transcription when it is done. Off by
+/// default. The macOS key.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE: &str = "fileTranscriptionAutoSave";
+/// The format Auto-Save writes: `txt`, `md` (the default), `srt` or `vtt`.
+/// The macOS key and values.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE_FORMAT: &str = "fileTranscriptionAutoSaveFormat";
+/// The folder Auto-Save writes to; missing means next to the original file.
+/// macOS keeps a security-scoped bookmark under
+/// `fileTranscriptionAutoSaveFolderBookmark` instead, which only a Mac can
+/// read.
+pub const FILE_TRANSCRIPTION_AUTO_SAVE_FOLDER: &str = "fileTranscriptionAutoSaveFolder";
 /// When a local engine's model is unloaded after its last use, in seconds: 0
 /// for never, -1 right after each use, or 120, 300, 600 (the default), 1800
 /// or 3600. The macOS key and values.
@@ -128,11 +139,85 @@ pub const SELECTED_INPUT_DEVICE_UID: &str = "selectedInputDeviceUID";
 /// `ja`, `zh-Hans` or `es`. Missing means the system's language. It applies
 /// from the next start.
 pub const PREFERRED_APP_LANGUAGE: &str = "preferredAppLanguage";
-/// Whether the Background portal starts the Flatpak at login, as it last
-/// answered. A Flatpak cannot see the autostart file on the host, so this is
-/// what General shows; outside Flatpak, the file itself tells. The macOS key,
-/// where it holds the user's choice.
+/// The user's own choice for Launch at Login, from the switch on General.
+/// The macOS key. Earlier versions of the Flatpak kept the portal's last
+/// answer here, see [`LAUNCH_AT_LOGIN_PORTAL_STATE`].
 pub const LAUNCH_AT_LOGIN_USER_CHOICE: &str = "launchAtLoginUserChoice";
+/// Whether the Background portal starts the Flatpak at login, as it last
+/// answered, also to a change the managed settings made. A Flatpak cannot
+/// see the autostart file on the host, so this is what General shows;
+/// outside Flatpak, the file itself tells. Linux only.
+pub const LAUNCH_AT_LOGIN_PORTAL_STATE: &str = "launchAtLoginPortalState";
+/// Whether TypeWhisper started at login before the managed settings
+/// enforced Launch at Login, to restore once they no longer do. The macOS key.
+pub const MANAGED_LAUNCH_AT_LOGIN_RETAINED_STATE: &str = "managedLaunchAtLoginRetainedState";
+/// The managed settings' recommendation for Launch at Login was applied, which
+/// happens once. The macOS key.
+pub const MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED: &str =
+    "managedLaunchAtLoginRecommendationApplied";
+/// The managed settings' recommended engine and model were applied and
+/// saved as the user's choice, which happens once. The macOS key.
+pub const MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED: &str =
+    "managedTranscriptionRecommendationApplied";
+/// The look of the dictation indicator: `overlay` (the default, a pill),
+/// `compact` (a slimmer pill) or `minimal` (a small capsule). The macOS key,
+/// where `notch` is a fourth style; it shows as `overlay` here.
+pub const INDICATOR_STYLE: &str = "indicatorStyle";
+/// The screen edge of the indicator, `top` or `bottom` (the default). The
+/// macOS key and values.
+pub const OVERLAY_POSITION: &str = "overlayPosition";
+/// Where along that edge the indicator sits: `left`, `center` (the default)
+/// or `right`, the six positions of the Windows app's overlay.
+pub const OVERLAY_ALIGNMENT: &str = "overlayAlignment";
+/// The screen the indicator shows on, `activeScreen` (the default) or
+/// `primaryScreen`. The macOS key and values; its `builtInScreen` counts as
+/// the active one.
+pub const INDICATOR_DISPLAY: &str = "notchIndicatorDisplay";
+/// What the indicator shows on its left and right while recording:
+/// `indicator`, `timer`, `waveform`, `profile` (the workflow), `model`, `app`
+/// or `none`. Timer and waveform by default. The macOS keys and values, apart
+/// from `app`.
+pub const INDICATOR_LEFT_CONTENT: &str = "notchIndicatorLeftContent";
+pub const INDICATOR_RIGHT_CONTENT: &str = "notchIndicatorRightContent";
+/// When the indicator shows: `always`, `duringActivity` (the default) or
+/// `never`. The macOS key and values.
+pub const INDICATOR_VISIBILITY: &str = "notchIndicatorVisibility";
+/// How long the indicator shows that a dictation was inserted, in
+/// milliseconds from 0 to 5000; 1500 by default. The Windows app's setting.
+pub const RESULT_PREVIEW_MILLISECONDS: &str = "previewBubbleAutoHideMilliseconds";
+/// Whether screen recordings and screen shares show the indicator, where the
+/// desktop lets the app hide it from them. On by default, as on macOS.
+pub const INDICATOR_VISIBLE_IN_SCREEN_CAPTURES: &str = "indicatorVisibleInScreenCaptures";
+/// Save each dictation in History. On by default, as on macOS.
+pub const HISTORY_ENABLED: &str = "historyEnabled";
+/// Keep each dictation's recording with its History entry. Off by default,
+/// as on macOS.
+pub const SAVE_AUDIO_WITH_HISTORY: &str = "saveAudioWithHistory";
+/// How many days History entries stay: 0 (the default) for ever, or 30, 60,
+/// 90 or 180. The macOS key and values.
+pub const HISTORY_RETENTION_DAYS: &str = "historyRetentionDays";
+
+/// Whether the setup wizard was completed, as on macOS. False while it was
+/// shown and closed before the app was ready to dictate, so it shows again
+/// at the next start; missing until it was first shown.
+pub const SETUP_WIZARD_COMPLETED: &str = "setupWizardCompleted";
+/// The wizard's step, from 0, where it opens again after it was closed
+/// unfinished, as on macOS.
+pub const SETUP_WIZARD_CURRENT_STEP: &str = "setupWizardCurrentStep";
+/// Whether the local diagnostic log is kept. On by default, as on Windows.
+pub const DIAGNOSTIC_LOG_ENABLED: &str = "diagnosticLogEnabled";
+/// How many days the diagnostic log keeps its entries: 1, 3, 7, 14 or 30,
+/// as on Windows. 7 by default.
+pub const DIAGNOSTIC_LOG_RETENTION_DAYS: &str = "diagnosticLogRetentionDays";
+
+/// The local HTTP API on 127.0.0.1, for the command line tool and other
+/// local tools. Off by default, as on macOS. The macOS key.
+pub const API_SERVER_ENABLED: &str = "apiServerEnabled";
+/// The port it listens on, 8978 when missing. The macOS key; as on macOS,
+/// no setting shows it.
+pub const API_SERVER_PORT: &str = "apiServerPort";
+/// Clients must send the API token. On by default. The macOS key.
+pub const API_SERVER_REQUIRES_AUTHENTICATION: &str = "apiServerRequiresAuthentication";
 
 /// The key of a plugin's setting, `plugin.<plugin ID>.<name>`, as the macOS
 /// app saves the settings of its plugins.

@@ -1,0 +1,77 @@
+{
+  "id": "com.typewhisper.elevenlabs",
+  "name": "ElevenLabs",
+  "version": "0.1.0",
+  "protocolVersion": 1,
+  "minHostVersion": "0.1.0",
+  "executable": "bin/tw-plugin-elevenlabs",
+  "categories": ["transcription"],
+  "locality": "cloud",
+  "architectures": ["x64", "arm64"],
+  "dictionaryTerms": {"support": "supported"},
+  "settings": [
+    {
+      "key": "noVerbatim",
+      "type": "switch",
+      "default": true,
+      "title": "Clean transcript",
+      "description": "Remove filler words and false starts."
+    },
+    {
+      "key": "tagAudioEvents",
+      "type": "switch",
+      "default": false,
+      "title": "Audio events",
+      "description": "Include events such as laughter in the transcript."
+    },
+    {
+      "key": "numSpeakers",
+      "type": "choice",
+      "default": "1",
+      "title": "Speaker count",
+      "description": "Expected speakers in the recording.",
+      "options": [
+        {"value": "0", "title": "Automatic"},
+        {"value": "1"},
+        {"value": "2"},
+        {"value": "3"},
+        {"value": "4"},
+        {"value": "5"},
+        {"value": "6"},
+        {"value": "7"},
+        {"value": "8"},
+        {"value": "9"},
+        {"value": "10"},
+        {"value": "11"},
+        {"value": "12"},
+        {"value": "13"},
+        {"value": "14"},
+        {"value": "15"},
+        {"value": "16"},
+        {"value": "17"},
+        {"value": "18"},
+        {"value": "19"},
+        {"value": "20"},
+        {"value": "21"},
+        {"value": "22"},
+        {"value": "23"},
+        {"value": "24"},
+        {"value": "25"},
+        {"value": "26"},
+        {"value": "27"},
+        {"value": "28"},
+        {"value": "29"},
+        {"value": "30"},
+        {"value": "31"},
+        {"value": "32"}
+      ]
+    },
+    {
+      "key": "useDictionaryTerms",
+      "type": "switch",
+      "default": true,
+      "title": "Dictionary terms",
+      "description": "Use the dictionary terms to improve recognition."
+    }
+  ]
+}
