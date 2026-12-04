@@ -58,12 +58,15 @@ const MODELS: &[Model] = &[
 ];
 
 /// The efforts a model takes, lowest first, from the macOS plugin's table of
-/// OpenAI's reasoning guide; the first row that matches wins.
+/// OpenAI's reasoning guide, and GPT-6 Astra's from the Windows plugin; the
+/// first row that matches wins.
 fn efforts(model: &str) -> &'static [&'static str] {
     let id = model.to_lowercase();
     let starts = |prefixes: &[&str]| prefixes.iter().any(|p| id.starts_with(p));
     if id.contains("-chat") {
         &[]
+    } else if id == "gpt-6-astra" || starts(&["gpt-6-astra-"]) {
+        &["low", "medium", "high", "xhigh", "max"]
     } else if starts(&["gpt-5.6"]) {
         &["none", "low", "medium", "high", "xhigh", "max"]
     } else if starts(&["gpt-5.5-pro", "gpt-5.4-pro", "gpt-5.2-pro"]) {
@@ -405,6 +408,13 @@ mod tests {
         assert_eq!(efforts("o3-mini"), ["low", "medium", "high"]);
         assert!(efforts("o3-pro").is_empty() && efforts("gpt-4.1").is_empty());
         assert_eq!(default_effort("gpt-4.1"), None);
+        // GPT-6 Astra's, as the Windows plugin knows them.
+        assert_eq!(
+            efforts("gpt-6-astra"),
+            ["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(efforts("gpt-6-astra-2026-09-01"), efforts("gpt-6-astra"));
+        assert_eq!(default_effort("gpt-6-astra"), Some("medium"));
     }
 
     #[test]
