@@ -79,7 +79,8 @@ fn repeated_normalization_keeps_language_rules_and_aliases_separate() {
 
 #[test]
 fn long_whitespace_runs_preserve_mixed_script_spacing() {
-    let spaces = " \t\n".repeat(1000);
+    // The macOS test has line breaks in these runs too and joins the lines.
+    let spaces = " \t".repeat(1000);
     assert_eq!(full(&format!("ciao{spaces}mondo"), "it"), "ciao mondo");
     assert_eq!(
         selective(&format!("ciao{spaces}mondo"), "it"),
@@ -90,6 +91,51 @@ fn long_whitespace_runs_preserve_mixed_script_spacing() {
         "メモ（重要）"
     );
     assert_eq!(full(&format!("確認？{spaces}next"), "ja"), "確認？ next");
+
+    // Linux addition: the line breaks of a long run stay.
+    let lines = " \t\n".repeat(1000);
+    let breaks = "\n".repeat(1000);
+    assert_eq!(
+        full(&format!("ciao{lines}mondo"), "it"),
+        format!("ciao{breaks}mondo")
+    );
+    assert_eq!(
+        selective(&format!("ciao{lines}mondo"), "it"),
+        format!("ciao{lines}mondo")
+    );
+    assert_eq!(
+        full(&format!("メモ（{lines}重要{lines}）"), "ja"),
+        format!("メモ（{breaks}重要）{breaks}")
+    );
+    assert_eq!(
+        full(&format!("確認？{lines}next"), "ja"),
+        format!("確認？{breaks}next")
+    );
+}
+
+// Linux addition: a line break stays where the text has it, and the spaces
+// next to it go. Punctuation that attaches to the word before it goes
+// before the line break. The macOS app makes each run of whitespace one
+// space, so a spoken command joins the lines.
+#[test]
+fn line_breaks_stay_around_spoken_punctuation() {
+    for (spoken, expected) in [
+        ("ciao virgola\nmondo", "ciao,\nmondo"),
+        ("ciao virgola \n mondo", "ciao,\nmondo"),
+        ("ciao virgola\r\nmondo", "ciao,\r\nmondo"),
+        ("ciao\nvirgola mondo", "ciao,\nmondo"),
+        ("ciao virgola mondo\n\nsecondo", "ciao, mondo\n\nsecondo"),
+        ("ciao virgola mondo\n", "ciao, mondo\n"),
+        ("aperta parentesi\nciao chiusa parentesi", "(\nciao)"),
+    ] {
+        assert_eq!(selective(spoken, "it"), expected, "{spoken:?}");
+    }
+    assert_eq!(full("ciao\nmondo", "it"), "ciao\nmondo");
+    assert_eq!(
+        full("メモ\n鍵かっこ開く 重要 鍵かっこ閉じる", "ja"),
+        "メモ\n「重要」"
+    );
+    assert_eq!(bundled("done period\nnext line", "en"), "done.\nnext line");
 }
 
 #[test]

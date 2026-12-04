@@ -25,6 +25,8 @@ pub const DISCOVER_PLUGINS: &str = "discover-plugins";
 pub const DICTIONARY: &str = "dictionary";
 pub const SNIPPETS: &str = "snippets";
 pub const WORKFLOWS: &str = "workflows";
+pub const PREMIUM: &str = "premium";
+pub const LICENSE: &str = "license";
 
 /// The built-in pages in the macOS app's order: name, title and icon. A line
 /// separates the sections, without headings, as on macOS and Windows. The
@@ -71,7 +73,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
         ),
         (SNIPPETS, n_("Snippets"), "insert-text-symbolic"),
         (WORKFLOWS, n_("Workflows"), "system-run-symbolic"),
-        ("premium", n_("Premium"), "starred-symbolic"),
+        (PREMIUM, n_("Premium"), "starred-symbolic"),
     ],
     &[(
         DISCOVER_PLUGINS,
@@ -80,7 +82,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
     )],
     &[
         (ADVANCED, n_("Advanced"), "preferences-system-symbolic"),
-        ("license", n_("License"), "application-certificate-symbolic"),
+        (LICENSE, n_("License"), "application-certificate-symbolic"),
     ],
 ];
 /// The section that ends with the plugins' pages.

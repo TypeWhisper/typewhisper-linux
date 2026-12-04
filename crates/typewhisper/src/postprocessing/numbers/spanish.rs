@@ -1,6 +1,6 @@
 //! `SpanishNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_values(word: &str) -> Option<i64> {
     Some(match word {
@@ -127,6 +127,8 @@ fn parse_integer(
     let mut last_was_plain_small_number = false;
     // Where the words after the last scale word start.
     let mut after_scale = None;
+    // Whether the last word was "cien", which only a scale follows.
+    let mut after_cien = false;
 
     while index < words.len() {
         let word = words[index].as_str();
@@ -152,7 +154,14 @@ fn parse_integer(
             after_scale = Some(index);
             consumed = true;
             last_was_plain_small_number = false;
+            after_cien = false;
             continue;
+        }
+        // "cien" is a hundred on its own or before a scale, as in "cien
+        // mil"; "ciento" takes the rest, as in "ciento una". So "cien una"
+        // is 100 and a word. The macOS app writes 101.
+        if after_cien {
+            break;
         }
         if let Some(hundred) = hundred_value(word) {
             if !scales.continues(current, hundred) {
@@ -162,6 +171,7 @@ fn parse_integer(
             index += 1;
             consumed = true;
             last_was_plain_small_number = false;
+            after_cien = word == "cien";
             continue;
         }
 
@@ -250,13 +260,12 @@ fn append_unit(base: i64, words: &[String], start: usize, allow_without_y: bool)
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while let Some(digit) = words.get(index).and_then(|word| unit_value(word, true)) {
-        digits.push_str(&digit.to_string());
-        index += 1;
-    }
-    (digits, index)
+    decimal_digits(
+        words,
+        start,
+        |word| unit_value(word, true),
+        |index| parse_under_hundred(words, index, true),
+    )
 }
 
 /// "un", "una" and "uno" count as 1 only where an article makes no sense.
@@ -292,9 +301,7 @@ fn allows_article_one(
 fn starts_with_one_decimal(index: usize, words: &[String]) -> bool {
     words.get(index).is_some_and(|word| word == "uno")
         && words.get(index + 1).is_some_and(|word| word == "coma")
-        && words
-            .get(index + 2)
-            .is_some_and(|word| unit_value(word, true).is_some())
+        && !parse_decimal_digits(words, index + 2).0.is_empty()
 }
 
 pub(super) fn normalize_word(word: &str) -> String {

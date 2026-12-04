@@ -8,6 +8,7 @@ mod files;
 mod general;
 mod installer;
 mod language_model;
+mod license;
 mod managed;
 mod microphone;
 mod packages;
@@ -77,7 +78,9 @@ use crate::pages::general::GeneralPage;
 use crate::pages::history::HistoryPage;
 use crate::pages::home::{Hero, HomePage};
 use crate::pages::hotkeys::HotkeysPage;
+use crate::pages::license::LicensePage;
 use crate::pages::plugin::{self, PluginPage};
+use crate::pages::premium::PremiumPage;
 use crate::pages::recovery::{self as recovery_page, RecoveryPage};
 use crate::pages::snippets::SnippetsPage;
 use crate::pages::statistics::StatisticsPage;
@@ -165,6 +168,8 @@ struct Ui {
     statistics: Rc<StatisticsPage>,
     advanced: AdvancedPage,
     discover: Rc<DiscoverPage>,
+    premium: PremiumPage,
+    license: LicensePage,
     dictionary: Rc<DictionaryPage>,
     snippets: Rc<SnippetsPage>,
     workflows: WorkflowsPage,
@@ -321,6 +326,8 @@ struct App {
     discover: RefCell<discover::Discover>,
     /// Downloads, updates and removals of the plugins from the catalog.
     installer: RefCell<installer::Installer>,
+    /// The commercial and supporter licenses.
+    license: RefCell<license::License>,
     /// The dictionary and the snippets.
     vocabulary: vocabulary::Vocabulary,
     /// The indicator as the user set it on Appearance.
@@ -549,6 +556,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         load_hotkeys(),
         settings.bool(settings::DICTATION_HOTKEYS_PAUSED, false),
     );
+    let license = license::License::load(&settings);
     let data_dir = tw_platform::data_dir().unwrap_or_else(|_| PathBuf::from("."));
     let recovery = data_dir.join(recovery::DIRECTORY);
     let app = Rc::new(App {
@@ -578,6 +586,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         feedback: RefCell::new(feedback::Feedback::new()),
         discover: RefCell::new(discover::Discover::new()),
         installer: RefCell::new(installer::Installer::new()),
+        license: RefCell::new(license),
         vocabulary,
         appearance: RefCell::new(appearance::Appearance::new()),
         files: RefCell::default(),
@@ -734,6 +743,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if page == window::WORKFLOWS {
                 workflows::shown(&app);
             }
+            if page == window::LICENSE {
+                license::shown(&app);
+            }
         }
     ));
     for (row, key, default) in [
@@ -864,6 +876,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     appearance::start(&app);
     files::start(&app);
     discover::start(&app, restart_page);
+    license::start(&app);
     managed::start(&app);
     add_show_page(&app);
     // A plugin's page opens once the plugins are found.
@@ -1020,6 +1033,8 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
     let statistics = StatisticsPage::new();
     let advanced = AdvancedPage::new();
     let discover = DiscoverPage::new();
+    let premium = PremiumPage::new();
+    let license = LicensePage::new();
     let dictionary = DictionaryPage::new(Rc::clone(&vocabulary.dictionary));
     let snippets = SnippetsPage::new(Rc::clone(&vocabulary.snippets));
     let workflows = WorkflowsPage::new();
@@ -1037,6 +1052,8 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
             (window::STATISTICS, statistics.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
             (window::DISCOVER_PLUGINS, discover.page.clone().upcast()),
+            (window::PREMIUM, premium.page.clone().upcast()),
+            (window::LICENSE, license.page.clone().upcast()),
             (window::DICTIONARY, dictionary.page.clone().upcast()),
             (window::SNIPPETS, snippets.page.clone().upcast()),
             (window::WORKFLOWS, workflows.page.clone().upcast()),
@@ -1055,6 +1072,8 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
         statistics,
         advanced,
         discover,
+        premium,
+        license,
         dictionary,
         snippets,
         workflows,

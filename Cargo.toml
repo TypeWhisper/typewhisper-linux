@@ -21,6 +21,7 @@ libpulse-binding = "2"
 tw-plugin-protocol = { path = "crates/tw-plugin-protocol" }
 tw-plugin-host = { path = "crates/tw-plugin-host" }
 tw-platform = { path = "crates/tw-platform" }
+tw-licensing = { path = "crates/tw-licensing" }
 tw-openai-transcription = { path = "crates/tw-openai-transcription" }
 tw-cloud-plugin = { path = "crates/tw-cloud-plugin" }
 tw-openai-compatible = { path = "crates/tw-openai-compatible" }

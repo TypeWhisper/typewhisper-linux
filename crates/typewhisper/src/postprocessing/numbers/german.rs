@@ -1,6 +1,6 @@
 //! `GermanNumberWordParser` of the macOS app.
 
-use super::{Kind, ParsedWords, Scales, fold_latin};
+use super::{Kind, ParsedWords, Scales, decimal_digits, fold_latin};
 
 fn unit_value(word: &str) -> Option<i64> {
     Some(match word {
@@ -93,8 +93,9 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
     let mut last_was_plain_small_number = false;
     // Where the count before a "hundert" starts, and the group before it.
     let mut count: Option<(usize, i64)> = None;
-    // Where the words after the last scale word start.
-    let mut after_scale = None;
+    // Where the words after the last scale start, with the group a word
+    // with a thousand in it holds after its thousand.
+    let mut after_scale: Option<(usize, i64)> = None;
     // Whether the last word was a unit with no tens before it, as "drei" in
     // "hundert drei und zwanzig".
     let mut unit_before_und = false;
@@ -147,15 +148,17 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             if !scales.push(current, scale, true) {
                 // "tausend zwei tausend": the group after the last scale
                 // counts this one, so the number ends before that group.
-                if let Some(after_scale) = after_scale {
-                    current = 0;
-                    index = after_scale;
+                // In "zweitausenddreihundert tausend" the first word keeps its
+                // hundreds, so the number ends after it with 2300.
+                if let Some((after, group)) = after_scale {
+                    current = group;
+                    index = after;
                 }
                 break;
             }
             current = 0;
             index += 1;
-            after_scale = Some(index);
+            after_scale = Some((index, 0));
             consumed = true;
             last_was_plain_small_number = false;
             unit_before_und = false;
@@ -177,6 +180,21 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             }
             break;
         }
+        // "zweitausend drei tausend" is 2000 and 3000, as "zwei tausend drei
+        // tausend" is. The macOS app adds the words and writes 2003000.
+        if word.contains("tausend") {
+            let Some(group) = scales.push_thousands_word(current, value) else {
+                break;
+            };
+            current = group;
+            index += 1;
+            after_scale = Some((index, group));
+            consumed = true;
+            last_was_plain_small_number = false;
+            unit_before_und = false;
+            count = None;
+            continue;
+        }
         if (last_was_plain_small_number && value < 10) || !scales.continues(current, value) {
             break;
         }
@@ -192,33 +210,43 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
 }
 
 fn parse_decimal_digits(words: &[String], start: usize) -> (String, usize) {
-    let mut digits = String::new();
-    let mut index = start;
-    while index < words.len()
-        && let Some(digit) = direct_unit_value(&words[index], false)
-    {
-        digits.push_str(&digit.to_string());
-        index += 1;
-    }
-    (digits, index)
+    decimal_digits(
+        words,
+        start,
+        |word| direct_unit_value(word, false),
+        |index| {
+            let value = parse_under_hundred(words.get(index)?, true)?;
+            Some((value, index + 1))
+        },
+    )
 }
 
+/// A number in one word, such as "zweitausenddreihundertvierundzwanzig". It
+/// has one "tausend" at most, so "tausendtausend" is no number, and less
+/// than a thousand after it. The macOS app reads the rest after each
+/// "tausend" as a number of its own, one call deeper each time, and a long
+/// enough word overflows the stack.
 fn parse_compound(word: &str, allow_article_one: bool) -> Option<i64> {
-    if let Some(direct) = direct_value(word, allow_article_one) {
-        return Some(direct);
-    }
     if let Some((prefix, suffix)) = word.split_once("tausend") {
         let prefix = if prefix.is_empty() {
             1
         } else {
-            parse_compound(prefix, true)?
+            parse_hundreds(prefix, true)?
         };
         let suffix = if suffix.is_empty() {
             0
         } else {
-            parse_compound(suffix, true)?
+            parse_hundreds(suffix, true).filter(|suffix| *suffix < 1_000)?
         };
         return Some(prefix * 1_000 + suffix);
+    }
+    parse_hundreds(word, allow_article_one)
+}
+
+/// A number in one word without "tausend", such as "dreihundertvier".
+fn parse_hundreds(word: &str, allow_article_one: bool) -> Option<i64> {
+    if let Some(direct) = direct_value(word, allow_article_one) {
+        return Some(direct);
     }
     if let Some((prefix, suffix)) = word.split_once("hundert") {
         let prefix = if prefix.is_empty() {
