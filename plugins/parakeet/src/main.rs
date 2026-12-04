@@ -95,7 +95,12 @@ impl Plugin {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| self.model_dir());
                 let threads = params["threads"].as_i64().unwrap_or(4) as i32;
-                self.recognizer = load(&dir, threads);
+                let options = session_options(&self.data_dir)
+                    .inspect_err(|e| {
+                        eprintln!("ONNX Runtime keeps its default memory options: {e}");
+                    })
+                    .ok();
+                self.recognizer = load(&dir, options.as_deref(), threads);
                 match self.recognizer {
                     Some(_) => Ok(json!({"loadMs": started.elapsed().as_millis() as u64})),
                     None => Err((
@@ -148,7 +153,42 @@ impl Plugin {
     }
 }
 
-fn load(model_dir: &Path, threads: i32) -> Option<OfflineRecognizer> {
+/// The ONNX Runtime session options, in the format sherpa-onnx reads from
+/// the file that its provider string names.
+///
+/// Without the CPU memory arena, the memory of a chunk goes back once the
+/// chunk is decoded. With it, ONNX Runtime kept that memory until the model
+/// was unloaded, and took about as much again for the second chunk of a
+/// long recording: 6.5 GiB for 20 minutes of speech, where one chunk of
+/// 300 s needs about 4 GiB. Without the memory pattern, a chunk takes its
+/// memory as it goes rather than the most it needed before for its whole
+/// run.
+const SESSION_OPTIONS: &str = "EnableCpuMemArena=0\nEnableMemPattern=0\n";
+const SESSION_OPTIONS_FILE: &str = "onnxruntime-session.conf";
+
+/// Writes [`SESSION_OPTIONS`] to the data folder, unless the file there
+/// already holds them, and returns its path. sherpa-onnx ends the process
+/// when it cannot read the file, so a path that it would trim or that is
+/// not UTF-8 is refused.
+fn session_options(data_dir: &Path) -> io::Result<String> {
+    let path = data_dir.join(SESSION_OPTIONS_FILE);
+    let name = path
+        .to_str()
+        .filter(|name| name.trim() == *name)
+        .ok_or_else(|| io::Error::other("sherpa-onnx cannot take the data folder's path"))?
+        .to_owned();
+    if fs::read_to_string(&path).ok().as_deref() != Some(SESSION_OPTIONS) {
+        // Written beside it and moved in place, so that another plugin
+        // process loading meanwhile never reads half a file.
+        fs::create_dir_all(data_dir)?;
+        let part = data_dir.join(format!(".{SESSION_OPTIONS_FILE}.{}", std::process::id()));
+        fs::write(&part, SESSION_OPTIONS)?;
+        fs::rename(&part, &path)?;
+    }
+    Ok(name)
+}
+
+fn load(model_dir: &Path, options: Option<&str>, threads: i32) -> Option<OfflineRecognizer> {
     let file = |name: &str| Some(model_dir.join(name).to_string_lossy().into_owned());
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.transducer = OfflineTransducerModelConfig {
@@ -159,6 +199,7 @@ fn load(model_dir: &Path, threads: i32) -> Option<OfflineRecognizer> {
     config.model_config.tokens = file("tokens.txt");
     config.model_config.model_type = Some("nemo_transducer".into());
     config.model_config.num_threads = threads;
+    config.model_config.provider = options.map(|file| format!("cpu:{file}"));
     OfflineRecognizer::create(&config)
 }
 
@@ -287,5 +328,35 @@ mod tests {
         let languages = SpokenLanguages::from_json(&info);
         assert_eq!(languages.supported_languages.map(|l| l.len()), Some(25));
         assert!(!languages.accepts_language && !languages.supports_translation);
+    }
+
+    #[test]
+    fn session_options_turn_the_memory_arena_and_pattern_off() {
+        let root = std::env::temp_dir().join(format!("tw-parakeet-options-{}", std::process::id()));
+        let data_dir = root.join("plugin-data");
+        let file = data_dir.join(SESSION_OPTIONS_FILE);
+
+        // The data folder need not exist yet.
+        let name = session_options(&data_dir).unwrap();
+        assert_eq!(Path::new(&name), file);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "EnableCpuMemArena=0\nEnableMemPattern=0\n"
+        );
+
+        // Other contents are replaced, and nothing else stays behind.
+        fs::write(&file, "EnableCpuMemArena=1\n").unwrap();
+        assert_eq!(session_options(&data_dir).unwrap(), name);
+        assert_eq!(fs::read_to_string(&file).unwrap(), SESSION_OPTIONS);
+        assert_eq!(fs::read_dir(&data_dir).unwrap().count(), 1);
+
+        // A data folder that cannot be made leaves the default options.
+        let blocked = root.join("blocked");
+        fs::write(&blocked, "").unwrap();
+        assert!(session_options(&blocked.join("plugin-data")).is_err());
+        // sherpa-onnx would trim the space and read another file.
+        assert!(session_options(Path::new(" data")).is_err());
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }
