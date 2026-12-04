@@ -26,11 +26,23 @@ pub fn send(
 /// The text of a response: `output_text`, else the text parts of `output`
 /// joined, as on macOS. A response that stopped early fails, as the Windows
 /// plugins check, so that the app inserts the dictation instead of a part
-/// of the text.
+/// of the text; so does one the service marks as failed, with its reason.
 pub fn parse(body: &str, service: &str) -> Result<String, Error> {
     let json: Value = serde_json::from_str(body).map_err(|_| Error::invalid_response(service))?;
     if !json.is_object() {
         return Err(Error::invalid_response(service));
+    }
+    if json["status"] == "failed" {
+        let mut error = Error::new(
+            error_kind::SERVER,
+            format!("{service} could not finish the response."),
+        );
+        error.detail = json["error"]["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_owned);
+        return Err(error);
     }
     if json["status"] == "incomplete" {
         return Err(match json["incomplete_details"]["reason"].as_str() {
@@ -108,6 +120,17 @@ mod tests {
         let error = parse(&filtered, "OpenAI").unwrap_err();
         assert_eq!(error.kind, error_kind::INVALID_REQUEST);
         assert_eq!(error.detail.as_deref(), Some("content_filter"));
+        // A failed response's text is not the answer.
+        let failed = json!({"status": "failed",
+                            "error": {"code": "server_error", "message": "The model failed."},
+                            "output": [{"type": "message", "content": [{"type": "output_text", "text": "Hal"}]}]})
+        .to_string();
+        let error = parse(&failed, "OpenAI").unwrap_err();
+        assert_eq!(error.kind, error_kind::SERVER);
+        assert_eq!(error.message, "OpenAI could not finish the response.");
+        assert_eq!(error.detail.as_deref(), Some("The model failed."));
+        let silent = json!({"status": "failed", "output_text": "Hal"}).to_string();
+        assert_eq!(parse(&silent, "xAI").unwrap_err().detail, None);
         let empty = json!({"output_text": " ", "output": []}).to_string();
         assert_eq!(
             parse(&empty, "OpenAI").unwrap_err().kind,
