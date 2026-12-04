@@ -1,7 +1,8 @@
 //! The managed settings: read at the start before any other setting is
 //! used, read again when the file changes, every 30 seconds, when the window
 //! becomes active and on Refresh, and applied to the engines, the plugins,
-//! the downloads and Launch at Login. Advanced lists them.
+//! the language models of workflows, the downloads and Launch at Login.
+//! Advanced lists them.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -150,9 +151,14 @@ fn show(app: &App) {
     let managed = app.managed.borrow();
     let snapshot = &managed.snapshot;
     let mut problems = managed::problems(snapshot);
-    // An unreadable file blocks the pair too, which the summary says.
-    if let Some(problem) = pair_problem(app).filter(|_| snapshot.status != Status::Unreadable) {
-        problems.push(format!("{}: {problem}", policy::TRANSCRIPTION_PROVIDER_ID));
+    // An unreadable file blocks the pairs too, which the summary says.
+    if snapshot.status != Status::Unreadable {
+        if let Some(problem) = pair_problem(app) {
+            problems.push(format!("{}: {problem}", policy::TRANSCRIPTION_PROVIDER_ID));
+        }
+        if let Some(Err(refusal)) = super::language_model::enforced(app) {
+            problems.push(format!("{}: {}", policy::LLM_PROVIDER_ID, refusal.text()));
+        }
     }
     let checked = managed
         .read_at
@@ -192,4 +198,25 @@ pub(super) fn pair_problem_of(app: &App, engines: &[InstalledPlugin]) -> Option<
 /// the pair's problem depends on them.
 pub(super) fn engines_changed(app: &App) {
     show(app);
+}
+
+/// Called when the language models were listed or changed, as the problem
+/// of the enforced language model depends on them.
+pub(super) fn language_models_changed(app: &App) {
+    show(app);
+}
+
+/// Whether Managed Settings needs the language models listed: Advanced
+/// shows it, and an enforced language model may be the reason for a
+/// problem there.
+pub(super) fn needs_language_models(app: &App) -> bool {
+    app.ui.window.showing(crate::window::ADVANCED) && super::language_model::locked(app)
+}
+
+/// Advanced opened: the language models are asked for if Managed Settings
+/// needs them, as they are listed only when something uses them.
+pub(super) fn shown(app: &Rc<App>) {
+    if needs_language_models(app) {
+        super::language_model::refresh(app);
+    }
 }

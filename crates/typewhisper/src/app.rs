@@ -748,6 +748,9 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if page == window::WORKFLOWS {
                 workflows::shown(&app);
             }
+            if page == window::ADVANCED {
+                managed::shown(&app);
+            }
             if page == window::LICENSE {
                 license::shown(&app);
             }
@@ -1977,7 +1980,7 @@ impl App {
                 .filter(|_| is_transcription(&page.plugin))
                 .map(|refusal| refusal.text());
             let language_models = restrictions
-                .text(&page.id, &manifest.locality, &manifest.categories)
+                .llm_plugin(&page.id, &manifest.locality, &manifest.categories)
                 .filter(|_| plugin.is_none() && language_model::offers_models(&page.plugin))
                 .map(|refusal| refusal.text());
             page.show_managed(plugin, engine, language_models);

@@ -519,15 +519,15 @@ msgstr "{provider}（不可用）"
 msgid "The plugin of the language model is turned off or no longer installed."
 msgstr "该语言模型的插件已关闭或已不再安装。"
 
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The language model “{provider}” is not available. Choose another one for the workflow."
-msgstr "语言模型“{provider}”不可用。请为该工作流选择其他模型。"
-
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} 的回答中没有任何文本。"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
+msgstr "语言模型“{provider}”不可用。请为该工作流选择其他模型。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
@@ -2683,6 +2683,26 @@ msgstr "你的组织要求的转写提供方已关闭。"
 #: crates/typewhisper/src/managed.rs
 msgid "The transcription model your organization requires is not offered by this provider."
 msgstr "此提供方不提供你的组织要求的转写模型。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this language model provider."
+msgstr "你的组织不允许此语言模型提供方。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is not installed."
+msgstr "你的组织要求的语言模型提供方未安装。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is turned off."
+msgstr "你的组织要求的语言模型提供方已关闭。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization's language model provider does not name one of this plugin's providers."
+msgstr "你的组织指定的语言模型提供方未指明此插件的某个提供方。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model your organization requires is not offered by this provider."
+msgstr "此提供方不提供你的组织要求的语言模型。"
 
 #: crates/typewhisper/src/managed.rs
 msgid "The managed settings could not be read. Managed features wait until they can be read again."

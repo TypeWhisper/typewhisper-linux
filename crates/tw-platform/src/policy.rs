@@ -193,12 +193,14 @@ pub const DEFINITIONS: &[Definition] = &[
         recommendable(key(TRANSCRIPTION_MODEL_ID, Kind::Text, OnLinux::Applies)),
         TRANSCRIPTION_PROVIDER_ID,
     ),
+    // The language model of every workflow, or of a user who has not
+    // chosen one.
     paired(
-        recommendable(key(LLM_PROVIDER_ID, Kind::Text, OnLinux::NotYet)),
+        recommendable(key(LLM_PROVIDER_ID, Kind::Text, OnLinux::Applies)),
         LLM_MODEL_ID,
     ),
     paired(
-        recommendable(key(LLM_MODEL_ID, Kind::Text, OnLinux::NotYet)),
+        recommendable(key(LLM_MODEL_ID, Kind::Text, OnLinux::Applies)),
         LLM_PROVIDER_ID,
     ),
     key(
@@ -206,7 +208,7 @@ pub const DEFINITIONS: &[Definition] = &[
         Kind::List,
         OnLinux::Applies,
     ),
-    key(ALLOWED_LLM_PROVIDERS, Kind::List, OnLinux::NotYet),
+    key(ALLOWED_LLM_PROVIDERS, Kind::List, OnLinux::Applies),
     key(ALLOWED_PLUGINS, Kind::List, OnLinux::Applies),
     key(ALLOW_CLOUD_TRANSCRIPTION, Kind::Boolean, OnLinux::Applies),
     // Keeps dictations from the language models of workflows that do not

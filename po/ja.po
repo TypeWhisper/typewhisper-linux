@@ -519,15 +519,15 @@ msgstr "{provider}（利用不可）"
 msgid "The plugin of the language model is turned off or no longer installed."
 msgstr "言語モデルのプラグインがオフになっているか、インストールされていません。"
 
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The language model “{provider}” is not available. Choose another one for the workflow."
-msgstr "言語モデル「{provider}」は利用できません。ワークフローに別のモデルを選んでください。"
-
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} がテキストなしで応答しました。"
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
+msgstr "言語モデル「{provider}」は利用できません。ワークフローに別のモデルを選んでください。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
@@ -2683,6 +2683,26 @@ msgstr "組織が指定した文字起こしプロバイダーがオフになっ
 #: crates/typewhisper/src/managed.rs
 msgid "The transcription model your organization requires is not offered by this provider."
 msgstr "組織が指定した文字起こしモデルは、このプロバイダーでは提供されていません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this language model provider."
+msgstr "組織はこの言語モデルプロバイダーを許可していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is not installed."
+msgstr "組織が指定した言語モデルプロバイダーがインストールされていません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is turned off."
+msgstr "組織が指定した言語モデルプロバイダーがオフになっています。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization's language model provider does not name one of this plugin's providers."
+msgstr "組織が指定した言語モデルプロバイダーは、このプラグインのプロバイダーを指定していません。"
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model your organization requires is not offered by this provider."
+msgstr "組織が指定した言語モデルは、このプロバイダーでは提供されていません。"
 
 #: crates/typewhisper/src/managed.rs
 msgid "The managed settings could not be read. Managed features wait until they can be read again."

@@ -522,15 +522,15 @@ msgstr "{provider} (nicht verfügbar)"
 msgid "The plugin of the language model is turned off or no longer installed."
 msgstr "Das Plugin des Sprachmodells ist ausgeschaltet oder nicht mehr installiert."
 
-#. Leave {provider} as it is.
-#: crates/typewhisper/src/app/language_model.rs
-msgid "The language model “{provider}” is not available. Choose another one for the workflow."
-msgstr "Das Sprachmodell „{provider}“ ist nicht verfügbar. Wähle für den Workflow ein anderes."
-
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/cloud.rs
 msgid "{engine} answered without any text."
 msgstr "{engine} hat ohne Text geantwortet."
+
+#. Leave {provider} as it is.
+#: crates/typewhisper/src/app/language_model.rs
+msgid "The language model “{provider}” is not available. Choose another one for the workflow."
+msgstr "Das Sprachmodell „{provider}“ ist nicht verfügbar. Wähle für den Workflow ein anderes."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/language_model.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app.rs
@@ -2686,6 +2686,26 @@ msgstr "Der Transkriptionsanbieter, den deine Organisation vorgibt, ist deaktivi
 #: crates/typewhisper/src/managed.rs
 msgid "The transcription model your organization requires is not offered by this provider."
 msgstr "Das Transkriptionsmodell, das deine Organisation vorgibt, wird von diesem Anbieter nicht angeboten."
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization does not allow this language model provider."
+msgstr "Deine Organisation erlaubt diesen Sprachmodell-Anbieter nicht."
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is not installed."
+msgstr "Der Sprachmodell-Anbieter, den deine Organisation vorgibt, ist nicht installiert."
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model provider your organization requires is turned off."
+msgstr "Der Sprachmodell-Anbieter, den deine Organisation vorgibt, ist deaktiviert."
+
+#: crates/typewhisper/src/managed.rs
+msgid "Your organization's language model provider does not name one of this plugin's providers."
+msgstr "Der von deiner Organisation vorgegebene Sprachmodell-Anbieter benennt keinen Anbieter dieses Plugins."
+
+#: crates/typewhisper/src/managed.rs
+msgid "The language model your organization requires is not offered by this provider."
+msgstr "Das Sprachmodell, das deine Organisation vorgibt, wird von diesem Anbieter nicht angeboten."
 
 #: crates/typewhisper/src/managed.rs
 msgid "The managed settings could not be read. Managed features wait until they can be read again."

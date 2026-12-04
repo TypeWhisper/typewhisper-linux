@@ -1027,18 +1027,35 @@ impl Editor {
         self.filling.set(false);
         self.show_efforts(effort);
 
+        // As on macOS, an enforced language model locks the rows, which
+        // keep the workflow's own choice for when it is gone.
+        let app = self.app.upgrade();
+        let managed = app
+            .as_ref()
+            .filter(|app| language_model::locked(app))
+            .map(|app| match language_model::enforced(app) {
+                Some(Err(refusal)) => refusal.text(),
+                _ => crate::managed::managed_text(),
+            });
+        let locked = managed.is_some();
+        self.provider.set_sensitive(!locked);
         // Without a provider of the workflow's own, the default language
         // model's model and effort count.
-        self.model.set_sensitive(provider_id.is_some());
-        self.effort.set_sensitive(provider_id.is_some());
+        self.model.set_sensitive(provider_id.is_some() && !locked);
+        self.effort.set_sensitive(provider_id.is_some() && !locked);
         let temperature = provider.as_ref().is_none_or(|p| p.info.temperature);
         self.temperature_mode.set_visible(temperature);
-        self.provider
-            .set_subtitle(&match (&provider_id, &provider) {
-                (None, _) => tr("The default language model on Workflows."),
-                (Some(_), None) => tr("Not set up on this computer."),
-                (Some(_), Some(_)) => String::new(),
-            });
+        let subtitle = match (managed, &provider_id, &provider) {
+            (Some(managed), ..) => managed,
+            (None, None, _) => tr("The default language model on Workflows."),
+            // A provider the managed settings refuse is not offered; they
+            // say why.
+            (None, Some(id), None) => app
+                .and_then(|app| language_model::chosen_refusal(&app, id))
+                .map_or_else(|| tr("Not set up on this computer."), |r| r.text()),
+            (None, Some(_), Some(_)) => String::new(),
+        };
+        self.provider.set_subtitle(&subtitle);
     }
 
     fn trigger_mode(&self) -> String {

@@ -159,6 +159,9 @@ pub const MANAGED_LAUNCH_AT_LOGIN_RECOMMENDATION_APPLIED: &str =
 /// saved as the user's choice, which happens once. The macOS key.
 pub const MANAGED_TRANSCRIPTION_RECOMMENDATION_APPLIED: &str =
     "managedTranscriptionRecommendationApplied";
+/// The managed settings' recommended language model was saved as the
+/// default language model of workflows, which happens once. The macOS key.
+pub const MANAGED_LLM_RECOMMENDATION_APPLIED: &str = "managedLlmRecommendationApplied";
 /// The look of the dictation indicator: `overlay` (the default, a pill),
 /// `compact` (a slimmer pill) or `minimal` (a small capsule). The macOS key,
 /// where `notch` is a fourth style; it shows as `overlay` here.

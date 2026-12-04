@@ -10,6 +10,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 use tw_platform::i18n::{n_, tr, tr_with};
+use tw_platform::settings;
 use tw_plugin_protocol::Temperature;
 use tw_workflows::{
     self as wf, ModelChoice, PromptContext, TemperatureSetting, Template, TriggerKind, Workflow,
@@ -272,11 +273,16 @@ pub(super) fn shown(app: &Rc<App>) {
 
 /// The language models changed, or are being asked for again.
 pub(super) fn providers_changed(app: &Rc<App>) {
+    apply_recommendation(app);
     show_default_model(app);
     workflow_editor::providers_changed(app);
-    // Workflows shows them, so it asks the plugins again at once.
+    // Managed Settings says why an enforced language model cannot be used.
+    super::managed::language_models_changed(app);
+    // Workflows shows them, and Managed Settings may say why the enforced
+    // one cannot be used, so either asks the plugins again at once.
     if language_model::known_providers(app).is_none()
-        && app.ui.window.showing(crate::window::WORKFLOWS)
+        && (app.ui.window.showing(crate::window::WORKFLOWS)
+            || super::managed::needs_language_models(app))
     {
         shown(app);
     }
@@ -466,6 +472,13 @@ fn show_default_model(app: &App) {
             }
         }
     };
+    // As on macOS, an enforced language model locks the rows, which keep
+    // the user's choice for when it is gone, and they say why it cannot be
+    // used.
+    let managed = language_model::locked(app).then(|| match language_model::enforced(app) {
+        Some(Err(refusal)) => refusal.text(),
+        _ => crate::managed::managed_text(),
+    });
     let names: Vec<String> = providers.into_iter().map(|(_, name)| name).collect();
     let model_names: Vec<String> = models.into_iter().map(|(_, name)| name).collect();
     app.filling_pickers.set(true);
@@ -475,8 +488,56 @@ fn show_default_model(app: &App) {
         &model_names,
         model,
         &description,
+        managed.as_deref(),
     );
     app.filling_pickers.set(false);
+}
+
+/// Saves the recommended language model as the default one, once, as on
+/// macOS: for a user who kept the app's own default, once its provider is
+/// set up, and the user can change it then. See
+/// [`wf::keeps_built_in_default`].
+fn apply_recommendation(app: &App) {
+    {
+        let settings = app.settings.borrow();
+        if settings.bool(settings::MANAGED_LLM_RECOMMENDATION_APPLIED, false)
+            || !wf::keeps_built_in_default(
+                settings.value(wf::DEFAULT_MODELS),
+                settings.value(wf::DEFAULT_MODEL_AUTOMATIC),
+            )
+        {
+            return;
+        }
+    }
+    // A provider that is not set up would fail every request; a later
+    // change of the language models tries again.
+    let Some(Ok((provider, model))) = language_model::recommended(app) else {
+        return;
+    };
+    if !provider.info.ready {
+        return;
+    }
+    let choice = ModelChoice {
+        id: new_id(),
+        provider_id: provider.info.id,
+        model_id: Some(model),
+        effort_id: None,
+    };
+    let list = {
+        let settings = app.settings.borrow();
+        wf::with_default_model(settings.value(wf::DEFAULT_MODELS), choice)
+    };
+    let saved = app.settings.borrow_mut().set_values(vec![
+        (wf::DEFAULT_MODELS, list),
+        (wf::DEFAULT_MODEL_AUTOMATIC, serde_json::Value::Null),
+        (
+            settings::MANAGED_LLM_RECOMMENDATION_APPLIED,
+            serde_json::Value::Bool(true),
+        ),
+    ]);
+    if let Err(error) = saved {
+        eprintln!("typewhisper: the recommended language model could not be saved: {error}");
+    }
 }
 
 /// Saves the default model the rows show. `model` when only its model changed.
