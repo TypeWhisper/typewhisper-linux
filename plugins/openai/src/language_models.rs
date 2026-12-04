@@ -122,16 +122,19 @@ fn uses_responses_api(model: &str) -> bool {
 }
 
 /// Models whose reasoning counts against the output limit, which the Windows
-/// plugin raises for them.
+/// plugin raises for them, and the other GPT-6 models, which all reason.
 fn uses_reasoning_tokens(model: &str) -> bool {
     let id = model.to_lowercase();
     !id.contains("-chat")
-        && (uses_responses_api(model) || ["o1", "o3", "o4"].iter().any(|p| id.starts_with(p)))
+        && (uses_responses_api(model)
+            || ["o1", "o3", "o4", "gpt-6"]
+                .iter()
+                .any(|p| id.starts_with(p)))
 }
 
 fn output_token_parameter(model: &str) -> &'static str {
     let id = model.to_lowercase();
-    if ["gpt-5", "o1", "o3", "o4"]
+    if ["gpt-5", "gpt-6", "o1", "o3", "o4"]
         .iter()
         .any(|p| id.starts_with(p))
     {
@@ -144,10 +147,11 @@ fn output_token_parameter(model: &str) -> &'static str {
 /// The temperature the macOS plugin sends when its setting leaves the
 /// service's own, or `None` for a model that takes none: GPT-5 models take
 /// one only as GPT-5.1 or 5.2 without reasoning. The reasoning models o1, o3
-/// and o4 and GPT-6 Astra take none, as the Windows plugin knows.
+/// and o4 take none, and neither do the GPT-6 models: the Windows plugin
+/// knows it for GPT-6 Astra, OpenAI's guide for GPT-6.2.
 fn default_temperature(model: &str, effort: Option<&str>) -> Option<f64> {
     let id = model.to_lowercase();
-    if id == "gpt-6-astra" || id.starts_with("gpt-6-astra-") {
+    if id.starts_with("gpt-6") {
         return None;
     }
     if id.starts_with("gpt-5") {
@@ -429,6 +433,20 @@ mod tests {
         assert_eq!(default_temperature("gpt-5.2", Some("none")), Some(0.3));
         assert_eq!(default_temperature("gpt-5.2", Some("low")), None);
         assert_eq!(default_temperature("o3-mini", Some("low")), None);
+        // GPT-6 models take no temperature and reason, also through chat.
+        assert!(!uses_responses_api("gpt-6.2-astra"));
+        assert_eq!(default_temperature("gpt-6.2-astra", None), None);
+        assert_eq!(default_temperature("gpt-6-astra", Some("low")), None);
+        assert_eq!(
+            output_token_parameter("gpt-6.2-sol"),
+            "max_completion_tokens"
+        );
+        assert!(uses_reasoning_tokens("gpt-6.2-astra"));
+        let models = OpenAiModels::default();
+        assert_eq!(
+            Service::temperature(&models, "gpt-6.2-astra", None, Some(0.7)),
+            None
+        );
     }
 
     #[test]
