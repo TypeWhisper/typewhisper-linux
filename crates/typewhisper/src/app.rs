@@ -2646,10 +2646,7 @@ fn copy_last_transcription(app: &Rc<App>) {
         return;
     };
     let Some(inserter) = inserter else {
-        app.dictation_failed(
-            &tr("No connection to the desktop portals."),
-            Category::Insertion,
-        );
+        copy_failed(app, &tr("No connection to the desktop portals."));
         return;
     };
     glib::spawn_future_local(glib::clone!(
@@ -2660,10 +2657,31 @@ fn copy_last_transcription(app: &Rc<App>) {
             // The portal may have asked for access.
             app.refresh_typing_row();
             if let Err(error) = copied {
-                app.dictation_failed(&error.to_string(), Category::Insertion);
+                copy_failed(&app, &error.to_string());
             }
         }
     ));
+}
+
+/// Reports that the last dictation could not be copied.
+fn copy_failed(app: &Rc<App>, text: &str) {
+    let under_way = {
+        let state = app.state.borrow();
+        dictation_under_way(state.phase, state.busy)
+    };
+    if under_way {
+        // The indicator already shows the running dictation. Error feedback
+        // would replace it and hide it while the dictation goes on.
+        support::record_error(app, text, Category::Insertion);
+        app.toast(text);
+    } else {
+        app.dictation_failed(text, Category::Insertion);
+    }
+}
+
+/// A dictation records or is transcribed, or a text is being delivered.
+fn dictation_under_way(phase: Phase, busy: bool) -> bool {
+    phase != Phase::Idle || busy
 }
 
 /// Pastes the last dictation into the focused app, the way a dictation's
@@ -5792,6 +5810,14 @@ mod tests {
         assert!(!keeps_saved_engine(None, &engines, false));
         // Not while a recommendation waits.
         assert!(keeps_saved_engine(None, &engines, true));
+    }
+
+    #[test]
+    fn a_dictation_is_under_way_until_its_text_is_delivered() {
+        assert!(!dictation_under_way(Phase::Idle, false));
+        assert!(dictation_under_way(Phase::Recording, false));
+        assert!(dictation_under_way(Phase::Transcribing, false));
+        assert!(dictation_under_way(Phase::Idle, true));
     }
 
     #[test]
