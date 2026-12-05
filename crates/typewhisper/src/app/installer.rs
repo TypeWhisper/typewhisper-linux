@@ -460,7 +460,7 @@ pub(super) fn install(
             id: &worker_id,
             version: &version,
         };
-        let unpacked = fetched.and_then(|()| download::unpack(&zip, &staged, &expected, &cancel));
+        let unpacked = fetched.and_then(|file| download::unpack(file, &staged, &expected, &cancel));
         store::remove_tree(&zip);
         match unpacked {
             Ok(_) => Ok(staged),

@@ -7,7 +7,7 @@
 //! Everything here blocks; the app runs it on a worker thread.
 
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,17 +81,20 @@ pub enum Source {
 }
 
 /// Downloads the ZIP into `zip`, checking its size as it comes and its
-/// SHA-256 at the end. `progress` gets the bytes received so far.
+/// SHA-256 at the end. `progress` gets the bytes received so far. The file
+/// comes back open and at its start, so that what gets unpacked is what was
+/// checked, whatever is at its path by then.
 pub fn fetch(
     source: &Source,
     download: &Download,
     zip: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
-) -> Result<(), Failure> {
+) -> Result<File, Failure> {
     let disk =
         |error: io::Error| Failure::new(Problem::Disk, format!("{}: {error}", zip.display()));
     let mut file = File::options()
+        .read(true)
         .write(true)
         .create(true)
         .truncate(true)
@@ -111,7 +114,9 @@ pub fn fetch(
         }
     };
     copied?;
-    file.sync_all().map_err(disk)
+    file.sync_all().map_err(disk)?;
+    file.rewind().map_err(disk)?;
+    Ok(file)
 }
 
 /// Asks GitHub for the ZIP. Every redirect must stay on HTTPS, and a size
@@ -202,17 +207,17 @@ pub fn copy_checked(
     Ok(())
 }
 
-/// Unpacks `zip` into the empty folder `into` and checks that it holds the
-/// plugin the catalog promised, built for this computer and this app.
+/// Unpacks `zip`, the file [`fetch`] left open, into the empty folder `into`
+/// and checks that it holds the plugin the catalog promised, built for this
+/// computer and this app.
 pub fn unpack(
-    zip: &Path,
+    zip: File,
     into: &Path,
     expected: &Expected<'_>,
     cancel: &AtomicBool,
 ) -> Result<Manifest, Failure> {
     let damaged = |detail: String| Failure::new(Problem::Damaged, detail);
-    let file = File::open(zip).map_err(|error| Failure::new(Problem::Disk, error.to_string()))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|error| damaged(error.to_string()))?;
+    let mut archive = zip::ZipArchive::new(zip).map_err(|error| damaged(error.to_string()))?;
     if archive.len() > MOST_ENTRIES {
         return Err(damaged(format!(
             "{} entries, more than {MOST_ENTRIES}",
@@ -454,7 +459,8 @@ mod tests {
             id: GROQ,
             version: &version,
         };
-        let result = unpack(&zip, &into, &expected, &AtomicBool::new(false));
+        let zip = File::open(&zip).unwrap();
+        let result = unpack(zip, &into, &expected, &AtomicBool::new(false));
         (into, result)
     }
 
@@ -562,7 +568,7 @@ mod tests {
         );
         assert_eq!(source("https://example.org/f.zip", None), None);
         let zip = dir.join("download.zip");
-        fetch(
+        let mut fetched = fetch(
             &local,
             &download_of(&bytes),
             &zip,
@@ -571,6 +577,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std::fs::read(&zip).unwrap(), bytes);
+        // The open file is at its start and holds the same bytes.
+        let mut read = Vec::new();
+        fetched.read_to_end(&mut read).unwrap();
+        assert_eq!(read, bytes);
         let _ = std::fs::remove_dir_all(dir);
     }
 
