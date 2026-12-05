@@ -3755,6 +3755,11 @@ msgstr "加载中"
 msgid "Try Again"
 msgstr "重试"
 
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent}%"
+
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Set up an engine on Dictation to transcribe files."
 msgstr "请先在“听写”中设置引擎，才能转录文件。"
@@ -4055,11 +4060,6 @@ msgstr "正在安装…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "正在等待身份验证…"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent}%"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"

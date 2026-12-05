@@ -3758,6 +3758,11 @@ msgstr "Cargando"
 msgid "Try Again"
 msgstr "Volver a intentarlo"
 
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent} %"
+
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Set up an engine on Dictation to transcribe files."
 msgstr "Configura un motor en Dictado para transcribir archivos."
@@ -4058,11 +4063,6 @@ msgstr "Instalando…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "Esperando la autenticación…"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent} %"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"
