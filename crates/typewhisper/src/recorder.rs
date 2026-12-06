@@ -29,6 +29,9 @@ pub struct Entry {
     pub bytes: u64,
     /// The length, for WAV files whose header could be read.
     pub seconds: Option<f64>,
+    /// The file, whatever its name: the recording that is written shows as
+    /// such also after a file manager renamed it.
+    pub file: Option<wav::FileId>,
 }
 
 /// The recordings in `folder`, newest first. A missing folder has none.
@@ -58,12 +61,21 @@ pub fn list(folder: &Path) -> std::io::Result<Vec<Entry>> {
                     .then(|| wav::read_info(&path).ok())
                     .flatten()
                     .map(|info| info.seconds()),
+                file: Some(wav::FileId::from_metadata(&metadata)),
                 path,
             })
         })
         .collect();
     entries.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
     Ok(entries)
+}
+
+/// Where the recording at `path` that is written or saved is listed: at the
+/// entry of the same file, as a file manager may have renamed it since, or
+/// at `path`.
+pub fn listed_at<'a>(entries: &'a [Entry], path: &'a Path, file: Option<wav::FileId>) -> &'a Path {
+    file.and_then(|file| entries.iter().find(|e| e.file == Some(file)))
+        .map_or(path, |entry| entry.path.as_path())
 }
 
 fn is_recording(path: &Path) -> bool {
@@ -449,6 +461,22 @@ mod tests {
         assert_eq!(entries[1].seconds, Some(3.0));
         assert_eq!(entries[1].bytes, 44 + 96_000 * 3 * 2);
         assert!(list(&dir.join("missing")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_recording_that_is_written_is_found_under_its_new_name() {
+        let dir = folder("listed");
+        let path = dir.join("20261206 - Recording.wav");
+        std::fs::write(&path, b"take").unwrap();
+        std::fs::write(dir.join("Other.wav"), b"other").unwrap();
+        let file = wav::FileId::at(&path);
+        // A file manager renames it while it is written.
+        let renamed = dir.join("Call.wav");
+        std::fs::rename(&path, &renamed).unwrap();
+        let entries = list(&dir).unwrap();
+        assert_eq!(listed_at(&entries, &path, file), renamed.as_path());
+        // Without its identity, only the name it was given is known.
+        assert_eq!(listed_at(&entries, &path, None), path.as_path());
     }
 
     #[test]

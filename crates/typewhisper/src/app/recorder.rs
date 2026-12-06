@@ -44,8 +44,9 @@ pub(super) struct Recorder {
     /// A recording whose file is being created.
     starting: Option<Starting>,
     running: Option<Running>,
-    /// The file of the recording that is being closed, and its length.
-    saving: Option<(PathBuf, f64)>,
+    /// The file of the recording that is being closed, its length and the
+    /// file itself, whatever its name.
+    saving: Option<(PathBuf, f64, Option<FileId>)>,
     /// Ends once that recording is closed.
     closing: Option<mpsc::Receiver<()>>,
     /// Why the last recording ended or could not start.
@@ -86,6 +87,8 @@ struct Starting {
 struct Running {
     session: Session,
     path: PathBuf,
+    /// The file, whatever a file manager names it.
+    file: Option<FileId>,
     /// Its session for the local API.
     id: String,
     microphone: bool,
@@ -442,6 +445,7 @@ async fn start_recording(
         let mut recorder = app.recorder.borrow_mut();
         recorder.message = None;
         recorder.running = Some(Running {
+            file: session.file(),
             session,
             path: path.clone(),
             id: id.clone(),
@@ -489,12 +493,16 @@ fn stop_recording(app: &Rc<App>) {
         return;
     };
     let Running {
-        session, path, id, ..
+        session,
+        path,
+        id,
+        file,
+        ..
     } = running;
     let (closed, closing) = mpsc::channel::<()>();
     {
         let mut recorder = app.recorder.borrow_mut();
-        recorder.saving = Some((path, session.seconds()));
+        recorder.saving = Some((path, session.seconds(), file));
         recorder.closing = Some(closing);
         set_status(&mut recorder, &id, ApiStatus::Finalizing, None);
     }
@@ -683,7 +691,7 @@ fn refresh_live(app: &App) {
             message,
             can_start,
         },
-        (None, Some((_, seconds))) => Live {
+        (None, Some((_, seconds, _))) => Live {
             phase: Phase::Saving,
             seconds: *seconds,
             microphone: None,
@@ -780,8 +788,12 @@ fn show_library(app: &App) {
     let recording = recorder
         .running
         .as_ref()
-        .map(|r| r.path.as_path())
-        .or(recorder.saving.as_ref().map(|(path, _)| path.as_path()));
+        .map(|r| (r.path.as_path(), r.file))
+        .or(recorder
+            .saving
+            .as_ref()
+            .map(|(path, _, file)| (path.as_path(), *file)))
+        .map(|(path, file)| recorder::listed_at(entries, path, file));
     let playing = recorder
         .player
         .as_ref()

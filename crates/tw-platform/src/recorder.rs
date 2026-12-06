@@ -215,6 +215,8 @@ pub struct Session {
     writer: Option<JoinHandle<Outcome>>,
     /// Ends once the writer is done.
     done: mpsc::Receiver<()>,
+    /// The file it writes, whatever it is named later.
+    file: Option<FileId>,
 }
 
 impl Session {
@@ -231,10 +233,11 @@ impl Session {
                 &[("error", &e.to_string())],
             )
         })?;
+        let file = writer.id().ok();
         let shared = Arc::new(Shared::new(&options));
         let path = path.to_owned();
         let engine = Arc::clone(&shared);
-        Self::spawn(shared, move |inbox| {
+        let mut session = Self::spawn(shared, move |inbox| {
             write(&engine, inbox, writer, &path, &options)
         })
         .map_err(|error| {
@@ -242,7 +245,14 @@ impl Session {
                 "Could not start the recorder: {error}",
                 &[("error", &error.to_string())],
             )
-        })
+        })?;
+        session.file = file;
+        Ok(session)
+    }
+
+    /// The file it writes, also once a file manager renamed it.
+    pub fn file(&self) -> Option<FileId> {
+        self.file
     }
 
     /// Runs `writer` on a thread of its own, with the commands for it.
@@ -264,6 +274,7 @@ impl Session {
             commands,
             writer: Some(writer),
             done,
+            file: None,
         })
     }
 

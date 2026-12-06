@@ -36,7 +36,7 @@ pub struct WavWriter {
 pub struct FileId(u64, u64);
 
 impl FileId {
-    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+    pub fn from_metadata(metadata: &std::fs::Metadata) -> Self {
         Self(metadata.dev(), metadata.ino())
     }
 
