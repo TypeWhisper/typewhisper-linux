@@ -5258,7 +5258,7 @@ async fn transcribe_dictation(
             }
             // The managed settings stop the stream when they change, and
             // they decide again for the whole recording.
-            options = match dictation_options(app, asked) {
+            options = match dictation_options(app, asked.clone()) {
                 Ok(options) => options,
                 Err(refusal) => return (Err(CallError::Failed(refusal.text())), Some(id), None),
             };
@@ -5285,6 +5285,19 @@ async fn transcribe_dictation(
     } else {
         (plugin, id)
     };
+    // The check waits for a preview that still runs, and a new process for
+    // its model: a cancel and the managed settings count also meanwhile.
+    if streamed.is_none() {
+        if let Some((run, _)) = shown_for
+            && !app.state.borrow().runs.is_current(run)
+        {
+            return (Err(CallError::Failed(tr("Cancelled"))), Some(id), None);
+        }
+        options = match dictation_options(app, asked) {
+            Ok(options) => options,
+            Err(refusal) => return (Err(CallError::Failed(refusal.text())), Some(id), None),
+        };
+    }
     let transcribed = gio::spawn_blocking(move || {
         let mut processing = processing;
         let heard = match streamed {
