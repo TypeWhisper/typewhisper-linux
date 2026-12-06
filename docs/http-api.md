@@ -108,8 +108,9 @@ Where this app differs from the others:
   its file is saved. `error` is left out unless something went wrong; a
   `completed` session can have one too, when the recording stopped by itself
   or its file had a problem but was saved. `output_file` follows a rename on
-  Recorder and is left out for a `failed` session and once the recording went
-  to the Trash. `GET /v1/recorder/recordings` is missing.
+  Recorder and is left out for a `failed` session, once the recording went
+  to the Trash, and once its file is no longer at that path, as after a move
+  in a file manager. `GET /v1/recorder/recordings` is missing.
 - GStreamer reads the audio, as on File Transcription: every audio and video
   format its installed plugins read, whatever the file's extension. macOS
   refuses a local file whose extension it does not list. Audio that cannot be

@@ -385,7 +385,7 @@ msgstr "Cancelar"
 msgid "Delete All Data and Quit"
 msgstr "Eliminar todos los datos y salir"
 
-#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/recorder.rs crates/typewhisper/src/app.rs
 msgid "Deleting all data…"
 msgstr "Eliminando todos los datos…"
 
@@ -646,7 +646,7 @@ msgstr "Descarga abajo el modelo {model} de {engine} para transcribir archivos."
 msgid "{engine} is not available now, so files use the default engine."
 msgstr "{engine} no está disponible ahora, así que los archivos usan el motor predeterminado."
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Starting…"
 msgstr "Iniciando…"
 
@@ -1151,6 +1151,10 @@ msgstr "No se pudo abrir la carpeta: {error}"
 #: crates/typewhisper/src/app/recorder.rs
 msgid "Choose the folder for new recordings."
 msgstr "Elige la carpeta para las grabaciones nuevas."
+
+#: crates/typewhisper/src/app/recorder.rs
+msgid "TypeWhisper cannot save the path of this folder because its name is not valid text. Choose another folder."
+msgstr "TypeWhisper no puede guardar la ruta de esta carpeta porque su nombre no es texto válido. Elige otra carpeta."
 
 #: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Recording"

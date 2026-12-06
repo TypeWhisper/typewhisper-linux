@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
@@ -17,6 +17,7 @@ use gtk::{gio, glib};
 use serde_json::{Map, Value, json};
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::playback::{Event, Player};
+use tw_platform::recorder::wav::FileId;
 use tw_platform::recorder::{EchoHandling, Options, Outcome, Session, Source, Tracks, lost_text};
 use tw_platform::settings;
 
@@ -34,9 +35,14 @@ const SETTLE: Duration = Duration::from_millis(300);
 const KEPT_SESSIONS: usize = 32;
 /// How long the quit waits for the Recorder's file to be closed.
 const QUIT_SAVE_WAIT: Duration = Duration::from_secs(10);
+/// How long the folder chooser waits to learn whether the folder is there,
+/// to open in it, as one on a network share may not answer.
+const FOLDER_PROBE_WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(super) struct Recorder {
+    /// A recording whose file is being created.
+    starting: Option<Starting>,
     running: Option<Running>,
     /// The file of the recording that is being closed, and its length.
     saving: Option<(PathBuf, f64)>,
@@ -49,6 +55,8 @@ pub(super) struct Recorder {
     entries: Vec<Entry>,
     /// Why the folder could not be read.
     list_error: Option<String>,
+    /// The folder that `entries` and `list_error` are of.
+    listed: Option<PathBuf>,
     /// Hears files added, renamed or removed in the folder, also by others.
     monitor: Option<(PathBuf, gio::FileMonitor)>,
     /// The list is read again once the folder is quiet.
@@ -60,6 +68,19 @@ pub(super) struct Recorder {
     /// The list is read again once that read is done.
     read_again: bool,
     sessions: VecDeque<ApiSession>,
+}
+
+/// What the worker thread that creates a recording's file gives: the
+/// recording and its file, or why it could not start.
+type Opened = Result<(Session, PathBuf), String>;
+
+/// A recording whose file is created on a worker thread, as the folder may
+/// be on a network share that does not answer. No other recording starts
+/// meanwhile.
+struct Starting {
+    opened: Arc<Mutex<Option<Opened>>>,
+    /// Ends once the worker is done.
+    done: mpsc::Receiver<()>,
 }
 
 struct Running {
@@ -74,6 +95,8 @@ struct Running {
 struct Loaded {
     player: Player,
     path: PathBuf,
+    /// The second a seek goes to, until the player got there.
+    seeking: Option<f64>,
 }
 
 /// A recording as `GET /v1/recorder/session` tells it, with the macOS
@@ -83,6 +106,8 @@ struct ApiSession {
     status: ApiStatus,
     /// The recording's file, until it failed or went to the Trash.
     output_file: Option<PathBuf>,
+    /// That file, once it was saved, whatever its name.
+    file: Option<FileId>,
     error: Option<String>,
 }
 
@@ -169,11 +194,11 @@ pub(super) fn start(app: &Rc<App>) {
     refresh_live(app);
 }
 
-/// Whether no recording runs or is being saved: the app may then quit at
-/// once, as Delete All Data does.
+/// Whether no recording starts, runs or is being saved: the app may then
+/// quit at once, as Delete All Data does.
 pub(super) fn idle(app: &App) -> bool {
     let recorder = app.recorder.borrow();
-    recorder.running.is_none() && recorder.saving.is_none()
+    recorder.starting.is_none() && recorder.running.is_none() && recorder.saving.is_none()
 }
 
 /// Stops a recording that runs, so that its file is complete, at the quit,
@@ -181,13 +206,32 @@ pub(super) fn idle(app: &App) -> bool {
 /// closed. A file whose disk stopped answering, as a network folder can,
 /// gets only so long.
 pub(super) fn quit(app: &App) {
-    let (running, closing) = {
+    let (starting, running, closing) = {
         let mut recorder = app.recorder.borrow_mut();
-        (recorder.running.take(), recorder.closing.take())
+        (
+            recorder.starting.take(),
+            recorder.running.take(),
+            recorder.closing.take(),
+        )
     };
     let deadline = Instant::now() + QUIT_SAVE_WAIT;
     let left = || deadline.saturating_duration_since(Instant::now());
-    let stopped = running.is_none_or(|running| running.session.stop_within(left()).is_some());
+    // A recording whose file was being created is stopped as soon as it
+    // runs, which leaves no file, as nothing was recorded.
+    let mut opened = true;
+    let mut session = running.map(|running| running.session);
+    if let Some(starting) = starting {
+        opened = starting.done.recv_timeout(left()) != Err(mpsc::RecvTimeoutError::Timeout);
+        let started = starting
+            .opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(Ok((started, _))) = started {
+            session = Some(started);
+        }
+    }
+    let stopped = opened && session.is_none_or(|session| session.stop_within(left()).is_some());
     let closed = stopped
         && closing.is_none_or(|closing| {
             closing.recv_timeout(left()) != Err(mpsc::RecvTimeoutError::Timeout)
@@ -202,10 +246,18 @@ fn handle(app: &Rc<App>, request: Request) {
     match request {
         Request::Start => {
             let (microphone, system_audio) = sources(app);
-            // The page offers Start only while it can start.
-            if let Err(StartError::Failed(error)) = start_recording(app, microphone, system_audio) {
-                app.recorder.borrow_mut().message = Some(error);
-            }
+            glib::spawn_future_local(glib::clone!(
+                #[strong]
+                app,
+                async move {
+                    // The page offers Start only while it can start.
+                    let started = start_recording(&app, microphone, system_audio).await;
+                    if let Err(StartError::Failed(error)) = started {
+                        app.recorder.borrow_mut().message = Some(error);
+                        refresh_live(&app);
+                    }
+                }
+            ));
         }
         Request::Pause => {
             if let Some(running) = &app.recorder.borrow().running {
@@ -232,11 +284,13 @@ fn handle(app: &Rc<App>, request: Request) {
         }
         Request::StopPlayback => app.recorder.borrow_mut().player = None,
         Request::Seek(seconds) => {
-            if let Some(loaded) = &app.recorder.borrow().player {
-                loaded
-                    .player
-                    .seek(Duration::from_secs_f64(seconds.max(0.0)));
+            if let Some(loaded) = app.recorder.borrow_mut().player.as_mut() {
+                let seconds = seconds.max(0.0);
+                loaded.player.seek(Duration::from_secs_f64(seconds));
+                loaded.seeking = Some(seconds);
             }
+            // Also a paused player shows where it went, once it got there.
+            ensure_timer(app);
         }
         Request::Transcribe(path) => transcribe(app, &path),
         Request::Rename(path, name) => {
@@ -317,15 +371,15 @@ fn default_folder() -> PathBuf {
 }
 
 /// Starts a recording into a new file in the folder, and returns its API
-/// session.
-fn start_recording(
+/// session. The file is created on a worker thread.
+async fn start_recording(
     app: &Rc<App>,
     microphone: bool,
     system_audio: bool,
 ) -> Result<String, StartError> {
     {
         let recorder = app.recorder.borrow();
-        if recorder.running.is_some() {
+        if recorder.running.is_some() || recorder.starting.is_some() {
             return Err(StartError::Recording);
         }
         if recorder.saving.is_some() {
@@ -335,20 +389,19 @@ fn start_recording(
     if !microphone && !system_audio {
         return Err(StartError::NoSource);
     }
-    let failed = |error: String| {
-        StartError::Failed(tr_with(
-            "The recording could not be saved: {error}",
-            &[("error", &error)],
-        ))
-    };
-    let (folder, _) = folder(app);
-    std::fs::create_dir_all(&folder).map_err(|e| failed(e.to_string()))?;
+    // Delete All Data quits without stopping a recording. A request of the
+    // local API that came before it began may still ask for one.
+    if super::backup::erasing() {
+        return Err(StartError::Failed(tr("Deleting all data…")));
+    }
     let date = glib::DateTime::now_local()
         .and_then(|now| now.format("%Y%m%d"))
-        .map_err(|e| failed(e.to_string()))?;
+        .map_err(|e| StartError::Failed(unsaved(&e.to_string())))?
+        .to_string();
+    let (folder, _) = folder(app);
     // A name that File Transcription still has, also for a recording that
     // was moved to the Trash, would add nothing there.
-    let path = recorder::new_recording_path(&folder, &date, &files::paths(app));
+    let held = files::paths(app);
     let options = Options {
         microphone: microphone.then(|| microphone::source(app)),
         system_audio,
@@ -356,7 +409,34 @@ fn start_recording(
         echo: echo(app),
     };
     let id = discovery::new_uuid().map_err(|e| StartError::Failed(e.to_string()))?;
-    let session = Session::start(&path, options).map_err(StartError::Failed)?;
+    let opened: Arc<Mutex<Option<Opened>>> = Arc::default();
+    let (finished, done) = mpsc::channel::<()>();
+    let slot = Arc::clone(&opened);
+    let opening = gio::spawn_blocking(move || {
+        let result = open(&folder, &date, &held, options);
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        drop(finished);
+    });
+    app.recorder.borrow_mut().starting = Some(Starting { opened, done });
+    refresh_live(app);
+    let _ = opening.await;
+    // Gone when the app quits meanwhile; the quit stops the recording.
+    let Some(starting) = app.recorder.borrow_mut().starting.take() else {
+        return Err(StartError::Failed(tr("The recorder stopped unexpectedly.")));
+    };
+    let opened = starting
+        .opened
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .unwrap_or_else(|| Err(tr("The recorder stopped unexpectedly.")));
+    let (session, path) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            refresh_live(app);
+            return Err(StartError::Failed(error));
+        }
+    };
     {
         let mut recorder = app.recorder.borrow_mut();
         recorder.message = None;
@@ -371,6 +451,7 @@ fn start_recording(
             id: id.clone(),
             status: ApiStatus::Recording,
             output_file: Some(path.clone()),
+            file: None,
             error: None,
         });
         while recorder.sessions.len() > KEPT_SESSIONS {
@@ -381,6 +462,23 @@ fn start_recording(
     refresh_library(app);
     refresh_live(app);
     Ok(id)
+}
+
+/// Why a recording's file could not be created.
+fn unsaved(error: &str) -> String {
+    tr_with(
+        "The recording could not be saved: {error}",
+        &[("error", error)],
+    )
+}
+
+/// Creates the folder and a new file in it, named as on macOS, and starts
+/// recording into it. Runs on a worker thread.
+fn open(folder: &Path, date: &str, held: &[PathBuf], options: Options) -> Opened {
+    std::fs::create_dir_all(folder).map_err(|e| unsaved(&e.to_string()))?;
+    let path = recorder::new_recording_path(folder, date, held);
+    let session = Session::start(&path, options)?;
+    Ok((session, path))
 }
 
 /// Stops the recording and closes its file on a worker thread; then it goes
@@ -441,9 +539,9 @@ fn saved(app: &Rc<App>, id: &str, outcome: Outcome) {
         set_status(&mut recorder, id, status, error);
         // Where the file is now, as it may have been renamed meanwhile; a
         // recording without a file has none.
-        let file = outcome.saved.as_ref().map(|saved| saved.path.clone());
         if let Some(session) = recorder.sessions.iter_mut().find(|s| s.id == id) {
-            session.output_file = file;
+            session.output_file = outcome.saved.as_ref().map(|saved| saved.path.clone());
+            session.file = outcome.saved.as_ref().map(|saved| saved.file);
         }
     }
     if let Some(problem) = &outcome.problem {
@@ -524,8 +622,17 @@ fn tick(app: &Rc<App>) -> glib::ControlFlow {
     refresh_live(app);
     refresh_player(app);
     let mut recorder = app.recorder.borrow_mut();
+    // A seek or a pause the player is still getting to.
+    let settling = recorder
+        .player
+        .as_ref()
+        .is_some_and(|l| l.player.settling());
+    if !settling && let Some(loaded) = recorder.player.as_mut() {
+        loaded.seeking = None;
+    }
     let needed = recorder.running.is_some()
         || recorder.saving.is_some()
+        || settling
         || recorder.player.as_ref().is_some_and(|l| l.player.playing());
     if needed {
         glib::ControlFlow::Continue
@@ -551,6 +658,14 @@ fn refresh_live(app: &App) {
     });
     let message = lost.as_deref().or(recorder.message.as_deref());
     let live = match (&recorder.running, &recorder.saving) {
+        (None, None) if recorder.starting.is_some() => Live {
+            phase: Phase::Starting,
+            seconds: 0.0,
+            microphone: None,
+            system: None,
+            message,
+            can_start,
+        },
         (Some(running), _) => Live {
             phase: if running.session.paused() {
                 Phase::Paused
@@ -641,6 +756,7 @@ fn refresh_library(app: &Rc<App>) {
                         recorder.list_error = Some(error.to_string());
                     }
                 }
+                recorder.listed = Some(folder.clone());
                 std::mem::take(&mut recorder.read_again)
             };
             show_library(&app);
@@ -653,10 +769,13 @@ fn refresh_library(app: &Rc<App>) {
 }
 
 /// Shows the recordings as the folder was last read, with the one that is
-/// recorded and the one that plays.
+/// recorded and the one that plays. Until the folder chosen now was read,
+/// the list is empty, so that no row stands for a file of another folder.
 fn show_library(app: &App) {
     let (folder, chosen) = folder(app);
     let recorder = app.recorder.borrow();
+    let current = recorder.listed.as_deref() == Some(folder.as_path());
+    let entries: &[Entry] = if current { &recorder.entries } else { &[] };
     let recording = recorder
         .running
         .as_ref()
@@ -667,24 +786,36 @@ fn show_library(app: &App) {
         .as_ref()
         .map(|l| (l.path.as_path(), l.player.playing()));
     app.ui.recorder.show_library(
-        &recorder.entries,
+        entries,
         &Library {
             folder: &folder,
             chosen,
             recording,
             playing,
-            error: recorder.list_error.as_deref(),
+            error: recorder.list_error.as_deref().filter(|_| current),
         },
     );
 }
 
 fn refresh_player(app: &App) {
     let recorder = app.recorder.borrow();
-    let playing = recorder.player.as_ref().map(|loaded| Playing {
-        path: &loaded.path,
-        playing: loaded.player.playing(),
-        position: loaded.player.position().map_or(0.0, |p| p.as_secs_f64()),
-        duration: loaded.player.duration().map(|d| d.as_secs_f64()),
+    let playing = recorder.player.as_ref().map(|loaded| {
+        // While a seek is under way, the player may not know its position
+        // yet: the place it goes to.
+        let position = match loaded.seeking {
+            Some(to) if loaded.player.settling() => Some(to),
+            seeking => loaded
+                .player
+                .position()
+                .map(|p| p.as_secs_f64())
+                .or(seeking),
+        };
+        Playing {
+            path: &loaded.path,
+            playing: loaded.player.playing(),
+            position: position.unwrap_or(0.0),
+            duration: loaded.player.duration().map(|d| d.as_secs_f64()),
+        }
     });
     app.ui.recorder.show_player(playing.as_ref());
 }
@@ -770,7 +901,13 @@ fn play(app: &Rc<App>, path: PathBuf) {
     if !loaded {
         app.recorder.borrow_mut().player = None;
         match Player::open(&path) {
-            Ok(player) => app.recorder.borrow_mut().player = Some(Loaded { player, path }),
+            Ok(player) => {
+                app.recorder.borrow_mut().player = Some(Loaded {
+                    player,
+                    path,
+                    seeking: None,
+                });
+            }
             Err(error) => {
                 app.notice(&error);
                 return;
@@ -831,23 +968,34 @@ fn moved(app: &App, from: &Path, to: &Path) {
 }
 
 async fn trash(app: Rc<App>, path: PathBuf) {
-    {
+    // The sessions of the local API that have this file; one that starts
+    // meanwhile may take its name once it went.
+    let sessions: Vec<String> = {
         let mut recorder = app.recorder.borrow_mut();
         if recorder.player.as_ref().is_some_and(|l| l.path == path) {
             recorder.player = None;
         }
-    }
+        recorder
+            .sessions
+            .iter()
+            .filter(|s| s.output_file.as_deref() == Some(path.as_path()))
+            .map(|s| s.id.clone())
+            .collect()
+    };
     refresh_player(&app);
     let trashed = gio::File::for_path(&path)
         .trash_future(glib::Priority::DEFAULT)
         .await;
     match trashed {
-        // A later recording may take its name: the sessions of the local
-        // API no longer have a file.
+        // A later recording may take its name: those sessions no longer
+        // have a file.
         Ok(()) => {
             for session in &mut app.recorder.borrow_mut().sessions {
-                if session.output_file.as_deref() == Some(path.as_path()) {
+                if sessions.contains(&session.id)
+                    && session.output_file.as_deref() == Some(path.as_path())
+                {
                     session.output_file = None;
+                    session.file = None;
                 }
             }
         }
@@ -898,7 +1046,11 @@ async fn choose_folder(app: Rc<App>) {
         .title(tr("Choose the folder for new recordings."))
         .modal(true)
         .build();
-    if current.is_dir() {
+    // Asked on a worker thread and only so long, as the folder may be on a
+    // network share that does not answer; the chooser opens anyway.
+    let probe = current.clone();
+    let probing = gio::spawn_blocking(move || probe.is_dir());
+    if let Ok(Ok(true)) = glib::future_with_timeout(FOLDER_PROBE_WAIT, probing).await {
         dialog.set_initial_folder(Some(&gio::File::for_path(&current)));
     }
     let chosen = dialog
@@ -920,14 +1072,19 @@ async fn choose_folder(app: Rc<App>) {
             None
         }
     };
-    if let Some(folder) = folder {
-        save_choice(
-            &app,
-            settings::RECORDER_FOLDER_PATH,
-            &folder.to_string_lossy(),
-        );
-        refresh_library(&app);
-    }
+    let Some(folder) = folder else {
+        return;
+    };
+    // The setting is text, as on macOS and Windows: a path that is not would
+    // name another folder.
+    let Some(text) = folder.to_str() else {
+        app.notice(&tr(
+            "TypeWhisper cannot save the path of this folder because its name is not valid text. Choose another folder.",
+        ));
+        return;
+    };
+    save_choice(&app, settings::RECORDER_FOLDER_PATH, text);
+    refresh_library(&app);
 }
 
 /// An object without the members that are `null`, as the macOS app leaves
@@ -959,7 +1116,7 @@ fn flag(request: &ApiRequest, name: &str) -> Result<Option<bool>, Response> {
 
 /// `POST /v1/recorder/start?mic=…&system_audio=…`: the sources default to
 /// the switches on the page, which the request does not change.
-pub(super) fn api_start(app: &Rc<App>, request: &ApiRequest) -> Response {
+pub(super) async fn api_start(app: &Rc<App>, request: &ApiRequest) -> Response {
     let (microphone, system_audio) = match (flag(request, "mic"), flag(request, "system_audio")) {
         (Ok(microphone), Ok(system_audio)) => (microphone, system_audio),
         (Err(refusal), _) | (_, Err(refusal)) => return refusal,
@@ -969,7 +1126,8 @@ pub(super) fn api_start(app: &Rc<App>, request: &ApiRequest) -> Response {
         app,
         microphone.unwrap_or(saved_microphone),
         system_audio.unwrap_or(saved_system_audio),
-    );
+    )
+    .await;
     match started {
         Ok(id) => Response::json(200, &json!({"id": id, "status": "recording"})),
         Err(StartError::NoSource) => {
@@ -999,7 +1157,7 @@ pub(super) fn api_status(app: &App) -> Response {
 
 /// `GET /v1/recorder/session?id=…`. Linux has no transcript here, as the
 /// recording goes to File Transcription.
-pub(super) fn api_session(app: &App, request: &ApiRequest) -> Response {
+pub(super) async fn api_session(app: &App, request: &ApiRequest) -> Response {
     let Some(id) = request
         .head
         .query("id")
@@ -1008,29 +1166,47 @@ pub(super) fn api_session(app: &App, request: &ApiRequest) -> Response {
     else {
         return Response::error(400, "Missing or invalid 'id' query parameter");
     };
-    let recorder = app.recorder.borrow();
-    let Some(session) = recorder
+    let found = app
+        .recorder
+        .borrow()
         .sessions
         .iter()
         .find(|s| s.id.eq_ignore_ascii_case(id))
-    else {
+        .map(|s| {
+            (
+                s.id.clone(),
+                s.status,
+                s.output_file.clone(),
+                s.file,
+                s.error.clone(),
+            )
+        });
+    let Some((id, status, output_file, file, error)) = found else {
         return Response::error(404, "Recorder session not found");
+    };
+    // A file manager may have moved the recording, and a later one may
+    // have taken its name: only the recording's own file is named. Looked
+    // at on a worker thread, as the folder may not answer.
+    let output_file = match (output_file, file) {
+        (Some(path), Some(file)) => {
+            let at = path.clone();
+            let ours = gio::spawn_blocking(move || FileId::at(&at) == Some(file))
+                .await
+                .unwrap_or(false);
+            ours.then_some(path)
+        }
+        (output_file, _) => output_file,
     };
     Response::json(
         200,
         &object(vec![
-            ("id", json!(session.id)),
-            ("status", json!(session.status.raw())),
+            ("id", json!(id)),
+            ("status", json!(status.raw())),
             (
                 "output_file",
-                json!(
-                    session
-                        .output_file
-                        .as_ref()
-                        .map(|path| path.to_string_lossy())
-                ),
+                json!(output_file.as_ref().map(|path| path.to_string_lossy())),
             ),
-            ("error", json!(session.error)),
+            ("error", json!(error)),
         ]),
     )
 }

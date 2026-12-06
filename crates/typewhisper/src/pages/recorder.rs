@@ -13,7 +13,7 @@ use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::recorder::{EchoHandling, Tracks};
 
-use crate::recorder::{Entry, clock, renamed_path};
+use crate::recorder::{Entry, NameProblem, clock, name_taken, proposed_path};
 
 /// What the user asks of the Recorder.
 pub enum Request {
@@ -41,6 +41,8 @@ pub enum Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Idle,
+    /// The recording's file is being created.
+    Starting,
     /// The sources are opening or recording.
     Recording,
     Paused,
@@ -526,6 +528,7 @@ impl RecorderPage {
         self.timer.set_label(&clock(live.seconds));
         self.state.set_label(&match live.phase {
             Phase::Idle => tr("Ready to record"),
+            Phase::Starting => tr("Starting…"),
             Phase::Recording => tr("Recording"),
             Phase::Paused => tr("Paused"),
             Phase::Saving => tr("Saving…"),
@@ -550,7 +553,10 @@ impl RecorderPage {
             self.message
                 .announce(message, gtk::AccessibleAnnouncementPriority::Medium);
         }
-        self.start.set_visible(idle || live.phase == Phase::Saving);
+        self.start.set_visible(matches!(
+            live.phase,
+            Phase::Idle | Phase::Starting | Phase::Saving
+        ));
         self.start.set_sensitive(idle && live.can_start);
         self.pause
             .set_visible(matches!(live.phase, Phase::Recording | Phase::Paused));
@@ -593,6 +599,15 @@ impl RecorderPage {
         for row in old {
             self.list.remove(&row.row);
         }
+        // A row that moves is taken out and put back; the focus in it comes
+        // back with it. The window still names the widget as its focus then,
+        // but moves the focus to the list on the next frame unless the
+        // widget takes it again.
+        let focused = self
+            .list
+            .root()
+            .and_then(|root| root.focus())
+            .filter(|widget| widget.is_ancestor(&self.list));
         for (index, row) in rows.iter().enumerate() {
             let index = index as i32;
             if row.row.parent().is_some() && row.row.index() != index {
@@ -601,6 +616,11 @@ impl RecorderPage {
             if row.row.parent().is_none() {
                 self.list.insert(&row.row, index);
             }
+        }
+        if let Some(widget) = focused
+            && widget.is_ancestor(&self.list)
+        {
+            widget.grab_focus();
         }
         for row in &rows {
             let recording = library.recording == Some(row.entry.path.as_path());
@@ -865,11 +885,40 @@ fn ask_rename(parent: &adw::ActionRow, path: &Path, requests: &Requests, held: &
                 .as_ref()
                 .map(|held| held())
                 .unwrap_or_default();
-            let result = renamed_path(&path, &entry.text(), &held);
-            let error = result.as_ref().err().map(|p| p.text());
-            problem.set_visible(error.is_some());
-            problem.set_label(error.as_deref().unwrap_or_default());
-            dialog.set_response_enabled("rename", matches!(result, Ok(Some(_))));
+            let text = entry.text();
+            let result = proposed_path(&path, &text, &held);
+            let Ok(Some(target)) = &result else {
+                show_name_check(&dialog, &problem, &result);
+                return;
+            };
+            // Whether another file has the name is asked on a worker
+            // thread, as the folder may not answer; Rename waits for it.
+            problem.set_visible(false);
+            dialog.set_response_enabled("rename", false);
+            let (from, target) = (path.clone(), target.clone());
+            let to = target.clone();
+            let asking = gio::spawn_blocking(move || name_taken(&from, &to));
+            glib::spawn_future_local(glib::clone!(
+                #[weak]
+                dialog,
+                #[weak]
+                problem,
+                #[weak]
+                entry,
+                async move {
+                    let taken = asking.await.unwrap_or(false);
+                    // A name typed since is checked by itself.
+                    if entry.text() != text {
+                        return;
+                    }
+                    let result = if taken {
+                        Err(NameProblem::Taken)
+                    } else {
+                        Ok(Some(target))
+                    };
+                    show_name_check(&dialog, &problem, &result);
+                }
+            ));
         }
     );
     check(&entry);
@@ -885,6 +934,19 @@ fn ask_rename(parent: &adw::ActionRow, path: &Path, requests: &Requests, held: &
         );
     });
     dialog.present(Some(parent));
+}
+
+/// Shows what is wrong with a name, and lets Rename go ahead with a new one
+/// that is right.
+fn show_name_check(
+    dialog: &adw::AlertDialog,
+    problem: &gtk::Label,
+    result: &Result<Option<PathBuf>, NameProblem>,
+) {
+    let error = result.as_ref().err().map(NameProblem::text);
+    problem.set_visible(error.is_some());
+    problem.set_label(error.as_deref().unwrap_or_default());
+    dialog.set_response_enabled("rename", matches!(result, Ok(Some(_))));
 }
 
 /// Asks before the recording goes to the Trash.

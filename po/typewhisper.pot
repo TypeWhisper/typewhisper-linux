@@ -385,7 +385,7 @@ msgstr ""
 msgid "Delete All Data and Quit"
 msgstr ""
 
-#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/recorder.rs crates/typewhisper/src/app.rs
 msgid "Deleting all data…"
 msgstr ""
 
@@ -646,7 +646,7 @@ msgstr ""
 msgid "{engine} is not available now, so files use the default engine."
 msgstr ""
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Starting…"
 msgstr ""
 
@@ -1150,6 +1150,10 @@ msgstr ""
 
 #: crates/typewhisper/src/app/recorder.rs
 msgid "Choose the folder for new recordings."
+msgstr ""
+
+#: crates/typewhisper/src/app/recorder.rs
+msgid "TypeWhisper cannot save the path of this folder because its name is not valid text. Choose another folder."
 msgstr ""
 
 #: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/recorder.rs

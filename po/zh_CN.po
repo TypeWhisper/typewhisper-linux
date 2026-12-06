@@ -382,7 +382,7 @@ msgstr "取消"
 msgid "Delete All Data and Quit"
 msgstr "删除所有数据并退出"
 
-#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/recorder.rs crates/typewhisper/src/app.rs
 msgid "Deleting all data…"
 msgstr "正在删除所有数据…"
 
@@ -643,7 +643,7 @@ msgstr "请在下方下载 {engine} 模型 {model} 以转录文件。"
 msgid "{engine} is not available now, so files use the default engine."
 msgstr "{engine} 当前不可用，因此文件使用默认引擎。"
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Starting…"
 msgstr "正在启动…"
 
@@ -1148,6 +1148,10 @@ msgstr "无法打开文件夹：{error}"
 #: crates/typewhisper/src/app/recorder.rs
 msgid "Choose the folder for new recordings."
 msgstr "选择用于保存新录音的文件夹。"
+
+#: crates/typewhisper/src/app/recorder.rs
+msgid "TypeWhisper cannot save the path of this folder because its name is not valid text. Choose another folder."
+msgstr "此文件夹的名称不是有效文本，TypeWhisper 无法保存其路径。请选择其他文件夹。"
 
 #: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Recording"

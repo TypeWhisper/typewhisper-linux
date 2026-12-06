@@ -81,6 +81,13 @@ impl Player {
             || (current == gst::State::Playing && pending == gst::State::VoidPending)
     }
 
+    /// Whether it is still getting to a state or a place it was sent to, as
+    /// after a seek: its position may not be known until then.
+    pub fn settling(&self) -> bool {
+        let (result, _, pending) = self.playbin.state(gst::ClockTime::ZERO);
+        result == Ok(gst::StateChangeSuccess::Async) || pending != gst::State::VoidPending
+    }
+
     pub fn position(&self) -> Option<Duration> {
         self.playbin
             .query_position::<gst::ClockTime>()

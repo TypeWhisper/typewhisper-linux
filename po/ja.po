@@ -382,7 +382,7 @@ msgstr "キャンセル"
 msgid "Delete All Data and Quit"
 msgstr "すべてのデータを削除して終了"
 
-#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/recorder.rs crates/typewhisper/src/app.rs
 msgid "Deleting all data…"
 msgstr "すべてのデータを削除中…"
 
@@ -643,7 +643,7 @@ msgstr "ファイルを文字起こしするには、下で {engine} のモデ�
 msgid "{engine} is not available now, so files use the default engine."
 msgstr "{engine} は現在利用できないため、ファイルにはデフォルトエンジンを使用します。"
 
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Starting…"
 msgstr "起動中…"
 
@@ -1148,6 +1148,10 @@ msgstr "フォルダを開けませんでした: {error}"
 #: crates/typewhisper/src/app/recorder.rs
 msgid "Choose the folder for new recordings."
 msgstr "新しい録音を保存するフォルダを選択してください。"
+
+#: crates/typewhisper/src/app/recorder.rs
+msgid "TypeWhisper cannot save the path of this folder because its name is not valid text. Choose another folder."
+msgstr "このフォルダの名前は有効なテキストではないため、TypeWhisper はそのパスを保存できません。別のフォルダを選択してください。"
 
 #: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Recording"
