@@ -40,6 +40,10 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// A time as the Mac's `JSONEncoder` with `.iso8601` writes it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Time(pub Timestamp);
@@ -117,6 +121,15 @@ pub struct Trigger {
     hotkeys: Vec<Hotkey>,
     #[serde(default, deserialize_with = "nullable")]
     hotkey_behavior: HotkeyBehavior,
+    /// Linux only, as in the app's workflows: the workflow has a shortcut
+    /// of its own, whose keys the desktop keeps. Written only when it has
+    /// one; the Mac reads past fields it does not know.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_false"
+    )]
+    linux_shortcut: bool,
     #[serde(
         default,
         deserialize_with = "nullable",
@@ -252,7 +265,8 @@ impl WorkflowEntry {
     }
 
     /// The Mac's `hasSameContent`: the enabled state and the place do not
-    /// count, nor the order of apps, websites, hotkeys and exclusions.
+    /// count, nor the order of apps, websites, hotkeys and exclusions. A
+    /// shortcut set up on Linux counts as the Mac's hotkeys do.
     pub fn has_same_content(&self, other: &Self) -> bool {
         fn set<T: Ord>(items: &[T]) -> BTreeSet<&T> {
             items.iter().collect()
@@ -263,6 +277,7 @@ impl WorkflowEntry {
             && set(&a.app_bundle_identifiers) == set(&b.app_bundle_identifiers)
             && set(&a.website_patterns) == set(&b.website_patterns)
             && set(&a.hotkeys) == set(&b.hotkeys)
+            && a.linux_shortcut == b.linux_shortcut
             && set(&a.excluded_app_bundle_identifiers) == set(&b.excluded_app_bundle_identifiers)
             && set(&a.excluded_website_patterns) == set(&b.excluded_website_patterns);
         let (a, b) = (&self.output, &other.output);
@@ -1775,6 +1790,66 @@ mod tests {
         assert!(entry.has_same_content(&backup.workflows[1]));
         entry.output.auto_enter_mode_raw = Some("never".into());
         assert!(!entry.has_same_content(&backup.workflows[1]));
+    }
+
+    #[test]
+    fn a_workflows_own_shortcut_and_enter_mode_go_through_a_backup() {
+        let (settings, dir) = settings_with(serde_json::json!({}));
+        let with_shortcut = |id: &str, shortcut: bool| {
+            workflow(serde_json::json!({
+                "id": id, "name": "Chat", "isEnabled": true, "sortOrder": 0,
+                "template": "cleanedText",
+                "trigger": {"kind": "hotkey", "linuxShortcut": shortcut},
+                "behavior": {"settings": {}, "fineTuning": ""},
+                "output": {"autoEnter": false, "autoEnterModeRaw": "spokenCommand"},
+                "createdAt": "2026-12-01T10:00:00.000Z", "updatedAt": "2026-12-01T10:00:00.000Z"
+            }))
+        };
+        let workflows = [with_shortcut("A", true), with_shortcut("B", false)];
+        let exported = build(Sources {
+            now: Timestamp(1_765_000_000_000),
+            workflows: &workflows,
+            dictionary: &[],
+            snippets: &[],
+            plugins: Vec::new(),
+            history: Vec::new(),
+            settings: &settings,
+        });
+        let bytes = to_json(&exported);
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["workflows"][0]["trigger"]["linuxShortcut"], true);
+        // Without a shortcut the trigger is the Mac's, field for field.
+        assert!(
+            json["workflows"][1]["trigger"]
+                .get("linuxShortcut")
+                .is_none()
+        );
+        let output = &json["workflows"][0]["output"];
+        assert_eq!(output["autoEnterModeRaw"], "spokenCommand");
+        assert_eq!(output["autoEnter"], false);
+
+        let backup = parse(&bytes).unwrap();
+        let only_first = &backup.workflows[..1];
+        let added = workflow_changes(&[], only_first, Mode::Merge, "now", || "N".into()).added;
+        assert!(added[0].trigger.linux_shortcut);
+        assert!(added[0].trigger.starts_dictation_by_shortcut());
+        assert_eq!(
+            added[0].output.auto_enter_mode(),
+            tw_workflows::AutoEnter::SpokenCommand
+        );
+        // The shortcut counts as content, as the Mac's hotkeys do: Replace
+        // turns it on again, Merge adds the workflow that has it.
+        let without = [with_shortcut("W", false)];
+        let replace = workflow_changes(&without, only_first, Mode::Replace, "now", || "N".into());
+        assert_eq!(replace.updated.len(), 1);
+        assert!(replace.updated[0].trigger.linux_shortcut);
+        let merge = workflow_changes(&without, only_first, Mode::Merge, "now", || "N".into());
+        assert_eq!(merge.added.len(), 1);
+        let same = workflow_changes(&workflows, only_first, Mode::Replace, "now", || "N".into());
+        assert_eq!((same.updated.len(), same.skipped), (0, 1));
+        // A Mac's file has none.
+        assert!(mac().workflows.iter().all(|w| !w.trigger.linux_shortcut));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
