@@ -770,10 +770,23 @@ impl Dictionary {
         if parsed.is_empty() {
             return Err(ImportError::Empty);
         }
+        Ok(self.add_imported(&parsed))
+    }
+
+    /// Adds the entries of a settings backup, as [`Dictionary::import_json`]
+    /// reads them. One that cannot be read counts as skipped.
+    pub fn import_values(&mut self, items: &[Value]) -> Imported {
+        let parsed: Vec<ImportItem> = items.iter().filter_map(|i| parse_item(i).ok()).collect();
+        let mut imported = self.add_imported(&parsed);
+        imported.skipped += items.len() - parsed.len();
+        imported
+    }
+
+    fn add_imported(&mut self, parsed: &[ImportItem]) -> Imported {
         let mut known: HashSet<String> = self.entries.iter().map(Entry::identity).collect();
         let mut imported = 0;
         let time = now();
-        for item in &parsed {
+        for item in parsed {
             if !known.insert(identity(item.kind, &item.original, item.is_regex)) {
                 continue;
             }
@@ -802,10 +815,10 @@ impl Dictionary {
             imported += 1;
         }
         self.prepare();
-        Ok(Imported {
+        Imported {
             imported,
             skipped: parsed.len() - imported,
-        })
+        }
     }
 }
 
@@ -881,72 +894,71 @@ fn parse_import(bytes: &[u8]) -> Result<Vec<ImportItem>, ImportError> {
     let Value::Array(items) = value else {
         return Err(ImportError::Format);
     };
-    items
-        .iter()
-        .map(|item| {
-            let Value::Object(fields) = item else {
-                return Err(ImportError::Format);
-            };
-            let field = |name: &str| {
-                fields
-                    .iter()
-                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                    .map(|(_, value)| value)
-            };
-            let original = field("original")
+    items.iter().map(parse_item).collect()
+}
+
+/// One entry of an export or a settings backup.
+fn parse_item(item: &Value) -> Result<ImportItem, ImportError> {
+    let Value::Object(fields) = item else {
+        return Err(ImportError::Format);
+    };
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    };
+    let original = field("original")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or(ImportError::Missing("original"))?;
+    let kind = match field("type").or_else(|| field("entryType")) {
+        Some(Value::String(kind)) => Kind::parse(kind),
+        // Windows writes its enum as a number when no converter is set.
+        Some(Value::Number(n)) if n.as_u64() == Some(1) => Kind::Correction,
+        _ => Kind::Term,
+    };
+    let replacement = if kind == Kind::Correction {
+        Some(
+            field("replacement")
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or(ImportError::Missing("original"))?;
-            let kind = match field("type").or_else(|| field("entryType")) {
-                Some(Value::String(kind)) => Kind::parse(kind),
-                // Windows writes its enum as a number when no converter is set.
-                Some(Value::Number(n)) if n.as_u64() == Some(1) => Kind::Correction,
-                _ => Kind::Term,
-            };
-            let replacement = if kind == Kind::Correction {
-                Some(
-                    field("replacement")
-                        .and_then(Value::as_str)
-                        .ok_or(ImportError::Missing("replacement"))?
-                        .to_owned(),
-                )
-            } else {
-                None
-            };
-            let flag =
-                |name: &str, default: bool| field(name).and_then(Value::as_bool).unwrap_or(default);
-            let is_regex = kind == Kind::Correction && flag("isRegex", false);
-            // A pattern the `regex` crate cannot compile, such as one with
-            // lookaround from the macOS or Windows app, is kept: it stays in
-            // the list and changes nothing (`Prepared::new` skips it).
-            let case_sensitive = flag("caseSensitive", false);
-            let ctc_min_similarity = (kind == Kind::Term)
-                .then(|| {
-                    field("ctcMinSimilarity")
-                        .or_else(|| field("ctc_min_similarity"))
-                        .and_then(Value::as_f64)
-                })
-                .flatten()
-                .filter(|v| v.is_finite())
-                .map(|v| v.clamp(0.0, 1.0));
-            let source = match field("source") {
-                Some(Value::String(s)) if s == "autoLearned" => Some(s.clone()),
-                Some(Value::Number(n)) if n.as_u64() == Some(1) => Some("autoLearned".into()),
-                _ => None,
-            }
-            .filter(|_| kind == Kind::Correction);
-            Ok(ImportItem {
-                kind,
-                original: original.to_owned(),
-                replacement,
-                case_sensitive,
-                is_regex,
-                is_enabled: flag("isEnabled", true),
-                ctc_min_similarity,
-                source,
-            })
+                .ok_or(ImportError::Missing("replacement"))?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
+    let flag = |name: &str, default: bool| field(name).and_then(Value::as_bool).unwrap_or(default);
+    let is_regex = kind == Kind::Correction && flag("isRegex", false);
+    // A pattern the `regex` crate cannot compile, such as one with
+    // lookaround from the macOS or Windows app, is kept: it stays in
+    // the list and changes nothing (`Prepared::new` skips it).
+    let case_sensitive = flag("caseSensitive", false);
+    let ctc_min_similarity = (kind == Kind::Term)
+        .then(|| {
+            field("ctcMinSimilarity")
+                .or_else(|| field("ctc_min_similarity"))
+                .and_then(Value::as_f64)
         })
-        .collect()
+        .flatten()
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0));
+    let source = match field("source") {
+        Some(Value::String(s)) if s == "autoLearned" => Some(s.clone()),
+        Some(Value::Number(n)) if n.as_u64() == Some(1) => Some("autoLearned".into()),
+        _ => None,
+    }
+    .filter(|_| kind == Kind::Correction);
+    Ok(ImportItem {
+        kind,
+        original: original.to_owned(),
+        replacement,
+        case_sensitive,
+        is_regex,
+        is_enabled: flag("isEnabled", true),
+        ctc_min_similarity,
+        source,
+    })
 }
 
 /// How a literal correction finds its original, as on macOS.

@@ -365,6 +365,19 @@ impl Snippets {
         if parsed.is_empty() {
             return Err(ImportError::Empty);
         }
+        Ok(self.add_imported(&parsed))
+    }
+
+    /// Adds the snippets of a settings backup, as [`Snippets::import_json`]
+    /// reads them. One that cannot be read counts as skipped.
+    pub fn import_values(&mut self, items: &[Value]) -> Imported {
+        let parsed: Vec<ImportItem> = items.iter().filter_map(|i| parse_item(i).ok()).collect();
+        let mut imported = self.add_imported(&parsed);
+        imported.skipped += items.len() - parsed.len();
+        imported
+    }
+
+    fn add_imported(&mut self, parsed: &[ImportItem]) -> Imported {
         let mut known: HashSet<String> = self
             .snippets
             .iter()
@@ -372,7 +385,7 @@ impl Snippets {
             .collect();
         let time = now();
         let mut imported = 0;
-        for item in &parsed {
+        for item in parsed {
             if !known.insert(identity(&item.trigger)) {
                 continue;
             }
@@ -393,10 +406,10 @@ impl Snippets {
             imported += 1;
         }
         self.sort();
-        Ok(Imported {
+        Imported {
             imported,
             skipped: parsed.len() - imported,
-        })
+        }
     }
 }
 

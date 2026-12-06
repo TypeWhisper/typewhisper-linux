@@ -2,6 +2,7 @@
 //! transcription to insertion.
 
 mod appearance;
+mod backup;
 mod discover;
 mod feedback;
 mod files;
@@ -905,6 +906,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     license::start(&app);
     managed::start(&app);
     http_api::start(&app);
+    backup::start(&app);
     add_show_page(&app);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {
@@ -4507,6 +4509,13 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
     // The app quits as soon as the new one has started.
     if discover::restarting(app) {
         return fail(tr("TypeWhisper is restarting."), Category::General);
+    }
+    // The app quits once the data is deleted. Not kept in the Error Log,
+    // whose file goes with the rest.
+    if backup::erasing() {
+        let text = tr("Deleting all data…");
+        app.notice(&text);
+        return Err(text);
     }
     // Before the recording, so that the app in front chooses the workflow.
     let destination = workflows::Destination::now(app, workflow);

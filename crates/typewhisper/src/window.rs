@@ -606,6 +606,18 @@ impl SettingsWindow {
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
+    /// A toast for work under way, which stays until the caller dismisses
+    /// it, so the toast with the result follows at once.
+    pub fn toast_until_dismissed(&self, text: &str) -> adw::Toast {
+        let toast = adw::Toast::builder()
+            .title(text)
+            .use_markup(false)
+            .timeout(0)
+            .build();
+        self.toasts.add_toast(toast.clone());
+        toast
+    }
+
     /// What says an announcement to a screen reader: the window while it
     /// shows, else the toast overlay inside it. GTK 4.20 sends nothing for a
     /// window once it is closed, but still does for a widget in it that a

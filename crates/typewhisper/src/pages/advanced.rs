@@ -68,6 +68,12 @@ pub struct AdvancedPage {
     log_row: adw::ActionRow,
     pub export_log: gtk::Button,
     pub delete_log: gtk::Button,
+    /// Backup & Restore and Your Data, as on macOS.
+    pub export_settings: gtk::Button,
+    pub import_settings: gtk::Button,
+    pub export_all_data: gtk::Button,
+    /// "Delete All Data…", which asks first.
+    pub delete_all_data: adw::ButtonRow,
     punctuation: adw::PreferencesGroup,
     /// "Strategy", with the choices in the order of `Strategy::ALL`.
     pub punctuation_strategy: adw::ComboRow,
@@ -180,6 +186,54 @@ impl AdvancedPage {
         support.add(&retention);
         support.add(&log_row);
 
+        let export_settings = super::button(&tr("Export…"));
+        let export_settings_row = super::row(
+            &tr("Export Settings"),
+            &tr(
+                "Saves workflows, dictionary, snippets, installed plugins, history (text only, no saved audio) and preferences to one file, which you can import here, on another computer or on a Mac.",
+            ),
+            "document-save-symbolic",
+        );
+        export_settings_row.add_suffix(&export_settings);
+        let import_settings = super::button(&tr("Import…"));
+        let import_settings_row = super::row(
+            &tr("Import Settings"),
+            &tr(
+                "Restores a backup made here, on another computer or on a Mac. You choose what to restore first.",
+            ),
+            "document-open-symbolic",
+        );
+        import_settings_row.add_suffix(&import_settings);
+        // The group's title is markup.
+        let backup = adw::PreferencesGroup::builder()
+            .title(gtk::glib::markup_escape_text(&tr("Backup & Restore")))
+            .description(tr(
+                "API keys, the license, Launch at Login, the selected engine and model, and settings only this app has are not included.",
+            ))
+            .build();
+        backup.add(&export_settings_row);
+        backup.add(&import_settings_row);
+
+        let export_all_data = super::button(&tr("Export…"));
+        let export_all_row = super::row(
+            &tr("Export All Data"),
+            &tr(
+                "A ZIP archive with everything TypeWhisper stores on this computer: history with saved audio, dictionary, snippets, workflows, plugin data, logs, all settings and an importable settings backup. API keys, license keys, models and installed plugins are not included.",
+            ),
+            "package-x-generic-symbolic",
+        );
+        export_all_row.add_suffix(&export_all_data);
+        let delete_all_data = adw::ButtonRow::builder()
+            .title(tr("Delete All Data…"))
+            .use_markup(false)
+            .build();
+        delete_all_data.add_css_class("destructive-action");
+        let your_data = adw::PreferencesGroup::builder()
+            .title(tr("Your Data"))
+            .build();
+        your_data.add(&export_all_row);
+        your_data.add(&delete_all_data);
+
         let titles: Vec<String> = Strategy::ALL.iter().map(|s| strategy_title(*s)).collect();
         let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
         let punctuation_strategy = adw::ComboRow::builder()
@@ -251,6 +305,8 @@ impl AdvancedPage {
         let page = adw::PreferencesPage::new();
         page.add(&managed.group);
         page.add(&support);
+        page.add(&backup);
+        page.add(&your_data);
         page.add(&recording);
         page.add(&punctuation);
         page.add(&statistics);
@@ -271,6 +327,10 @@ impl AdvancedPage {
             log_row,
             export_log,
             delete_log,
+            export_settings,
+            import_settings,
+            export_all_data,
+            delete_all_data,
             punctuation,
             punctuation_strategy,
             punctuation_status,
@@ -331,6 +391,19 @@ impl AdvancedPage {
             .get(self.punctuation_strategy.selected() as usize)
             .copied()
             .unwrap_or(Strategy::Automatic)
+    }
+
+    /// While a backup is made or imported, or the data is exported or
+    /// deleted, the others wait, as on macOS.
+    pub fn show_data_busy(&self, busy: bool) {
+        for button in [
+            &self.export_settings,
+            &self.import_settings,
+            &self.export_all_data,
+        ] {
+            button.set_sensitive(!busy);
+        }
+        self.delete_all_data.set_sensitive(!busy);
     }
 
     pub fn show_auto_unload(&self, choice: AutoUnload) {
