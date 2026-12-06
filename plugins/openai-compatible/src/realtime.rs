@@ -7,7 +7,9 @@
 //! The session opens with `transcription.begin` and takes audio as it arrives,
 //! so it also works while a recording is still running. Interim text goes out
 //! as `transcription.partial` notifications, and a session that breaks off
-//! before the commit says so with `transcription.interrupted`.
+//! before the commit says so with `transcription.interrupted`. Until the
+//! commit, the session pings the server, so that a connection that drops
+//! without a word is noticed within [`SILENCE_LIMIT`].
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -53,6 +55,14 @@ const PACE: u32 = 3;
 /// How much audio may go out at once, as after a stall, before the pace
 /// holds it back.
 const HEAD_START: Duration = Duration::from_secs(2);
+/// How often the session pings the server until the commit.
+const PING_EVERY: Duration = Duration::from_secs(2);
+/// How long the server may send nothing, not even a pong, before the commit
+/// until the session counts as broken off. Without the pings, a connection
+/// that dropped its packets showed only once the send buffer was full, after
+/// about half a minute. After the commit a server may take its time, as a
+/// local one does while it transcribes.
+const SILENCE_LIMIT: Duration = Duration::from_secs(10);
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -326,6 +336,7 @@ fn exchange(
     set_read_timeout(&socket, POLL);
     let mut upsampler = Upsampler::default();
     let mut pacer = Pacer::default();
+    let mut heartbeat = Heartbeat::new(Instant::now());
     let mut pending: Vec<f32> = Vec::new();
     let mut commit_sent = false;
     let mut last_partial = String::new();
@@ -364,7 +375,24 @@ fn exchange(
             )?;
             commit_sent = true;
         }
-        match socket.read() {
+        if !commit_sent {
+            if heartbeat.lost(now) {
+                // Closing would wait on a connection that takes nothing.
+                return Err(Failure::Realtime(
+                    "The server stopped answering the live transcription.",
+                ));
+            }
+            if heartbeat.ping_due(now) {
+                socket
+                    .send(Message::Ping(Vec::new().into()))
+                    .map_err(from_socket_error)?;
+            }
+        }
+        let read = socket.read();
+        if read.is_ok() {
+            heartbeat.heard(Instant::now());
+        }
+        match read {
             Ok(Message::Text(text)) => {
                 collector.apply(text.as_str());
                 if let Some(error) = collector.error.take() {
@@ -433,6 +461,42 @@ impl Pacer {
         }
         self.budget -= cost;
         true
+    }
+}
+
+/// Pings the server every [`PING_EVERY`] and notices when it has sent
+/// nothing for [`SILENCE_LIMIT`].
+pub struct Heartbeat {
+    heard: Instant,
+    pinged: Instant,
+}
+
+impl Heartbeat {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            heard: now,
+            pinged: now,
+        }
+    }
+
+    /// Something came from the server at `now`: a pong, an event or its
+    /// own ping.
+    pub fn heard(&mut self, now: Instant) {
+        self.heard = now;
+    }
+
+    /// True when a ping is due at `now`, which then counts as sent.
+    pub fn ping_due(&mut self, now: Instant) -> bool {
+        if now.saturating_duration_since(self.pinged) < PING_EVERY {
+            return false;
+        }
+        self.pinged = now;
+        true
+    }
+
+    /// The server has sent nothing for [`SILENCE_LIMIT`].
+    pub fn lost(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.heard) >= SILENCE_LIMIT
     }
 }
 
@@ -731,6 +795,39 @@ mod tests {
             took >= Duration::from_millis(16_600) && took <= Duration::from_millis(16_800),
             "{took:?}"
         );
+    }
+
+    #[test]
+    fn a_server_silent_for_ten_seconds_counts_as_gone() {
+        let start = Instant::now();
+        let mut heartbeat = Heartbeat::new(start);
+        let mut pings = 0;
+        let mut lost_at = None;
+        // The session looks every 20 ms; the server never answers.
+        for step in 0..600 {
+            let now = start + POLL * step;
+            if heartbeat.lost(now) {
+                lost_at = Some(now - start);
+                break;
+            }
+            if heartbeat.ping_due(now) {
+                pings += 1;
+            }
+        }
+        assert_eq!(lost_at, Some(Duration::from_secs(10)));
+        // One ping every two seconds, the first after two.
+        assert_eq!(pings, 4);
+        assert!(!heartbeat.lost(start + Duration::from_millis(9_980)));
+
+        // A pong, or any other frame, starts the ten seconds anew.
+        let mut answered = Heartbeat::new(start);
+        answered.heard(start + Duration::from_secs(9));
+        assert!(!answered.lost(start + Duration::from_secs(18)));
+        assert!(answered.lost(start + Duration::from_secs(19)));
+        // No two pings within two seconds.
+        assert!(!answered.ping_due(start + Duration::from_millis(1_999)));
+        assert!(answered.ping_due(start + Duration::from_secs(2)));
+        assert!(!answered.ping_due(start + Duration::from_secs(3)));
     }
 
     #[test]

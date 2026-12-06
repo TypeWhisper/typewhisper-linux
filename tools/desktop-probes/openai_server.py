@@ -24,6 +24,8 @@ broken network would.
 
 Each request prints one JSON line: method, path, whether an Authorization or
 api-key header came (never the key), and the fields that matter for the test.
+So does each WebSocket ping, which the server answers while it reads, and
+the end of each realtime session with the audio it got.
 """
 import argparse
 import base64
@@ -242,6 +244,7 @@ class Handler(BaseHTTPRequestHandler):
         while True:
             message = self.ws_read()
             if message is None:
+                log(event="closed", samples24k=len(audio) // 2)
                 return
             event = json.loads(message)
             kind = event.get("type")
@@ -295,6 +298,9 @@ class Handler(BaseHTTPRequestHandler):
             if opcode == 8:
                 return None
             if opcode == 9:
+                # Answered only while the server reads, as one that is busy
+                # transcribing does not.
+                log(event="ping")
                 self.ws_frame(0xA, data)
                 continue
             payload += data
