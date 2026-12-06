@@ -18,7 +18,7 @@ use tw_workflows::{
 };
 
 use super::language_model::{self, Provider};
-use super::{App, support, workflow_editor, workflow_hotkeys};
+use super::{App, submit_key, support, workflow_editor, workflow_hotkeys};
 use crate::diagnostics::error_log::Category;
 use crate::dictionary::{self, Storage};
 use crate::hotkeys::Hotkeys;
@@ -127,7 +127,8 @@ fn not_saved(error: &str) -> String {
 
 /// Changes the workflows with `edit` and saves them. A change that cannot
 /// be made or saved is taken back, and the error says why. The hotkeys
-/// follow a change of the workflows' own.
+/// follow a change of the workflows' own, and Enter follows a change of the
+/// recording dictation's workflow.
 fn try_change(
     app: &Rc<App>,
     edit: impl FnOnce(&mut Workflows) -> Result<(), String>,
@@ -141,6 +142,7 @@ fn try_change(
     };
     if changed.is_ok() {
         workflow_hotkeys::sync(app);
+        submit_key::refresh(app);
     }
     changed
 }
