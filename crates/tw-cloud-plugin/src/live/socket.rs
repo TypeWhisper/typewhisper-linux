@@ -29,20 +29,27 @@ pub type Socket = WebSocket<MaybeTlsStream<Retrying>>;
 /// this, TLS and the WebSocket took the `EINTR` for a broken connection.
 ///
 /// While the connection opens, each read and write waits at most until its
-/// deadline: TLS and the WebSocket's upgrade read on as long as data comes,
-/// so a server that sends its answer a few bytes at a time would otherwise
-/// hold them past it.
+/// deadline, and afterwards each read of a message, see [`read_within`]: TLS
+/// and the WebSocket read on as long as data comes, so a server that sends
+/// a message a few bytes at a time would otherwise hold them past it.
 #[derive(Debug)]
 pub struct Retrying {
     stream: TcpStream,
     opening_by: Option<Instant>,
+    /// When the read of the current message gives up, once the connection
+    /// is open.
+    reading_by: Option<Instant>,
 }
 
 impl Retrying {
     /// Sets the socket's timeout of a read or write to the time left until
-    /// the opening's deadline; a timeout once it has passed.
-    fn bound(&self, set: fn(&TcpStream, Option<Duration>) -> io::Result<()>) -> io::Result<()> {
-        let Some(deadline) = self.opening_by else {
+    /// `deadline`; a timeout once it has passed.
+    fn bound(
+        &self,
+        deadline: Option<Instant>,
+        set: fn(&TcpStream, Option<Duration>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let Some(deadline) = deadline else {
             return Ok(());
         };
         let left = deadline.saturating_duration_since(Instant::now());
@@ -56,7 +63,10 @@ impl Retrying {
 impl Read for Retrying {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
-            self.bound(TcpStream::set_read_timeout)?;
+            self.bound(
+                self.opening_by.or(self.reading_by),
+                TcpStream::set_read_timeout,
+            )?;
             match self.stream.read(buffer) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 other => return other,
@@ -68,7 +78,7 @@ impl Read for Retrying {
 impl Write for Retrying {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         loop {
-            self.bound(TcpStream::set_write_timeout)?;
+            self.bound(self.opening_by, TcpStream::set_write_timeout)?;
             match self.stream.write(bytes) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 other => return other,
@@ -197,6 +207,7 @@ pub fn connect(
     let opening = Retrying {
         stream,
         opening_by: Some(deadline),
+        reading_by: None,
     };
     let mut socket = match tungstenite::client_tls_with_config(request, opening, Some(config), None)
     {
@@ -207,16 +218,36 @@ pub fn connect(
     // The session's own steps set their times from here on; until they do,
     // a read or write waits as long as it may while the session opens.
     let timeout = READY_TIMEOUT.min(time_left(deadline)?);
-    let retrying = match socket.get_mut() {
-        MaybeTlsStream::Plain(stream) => Some(stream),
-        MaybeTlsStream::Rustls(stream) => Some(stream.get_mut()),
-        _ => None,
-    };
-    if let Some(retrying) = retrying {
+    if let Some(retrying) = retrying(&mut socket) {
         retrying.opening_by = None;
     }
     set_timeouts(&socket, timeout);
     Ok(socket)
+}
+
+/// The TCP stream under TLS and the WebSocket.
+fn retrying(socket: &mut Socket) -> Option<&mut Retrying> {
+    match socket.get_mut() {
+        MaybeTlsStream::Plain(stream) => Some(stream),
+        MaybeTlsStream::Rustls(stream) => Some(stream.get_mut()),
+        _ => None,
+    }
+}
+
+/// Reads the next message, for `wait` at most in all, not only for each
+/// wait for data: a message that comes a few bytes at a time would
+/// otherwise hold the session's checks, such as its heartbeat and whether
+/// the plugin dropped it, until its last byte. A message the time cuts
+/// short goes on with the next read.
+pub fn read_within(socket: &mut Socket, wait: Duration) -> tungstenite::Result<Message> {
+    if let Some(retrying) = retrying(socket) {
+        retrying.reading_by = Some(Instant::now() + wait);
+    }
+    let read = socket.read();
+    if let Some(retrying) = retrying(socket) {
+        retrying.reading_by = None;
+    }
+    read
 }
 
 /// The server's addresses. A lookup takes no timeout, so it runs in a thread
@@ -285,12 +316,6 @@ pub fn tcp(socket: &Socket) -> Option<&TcpStream> {
         MaybeTlsStream::Plain(stream) => Some(&stream.stream),
         MaybeTlsStream::Rustls(stream) => Some(&stream.get_ref().stream),
         _ => None,
-    }
-}
-
-pub fn set_read_timeout(socket: &Socket, timeout: Duration) {
-    if let Some(stream) = tcp(socket) {
-        let _ = stream.set_read_timeout(Some(timeout));
     }
 }
 

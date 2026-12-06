@@ -92,8 +92,12 @@
 //! recording the host transcribes again after a stream broke off, whose audio
 //! comes all at once. A plugin opens its service's live session only for a
 //! stream with `live`. Hosts from before the member never send it, so their
-//! dictations go to the service after the recording. Until the end the
-//! plugin may send the text it has so far, with the stream's `requestId`:
+//! dictations go to the service after the recording. The exception is a
+//! model that reaches its service only through a live session, as a realtime
+//! profile of OpenAI Compatible does: its plugin opens one for every request,
+//! with or without `live`, and a request without it sends all of its audio
+//! at once. Until the end the plugin may send the text it has so far, with
+//! the stream's `requestId`:
 //!
 //! ```json
 //! {"jsonrpc": "2.0", "method": "transcription.partial",

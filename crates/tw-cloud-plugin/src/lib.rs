@@ -284,6 +284,19 @@ struct Pending {
     samples: Vec<f32>,
     #[cfg(feature = "live")]
     live: Option<live::LiveSession>,
+    /// What the request began with, and so its live session.
+    #[cfg(feature = "live")]
+    begun_with: Configuration,
+}
+
+/// What a live session's text depends on besides the request: the key, the
+/// model and the plugin's other settings, such as a region.
+#[cfg(feature = "live")]
+#[derive(PartialEq)]
+struct Configuration {
+    api_key: Option<String>,
+    model: &'static str,
+    settings: Map<String, Value>,
 }
 
 impl<E: Engine> Plugin<E> {
@@ -358,6 +371,8 @@ impl<E: Engine> Plugin<E> {
                     answer["llmProviders"] = json!([models.provider()]);
                 }
                 let before = std::mem::replace(&mut self.settings, settings.values);
+                #[cfg(feature = "live")]
+                self.drop_outdated_live();
                 // Whether a model streams can depend on the settings.
                 if self.lists_models_on_update(&before) {
                     answer["models"] = self.listed_models();
@@ -373,6 +388,8 @@ impl<E: Engine> Plugin<E> {
                         .model(id)
                         .ok_or_else(|| rpc_error(-32001, &format!("unknown model {id}")))?;
                 }
+                #[cfg(feature = "live")]
+                self.drop_outdated_live();
                 if self.api_key.is_none() {
                     return Err(not_configured());
                 }
@@ -392,6 +409,8 @@ impl<E: Engine> Plugin<E> {
                     samples: Vec::new(),
                     #[cfg(feature = "live")]
                     live,
+                    #[cfg(feature = "live")]
+                    begun_with: self.configuration(),
                 });
                 Ok(json!({}))
             }
@@ -638,6 +657,35 @@ impl<E: Engine> Plugin<E> {
         ))
     }
 
+    #[cfg(feature = "live")]
+    fn configuration(&self) -> Configuration {
+        Configuration {
+            api_key: self.api_key.clone(),
+            model: self.model.id,
+            settings: self.settings.clone(),
+        }
+    }
+
+    /// Drops the open request's live session once the key, the model or
+    /// the settings it began with change, as when the user picks another
+    /// region while speaking: the stream would write the final text with
+    /// the old ones. No more audio goes to it, and at the end the batch API
+    /// takes the whole recording with the new ones.
+    #[cfg(feature = "live")]
+    fn drop_outdated_live(&mut self) {
+        let name = self.engine.name();
+        let now = self.configuration();
+        if let Some(pending) = self.pending.as_mut()
+            && pending.live.is_some()
+            && pending.begun_with != now
+        {
+            eprintln!(
+                "{name}: the settings changed during the live session; the recording goes to the batch API"
+            );
+            pending.live = None;
+        }
+    }
+
     /// The final text of a dictation with a live session: from the stream,
     /// or from the batch API where the stream cannot give it, as when it
     /// never opened, broke off or has much of the audio still to send.
@@ -787,7 +835,7 @@ pub fn run_plugin<E: Engine>(mut plugin: Plugin<E>) -> io::Result<()> {
 pub mod testing {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
     use serde_json::{Value, json};
     use tw_plugin_protocol::{Frame, PROTOCOL_VERSION, SETTINGS_UPDATE, read_frame, write_frame};
@@ -795,10 +843,18 @@ pub mod testing {
     use super::{Engine, Output, Plugin, serve};
 
     /// What the plugin's loop and its live sessions write.
-    #[derive(Clone, Default)]
-    pub struct Written(Arc<Mutex<Vec<u8>>>);
+    #[derive(Clone)]
+    pub struct Written {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        /// The output that writes them, whose lock each writer holds for a
+        /// whole frame.
+        output: Output,
+    }
 
-    impl Write for Written {
+    /// The bytes behind a [`Written`].
+    struct Bytes(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Bytes {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             self.0.lock().unwrap().extend_from_slice(bytes);
             Ok(bytes.len())
@@ -809,14 +865,27 @@ pub mod testing {
         }
     }
 
+    impl Default for Written {
+        fn default() -> Self {
+            let bytes = Arc::new(Mutex::new(Vec::new()));
+            let output: Output = Arc::new(Mutex::new(Box::new(Bytes(Arc::clone(&bytes)))));
+            Self { bytes, output }
+        }
+    }
+
     impl Written {
         pub fn output(&self) -> Output {
-            Arc::new(Mutex::new(Box::new(self.clone())))
+            Arc::clone(&self.output)
         }
 
         /// The messages written so far: replies and notifications.
         pub fn messages(&self) -> Vec<Value> {
-            let written = self.0.lock().unwrap().clone();
+            // Under the output's lock, so that the copy ends with a whole
+            // frame, also while a live session writes a notification.
+            let written = {
+                let _frame = self.output.lock().unwrap_or_else(PoisonError::into_inner);
+                self.bytes.lock().unwrap().clone()
+            };
             let mut reader = written.as_slice();
             let mut messages = Vec::new();
             while let Some(Frame::Json(message)) = read_frame(&mut reader).unwrap() {
@@ -1571,6 +1640,31 @@ mod tests {
     }
 
     #[test]
+    fn the_messages_written_so_far_end_at_a_whole_frame() {
+        use super::testing::Written;
+
+        let written = Written::default();
+        let output = written.output();
+        let message = json!({"jsonrpc": "2.0", "method": "transcription.partial",
+                             "params": {"requestId": "a", "text": "Hallo"}});
+        let mut frame = Vec::new();
+        write_frame(&mut frame, &Frame::Json(message.clone())).unwrap();
+        // A live session's notification, written in pieces under the lock
+        // that keeps each frame whole, while the test reads.
+        let (begun, wait) = std::sync::mpsc::channel();
+        let session = std::thread::spawn(move || {
+            let mut output = output.lock().unwrap();
+            output.write_all(&frame[..5]).unwrap();
+            begun.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            output.write_all(&frame[5..]).unwrap();
+        });
+        wait.recv().unwrap();
+        assert_eq!(written.messages(), [message]);
+        session.join().unwrap();
+    }
+
+    #[test]
     fn reads_dictionary_terms_once_each() {
         assert!(dictionary_terms(None).is_empty());
         assert!(dictionary_terms(Some(" , ,")).is_empty());
@@ -1604,6 +1698,7 @@ mod live_tests {
         sessions: AtomicUsize,
         /// Streams only with the mode `live`, not by default.
         opt_in: bool,
+        bulk: Bulk,
     }
 
     impl Streamer {
@@ -1614,9 +1709,27 @@ mod live_tests {
                 uploads: Mutex::default(),
                 sessions: AtomicUsize::new(0),
                 opt_in: false,
+                bulk: Bulk::Nowhere,
             }
         }
     }
+
+    /// Where a stand-in's session sends a message larger than what the
+    /// connection holds, so that the connection takes it only while the
+    /// service reads, as on a network that stalls.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+    enum Bulk {
+        #[default]
+        Nowhere,
+        /// Instead of the first chunk of audio.
+        FirstAudio,
+        /// Before the end.
+        End,
+    }
+
+    /// More than the 10 MB a local connection holds at most, and as much
+    /// as the stand-in's WebSocket takes in one frame.
+    const BULK: usize = 16 << 20;
 
     impl Engine for Streamer {
         fn plugin_id(&self) -> &'static str {
@@ -1651,7 +1764,10 @@ mod live_tests {
             Some(Live {
                 url: self.url.clone(),
                 headers: Vec::new(),
-                protocol: Box::new(Lines::default()),
+                protocol: Box::new(Lines {
+                    bulk: self.bulk,
+                    ..Lines::default()
+                }),
                 final_from: self.final_from,
             })
         }
@@ -1663,6 +1779,7 @@ mod live_tests {
         ready: bool,
         text: String,
         done: bool,
+        bulk: Bulk,
     }
 
     impl Protocol for Lines {
@@ -1673,13 +1790,21 @@ mod live_tests {
             1600
         }
         fn audio(&mut self, samples: &[f32]) -> Message {
+            if self.bulk == Bulk::FirstAudio {
+                self.bulk = Bulk::Nowhere;
+                return Message::Binary(vec![0; BULK].into());
+            }
             Message::Binary(pcm16_bytes(samples).into())
         }
         fn rest(&mut self, samples: &[f32]) -> Option<Message> {
             (!samples.is_empty()).then(|| self.audio(samples))
         }
         fn end(&mut self) -> Vec<Message> {
-            vec![Message::Text("end".into())]
+            let end = Message::Text("end".into());
+            if self.bulk == Bulk::End {
+                return vec![Message::Binary(vec![0; BULK].into()), end];
+            }
+            vec![end]
         }
         fn heard(&mut self, event: &str) {
             match event {
@@ -1702,8 +1827,17 @@ mod live_tests {
     /// A stand-in that answers the end with `text`. Returns the bytes of
     /// audio it got.
     fn service(text: &'static str) -> (String, std::thread::JoinHandle<usize>) {
+        deaf_service(text, Duration::ZERO)
+    }
+
+    /// [`service`] that reads nothing for `deaf` once it said `ready`.
+    fn deaf_service(
+        text: &'static str,
+        deaf: Duration,
+    ) -> (String, std::thread::JoinHandle<usize>) {
         fake_live_service(move |_, socket| {
             socket.send(Message::Text("ready".into())).unwrap();
+            std::thread::sleep(deaf);
             let mut audio = 0;
             loop {
                 match socket.read() {
@@ -1826,5 +1960,98 @@ mod live_tests {
         );
         // The session ends with the commit.
         let _ = server.join();
+    }
+
+    /// A stream of half a second whose settings change to `update` after
+    /// the first quarter. Returns the final text, the batch requests and
+    /// the bytes of audio the service got.
+    fn changed_while_streaming(update: Value) -> (Value, Vec<usize>, usize) {
+        let (url, server) = service("Aus dem Stream.");
+        let mut plugin = configured(Streamer::at(url, Final::Stream), json!({"region": "eu"}));
+        let begin = json!({"requestId": "dictation-4", "language": "de"});
+        let _written = begin_stream(&mut plugin, &begin);
+        assert!(plugin.live_ready());
+        plugin.audio(vec![0.1; 4000]);
+        configure(&mut plugin, update);
+        plugin.audio(vec![0.1; 4000]);
+        let ended = plugin.answer("transcription.end", &json!({"requestId": "dictation-4"}));
+        let text = ended.unwrap()["text"].clone();
+        let uploads = plugin.engine().uploads.lock().unwrap().clone();
+        drop(plugin);
+        (text, uploads, server.join().unwrap())
+    }
+
+    #[test]
+    fn a_stream_whose_settings_change_leaves_the_text_to_the_batch_api() {
+        let with =
+            |values: Value, key: &str| json!({"values": values, "secrets": {"api-key": key}});
+        for update in [
+            // Another region, as for Speechmatics.
+            with(json!({"region": "us"}), "test"),
+            with(json!({"region": "eu"}), "other"),
+            with(json!({"region": "eu", "selectedModel": "upload"}), "test"),
+        ] {
+            let (text, uploads, heard) = changed_while_streaming(update.clone());
+            assert_eq!(text, "Aus dem Upload.", "{update}");
+            assert_eq!(uploads, [8000], "{update}");
+            // No audio went to the old session after the change.
+            assert!(heard <= 8000, "{update}: {heard}");
+        }
+        // The same settings again keep the stream's text.
+        let (text, uploads, heard) = changed_while_streaming(with(json!({"region": "eu"}), "test"));
+        assert_eq!(text, "Aus dem Stream.");
+        assert!(uploads.is_empty());
+        assert_eq!(heard, 16000);
+    }
+
+    #[test]
+    fn audio_the_connection_has_not_taken_yet_counts_as_unsent() {
+        // The service reads nothing for a while, so the connection cannot
+        // take the first chunk yet.
+        let (url, _server) = deaf_service("Aus dem Stream.", Duration::from_millis(1500));
+        let engine = Streamer {
+            bulk: Bulk::FirstAudio,
+            ..Streamer::at(url, Final::Stream)
+        };
+        let mut plugin = configured(engine, json!({}));
+        let begin = json!({"requestId": "dictation-5", "language": "de"});
+        let _written = begin_stream(&mut plugin, &begin);
+        assert!(plugin.live_ready());
+        // 5.1 seconds at once: the first chunk waits in the WebSocket, so
+        // all of them are still to send, more than five.
+        plugin.audio(vec![0.1; 81_600]);
+        std::thread::sleep(Duration::from_millis(300));
+        let ended = plugin.answer("transcription.end", &json!({"requestId": "dictation-5"}));
+        assert_eq!(ended.unwrap()["text"], "Aus dem Upload.");
+        assert_eq!(*plugin.engine().uploads.lock().unwrap(), [81_600]);
+    }
+
+    #[test]
+    fn a_final_event_before_the_connection_took_the_end_leaves_the_text_to_the_batch_api() {
+        // A service that ends the session on its own, as at its time limit,
+        // while the end still waits in the WebSocket.
+        let (url, _server) = fake_live_service(|_, socket| {
+            socket.send(Message::Text("ready".into())).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            for line in ["Aus dem Stream.", "done"] {
+                let _ = socket.send(Message::Text(line.into()));
+            }
+            // Reading would let the end through before the plugin read the
+            // final event.
+            std::thread::sleep(Duration::from_secs(1));
+            while socket.read().is_ok() {}
+        });
+        let engine = Streamer {
+            bulk: Bulk::End,
+            ..Streamer::at(url, Final::Stream)
+        };
+        let mut plugin = configured(engine, json!({}));
+        let begin = json!({"requestId": "dictation-6", "language": "de"});
+        let _written = begin_stream(&mut plugin, &begin);
+        assert!(plugin.live_ready());
+        plugin.audio(vec![0.1; 1600]);
+        let ended = plugin.answer("transcription.end", &json!({"requestId": "dictation-6"}));
+        assert_eq!(ended.unwrap()["text"], "Aus dem Upload.");
+        assert_eq!(*plugin.engine().uploads.lock().unwrap(), [1600]);
     }
 }

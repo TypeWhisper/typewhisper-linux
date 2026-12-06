@@ -207,8 +207,9 @@ pub fn open<P: Protocol + ?Sized>(
         if left.is_zero() {
             return Err(LiveError::NotReady);
         }
-        socket::set_read_timeout(socket, left.min(OPEN_POLL));
-        match socket.read() {
+        // Within the deadline also while an event comes a few bytes at a
+        // time, so that only what came in time counts.
+        match socket::read_within(socket, left.min(OPEN_POLL)) {
             Ok(Message::Text(text)) => {
                 protocol.heard(text.as_str());
                 if let Some(error) = protocol.error() {
@@ -258,7 +259,7 @@ pub struct Ending {
 /// The session thread's exchange: sends audio as it comes, at most at
 /// [`PACE`], reads events in between, and ends once the transcript is
 /// complete. `on_partial` gets the text so far whenever it changes, and
-/// `sent` the count of samples that went out.
+/// `sent` the count of samples the connection took.
 pub fn exchange<P: Protocol + ?Sized>(
     mut socket: Socket,
     protocol: &mut P,
@@ -275,6 +276,8 @@ pub fn exchange<P: Protocol + ?Sized>(
     let mut outgoing = Outgoing::default();
     let mut heartbeat = Heartbeat::new(Instant::now());
     let mut last_partial = String::new();
+    // The samples `sent` has counted so far.
+    let mut counted = 0;
     loop {
         loop {
             match commands.try_recv() {
@@ -297,10 +300,10 @@ pub fn exchange<P: Protocol + ?Sized>(
                 }
             }
         }
-        let before = outgoing.pending.len();
         outgoing.pump(&mut socket, protocol, ending.committed, Instant::now())?;
-        if outgoing.pending.len() < before {
-            sent(before - outgoing.pending.len());
+        if outgoing.sent() > counted {
+            sent(outgoing.sent() - counted);
+            counted = outgoing.sent();
         }
         if !outgoing.end_sent() {
             let now = Instant::now();
@@ -315,7 +318,7 @@ pub fn exchange<P: Protocol + ?Sized>(
                 outgoing.took(taken);
             }
         }
-        let read = socket.read();
+        let read = socket::read_within(&mut socket, POLL);
         if read.is_ok() {
             heartbeat.heard(Instant::now());
         }
@@ -333,10 +336,10 @@ pub fn exchange<P: Protocol + ?Sized>(
                 }
                 if protocol.is_final() {
                     let _ = socket.close(None);
-                    // A service that ends the session on its own before the
-                    // end of the audio, as at its time limit, did not hear
-                    // all of it.
-                    if !outgoing.end_queued {
+                    // A service that ends the session on its own before
+                    // the connection took the end of the audio, as at its
+                    // time limit, did not hear all of it.
+                    if !outgoing.end_sent() {
                         return Err(LiveError::Closed);
                     }
                     return Ok(());
@@ -379,6 +382,11 @@ pub struct Outgoing {
     pacer: Pacer,
     /// A message waits for room in the send buffer.
     pub blocked: bool,
+    /// Samples in messages the WebSocket holds until the connection takes
+    /// them.
+    held: usize,
+    /// Samples the connection took.
+    sent: usize,
     /// The end is queued, behind the rest of the audio.
     pub end_queued: bool,
     /// The connection took the end.
@@ -405,6 +413,7 @@ impl Outgoing {
             let message = protocol.audio(&samples);
             let taken = queue(socket, message)?;
             protocol.sent(&samples);
+            self.held += samples.len();
             self.took(taken);
         }
         if committed
@@ -418,6 +427,7 @@ impl Outgoing {
                 queue(socket, message)?;
                 protocol.sent(&rest);
             }
+            self.held += rest.len();
             // Right behind the rest; the connection takes them in order.
             self.end_queued = true;
             let mut taken = true;
@@ -433,9 +443,18 @@ impl Outgoing {
     /// Notes whether the connection took everything that was queued.
     pub fn took(&mut self, all: bool) {
         self.blocked = !all;
-        if all && self.end_queued {
-            self.end_sent = true;
+        if all {
+            self.sent += std::mem::take(&mut self.held);
+            if self.end_queued {
+                self.end_sent = true;
+            }
         }
+    }
+
+    /// Samples the connection took: not those that still wait in the
+    /// WebSocket for room in the send buffer.
+    pub fn sent(&self) -> usize {
+        self.sent
     }
 
     /// The connection took the end: from then on the server may take its
@@ -791,6 +810,40 @@ mod tests {
     }
 
     #[test]
+    fn audio_counts_as_sent_once_the_connection_took_it() {
+        let clogged = Clogged {
+            room: 10,
+            sent: Vec::new(),
+        };
+        let mut socket = WebSocket::from_raw_socket(clogged, Role::Client, None);
+        let mut protocol = Plain::default();
+        let mut outgoing = Outgoing {
+            pending: vec![0.25; CHUNK * 5 / 2],
+            ..Outgoing::default()
+        };
+        let start = Instant::now();
+        outgoing
+            .pump(&mut socket, &mut protocol, true, start)
+            .unwrap();
+        // The first chunk waits in the WebSocket.
+        assert!(outgoing.blocked);
+        assert_eq!((protocol.sent, outgoing.sent()), (CHUNK, 0));
+        // Once the connection takes it, it counts, and the rest of the
+        // audio with it.
+        socket.get_mut().room = usize::MAX;
+        outgoing
+            .pump(
+                &mut socket,
+                &mut protocol,
+                true,
+                start + Duration::from_millis(10),
+            )
+            .unwrap();
+        assert!(outgoing.end_sent());
+        assert_eq!(outgoing.sent(), CHUNK * 5 / 2);
+    }
+
+    #[test]
     fn the_end_counts_once_the_connection_took_it() {
         let clogged = Clogged {
             room: 0,
@@ -836,6 +889,111 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert!(sent[0].is_binary());
         assert_eq!(sent[1], Message::Text("end".into()));
+    }
+
+    /// A connection whose server, once it is open, sends `text` as one
+    /// message, a byte every two milliseconds.
+    fn trickling(text: String) -> Socket {
+        let (url, _server) = crate::testing::fake_live_service(move |_, socket| {
+            let stream = socket.get_mut();
+            let _ = stream.set_nodelay(true);
+            // A final text frame with a 16-bit length, unmasked as from a
+            // server.
+            let mut header = vec![0x81, 126];
+            header.extend_from_slice(&u16::try_from(text.len()).unwrap().to_be_bytes());
+            if stream.write_all(&header).is_err() {
+                return;
+            }
+            for byte in text.bytes() {
+                if stream.write_all(&[byte]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let (host, port) = socket::host_and_port(&url).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        socket::connect(&url, &host, port, &[], deadline).unwrap()
+    }
+
+    /// A protocol that is ready once it heard `ready`, also at the start of
+    /// a longer message.
+    #[derive(Default)]
+    struct Opening {
+        ready: bool,
+    }
+
+    impl Protocol for Opening {
+        fn ready(&self) -> bool {
+            self.ready
+        }
+        fn chunk(&self) -> usize {
+            CHUNK
+        }
+        fn audio(&mut self, samples: &[f32]) -> Message {
+            Message::Binary(pcm16_bytes(samples).into())
+        }
+        fn rest(&mut self, _: &[f32]) -> Option<Message> {
+            None
+        }
+        fn end(&mut self) -> Vec<Message> {
+            Vec::new()
+        }
+        fn heard(&mut self, event: &str) {
+            self.ready |= event.starts_with("ready");
+        }
+        fn error(&mut self) -> Option<String> {
+            None
+        }
+        fn text(&self) -> String {
+            String::new()
+        }
+        fn is_final(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_readiness_that_comes_in_after_the_deadline_does_not_count() {
+        // The acknowledgement comes a byte at a time and is complete only
+        // after five seconds.
+        let mut socket = trickling(format!("ready{}", " ".repeat(2495)));
+        let mut protocol = Opening::default();
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(300);
+        let opened = open(&mut socket, &mut protocol, deadline, &|| false);
+        assert_eq!(opened, Err(LiveError::NotReady));
+        assert!(!protocol.ready);
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(1), "{took:?}");
+    }
+
+    #[test]
+    fn a_message_that_comes_a_byte_at_a_time_does_not_hold_the_exchange() {
+        let socket = trickling("a".repeat(2500));
+        let (commands, received) = mpsc::channel::<Command>();
+        let (outcome, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut protocol = Plain::default();
+            let mut ending = Ending::default();
+            let exchanged = exchange(
+                socket,
+                &mut protocol,
+                &received,
+                &mut |_| {},
+                &mut |_| {},
+                &mut ending,
+            );
+            let _ = outcome.send(exchanged);
+        });
+        // The message has begun when the plugin drops the session.
+        std::thread::sleep(Duration::from_millis(200));
+        let dropped = Instant::now();
+        drop(commands);
+        let exchanged = ended.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(exchanged, Err(LiveError::Dropped));
+        let took = dropped.elapsed();
+        assert!(took < Duration::from_secs(1), "{took:?}");
     }
 
     #[test]
