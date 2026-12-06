@@ -67,7 +67,7 @@ the codes of the macOS app as well, listed under
 | `POST /v1/recorder/start?mic=…&system_audio=…` | Starts a recording on Recorder, as its Start Recording button does. `mic` and `system_audio` (`true`, `false`, `1` or `0`) override the switches on Recorder for this recording. Returns the session `id` |
 | `POST /v1/recorder/stop` | Stops the recording, also one started on Recorder. Returns the session `id` with `status` `finalizing` |
 | `GET /v1/recorder/status` | `recording`: whether a recording runs, also while it is paused |
-| `GET /v1/recorder/session?id=…` | The session's `status` (`recording`, `finalizing`, `completed`, `failed`), `output_file` and `error`; the last 32 sessions are kept |
+| `GET /v1/recorder/session?id=…` | The session's `status` (`recording`, `finalizing`, `completed`, `failed`), `output_file` and, when something went wrong, `error`; the last 32 sessions are kept |
 | `GET /v1/workflows` | The enabled workflows that process text: `id`, `name`, `template` |
 | `POST /v1/workflows/run` | Runs a workflow on a text: `{"workflow_id": "…", "text": "…"}`, optionally with `language`. Returns `text`, `workflow_id`, `workflow_name` |
 | `GET /v1/llm/models` | The language models of the enabled plugins that the managed settings offer: `provider_id`, `provider_name`, `model_id`, `name`, `ready` |
@@ -105,7 +105,11 @@ Where this app differs from the others:
   through the API are, as those of the hotkeys.
 - A recorder session has no `text`: the recording goes to File Transcription
   when "Send to File Transcription" is on, and the session is `completed` once
-  its file is saved. `GET /v1/recorder/recordings` is missing.
+  its file is saved. `error` is left out unless something went wrong; a
+  `completed` session can have one too, when the recording stopped by itself
+  or its file had a problem but was saved. `output_file` follows a rename on
+  Recorder and is left out for a `failed` session and once the recording went
+  to the Trash. `GET /v1/recorder/recordings` is missing.
 - GStreamer reads the audio, as on File Transcription: every audio and video
   format its installed plugins read, whatever the file's extension. macOS
   refuses a local file whose extension it does not list. Audio that cannot be
