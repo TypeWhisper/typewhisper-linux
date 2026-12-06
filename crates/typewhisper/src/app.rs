@@ -2800,7 +2800,7 @@ async fn insert_text(
         return Err(tr("No connection to the desktop portals."));
     };
     let target = paste_target(app).await;
-    paste(app, text, false, false, &inserter, target, None)
+    paste(app, text, false, false, &inserter, target, async || true)
         .await
         .map(drop)
 }
@@ -2848,6 +2848,10 @@ async fn deliver(
             } else {
                 None
             };
+            let still_there = async || match &original {
+                Some(original) => output::may_paste(original, &current_target(app).await),
+                None => true,
+            };
             Ok(
                 match paste(
                     app,
@@ -2856,7 +2860,7 @@ async fn deliver(
                     then_enter,
                     &inserter,
                     target,
-                    original.as_ref(),
+                    still_there,
                 )
                 .await?
                 {
@@ -2887,9 +2891,9 @@ async fn deliver(
 
 /// Pastes `text` where `target` says: fitted to the text around the cursor,
 /// unless `as_written`, with the paste keys of a terminal where one has the
-/// focus, and with `then_enter` Return after it. With `locked_to`, the field
-/// or window must still have the focus right before the paste keys go down,
-/// after the desktop's approval, which may have waited for the user.
+/// focus, and with `then_enter` Return after it. `still_there` is asked
+/// right before the paste keys go down, after the desktop's approval, which
+/// may have waited for the user; when it answers false, nothing is pasted.
 async fn paste(
     app: &Rc<App>,
     text: &str,
@@ -2897,7 +2901,7 @@ async fn paste(
     then_enter: bool,
     inserter: &TextInserter,
     target: PasteTarget,
-    locked_to: Option<&Target>,
+    still_there: impl AsyncFnOnce() -> bool,
 ) -> Result<Paste, String> {
     let (preserve, app_formatting, standalone_value_period) = {
         let stored = app.settings.borrow();
@@ -2936,18 +2940,9 @@ async fn paste(
     } else {
         KeyInput::Keysyms
     };
-    let inserted = match locked_to {
-        Some(original) => {
-            let still_there = async || output::may_paste(original, &current_target(app).await);
-            inserter
-                .insert_checked(&formatted, preserve, keys, input, then_enter, still_there)
-                .await
-        }
-        None => inserter
-            .insert(&formatted, preserve, keys, input, then_enter)
-            .await
-            .map(|()| Paste::Sent),
-    };
+    let inserted = inserter
+        .insert_checked(&formatted, preserve, keys, input, then_enter, still_there)
+        .await;
     app.refresh_typing_row();
     match inserted {
         Ok(Paste::Sent) => Ok(Paste::Sent),

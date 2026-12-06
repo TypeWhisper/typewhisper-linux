@@ -19,6 +19,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gdk, glib, pango};
 use tw_platform::i18n::{tr, tr_with};
+use tw_platform::insert::Paste;
 use tw_workflows::{AutoEnter, Workflow};
 
 use super::{
@@ -615,7 +616,8 @@ enum Delivered {
 /// Pastes `result` into the window the palette opened over, as written and
 /// whatever "After recording" says, as on macOS and Windows. A selection
 /// that is still there is replaced. When another window has the focus by
-/// now, the result goes to the clipboard instead, as on Windows.
+/// now, or gets it while the desktop asks for access, the result goes to
+/// the clipboard instead, as on Windows.
 async fn deliver(
     app: &Rc<App>,
     result: &str,
@@ -630,18 +632,31 @@ async fn deliver(
     };
     if back_at_origin(app, &origin.window).await {
         let target = paste_target(app).await;
-        paste(app, result, true, then_enter, &inserter, target, None)
-            .await
-            .map(|_| Delivered::Inserted)
-            .map_err(|error| (error, Category::Insertion))
-    } else {
-        let copied = inserter.copy(result).await;
-        // The portal may have asked for access.
-        app.refresh_typing_row();
-        copied
-            .map(|()| Delivered::Copied)
-            .map_err(|error| (error.to_string(), Category::Insertion))
+        // Asked again right before the paste keys, after the desktop's
+        // approval, which may have waited for the user.
+        let still_there =
+            async || at_origin(app, &origin.window) || back_at_origin(app, &origin.window).await;
+        let pasted = paste(
+            app,
+            result,
+            true,
+            then_enter,
+            &inserter,
+            target,
+            still_there,
+        )
+        .await;
+        match pasted.map_err(|error| (error, Category::Insertion))? {
+            Paste::Sent => return Ok(Delivered::Inserted),
+            Paste::Withheld => {}
+        }
     }
+    let copied = inserter.copy(result).await;
+    // The portal may have asked for access.
+    app.refresh_typing_row();
+    copied
+        .map(|()| Delivered::Copied)
+        .map_err(|error| (error.to_string(), Category::Insertion))
 }
 
 /// Whether the window the palette opened over has the focus again. The
@@ -654,11 +669,17 @@ async fn back_at_origin(app: &App, origin: &FocusedApp) -> bool {
         // The palette's window may still have the focus.
         glib::timeout_future(RETURN_POLL).await;
         waited += RETURN_POLL;
-        if !app.ui.window.window.is_active() && same_window(&app.focused_window(), origin) {
+        if at_origin(app, origin) {
             return true;
         }
     }
     false
+}
+
+/// Whether the window the palette opened over has the focus, as far as the
+/// desktop reports it.
+fn at_origin(app: &App, origin: &FocusedApp) -> bool {
+    !app.ui.window.window.is_active() && same_window(&app.focused_window(), origin)
 }
 
 fn same_window(now: &FocusedApp, origin: &FocusedApp) -> bool {
