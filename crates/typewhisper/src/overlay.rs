@@ -6,7 +6,8 @@
 //! pill with the same states, as a layer surface above all windows that takes
 //! neither the keyboard focus nor clicks. Its style, place and content follow
 //! the [`Layout`] the user set on Appearance; a second surface shows the
-//! notice card beside it.
+//! notice card beside it, and a third the text of a dictation while the user
+//! speaks, between the two.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -27,8 +28,11 @@ const MINIMAL_EDGE_INSET: i32 = 8;
 const SIDE_INSET: i32 = 24;
 /// Transparent room around the pill for its shadow.
 const SHADOW_ROOM: i32 = 16;
-/// Room between the indicator and the notice card.
+/// Room between the indicator and the notice card, and the card with the
+/// text so far.
 const NOTICE_GAP: i32 = 8;
+/// The width of the card with the text so far, in characters.
+const LIVE_CHARS: i32 = 44;
 /// How long a message may grow before it is cut off, in characters.
 const MESSAGE_CHARS: i32 = 60;
 /// How long a workflow or model name may grow, in characters.
@@ -168,6 +172,21 @@ window.tw-overlay { background: none; }
 }
 
 .tw-notice-text {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+/* The text of a dictation while the user speaks. */
+.tw-live {
+  background-color: rgba(0, 0, 0, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 10px 14px;
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+}
+
+.tw-live-text {
   font-size: 13px;
   color: rgba(255, 255, 255, 0.92);
 }
@@ -381,6 +400,19 @@ fn map_window(
     window.set_visible(true);
 }
 
+/// Whether a surface maps in [`Overlay::map_on_screen`]: one that shows maps
+/// again when it is not on the screen the layout names, as the compositor
+/// keeps it there otherwise, and one that is hidden when `show` asks for it.
+fn maps_on_screen(visible: bool, show: bool, elsewhere: bool) -> bool {
+    if visible { elsewhere } else { show }
+}
+
+/// Whether the card with the text so far shows: with the indicator, while
+/// the running dictation has text.
+fn live_card_shows(indicator: bool, text: &str) -> bool {
+    indicator && !text.is_empty()
+}
+
 /// One side of the pill: a widget for each content, of which it shows one.
 struct Slot {
     container: gtk::Box,
@@ -563,6 +595,50 @@ impl NoticeCard {
     }
 }
 
+/// The card with the text of a dictation so far, beside the indicator.
+struct LiveCard {
+    window: gtk::Window,
+    card: gtk::Box,
+    text: gtk::Label,
+    /// See [`track_screen`].
+    screen: Rc<RefCell<Option<gdk::Monitor>>>,
+}
+
+impl LiveCard {
+    fn new() -> Self {
+        let text = gtk::Label::builder()
+            .css_classes(["tw-live-text"])
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(LIVE_CHARS)
+            .max_width_chars(LIVE_CHARS)
+            .build();
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["tw-live"])
+            .margin_top(SHADOW_ROOM)
+            .margin_bottom(SHADOW_ROOM)
+            .margin_start(SHADOW_ROOM)
+            .margin_end(SHADOW_ROOM)
+            .build();
+        card.append(&text);
+        let window = layer_window("typewhisper-live-text", &card);
+        let screen = track_screen(&window);
+        Self {
+            window,
+            card,
+            text,
+            screen,
+        }
+    }
+
+    /// Its height for the text it has now, also before it was drawn.
+    fn height(&self) -> i32 {
+        self.card.measure(gtk::Orientation::Vertical, -1).1
+    }
+}
+
 pub struct Overlay {
     window: gtk::Window,
     pill: gtk::Box,
@@ -597,6 +673,7 @@ pub struct Overlay {
     /// one, see `crate::output_order`.
     primary: RefCell<Option<String>>,
     notice: NoticeCard,
+    live: LiveCard,
 }
 
 impl Overlay {
@@ -701,9 +778,11 @@ impl Overlay {
             details: RefCell::default(),
             primary: RefCell::default(),
             notice: NoticeCard::new(),
+            live: LiveCard::new(),
         };
         anchor(&overlay.window, &Layout::default(), 0);
         anchor(&overlay.notice.window, &Layout::default(), 0);
+        anchor(&overlay.live.window, &Layout::default(), 0);
         Some(overlay)
     }
 
@@ -716,6 +795,7 @@ impl Overlay {
         for (window, screen) in [
             (&self.window, &self.screen),
             (&self.notice.window, &self.notice.screen),
+            (&self.live.window, &self.live.screen),
         ] {
             if window.is_visible() {
                 map_window(window, screen, window.monitor().as_ref());
@@ -743,6 +823,22 @@ impl Overlay {
         if self.window.is_visible() {
             self.show_parts();
         }
+        self.place_notice();
+    }
+
+    /// Shows the text of the running dictation so far beside the indicator,
+    /// on its screen; empty text hides it. The card keeps the text while the
+    /// indicator is away, and comes back with it.
+    pub fn set_live_text(&self, text: &str) {
+        let live = &self.live;
+        live.text.set_label(text);
+        if !live_card_shows(self.window.is_visible(), text) || !has_screens() {
+            live.window.set_visible(false);
+        } else if !live.window.is_visible() {
+            let monitor = self.indicator_monitor().or_else(|| self.layout_monitor());
+            map_window(&live.window, &live.screen, monitor.as_ref());
+        }
+        // Once the card shows, so that the notice card goes below it.
         self.place_notice();
     }
 
@@ -778,6 +874,7 @@ impl Overlay {
                 missing
                     || lost_screen(&self.window, &self.screen)
                     || lost_screen(&self.notice.window, &self.notice.screen)
+                    || lost_screen(&self.live.window, &self.live.screen)
             }
         };
         if moves {
@@ -785,32 +882,32 @@ impl Overlay {
         }
     }
 
-    /// Maps the indicator, when it shows or `show` asks for it, and a visible
-    /// notice card on the screen the layout names. The compositor places a
-    /// layer surface only when it maps, so a surface on another screen, or on
-    /// the compositor's active screen, maps again. Both map together, so
-    /// that they share the active screen. Without a screen nothing maps;
+    /// Maps the indicator, when it shows or `show` asks for it, a visible
+    /// notice card, and the card with the text so far while it has text, on
+    /// the screen the layout names. The compositor places a layer surface
+    /// only when it maps, so a surface on another screen, or on the
+    /// compositor's active screen, maps again. They map together, so that
+    /// they share the active screen. Without a screen nothing maps;
     /// [`Self::screens_changed`] does it once one is there.
     fn map_on_screen(&self, show: bool) {
         if !has_screens() {
             return;
         }
         let monitor = self.layout_monitor();
+        // The card comes back with the indicator, as after the compositor
+        // closed both on a screen that went away.
+        let live = live_card_shows(show || self.window.is_visible(), &self.live.text.label());
         for (window, screen, show) in [
             (&self.window, &self.screen, show),
             (&self.notice.window, &self.notice.screen, false),
+            (&self.live.window, &self.live.screen, live),
         ] {
-            let maps = if window.is_visible() {
-                // Already on the screen the layout names; the compositor
-                // keeps it.
-                monitor.is_none() || window.monitor() != monitor
-            } else {
-                show
-            };
-            if maps {
+            let elsewhere = monitor.is_none() || window.monitor() != monitor;
+            if maps_on_screen(window.is_visible(), show, elsewhere) {
                 map_window(window, screen, monitor.as_ref());
             }
         }
+        self.place_notice();
     }
 
     /// The screen the layout names: the primary one, or none for the
@@ -853,10 +950,17 @@ impl Overlay {
         self.wanted.set(state != "idle");
         if state == "idle" {
             self.window.set_visible(false);
+            self.live.text.set_label("");
+            self.live.window.set_visible(false);
             self.place_notice();
             return;
         }
         let began = begins_dictation(&self.shown.borrow().0, state);
+        if began {
+            // No text of the last dictation comes back with the indicator.
+            self.live.text.set_label("");
+            self.live.window.set_visible(false);
+        }
         *self.shown.borrow_mut() = (state.to_owned(), text.to_owned());
         for slot in [&self.left, &self.right] {
             slot.timer.set_label(&elapsed_label(Duration::ZERO));
@@ -1040,10 +1144,11 @@ impl Overlay {
         });
     }
 
-    /// Keeps the notice card beside the indicator while it shows, without
-    /// covering it.
+    /// Keeps the card with the text so far and the notice card beside the
+    /// indicator while it shows, without covering it or each other.
     fn place_notice(&self) {
-        let offset = if self.window.is_visible() {
+        let layout = self.layout.get();
+        let mut offset = if self.window.is_visible() {
             let height = self.pill.height();
             let height = if height > 0 {
                 height
@@ -1054,7 +1159,11 @@ impl Overlay {
         } else {
             0
         };
-        anchor(&self.notice.window, &self.layout.get(), offset);
+        anchor(&self.live.window, &layout, offset);
+        if self.live.window.is_visible() {
+            offset += self.live.height() + NOTICE_GAP;
+        }
+        anchor(&self.notice.window, &layout, offset);
     }
 }
 
@@ -1171,6 +1280,25 @@ mod tests {
         assert!(!begins_dictation("recording", "recording"));
         assert!(!begins_dictation("recording", "processing"));
         assert!(!begins_dictation("ready", "copied"));
+    }
+
+    #[test]
+    fn the_card_with_the_text_so_far_comes_back_with_the_indicator() {
+        // The compositor closed the indicator and the card; the indicator
+        // maps again, and the card with it while it has text.
+        let shows = live_card_shows(true, "Hello there");
+        assert!(maps_on_screen(false, shows, true));
+        assert!(!maps_on_screen(false, live_card_shows(true, ""), true));
+        // Not without the indicator.
+        assert!(!maps_on_screen(
+            false,
+            live_card_shows(false, "Hello"),
+            true
+        ));
+        // A card that shows stays where the compositor put it, unless the
+        // layout names another screen.
+        assert!(!maps_on_screen(true, shows, false));
+        assert!(maps_on_screen(true, shows, true));
     }
 
     #[test]

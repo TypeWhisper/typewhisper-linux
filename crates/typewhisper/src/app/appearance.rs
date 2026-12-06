@@ -15,7 +15,7 @@ use tw_platform::settings;
 
 use super::{App, LEVEL_INTERVAL, Phase};
 use crate::APP_ID;
-use crate::indicator::{self, Content, Details, Layout, TargetApp, Visibility};
+use crate::indicator::{self, Content, Details, Layout, Style, TargetApp, Visibility};
 use crate::kwin_capture;
 use crate::output_order;
 use crate::pages::appearance::Support;
@@ -36,6 +36,12 @@ pub(super) struct Appearance {
     state: (String, String),
     /// The app the running dictation's text goes to, for the App content.
     target: Option<TargetApp>,
+    /// Whether the indicator shows the text while the user speaks.
+    live_enabled: bool,
+    /// The running dictation's text so far, and what the indicator got
+    /// last.
+    live: String,
+    live_sent: Option<String>,
     /// The timer of the preview's level, while the preview runs.
     preview: Option<glib::SourceId>,
     /// The wait before the preview stops, see [`refresh_preview`].
@@ -98,6 +104,9 @@ impl Appearance {
             result: Duration::from_millis(1500),
             state: ("idle".to_owned(), String::new()),
             target: None,
+            live_enabled: true,
+            live: String::new(),
+            live_sent: None,
             preview: None,
             stopping: None,
             capture: CaptureQueue::default(),
@@ -114,6 +123,8 @@ pub(super) fn start(app: &Rc<App>) {
         appearance.layout = Layout::load(&settings);
         appearance.visibility = indicator::visibility(&settings);
         appearance.result = indicator::result_duration(&settings);
+        appearance.live_enabled =
+            settings.bool(settings::INDICATOR_TRANSCRIPT_PREVIEW_ENABLED, true);
     }
     show_page(app);
     refresh_support(app);
@@ -197,6 +208,7 @@ fn show_page(app: &App) {
     app.ui
         .appearance
         .show(&appearance.layout, appearance.visibility, appearance.result);
+    app.ui.appearance.show_live(appearance.live_enabled);
 }
 
 /// Saves a new layout, shows it on the page and in the indicator.
@@ -209,6 +221,8 @@ fn change_layout(app: &App, change: impl FnOnce(Layout) -> Layout) {
     save(app, layout.values());
     show_page(app);
     send_layout(app);
+    // Minimal shows no text.
+    send_live(app);
 }
 
 fn save(app: &App, values: Vec<(&'static str, serde_json::Value)>) {
@@ -251,6 +265,31 @@ fn connect_page(app: &Rc<App>) {
             );
             show_page(&app);
             show(&app, true);
+        }
+    ));
+    page.live.connect_active_notify(glib::clone!(
+        #[weak]
+        app,
+        move |row| {
+            if app.ui.appearance.showing() {
+                return;
+            }
+            let enabled = row.is_active();
+            app.appearance.borrow_mut().live_enabled = enabled;
+            save(
+                &app,
+                vec![(
+                    settings::INDICATOR_TRANSCRIPT_PREVIEW_ENABLED,
+                    enabled.into(),
+                )],
+            );
+            // The preview shows it at once. Off, the dictation that runs
+            // sends no more audio while the user speaks, and the whole
+            // recording goes to the engine after it.
+            if !enabled {
+                super::live::preview_off(&app);
+            }
+            send_live(&app);
         }
     ));
     page.result.connect_selected_notify(glib::clone!(
@@ -447,6 +486,11 @@ pub(super) fn show_state(app: &App, state: &str, text: &str) {
     let recording = state == "recording";
     {
         let mut appearance = app.appearance.borrow_mut();
+        // The text so far lasts from the recording to the result.
+        let begins = recording && appearance.state.0 != "recording";
+        if begins || !matches!(state, "recording" | "processing") {
+            appearance.live.clear();
+        }
         appearance.state = (state.to_owned(), text.to_owned());
         if state != "idle"
             && let Some(preview) = appearance.preview.take()
@@ -502,6 +546,63 @@ fn for_extension<'a>(state: &'a str, text: &'a str, takes_layout: bool) -> (&'a 
     }
 }
 
+/// Takes the running dictation's text so far, see [`App::live_text`].
+pub(super) fn live_text(app: &App, text: &str) {
+    app.appearance.borrow_mut().live = text.to_owned();
+    send_live(app);
+}
+
+/// The text beside the indicator: the dictation's text so far while it
+/// records or is transcribed, or the preview's sample. Minimal shows none, as
+/// on macOS.
+fn live_shown(enabled: bool, style: Style, preview: bool, shown_state: &str, live: &str) -> String {
+    if !enabled || style == Style::Minimal {
+        return String::new();
+    }
+    if preview {
+        return tr("Hello, this is a live preview of the streaming text...");
+    }
+    if matches!(shown_state, "recording" | "processing") {
+        live.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Hands the text beside the indicator to the extension and the overlay
+/// when it changed.
+fn send_live(app: &App) {
+    let text = {
+        let appearance = app.appearance.borrow();
+        let (state, _) = shown(
+            appearance.preview.is_some(),
+            &appearance.state,
+            appearance.visibility,
+        );
+        live_shown(
+            appearance.live_enabled,
+            appearance.layout.style,
+            appearance.preview.is_some(),
+            &state,
+            &appearance.live,
+        )
+    };
+    {
+        let mut appearance = app.appearance.borrow_mut();
+        if appearance.live_sent.as_ref() == Some(&text) {
+            return;
+        }
+        appearance.live_sent = Some(text.clone());
+    }
+    let state = app.state.borrow();
+    if let Some(bridge) = state.bridge.as_ref() {
+        bridge.set_live_text(&text);
+    }
+    if let Some(overlay) = state.overlay.as_ref() {
+        overlay.set_live_text(&text);
+    }
+}
+
 /// Sends the state to the extension and, with `overlay`, to the overlay.
 fn show(app: &App, overlay: bool) {
     let (state, text) = {
@@ -520,6 +621,8 @@ fn show(app: &App, overlay: bool) {
     if overlay && let Some(shown) = app_state.overlay.as_ref() {
         shown.set_state(&state, &text);
     }
+    drop(app_state);
+    send_live(app);
 }
 
 /// What the content of the sides names: the model, and the app the text goes
@@ -675,6 +778,8 @@ fn preview_level(time: f64) -> f32 {
 /// the bridge, and the state here.
 pub(super) fn extension_changed(app: &App) {
     refresh_support(app);
+    // A new extension has no text yet.
+    app.appearance.borrow_mut().live_sent = None;
     show(app, false);
 }
 
@@ -724,6 +829,30 @@ mod tests {
 
     fn state(state: &str, text: &str) -> (String, String) {
         (state.to_owned(), text.to_owned())
+    }
+
+    #[test]
+    fn shows_the_text_so_far_while_the_dictation_runs() {
+        let live = "Hello there";
+        for state in ["recording", "processing"] {
+            assert_eq!(live_shown(true, Style::Standard, false, state, live), live);
+        }
+        for state in ["idle", "ready", "inserting", "error", "cancelled"] {
+            assert_eq!(live_shown(true, Style::Compact, false, state, live), "");
+        }
+        // Off, or the small capsule, shows none, not even in the preview.
+        assert_eq!(
+            live_shown(false, Style::Standard, false, "recording", live),
+            ""
+        );
+        assert_eq!(
+            live_shown(true, Style::Minimal, true, "recording", live),
+            ""
+        );
+        assert_eq!(
+            live_shown(true, Style::Standard, true, "recording", ""),
+            "Hello, this is a live preview of the streaming text..."
+        );
     }
 
     #[test]

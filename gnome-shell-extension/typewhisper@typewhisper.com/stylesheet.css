@@ -135,6 +135,21 @@
 }
 
 /* The notice card, beside the indicator, as on Windows. */
+/* The text of a dictation while the user speaks. */
+.tw-live {
+  background-color: rgba(0, 0, 0, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 10px 14px;
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.3);
+  width: 352px;
+}
+
+.tw-live-text {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
 .tw-notice {
   width: 360px;
   spacing: 4px;

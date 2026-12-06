@@ -4,6 +4,7 @@ without a cloud account. Standard library only.
 
   openai_server.py [--host 0.0.0.0] [--port 8765] [--key KEY]
                    [--parakeet <tw-plugin-parakeet> --model <parakeet model dir>]
+                   [--live-every SECONDS] [--drop-after SECONDS [--drop-sessions N]]
 
 Endpoints: GET /v1/models, POST /v1/audio/transcriptions (multipart WAV),
 POST /v1/chat/completions, POST /v1/responses and the /v1/realtime WebSocket
@@ -12,8 +13,19 @@ transcribed for real by the Parakeet plugin; otherwise every transcript is
 "mock transcript". With --key, a request without "Authorization: Bearer KEY"
 gets 401. The model "strict-model" refuses max_tokens like newer OpenAI models.
 
+A realtime session with a Live Transcribe model ("live" in its name) sends
+deltas while the audio comes, as the real one does: every --live-every seconds
+of audio (1.5 by default) the words that are new in the audio since the last
+cut, with a cut every 10 seconds; without --parakeet they are "live1 live2 …".
+The completed transcript after the commit is that of the whole audio. With
+--drop-after, the server closes the connection of the first --drop-sessions
+sessions (1 by default) without a word once they had that much audio, as a
+broken network would.
+
 Each request prints one JSON line: method, path, whether an Authorization or
 api-key header came (never the key), and the fields that matter for the test.
+So does each WebSocket ping, which the server answers while it reads, and
+the end of each realtime session with the audio it got.
 """
 import argparse
 import base64
@@ -72,10 +84,31 @@ class Parakeet:
 
 
 ENGINE = None
+# Live Transcribe deltas: how often, and the length after which the words
+# start anew, in 24 kHz samples.
+LIVE_EVERY = int(1.5 * 24000)
+LIVE_WINDOW = 10 * 24000
+# Sessions to break off, and after how many 24 kHz samples.
+DROP_AFTER = None
+DROPS = {"left": 0}
+DROPS_LOCK = threading.Lock()
 
 
 def transcribe(samples):
     return ENGINE.transcribe(samples) if ENGINE else "mock transcript"
+
+
+def live_words(samples):
+    """The words of 16 kHz samples for a delta."""
+    if ENGINE:
+        return ENGINE.transcribe(samples).split()
+    return [f"live{n}" for n in range(1, len(samples) // 8000 + 1)]
+
+
+def to_16k(audio):
+    pcm = struct.unpack(f"<{len(audio) // 2}h", bytes(audio))
+    # 24 to 16 kHz: every third output sample falls between two inputs.
+    return [pcm[int(i * 1.5)] / 32768.0 for i in range(len(pcm) * 2 // 3)]
 
 
 def log(**fields):
@@ -200,27 +233,51 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         audio = bytearray()
         appends = 0
+        live = False
+        # Where the words of the next deltas start, how many of them went out,
+        # and when the next delta is due, in 24 kHz samples.
+        cut, sent, due = 0, 0, LIVE_EVERY
+        with DROPS_LOCK:
+            drops = DROP_AFTER is not None and DROPS["left"] > 0
+            if drops:
+                DROPS["left"] -= 1
         while True:
             message = self.ws_read()
             if message is None:
+                log(event="closed", samples24k=len(audio) // 2)
                 return
             event = json.loads(message)
             kind = event.get("type")
             if kind == "session.update":
                 log(event="session.update", session=event["session"])
+                model = event["session"]["audio"]["input"]["transcription"]["model"]
+                live = "live" in model
                 self.ws_send({"type": "session.updated", "session": event["session"]})
             elif kind == "input_audio_buffer.append":
                 audio += base64.b64decode(event["audio"])
                 appends += 1
+                received = len(audio) // 2
+                if drops and received >= DROP_AFTER:
+                    log(event="drop", samples24k=received)
+                    self.connection.shutdown(2)
+                    return
+                if live and received >= due:
+                    due = received + LIVE_EVERY
+                    words = live_words(to_16k(audio[cut * 2 :]))
+                    if len(words) > sent:
+                        delta = " ".join(words[sent:]) + " "
+                        self.ws_send({"type": "conversation.item.input_audio_transcription.delta", "item_id": "item_1", "delta": delta})
+                        log(event="delta", samples24k=received, words=len(words) - sent)
+                        sent = len(words)
+                    if received - cut >= LIVE_WINDOW:
+                        cut, sent = received, 0
             elif kind == "input_audio_buffer.commit":
                 log(event="commit", appends=appends, samples24k=len(audio) // 2)
                 self.ws_send({"type": "input_audio_buffer.committed", "item_id": "item_1"})
-                pcm = struct.unpack(f"<{len(audio) // 2}h", bytes(audio))
-                # 24 to 16 kHz: every third output sample falls between two inputs.
-                samples = [pcm[int(i * 1.5)] / 32768.0 for i in range(len(pcm) * 2 // 3)]
-                text = transcribe(samples)
-                for word in text.split():
-                    self.ws_send({"type": "conversation.item.input_audio_transcription.delta", "item_id": "item_1", "delta": word + " "})
+                text = transcribe(to_16k(audio))
+                if not live:
+                    for word in text.split():
+                        self.ws_send({"type": "conversation.item.input_audio_transcription.delta", "item_id": "item_1", "delta": word + " "})
                 self.ws_send({"type": "conversation.item.input_audio_transcription.completed", "item_id": "item_1", "transcript": text})
 
     def ws_read(self):
@@ -241,6 +298,9 @@ class Handler(BaseHTTPRequestHandler):
             if opcode == 8:
                 return None
             if opcode == 9:
+                # Answered only while the server reads, as one that is busy
+                # transcribing does not.
+                log(event="ping")
                 self.ws_frame(0xA, data)
                 continue
             payload += data
@@ -270,7 +330,15 @@ def main():
     parser.add_argument("--key")
     parser.add_argument("--parakeet")
     parser.add_argument("--model")
+    parser.add_argument("--live-every", type=float, default=1.5)
+    parser.add_argument("--drop-after", type=float)
+    parser.add_argument("--drop-sessions", type=int, default=1)
     args = parser.parse_args()
+    global LIVE_EVERY, DROP_AFTER
+    LIVE_EVERY = int(args.live_every * 24000)
+    if args.drop_after is not None:
+        DROP_AFTER = int(args.drop_after * 24000)
+        DROPS["left"] = args.drop_sessions
     if args.parakeet:
         ENGINE = Parakeet(args.parakeet, args.model)
     Handler.key = args.key or os.environ.get("OPENAI_SERVER_KEY")

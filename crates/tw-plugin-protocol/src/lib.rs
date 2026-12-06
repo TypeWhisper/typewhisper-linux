@@ -81,6 +81,28 @@
 //! plugin whose engine gives no times leaves them out; the host then has
 //! only the text.
 //!
+//! # Streaming
+//!
+//! A model in `models` with `"streaming": true` takes audio while the user
+//! still speaks. The host then sends `transcription.begin` when the recording
+//! starts, with a `requestId` of the stream's own, and the PCM frames as they
+//! come, and `transcription.end` after the last one, whose answer is the
+//! result as above. Until then the plugin may send the text it has so far,
+//! with the stream's `requestId`:
+//!
+//! ```json
+//! {"jsonrpc": "2.0", "method": "transcription.partial",
+//!  "params": {"requestId": "dictation-7", "text": "Hello there, how"}}
+//! ```
+//!
+//! Each carries the whole text so far, so a host may skip some. A plugin
+//! whose service drops the stream says so with `transcription.interrupted`
+//! and the same `requestId` and a `message`; the host then transcribes the
+//! recording again in one piece. `transcription.cancel` with the `requestId`
+//! drops an open stream without a result; a plugin without streaming models
+//! answers it with an error, which the host ignores. A model without the
+//! member gets its audio after the recording, as before.
+//!
 //! # Language models
 //!
 //! A plugin that processes text with a language model lists [`CAPABILITY_LLM`]
@@ -120,6 +142,13 @@ use serde_json::{Map, Value};
 
 /// Version of this protocol. Host and plugin compare it in `initialize`.
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Notification from plugin to host with the text of a stream so far.
+pub const TRANSCRIPTION_PARTIAL: &str = "transcription.partial";
+/// Notification from plugin to host that a stream broke off.
+pub const TRANSCRIPTION_INTERRUPTED: &str = "transcription.interrupted";
+/// Request from host to plugin that drops an open stream.
+pub const TRANSCRIPTION_CANCEL: &str = "transcription.cancel";
 
 /// The capability of a plugin that takes [`SETTINGS_UPDATE`].
 pub const CAPABILITY_SETTINGS: &str = "settings";

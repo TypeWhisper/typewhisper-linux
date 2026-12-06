@@ -142,6 +142,8 @@ pub(super) fn refresh(app: &Rc<App>) {
 
 /// Brings everything the managed settings touch up to date.
 fn apply(app: &Rc<App>) {
+    // A dictation's stream stops before anything else changes.
+    super::live::recheck(app);
     app.refresh_pickers();
     app.refresh_model();
     app.refresh_managed_pages();

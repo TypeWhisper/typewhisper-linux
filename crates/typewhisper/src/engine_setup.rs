@@ -78,6 +78,9 @@ pub struct ModelInfo {
     /// What the model does with spoken languages: those of its plugin,
     /// `plugin`, unless it lists its own.
     pub languages: SpokenLanguages,
+    /// Takes the audio while the user speaks, see the plugin protocol's
+    /// section Streaming.
+    pub streams: bool,
 }
 
 impl ModelInfo {
@@ -91,6 +94,7 @@ impl ModelInfo {
             size_bytes: value["sizeBytes"].as_u64().unwrap_or(0),
             installed: value["installed"].as_bool().unwrap_or(false),
             languages: plugin.for_model(value),
+            streams: value["streaming"].as_bool().unwrap_or(false),
         })
     }
 
@@ -1554,6 +1558,7 @@ mod tests {
             size_bytes: 1,
             installed,
             languages: SpokenLanguages::default(),
+            streams: false,
         }
     }
 

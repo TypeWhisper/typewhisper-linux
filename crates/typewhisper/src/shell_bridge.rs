@@ -23,6 +23,8 @@
 //! An extension with `indicator-layout` draws the indicator as the user set it
 //! on Appearance, from `IndicatorLayout`, knows the state `ready` for an
 //! indicator that always shows, and shows `Notice` in a card beside it.
+//! An extension with `live-text` shows the text of a dictation while the user
+//! still speaks, from `LiveText`, in a card between the two.
 //! Each addition keeps protocol version 1: an older extension ignores the new
 //! signals and never calls the new methods.
 
@@ -43,6 +45,8 @@ const CANCEL_KEY: &str = "cancel-key";
 /// The extension's feature for the indicator's layout, the state `ready` and
 /// the notice card.
 const INDICATOR_LAYOUT: &str = "indicator-layout";
+/// The extension's feature for the text of a dictation while it records.
+const LIVE_TEXT: &str = "live-text";
 
 const XML: &str = r#"<node>
   <interface name="com.typewhisper.TypeWhisper.Shell">
@@ -112,6 +116,10 @@ const XML: &str = r#"<node>
       <arg type="s" name="title"/>
       <arg type="s" name="text"/>
       <arg type="u" name="milliseconds"/>
+    </signal>
+    <signal name="LiveText">
+      <arg type="u" name="version"/>
+      <arg type="s" name="text"/>
     </signal>
   </interface>
 </node>"#;
@@ -184,6 +192,13 @@ impl Extension {
 
     fn takes_indicator_layout(&self) -> bool {
         self.has(INDICATOR_LAYOUT)
+    }
+
+    /// Where the text of a dictation goes: only to the extension, by its
+    /// unique bus name, when it names the feature. Other clients on the
+    /// session bus do not get what the user says.
+    fn live_text_destination(&self) -> Option<&str> {
+        self.owner.as_deref().filter(|_| self.has(LIVE_TEXT))
     }
 
     /// The owner named `feature` among its features.
@@ -447,6 +462,26 @@ impl ShellBridge {
         );
     }
 
+    /// Shows the text of the running dictation so far beside the indicator;
+    /// empty text hides it. Only an extension that names the feature gets it.
+    pub fn set_live_text(&self, text: &str) {
+        let Some(destination) = self
+            .extension
+            .borrow()
+            .live_text_destination()
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let _ = self.connection.emit_signal(
+            Some(&destination),
+            PATH,
+            INTERFACE,
+            "LiveText",
+            Some(&(PROTOCOL_VERSION, text).to_variant()),
+        );
+    }
+
     /// Shows `text` in the indicator in place of the waveform or the step,
     /// until the state changes; empty text removes it.
     pub fn set_warning(&self, text: &str) {
@@ -588,6 +623,20 @@ mod tests {
         // An extension from before Appearance draws the indicator as it always did.
         assert!(!extension(&[CANCEL_KEY]).takes_indicator_layout());
         assert!(extension(&[CANCEL_KEY]).takes_cancel_key());
+        // The text of a dictation goes only to the extension that asked.
+        assert_eq!(
+            extension(&[INDICATOR_LAYOUT, LIVE_TEXT]).live_text_destination(),
+            Some(":1.5")
+        );
+        assert_eq!(
+            extension(&[CANCEL_KEY, INDICATOR_LAYOUT]).live_text_destination(),
+            None
+        );
+        let former = Extension {
+            owner: Some(":1.7".to_owned()),
+            features: Some((":1.5".to_owned(), vec![LIVE_TEXT.to_owned()])),
+        };
+        assert_eq!(former.live_text_destination(), None);
     }
 
     #[test]
