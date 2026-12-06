@@ -11,9 +11,10 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::Value;
 use tw_platform::i18n::{n_, tr, tr_with};
-use tw_platform::secrets::SecretError;
+use tw_platform::secrets::{LICENSE_OWNER, SecretError};
 use tw_plugin_host::Origin;
 
+use super::license::{self, Released};
 use super::{App, Phase, installer, usage, workflows};
 use crate::APP_ID;
 use crate::backup::{self, Backup, Category, Mode, Outcome};
@@ -53,6 +54,11 @@ plugins.
 const FLATPAK_COMMAND: &str = "typewhisper";
 const AUTOSTART_REASON: &str =
     n_("TypeWhisper starts when you log in, so the dictation hotkeys work right away.");
+/// An activation that Polar did not end when the data was deleted. Its key
+/// stays in the keyring, so the key entered again takes the same activation.
+const LICENSE_NOT_RELEASED: &str = n_(
+    "The license could not be released on the license server, so this computer's activation stays on your license account. Remove it in Polar's customer portal, or enter the key under License again and deactivate it there.",
+);
 
 pub(super) fn start(app: &Rc<App>) {
     let page = &app.ui.advanced;
@@ -623,12 +629,16 @@ fn confirm_delete(app: &Rc<App>) {
         ));
         return;
     }
-    let dialog = adw::AlertDialog::new(
-        Some(&tr("Delete All Data?")),
-        Some(&tr(
-            "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. To use a license on another computer, deactivate it under License first. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone.",
-        )),
-    );
+    let body = if license::holds_activation(app) {
+        tr(
+            "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone.",
+        )
+    } else {
+        tr(
+            "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone.",
+        )
+    };
+    let dialog = adw::AlertDialog::new(Some(&tr("Delete All Data?")), Some(&body));
     dialog.add_responses(&[
         ("cancel", &tr("Cancel")),
         ("delete", &tr("Delete All Data and Quit")),
@@ -650,9 +660,12 @@ fn confirm_delete(app: &Rc<App>) {
     dialog.present(Some(&app.ui.window.window));
 }
 
-/// Removes the keyring items, Launch at Login and the folders, then quits
-/// at once, so that nothing the app holds is written back. What could not
-/// be removed is told in a desktop notification.
+/// Ends this device's license activations in Polar, removes the keyring
+/// items, Launch at Login and the folders, then quits at once, so that
+/// nothing the app holds is written back. An activation Polar did not end
+/// keeps the license entries in the keyring, as on macOS, so that this
+/// device can still end it. What could not be removed or ended is told in a
+/// desktop notification.
 async fn delete_all_data(app: Rc<App>) {
     if !idle(&app) {
         app.toast(&tr(
@@ -661,9 +674,35 @@ async fn delete_all_data(app: Rc<App>) {
         return;
     }
     set_busy(&app, true);
+    // Shows until the app quits.
+    app.ui
+        .window
+        .toast_until_dismissed(&tr("Deleting all data…"));
     let mut failures = Vec::new();
-    let secrets: Result<(), SecretError> =
-        async { super::secret_store(&app).await?.delete_everything().await }.await;
+    let activated = license::holds_activation(&app);
+    let released = license::release_for_erase(&app).await;
+    let told = match released {
+        Released::All => false,
+        Released::NotAll => true,
+        // The keyring's own error follows; an activation is named only if
+        // the settings knew of one.
+        Released::Unknown => activated,
+    };
+    if told {
+        failures.push(tr(LICENSE_NOT_RELEASED));
+    }
+    let kept: &[&str] = if released == Released::All {
+        &[]
+    } else {
+        &[LICENSE_OWNER]
+    };
+    let secrets: Result<(), SecretError> = async {
+        super::secret_store(&app)
+            .await?
+            .delete_everything(kept)
+            .await
+    }
+    .await;
     if let Err(error) = secrets {
         failures.push(tr_with(
             "The keyring: {error}",

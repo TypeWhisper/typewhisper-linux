@@ -129,6 +129,10 @@ msgstr "润色听写"
 msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
 msgstr "TypeWhisper 会在登录时启动，让听写快捷键立即可用。"
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "The license could not be released on the license server, so this computer's activation stays on your license account. Remove it in Polar's customer portal, or enter the key under License again and deactivate it there."
+msgstr "无法在许可证服务器上释放许可证，因此此电脑的激活仍保留在你的许可证账户中。请在 Polar 的客户门户中将其移除，或在“许可证”中重新输入密钥后将其停用。"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs
 msgid "The dictionary could not be saved: {error}"
@@ -307,12 +311,16 @@ msgid "Delete the data once the dictation and plugin installs are done."
 msgstr "请在听写和插件安装完成后再删除数据。"
 
 #: crates/typewhisper/src/app/backup.rs
-msgid "Delete All Data?"
-msgstr "要删除所有数据吗？"
+msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgstr "TypeWhisper 会先释放此电脑的许可证激活，以便你在另一台电脑上使用该许可证。然后删除此电脑上的历史记录和音频、词典、快捷短语、工作流、设置、插件、已下载和已导入的模型、API 密钥和许可证密钥，并退出。导出的文件、其他设备上的数据以及桌面环境保存的快捷键不受影响。此操作无法撤销。"
 
 #: crates/typewhisper/src/app/backup.rs
-msgid "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. To use a license on another computer, deactivate it under License first. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
-msgstr "TypeWhisper 会删除此电脑上的历史记录和音频、词典、快捷短语、工作流、设置、插件、已下载和已导入的模型、API 密钥和许可证密钥，然后退出。如需在另一台电脑上使用许可证，请先在“许可证”中将其停用。导出的文件、其他设备上的数据以及桌面环境保存的快捷键不受影响。此操作无法撤销。"
+msgid "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgstr "TypeWhisper 会删除此电脑上的历史记录和音频、词典、快捷短语、工作流、设置、插件、已下载和已导入的模型、API 密钥和许可证密钥，然后退出。导出的文件、其他设备上的数据以及桌面环境保存的快捷键不受影响。此操作无法撤销。"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete All Data?"
+msgstr "要删除所有数据吗？"
 
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
@@ -321,6 +329,10 @@ msgstr "取消"
 #: crates/typewhisper/src/app/backup.rs
 msgid "Delete All Data and Quit"
 msgstr "删除所有数据并退出"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Deleting all data…"
+msgstr "正在删除所有数据…"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs

@@ -129,6 +129,10 @@ msgstr "ディクテーションを整える"
 msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
 msgstr "ログイン時に TypeWhisper を起動し、音声入力のショートカットキーをすぐに使えるようにします。"
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "The license could not be released on the license server, so this computer's activation stays on your license account. Remove it in Polar's customer portal, or enter the key under License again and deactivate it there."
+msgstr "ライセンスサーバーでライセンスを解放できなかったため、このコンピューターのアクティベーションはライセンスアカウントに残ります。Polar のカスタマーポータルで削除するか、「ライセンス」でキーをもう一度入力してから解除してください。"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs
 msgid "The dictionary could not be saved: {error}"
@@ -307,12 +311,16 @@ msgid "Delete the data once the dictation and plugin installs are done."
 msgstr "音声入力とプラグインのインストールが終わってからデータを削除してください。"
 
 #: crates/typewhisper/src/app/backup.rs
-msgid "Delete All Data?"
-msgstr "すべてのデータを削除しますか？"
+msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgstr "TypeWhisperは、まずこのコンピューターのライセンスのアクティベーションを解放し、ライセンスを別のコンピューターで使えるようにします。次に、このコンピューター上の履歴と音声、辞書、スニペット、ワークフロー、設定、プラグイン、ダウンロード済みおよび読み込み済みのモデル、APIキー、ライセンスキーを削除して終了します。書き出したファイル、ほかのデバイス上のデータ、デスクトップが保存しているショートカットはそのまま残ります。この操作は取り消せません。"
 
 #: crates/typewhisper/src/app/backup.rs
-msgid "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. To use a license on another computer, deactivate it under License first. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
-msgstr "TypeWhisperは、このコンピューター上の履歴と音声、辞書、スニペット、ワークフロー、設定、プラグイン、ダウンロード済みおよび読み込み済みのモデル、APIキー、ライセンスキーを削除してから終了します。ライセンスを別のコンピューターで使うには、先に「ライセンス」で解除してください。書き出したファイル、ほかのデバイス上のデータ、デスクトップが保存しているショートカットはそのまま残ります。この操作は取り消せません。"
+msgid "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgstr "TypeWhisperは、このコンピューター上の履歴と音声、辞書、スニペット、ワークフロー、設定、プラグイン、ダウンロード済みおよび読み込み済みのモデル、APIキー、ライセンスキーを削除してから終了します。書き出したファイル、ほかのデバイス上のデータ、デスクトップが保存しているショートカットはそのまま残ります。この操作は取り消せません。"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete All Data?"
+msgstr "すべてのデータを削除しますか？"
 
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
@@ -321,6 +329,10 @@ msgstr "キャンセル"
 #: crates/typewhisper/src/app/backup.rs
 msgid "Delete All Data and Quit"
 msgstr "すべてのデータを削除して終了"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Deleting all data…"
+msgstr "すべてのデータを削除中…"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs

@@ -132,6 +132,10 @@ msgstr ""
 msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
 msgstr ""
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "The license could not be released on the license server, so this computer's activation stays on your license account. Remove it in Polar's customer portal, or enter the key under License again and deactivate it there."
+msgstr ""
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs
 msgid "The dictionary could not be saved: {error}"
@@ -310,11 +314,15 @@ msgid "Delete the data once the dictation and plugin installs are done."
 msgstr ""
 
 #: crates/typewhisper/src/app/backup.rs
-msgid "Delete All Data?"
+msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
 msgstr ""
 
 #: crates/typewhisper/src/app/backup.rs
-msgid "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. To use a license on another computer, deactivate it under License first. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgid "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgstr ""
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete All Data?"
 msgstr ""
 
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
@@ -323,6 +331,10 @@ msgstr ""
 
 #: crates/typewhisper/src/app/backup.rs
 msgid "Delete All Data and Quit"
+msgstr ""
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Deleting all data…"
 msgstr ""
 
 #. Leave {error} as it is.
