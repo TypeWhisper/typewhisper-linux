@@ -11,13 +11,13 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Map, Value, json};
 use tw_platform::i18n::{tr, tr_with};
-use tw_platform::playback::{Event, Player};
+use tw_platform::playback::{Event, Playback};
 use tw_platform::recorder::wav::FileId;
 use tw_platform::recorder::{EchoHandling, Options, Outcome, Session, Source, Tracks, lost_text};
 use tw_platform::settings;
@@ -42,6 +42,9 @@ const SESSION_LOOKUP_WAIT: Duration = Duration::from_secs(1);
 /// How long the folder chooser waits to learn whether the folder is there,
 /// to open in it, as one on a network share may not answer.
 const FOLDER_PROBE_WAIT: Duration = Duration::from_millis(250);
+/// The folder in the app's state folder with the marks of recordings whose
+/// file is not closed yet, see [`recorder::mark_unfinished`].
+const UNFINISHED: &str = "recorder-unfinished";
 
 #[derive(Default)]
 pub(super) struct Recorder {
@@ -86,6 +89,8 @@ type Opened = Result<(Session, PathBuf), String>;
 /// be on a network share that does not answer. No other recording starts
 /// meanwhile.
 struct Starting {
+    /// Its session for the local API.
+    id: String,
     opened: Arc<Mutex<Option<Opened>>>,
     /// Ends once the worker is done.
     done: mpsc::Receiver<()>,
@@ -103,7 +108,7 @@ struct Running {
 }
 
 struct Loaded {
-    player: Player,
+    player: Playback,
     path: PathBuf,
     /// The second a seek goes to, until the player got there.
     seeking: Option<f64>,
@@ -200,8 +205,76 @@ pub(super) fn start(app: &Rc<App>) {
         #[upgrade_or_default]
         move || files::paths(&app)
     ));
+    clean_unfinished(app);
     refresh_library(app);
     refresh_live(app);
+}
+
+/// The folder with the marks of recordings whose file is not closed yet.
+fn marks() -> Option<PathBuf> {
+    match tw_platform::state_dir() {
+        Ok(dir) => Some(dir.join(UNFINISHED)),
+        Err(error) => {
+            eprintln!("typewhisper: recorder: no state folder for unfinished recordings: {error}");
+            None
+        }
+    }
+}
+
+/// The recording `id` has its file closed, or none: it is not unfinished.
+fn unmark(id: &str) {
+    if let Some(marks) = marks() {
+        recorder::unmark(&marks, id);
+    }
+}
+
+/// Removes the empty files that an earlier run created for a recording and
+/// could not close, as when it quit while a folder that stopped answering
+/// still created the file. A file with samples stays. A file that cannot be
+/// found or looked at keeps its mark for a later run, as its folder may be
+/// mounted then, until the mark is older than [`recorder::KEEP_MARK`]. On a
+/// worker thread, as that folder may still not answer; the marks are read
+/// now, so that those of this run's recordings are not among them.
+fn clean_unfinished(app: &Rc<App>) {
+    let Some(marks) = marks() else {
+        return;
+    };
+    let left = recorder::unfinished(&marks);
+    if left.is_empty() {
+        return;
+    }
+    let cleaning = gio::spawn_blocking(move || {
+        let mut removed = false;
+        for (id, path) in left {
+            match recorder::remove_if_empty(&path) {
+                Ok(gone) => {
+                    removed |= gone;
+                    recorder::unmark(&marks, &id);
+                }
+                Err(error) => {
+                    let expired = recorder::mark_expired(&marks, &id, SystemTime::now());
+                    eprintln!(
+                        "typewhisper: recorder: cannot look at the unfinished recording {}{}: {error}",
+                        path.display(),
+                        if expired { ", giving up on it" } else { "" }
+                    );
+                    if expired {
+                        recorder::unmark(&marks, &id);
+                    }
+                }
+            }
+        }
+        removed
+    });
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            if let Ok(true) = cleaning.await {
+                refresh_library(&app);
+            }
+        }
+    ));
 }
 
 /// Whether no recording starts, runs or is being saved: the app may then
@@ -227,9 +300,11 @@ pub(super) fn quit(app: &App) {
     let deadline = Instant::now() + QUIT_SAVE_WAIT;
     let left = || deadline.saturating_duration_since(Instant::now());
     // A recording whose file was being created is stopped as soon as it
-    // runs, which leaves no file, as nothing was recorded.
+    // runs, which leaves no file, as nothing was recorded. One whose file is
+    // not created in time stays marked: the next start removes the empty
+    // file that its folder may create once it answers.
     let mut opened = true;
-    let mut session = running.map(|running| running.session);
+    let mut session = running.map(|running| (running.session, running.id));
     if let Some(starting) = starting {
         opened = starting.done.recv_timeout(left()) != Err(mpsc::RecvTimeoutError::Timeout);
         let started = starting
@@ -238,10 +313,17 @@ pub(super) fn quit(app: &App) {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(Ok((started, _))) = started {
-            session = Some(started);
+            session = Some((started, starting.id));
         }
     }
-    let stopped = opened && session.is_none_or(|session| session.stop_within(left()).is_some());
+    let stopped = opened
+        && session.is_none_or(|(session, id)| {
+            let closed = session.stop_within(left()).is_some();
+            if closed {
+                unmark(&id);
+            }
+            closed
+        });
     let closed = stopped
         && closing.is_none_or(|closing| {
             closing.recv_timeout(left()) != Err(mpsc::RecvTimeoutError::Timeout)
@@ -309,7 +391,9 @@ fn handle(app: &Rc<App>, request: Request) {
         Request::Trash(path) => {
             glib::spawn_future_local(trash(Rc::clone(app), path));
         }
-        Request::ShowInFolder(path) => show_in_folder(app, &path),
+        Request::ShowInFolder(path) => {
+            glib::spawn_future_local(show_in_folder(Rc::clone(app), path));
+        }
         Request::ChooseFolder => {
             glib::spawn_future_local(choose_folder(Rc::clone(app)));
         }
@@ -423,12 +507,17 @@ async fn start_recording(
     let opened: Arc<Mutex<Option<Opened>>> = Arc::default();
     let (finished, done) = mpsc::channel::<()>();
     let slot = Arc::clone(&opened);
+    let marked = id.clone();
     let opening = gio::spawn_blocking(move || {
-        let result = open(&folder, &date, &held, options);
+        let result = open(&folder, &date, &held, options, &marked);
         *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
         drop(finished);
     });
-    app.recorder.borrow_mut().starting = Some(Starting { opened, done });
+    app.recorder.borrow_mut().starting = Some(Starting {
+        id: id.clone(),
+        opened,
+        done,
+    });
     refresh_live(app);
     let _ = opening.await;
     // Gone when the app quits meanwhile; the quit stops the recording.
@@ -485,12 +574,28 @@ fn unsaved(error: &str) -> String {
 }
 
 /// Creates the folder and a new file in it, named as on macOS, and starts
-/// recording into it. Runs on a worker thread.
-fn open(folder: &Path, date: &str, held: &[PathBuf], options: Options) -> Opened {
+/// recording into it. The recording is marked as unfinished, under its
+/// session `id`, until its file is closed. Runs on a worker thread.
+fn open(folder: &Path, date: &str, held: &[PathBuf], options: Options, id: &str) -> Opened {
     std::fs::create_dir_all(folder).map_err(|e| unsaved(&e.to_string()))?;
     let path = recorder::new_recording_path(folder, date, held);
-    let session = Session::start(&path, options)?;
-    Ok((session, path))
+    // Marked before the file is created, as a folder that stopped answering
+    // may still create it after the app quit.
+    let marks = marks();
+    if let Some(marks) = &marks
+        && let Err(error) = recorder::mark_unfinished(marks, id, &path)
+    {
+        eprintln!("typewhisper: recorder: cannot mark the recording as unfinished: {error}");
+    }
+    match Session::start(&path, options) {
+        Ok(session) => Ok((session, path)),
+        Err(error) => {
+            if let Some(marks) = &marks {
+                recorder::unmark(marks, id);
+            }
+            Err(error)
+        }
+    }
 }
 
 /// Stops the recording and closes its file on a worker thread; then it goes
@@ -516,8 +621,10 @@ fn stop_recording(app: &Rc<App>) {
     refresh_live(app);
     // The worker starts now, so that a quit that comes before the main loop
     // turns again finds the file being closed and waits for it.
+    let closing_id = id.clone();
     let stopping = gio::spawn_blocking(move || {
         let outcome = session.stop();
+        unmark(&closing_id);
         drop(closed);
         outcome
     });
@@ -646,10 +753,13 @@ fn tick(app: &Rc<App>) -> glib::ControlFlow {
     if !settling && let Some(loaded) = recorder.player.as_mut() {
         loaded.seeking = None;
     }
+    // An end or a failure that came after the event was taken above, as
+    // the player stopped, is taken on the next tick: asked after playing.
     let needed = recorder.running.is_some()
         || recorder.saving.is_some()
         || settling
-        || recorder.player.as_ref().is_some_and(|l| l.player.playing());
+        || recorder.player.as_ref().is_some_and(|l| l.player.playing())
+        || recorder.player.as_ref().is_some_and(|l| l.player.pending());
     if needed {
         glib::ControlFlow::Continue
     } else {
@@ -738,6 +848,9 @@ fn refresh_library(app: &Rc<App>) {
         recorder.reading = Some((folder.clone(), recorder.reads));
         recorder.reads
     };
+    // The folder shows at once; its list says it is being read, until it
+    // was read once.
+    show_library(app);
     let path = folder.clone();
     let listing = gio::spawn_blocking(move || recorder::list(&path));
     glib::spawn_future_local(glib::clone!(
@@ -786,7 +899,8 @@ fn refresh_library(app: &Rc<App>) {
 
 /// Shows the recordings as the folder was last read, with the one that is
 /// recorded and the one that plays. Until the folder chosen now was read,
-/// the list is empty, so that no row stands for a file of another folder.
+/// the list is empty, so that no row stands for a file of another folder,
+/// and says that it is being read.
 fn show_library(app: &App) {
     let (folder, chosen) = folder(app);
     let recorder = app.recorder.borrow();
@@ -810,6 +924,7 @@ fn show_library(app: &App) {
         &Library {
             folder: &folder,
             chosen,
+            loading: !current,
             recording,
             playing,
             error: recorder.list_error.as_deref().filter(|_| current),
@@ -919,8 +1034,10 @@ fn play(app: &Rc<App>, path: PathBuf) {
         .as_ref()
         .is_some_and(|l| l.path == path);
     if !loaded {
+        // The recording played before is let go at once; its thread stops
+        // it once it is free, as its folder may not answer.
         app.recorder.borrow_mut().player = None;
-        match Player::open(&path) {
+        match Playback::open(&path) {
             Ok(player) => {
                 app.recorder.borrow_mut().player = Some(Loaded {
                     player,
@@ -929,7 +1046,10 @@ fn play(app: &Rc<App>, path: PathBuf) {
                 });
             }
             Err(error) => {
-                app.notice(&error);
+                app.notice(&tr_with(
+                    "The recording could not be played: {error}",
+                    &[("error", &error.to_string())],
+                ));
                 return;
             }
         }
@@ -1050,8 +1170,17 @@ async fn trash(app: Rc<App>, path: PathBuf) {
     refresh_library(&app);
 }
 
-fn show_in_folder(app: &App, path: &Path) {
-    let file = gio::File::for_path(path);
+/// Shows the recording in its folder. GTK opens the file for the desktop's
+/// portal on the window's thread, which a folder that does not answer would
+/// hold up: a worker opens it first, as GTK does. Only an open asks a
+/// network folder itself; a look at the file can come from a cache.
+async fn show_in_folder(app: Rc<App>, path: PathBuf) {
+    let probe = path.clone();
+    let looking = gio::spawn_blocking(move || std::fs::File::open(&probe).is_ok());
+    if looking.await.is_err() {
+        return;
+    }
+    let file = gio::File::for_path(&path);
     gtk::FileLauncher::new(Some(&file)).open_containing_folder(
         Some(&app.ui.window.window),
         gio::Cancellable::NONE,
@@ -1064,11 +1193,14 @@ fn show_in_folder(app: &App, path: &Path) {
 }
 
 /// Makes the folder on a worker, as one that does not answer would hold up
-/// the window, and then opens it.
+/// the window, and then opens it. The worker also opens the folder as GTK
+/// will: making a folder that is there can be answered from a cache.
 async fn open_folder(app: Rc<App>) {
     let (folder, _) = folder(&app);
     let made = folder.clone();
-    let making = gio::spawn_blocking(move || std::fs::create_dir_all(&made));
+    let making = gio::spawn_blocking(move || {
+        std::fs::create_dir_all(&made).and_then(|()| std::fs::File::open(&made).map(drop))
+    });
     let Ok(made) = making.await else {
         return;
     };
@@ -1199,9 +1331,12 @@ pub(super) fn api_stop(app: &Rc<App>) -> Response {
     Response::json(200, &json!({"id": id, "status": "finalizing"}))
 }
 
-/// `GET /v1/recorder/status`: a recording runs, also while it is paused.
+/// `GET /v1/recorder/status`: a recording runs, also while it is paused,
+/// and from the moment it starts, while its file is being created, as on
+/// macOS.
 pub(super) fn api_status(app: &App) -> Response {
-    let recording = app.recorder.borrow().running.is_some();
+    let recorder = app.recorder.borrow();
+    let recording = recorder.running.is_some() || recorder.starting.is_some();
     Response::json(200, &json!({"recording": recording}))
 }
 

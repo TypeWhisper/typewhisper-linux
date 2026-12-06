@@ -65,8 +65,8 @@ the codes of the macOS app as well, listed under
 | `GET /v1/dictation/status` | `state` (`idle`, `recording`, `processing`), `is_recording`, `active_model`, and during a dictation `active_workflow` and `active_workflow_id` |
 | `GET /v1/dictation/transcription?id=…` | The session's `status` (`recording`, `processing`, `completed`, `failed`) with its `transcription` or `error`; the last 32 sessions are kept |
 | `POST /v1/recorder/start?mic=…&system_audio=…` | Starts a recording on Recorder, as its Start Recording button does. `mic` and `system_audio` (`true`, `false`, `1` or `0`) override the switches on Recorder for this recording. Returns the session `id` |
-| `POST /v1/recorder/stop` | Stops the recording, also one started on Recorder. Returns the session `id` with `status` `finalizing` |
-| `GET /v1/recorder/status` | `recording`: whether a recording runs, also while it is paused |
+| `POST /v1/recorder/stop` | Stops the recording, also one started on Recorder. Returns the session `id` with `status` `finalizing`. While the recording starts, it answers 409, as on macOS |
+| `GET /v1/recorder/status` | `recording`: whether a recording runs, also while it is paused, and from the moment it starts, as on macOS |
 | `GET /v1/recorder/session?id=…` | The session's `status` (`recording`, `finalizing`, `completed`, `failed`), `output_file` and, when something went wrong, `error`; the last 32 sessions are kept |
 | `GET /v1/workflows` | The enabled workflows that process text: `id`, `name`, `template` |
 | `POST /v1/workflows/run` | Runs a workflow on a text: `{"workflow_id": "…", "text": "…"}`, optionally with `language`. Returns `text`, `workflow_id`, `workflow_name` |
