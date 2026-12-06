@@ -962,3 +962,163 @@ fn removes_a_subject_line_unless_the_fine_tuning_asks_for_one() {
     let summary = workflow("S", "Summary", Template::Summary, Trigger::manual());
     assert_eq!(summary.finished_result("Subject: Hi\n"), "Subject: Hi");
 }
+
+#[test]
+fn reads_and_writes_auto_enter_like_macos() {
+    let mut output = Output::default();
+    assert_eq!(output.auto_enter_mode(), AutoEnter::Never);
+    assert_eq!(
+        serde_json::to_value(&output).unwrap(),
+        json!({"autoEnter": false})
+    );
+
+    // Without a mode, autoEnter decides; a mode wins over it.
+    output.auto_enter = true;
+    assert_eq!(output.auto_enter_mode(), AutoEnter::Always);
+    output.auto_enter_mode_raw = Some("spokenCommand".to_owned());
+    assert_eq!(output.auto_enter_mode(), AutoEnter::SpokenCommand);
+    output.auto_enter_mode_raw = Some("somethingNew".to_owned());
+    assert_eq!(output.auto_enter_mode(), AutoEnter::Always);
+
+    output.set_auto_enter_mode(AutoEnter::Always);
+    assert_eq!(
+        serde_json::to_value(&output).unwrap(),
+        json!({"autoEnter": true, "autoEnterModeRaw": "always"})
+    );
+    output.set_auto_enter_mode(AutoEnter::SpokenCommand);
+    assert_eq!(
+        serde_json::to_value(&output).unwrap(),
+        json!({"autoEnter": false, "autoEnterModeRaw": "spokenCommand"})
+    );
+    output.set_auto_enter_mode(AutoEnter::DuringDictation);
+    assert_eq!(output.auto_enter_mode(), AutoEnter::DuringDictation);
+    assert!(!AutoEnter::DuringDictation.is_available());
+    for mode in AutoEnter::ALL {
+        assert_eq!(AutoEnter::parse(mode.raw()), Some(mode));
+    }
+
+    let mac: Workflow = serde_json::from_value(mac_workflow()).unwrap();
+    assert_eq!(mac.output.auto_enter_mode(), AutoEnter::SpokenCommand);
+}
+
+#[test]
+fn takes_a_spoken_press_enter_off_the_dictation() {
+    let spoken = |text: &str| resolve_auto_enter(text, AutoEnter::SpokenCommand);
+    let asks = |text: &str| EnterRequest {
+        text: text.to_owned(),
+        press_enter: true,
+    };
+    assert_eq!(spoken("Ship it press enter."), asks("Ship it"));
+    assert_eq!(spoken("  Ship it, PRESS Return!  "), asks("Ship it,"));
+    assert_eq!(spoken("Ship it press enter 👍"), asks("Ship it"));
+    assert_eq!(
+        spoken("First line\nsecond line\tpress   enter"),
+        asks("First line\nsecond line")
+    );
+
+    // Only at the end, after other words.
+    for text in [
+        "press enter",
+        "Press enter to continue",
+        "Ship it pressenter",
+        "Ship it press enter now",
+        "",
+    ] {
+        assert_eq!(
+            spoken(text),
+            EnterRequest {
+                text: text.to_owned(),
+                press_enter: false
+            },
+            "{text}"
+        );
+    }
+
+    let text = "Ship it press enter";
+    assert!(!resolve_auto_enter(text, AutoEnter::Never).press_enter);
+    assert!(!resolve_auto_enter(text, AutoEnter::DuringDictation).press_enter);
+    assert_eq!(resolve_auto_enter(text, AutoEnter::Always), asks(text));
+}
+
+#[test]
+fn presses_enter_only_after_text_and_not_after_a_failed_language_model() {
+    let spoken = resolve_auto_enter("Ship it press enter", AutoEnter::SpokenCommand);
+    let mode = AutoEnter::SpokenCommand;
+    assert!(presses_enter_after_inserting(
+        mode,
+        spoken.press_enter,
+        "Ship it.",
+        false
+    ));
+    // A spoken request still counts when the language model failed.
+    assert!(presses_enter_after_inserting(
+        mode,
+        spoken.press_enter,
+        "Ship it",
+        true
+    ));
+    assert!(!presses_enter_after_inserting(
+        mode,
+        spoken.press_enter,
+        " \n",
+        false
+    ));
+    assert!(!presses_enter_after_inserting(
+        mode, false, "Ship it", false
+    ));
+
+    let always = AutoEnter::Always;
+    assert!(presses_enter_after_inserting(always, true, "", false));
+    assert!(!presses_enter_after_inserting(
+        always, true, "Ship it", true
+    ));
+    assert!(!presses_enter_after_inserting(
+        AutoEnter::Never,
+        false,
+        "Ship it",
+        false
+    ));
+}
+
+#[test]
+fn a_shortcut_set_up_on_linux_starts_the_workflow_and_macos_ones_stay() {
+    // macOS hotkeys for the selected text are kept but start nothing here.
+    let mac: Workflow = serde_json::from_value(mac_workflow()).unwrap();
+    assert!(mac.active_trigger().is_some());
+    assert!(mac.trigger.processes_selected_text());
+    assert!(!mac.trigger.starts_dictation_by_shortcut());
+
+    let mut dictation = mac.clone();
+    dictation.trigger.hotkey_behavior = START_DICTATION.to_owned();
+    assert!(dictation.trigger.starts_dictation_by_shortcut());
+
+    let mut trigger = Trigger::manual();
+    trigger.kind = TriggerKind::Hotkey.raw().to_owned();
+    assert!(!trigger.has_values());
+    trigger.set_shortcut(true);
+    assert!(trigger.has_values());
+    assert!(trigger.starts_dictation_by_shortcut());
+    let written = serde_json::to_value(&trigger).unwrap();
+    assert_eq!(written["linuxShortcut"], json!(true));
+    assert_eq!(serde_json::from_value::<Trigger>(written).unwrap(), trigger);
+
+    // Off removes the macOS hotkeys too, as the macOS editor does.
+    let mut both = mac.trigger.clone();
+    both.set_shortcut(true);
+    assert_eq!(both.hotkey_behavior, START_DICTATION);
+    assert_eq!(both.hotkeys.len(), 1);
+    both.set_shortcut(false);
+    assert!(both.hotkeys.is_empty());
+    assert!(!both.has_values());
+    assert!(
+        serde_json::to_value(&both)
+            .unwrap()
+            .get("linuxShortcut")
+            .is_none()
+    );
+
+    // Always and Manual workflows have no shortcut.
+    let mut always = Trigger::always(Vec::new());
+    always.linux_shortcut = true;
+    assert!(!always.starts_dictation_by_shortcut());
+}
