@@ -526,10 +526,6 @@ impl FileTranscriptionPage {
         row.add_prefix(&spinner);
 
         let copy = icon_button("edit-copy-symbolic", &tr("Copy"));
-        copy.update_property(&[gtk::accessible::Property::Label(&tr_with(
-            "Copy the transcript of {file}",
-            &[("file", &item.name)],
-        ))]);
         let export = gtk::MenuButton::builder()
             .icon_name("document-save-symbolic")
             .tooltip_text(tr("Export Transcript"))
@@ -537,15 +533,7 @@ impl FileTranscriptionPage {
             .valign(gtk::Align::Center)
             .build();
         export.add_css_class("flat");
-        export.update_property(&[gtk::accessible::Property::Label(&tr_with(
-            "Export the transcript of {file}",
-            &[("file", &item.name)],
-        ))]);
         let remove = icon_button("window-close-symbolic", &tr("Remove"));
-        remove.update_property(&[gtk::accessible::Property::Label(&tr_with(
-            "Remove {file}",
-            &[("file", &item.name)],
-        ))]);
         // An expander row shows its suffixes in the reverse order.
         row.add_suffix(&remove);
         row.add_suffix(&export);
@@ -561,10 +549,6 @@ impl FileTranscriptionPage {
             .margin_start(12)
             .margin_end(12)
             .build();
-        text.update_property(&[gtk::accessible::Property::Label(&tr_with(
-            "Transcript of {file}",
-            &[("file", &item.name)],
-        ))]);
         row.add_row(&text);
 
         let id = item.id;
@@ -585,7 +569,7 @@ impl FileTranscriptionPage {
         };
         connect(&copy, Request::Copy);
         connect(&remove, Request::Remove);
-        Row {
+        let row = Row {
             id,
             row,
             icon,
@@ -594,11 +578,39 @@ impl FileTranscriptionPage {
             export,
             remove,
             text,
-        }
+        };
+        name_row(&row, &item.name);
+        row
     }
 }
 
+/// Names the row and its controls after the file, also after the file was
+/// renamed, as in Recorder's library.
+fn name_row(row: &Row, name: &str) {
+    row.row.set_title(name);
+    let file = [("file", name)];
+    let label = |widget: &gtk::Widget, label: String| {
+        widget.update_property(&[gtk::accessible::Property::Label(&label)]);
+    };
+    label(
+        row.copy.upcast_ref(),
+        tr_with("Copy the transcript of {file}", &file),
+    );
+    label(
+        row.export.upcast_ref(),
+        tr_with("Export the transcript of {file}", &file),
+    );
+    label(row.remove.upcast_ref(), tr_with("Remove {file}", &file));
+    label(
+        row.text.upcast_ref(),
+        tr_with("Transcript of {file}", &file),
+    );
+}
+
 fn show_row(row: &Row, item: &Item, running: bool) {
+    if row.row.title().as_str() != item.name {
+        name_row(row, &item.name);
+    }
     let (icon, label, css) = match &item.state {
         State::Waiting => ("document-open-recent-symbolic", tr("Waiting"), None),
         State::Loading(_) | State::Transcribing => ("", String::new(), None),

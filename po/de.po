@@ -56,11 +56,6 @@ msgstr "TypeWhisper darf nicht tippen. Erlaube im Dialog der Arbeitsumgebung die
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper darf die Zwischenablage nicht verwenden. Erlaube im Dialog der Arbeitsumgebung den Zugriff auf die Zwischenablage."
 
-#. Leave {error} as it is.
-#: crates/tw-platform/src/playback.rs crates/typewhisper/src/app/recorder.rs
-msgid "The recording could not be played: {error}"
-msgstr "Die Aufnahme konnte nicht abgespielt werden: {error}"
-
 #: crates/tw-platform/src/recorder.rs
 msgid "Turn on the microphone or the system audio to record."
 msgstr "Schalte das Mikrofon oder das Systemaudio ein, um aufzunehmen."
@@ -1127,6 +1122,11 @@ msgstr "Systemstandard"
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "Beim Deinstallieren von {plugin} würde auch {packages} entfernt. Entferne es mit deiner Paketverwaltung."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be played: {error}"
+msgstr "Die Aufnahme konnte nicht abgespielt werden: {error}"
 
 #. Leave {error} and {name} as it is.
 #: crates/typewhisper/src/app/recorder.rs
@@ -4442,6 +4442,10 @@ msgstr "Ordner für automatisches Speichern vergessen"
 msgid "Save Next to the Original File"
 msgstr "Neben der Originaldatei speichern"
 
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr "Entfernen"
+
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Copy the transcript of {file}"
@@ -4451,10 +4455,6 @@ msgstr "Transkript von {file} kopieren"
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Export the transcript of {file}"
 msgstr "Transkript von {file} exportieren"
-
-#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr "Entfernen"
 
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
@@ -5160,6 +5160,10 @@ msgstr "{name} abspielen"
 #: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/status_menu.rs
 msgid "Recording…"
 msgstr "Aufnahme …"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Loading recordings…"
+msgstr "Aufnahmen werden geladen …"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/pages/recorder.rs

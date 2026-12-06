@@ -2,8 +2,8 @@
 //! as on macOS, the list of what the folder holds, and renaming.
 
 use std::ffi::CString;
-use std::io;
-use std::os::unix::ffi::OsStrExt;
+use std::io::{self, Read};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -381,6 +381,69 @@ fn move_by_taking_the_name(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
+/// Marks the recording of the session `id`, whose file at `recording` is
+/// about to be created, as unfinished until [`unmark`]: a file in `marks`
+/// named by the session that holds the recording's path. A mark that an
+/// earlier run left belongs to a recording that run could not close, as
+/// when it quit while a network folder that stopped answering was still
+/// creating the file, which the folder may finish once it answers.
+pub fn mark_unfinished(marks: &Path, id: &str, recording: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(marks)?;
+    // Written whole or not at all, so that a mark never names another file.
+    let new = marks.join(format!(".{id}.new"));
+    std::fs::write(&new, recording.as_os_str().as_bytes())?;
+    std::fs::rename(&new, marks.join(id))
+}
+
+/// The recording of the session `id` has its file closed, or got none.
+pub fn unmark(marks: &Path, id: &str) {
+    let _ = std::fs::remove_file(marks.join(id));
+}
+
+/// The sessions marked in `marks` and the paths of their recordings.
+pub fn unfinished(marks: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(reading) = std::fs::read_dir(marks) else {
+        return Vec::new();
+    };
+    reading
+        .filter_map(Result::ok)
+        .filter_map(|mark| {
+            let id = mark.file_name().into_string().ok()?;
+            if id.starts_with('.') {
+                return None;
+            }
+            let path = std::fs::read(mark.path()).ok()?;
+            let path = PathBuf::from(std::ffi::OsString::from_vec(path));
+            Some((id, path)).filter(|(_, path)| path.is_absolute())
+        })
+        .collect()
+}
+
+/// Removes the file of an unfinished recording at `path` when it holds no
+/// samples: nothing or no more than the start of a header, as a recording's
+/// file has between its creation and its first samples. One with samples
+/// stays, as what it has can be played. Says whether the file was removed.
+pub fn remove_if_empty(path: &Path) -> io::Result<bool> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() || metadata.len() > wav::HEADER_BYTES {
+        return Ok(false);
+    }
+    let mut start = Vec::new();
+    std::fs::File::open(path)?.take(4).read_to_end(&mut start)?;
+    if !b"RIFF".starts_with(&start) {
+        return Ok(false);
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// A length as `1:05` or `1:02:05`.
 pub fn clock(seconds: f64) -> String {
     let total = seconds.max(0.0).floor() as u64;
@@ -654,6 +717,55 @@ mod tests {
         move_new(&free, &from).unwrap();
         assert_eq!(std::fs::read(&from).unwrap(), b"a");
         assert!(!free.exists());
+    }
+
+    #[test]
+    fn unfinished_recordings_without_samples_go() {
+        let dir = folder("unfinished");
+        let marks = dir.join("marks");
+        let empty = dir.join("20261206 - Recording.wav");
+        let started = dir.join("20261206 - Recording 2.wav");
+        let header = dir.join("20261206 - Recording 3.wav");
+        let samples = dir.join("20261206 - Recording 4.wav");
+        let other = dir.join("notes.wav");
+        let gone = dir.join("gone.wav");
+        // Not valid UTF-8, as a folder name can be.
+        let odd = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9.wav"));
+        let mut riff = b"RIFF".to_vec();
+        riff.resize(wav::HEADER_BYTES as usize, 0);
+        std::fs::write(&empty, b"").unwrap();
+        std::fs::write(&started, b"RI").unwrap();
+        std::fs::write(&header, &riff).unwrap();
+        riff.extend_from_slice(&[1, 0, 1, 0]);
+        std::fs::write(&samples, &riff).unwrap();
+        std::fs::write(&other, b"abc").unwrap();
+        std::fs::write(&odd, b"").unwrap();
+        let all = [&empty, &started, &header, &samples, &other, &gone, &odd];
+        for (n, path) in all.iter().enumerate() {
+            mark_unfinished(&marks, &format!("id{n}"), path).unwrap();
+        }
+        let mut left = unfinished(&marks);
+        left.sort();
+        let expected: Vec<(String, PathBuf)> = all
+            .iter()
+            .enumerate()
+            .map(|(n, path)| (format!("id{n}"), (*path).clone()))
+            .collect();
+        assert_eq!(left, expected);
+        let removed: Vec<bool> = left
+            .iter()
+            .map(|(_, path)| remove_if_empty(path).unwrap())
+            .collect();
+        // The empty ones go; one with samples, another file and a missing
+        // one stay as they are.
+        assert_eq!(removed, [true, true, true, false, false, false, true]);
+        assert!(samples.exists() && other.exists());
+        for (id, _) in &left {
+            unmark(&marks, id);
+        }
+        assert!(unfinished(&marks).is_empty());
+        // Nothing half-written is left among the marks.
+        assert_eq!(std::fs::read_dir(&marks).unwrap().count(), 0);
     }
 
     #[test]

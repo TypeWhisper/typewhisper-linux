@@ -56,11 +56,6 @@ msgstr "TypeWhisper 无权输入。请在桌面的对话框中允许远程交互
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper 无权使用剪贴板。请在桌面的对话框中允许访问剪贴板。"
 
-#. Leave {error} as it is.
-#: crates/tw-platform/src/playback.rs crates/typewhisper/src/app/recorder.rs
-msgid "The recording could not be played: {error}"
-msgstr "无法播放录音：{error}"
-
 #: crates/tw-platform/src/recorder.rs
 msgid "Turn on the microphone or the system audio to record."
 msgstr "请打开麦克风或系统音频以进行录音。"
@@ -1124,6 +1119,11 @@ msgstr "系统默认"
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "卸载 {plugin} 也会移除 {packages}。请使用软件包管理器将其移除。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be played: {error}"
+msgstr "无法播放录音：{error}"
 
 #. Leave {error} and {name} as it is.
 #: crates/typewhisper/src/app/recorder.rs
@@ -4438,6 +4438,10 @@ msgstr "取消自动保存文件夹"
 msgid "Save Next to the Original File"
 msgstr "保存到原始文件旁边"
 
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr "移除"
+
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Copy the transcript of {file}"
@@ -4447,10 +4451,6 @@ msgstr "复制 {file} 的转录"
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Export the transcript of {file}"
 msgstr "导出 {file} 的转录"
-
-#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr "移除"
 
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
@@ -5156,6 +5156,10 @@ msgstr "播放 {name}"
 #: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/status_menu.rs
 msgid "Recording…"
 msgstr "录音中…"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Loading recordings…"
+msgstr "正在加载录音…"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/pages/recorder.rs
