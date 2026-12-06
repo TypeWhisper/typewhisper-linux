@@ -42,6 +42,23 @@ impl Player {
         // Audio only: a recording has no pictures, and nothing should open a
         // video window for a file that has some.
         playbin.set_property_from_str("flags", "audio+soft-volume");
+        // The stream carries the mark of TypeWhisper's own sound, as in
+        // History, so that a dictation's ducking leaves it as it is. The
+        // sinks of PulseAudio and PipeWire take it as a stream property.
+        playbin.connect("element-setup", false, |values| {
+            let element = values.get(1).and_then(|v| v.get::<gst::Element>().ok());
+            if let Some(element) = element
+                && element
+                    .find_property("stream-properties")
+                    .is_some_and(|p| p.value_type() == gst::Structure::static_type())
+            {
+                let properties = gst::Structure::builder("properties")
+                    .field(crate::sound::STREAM_MARKER, "1")
+                    .build();
+                element.set_property("stream-properties", properties);
+            }
+            None
+        });
         let bus = playbin
             .bus()
             .ok_or_else(|| failed("playbin has no bus".into()))?;
