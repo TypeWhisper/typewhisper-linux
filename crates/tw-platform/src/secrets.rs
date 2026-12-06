@@ -242,6 +242,24 @@ impl SecretStore {
         }
         Ok(())
     }
+
+    /// Removes every secret of the app, the license keys too, for "Delete
+    /// All Data". Items of other apps have another schema and stay.
+    pub async fn delete_everything(&self) -> Result<(), SecretError> {
+        match &self.backend {
+            Backend::Keyring(keyring) => {
+                unlock(keyring).await?;
+                keyring
+                    .delete(&[(oo7::XDG_SCHEMA_ATTRIBUTE, SCHEMA)])
+                    .await?;
+            }
+            Backend::Memory(secrets, locked) => {
+                locked.store(false, Ordering::Relaxed);
+                memory(secrets).clear();
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The file that `oo7::Keyring::new` keeps the keyring in inside Flatpak,
@@ -425,6 +443,21 @@ mod tests {
             assert!(store.delete_all(LICENSE_OWNER).await.is_err());
             assert!(store.delete_all(" com.typewhisper.license").await.is_err());
             assert_eq!(store.load_all(LICENSE_OWNER).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn deleting_everything_takes_the_license_keys_too() {
+        let store = SecretStore::in_memory();
+        async_io::block_on(async {
+            store.store(TEST_PLUGIN, "api-key", "one").await.unwrap();
+            store
+                .store(LICENSE_OWNER, "polar-license", "{}")
+                .await
+                .unwrap();
+            store.delete_everything().await.unwrap();
+            assert!(store.load_all(TEST_PLUGIN).await.unwrap().is_empty());
+            assert!(store.load_all(LICENSE_OWNER).await.unwrap().is_empty());
         });
     }
 

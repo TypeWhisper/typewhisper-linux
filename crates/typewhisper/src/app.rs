@@ -2,6 +2,7 @@
 //! transcription to insertion.
 
 mod appearance;
+mod backup;
 mod discover;
 mod feedback;
 mod files;
@@ -915,6 +916,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     license::start(&app);
     managed::start(&app);
     http_api::start(&app);
+    backup::start(&app);
     add_show_page(&app);
     // A plugin's page opens once the plugins are found.
     if let Some(page) = restart_page.filter(|page| window::plugin_of(page).is_none()) {

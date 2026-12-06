@@ -21,6 +21,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Long recordings take a while on a CPU.
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// A settings backup with a long history, as on macOS.
+const BACKUP_TIMEOUT: Duration = Duration::from_secs(300);
 /// The command that runs the tool in the Flatpak.
 const FLATPAK_COMMAND: &str = "flatpak run com.typewhisper.TypeWhisper";
 
@@ -28,18 +30,20 @@ const FLATPAK_COMMAND: &str = "flatpak run com.typewhisper.TypeWhisper";
 /// help.
 const CLI_OPTIONS: [&str; 5] = ["--port", "--api-token", "--json", "--help", "-h"];
 /// The commands, `help` and the one the completion scripts call.
-const COMMANDS: [&str; 7] = [
+const COMMANDS: [&str; 9] = [
     "transcribe",
     "status",
     "models",
     "dictation",
+    "export",
+    "import",
     "completions",
     "help",
     "__complete",
 ];
 /// Commands of the macOS and Windows tools that need what this app does not
 /// have yet.
-const NOT_YET: [&str; 6] = ["history", "last", "export", "import", "audio", "profiles"];
+const NOT_YET: [&str; 4] = ["history", "last", "audio", "profiles"];
 
 /// Whether the arguments ask for the command line tool rather than the app.
 /// The app's own options, such as `--background`, `--page` and `--version`,
@@ -165,6 +169,8 @@ struct Options {
     await_download: bool,
     no_corrections: bool,
     workflow: Option<String>,
+    /// `import --replace`.
+    replace: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -196,6 +202,7 @@ impl Options {
                 "--json" => options.json = true,
                 "--await-download" => options.await_download = true,
                 "--no-corrections" => options.no_corrections = true,
+                "--replace" => options.replace = true,
                 "--port" => {
                     let port = value(name)?;
                     options.port = Some(
@@ -251,6 +258,13 @@ impl Options {
             }
             "completions" => p.len() == 1,
             "__complete" => p.len() == 1,
+            "export" if p.len() != 1 => {
+                return Err("export requires exactly one output file.".into());
+            }
+            "import" if p.len() != 1 => {
+                return Err("import requires exactly one input file.".into());
+            }
+            "export" | "import" => true,
             command if NOT_YET.contains(&command) => {
                 return Err(format!(
                     "'{command}' is not available in TypeWhisper for Linux yet."
@@ -281,6 +295,7 @@ impl Options {
                 "--no-corrections",
             ]),
             "dictation" if action == Some("start") => allowed.push("--workflow"),
+            "import" => allowed.push("--replace"),
             "__complete" => allowed.push("--engine"),
             _ => {}
         }
@@ -341,6 +356,8 @@ fn execute(options: &Options) -> Result<String, Failure> {
             transcribe(&client, options).map(|result| format_transcription(&result, json))
         }
         "dictation" => dictation(&client, options),
+        "export" => export(&client, options),
+        "import" => import(&client, options).map(|result| format_import(&result, json)),
         _ => unreachable!("validated"),
     }
 }
@@ -399,6 +416,18 @@ impl Client {
         body: Option<(&str, &[u8])>,
         timeout: Duration,
     ) -> Result<Value, Failure> {
+        let body = self.send_for_bytes(method, path, body, timeout)?;
+        serde_json::from_slice(&body).map_err(|_| Failure::Invalid)
+    }
+
+    /// [`Client::send`], for the body as the app sent it.
+    fn send_for_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, Failure> {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
         let connection = Failure::Connection(self.port);
         let mut stream =
@@ -430,8 +459,8 @@ impl Client {
             return Err(Failure::Invalid);
         }
         let (status, body) = parse_response(&answer).ok_or(Failure::Invalid)?;
-        let value = serde_json::from_slice::<Value>(body).ok();
         if !(200..300).contains(&status) {
+            let value = serde_json::from_slice::<Value>(body).ok();
             let message = value
                 .as_ref()
                 .and_then(|v| v["error"]["message"].as_str())
@@ -439,7 +468,7 @@ impl Client {
                 .to_owned();
             return Err(Failure::Server { status, message });
         }
-        value.ok_or(Failure::Invalid)
+        Ok(body.to_vec())
     }
 }
 
@@ -591,6 +620,157 @@ fn multipart(boundary: &str, audio: &[u8], filename: &str, fields: &[(&str, Stri
     }
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     body
+}
+
+/// `export <file>`: the backup as the app writes it, into the file or, for
+/// `-`, to stdout, which is the way out of the Flatpak's sandbox.
+fn export(client: &Client, options: &Options) -> Result<String, Failure> {
+    let target = &options.positionals[0];
+    let backup = client.send_for_bytes("GET", "/v1/settings/export", None, BACKUP_TIMEOUT)?;
+    if serde_json::from_slice::<Value>(&backup).is_err() {
+        return Err(Failure::Invalid);
+    }
+    if target == "-" {
+        let mut stdout = io::stdout().lock();
+        stdout
+            .write_all(&backup)
+            .and_then(|()| stdout.flush())
+            .map_err(|e| Failure::Input(e.to_string()))?;
+        return Ok(String::new());
+    }
+    let path = std::path::absolute(target).map_err(|e| Failure::Input(e.to_string()))?;
+    if let Err(error) = tw_platform::files::write_private(&path, &backup) {
+        let mut message = format!("{}: {error}", path.display());
+        if sandbox::in_flatpak() {
+            message.push_str(&format!(
+                "\nThe Flatpak cannot write files outside its sandbox. Write the backup to stdout instead:\n  {FLATPAK_COMMAND} export - > {}",
+                shell_quote(target)
+            ));
+        }
+        return Err(Failure::Input(message));
+    }
+    Ok(if options.json {
+        pretty(&json!({"file": path.display().to_string(), "bytes": backup.len()}))
+    } else {
+        format!("Exported settings to {}", path.display())
+    })
+}
+
+/// `import <file>`: the backup in the file or, for `-`, on stdin.
+fn import(client: &Client, options: &Options) -> Result<Value, Failure> {
+    let source = &options.positionals[0];
+    let backup = if source == "-" {
+        let mut backup = Vec::new();
+        io::stdin()
+            .lock()
+            .take(MAX_BODY as u64 + 1)
+            .read_to_end(&mut backup)
+            .map_err(|e| Failure::Input(e.to_string()))?;
+        if backup.is_empty() {
+            return Err(Failure::Input("No data received from stdin.".into()));
+        }
+        backup
+    } else {
+        let path = Path::new(source);
+        if !path.is_file() {
+            let mut message = format!("File not found: {source}");
+            if sandbox::in_flatpak() {
+                message.push_str(&format!(
+                    "\nThe Flatpak cannot read files outside its sandbox. Pass the backup on stdin instead:\n  {FLATPAK_COMMAND} import - < {}",
+                    shell_quote(source)
+                ));
+            }
+            return Err(Failure::Input(message));
+        }
+        std::fs::read(path).map_err(|e| Failure::Input(format!("{source}: {e}")))?
+    };
+    if backup.len() > MAX_BODY {
+        return Err(Failure::Input(format!(
+            "The backup is larger than {} MiB.",
+            MAX_BODY / (1024 * 1024)
+        )));
+    }
+    let mode = if options.replace { "replace" } else { "merge" };
+    client.send(
+        "POST",
+        &format!("/v1/settings/import?mode={mode}"),
+        Some(("application/json", &backup)),
+        BACKUP_TIMEOUT,
+    )
+}
+
+/// The result of an import, in the lines of the macOS tool.
+fn format_import(result: &Value, json: bool) -> String {
+    if json || !result.is_object() {
+        return pretty(result);
+    }
+    let n = |key: &str| result[key].as_u64().unwrap_or(0);
+    let mut lines = vec![
+        format!(
+            "Workflows: {} imported, {} updated, {} skipped",
+            n("workflowsImported"),
+            n("workflowsUpdated"),
+            n("workflowsSkipped")
+        ),
+        format!(
+            "Dictionary: {} imported, {} skipped",
+            n("dictionaryImported"),
+            n("dictionarySkipped")
+        ),
+        format!(
+            "Snippets: {} imported, {} skipped",
+            n("snippetsImported"),
+            n("snippetsSkipped")
+        ),
+        format!(
+            "Prompt Actions: {} imported, {} updated, {} skipped",
+            n("promptActionsImported"),
+            n("promptActionsUpdated"),
+            n("promptActionsSkipped")
+        ),
+        format!(
+            "Profiles: {} imported, {} updated, {} skipped",
+            n("profilesImported"),
+            n("profilesUpdated"),
+            n("profilesSkipped")
+        ),
+        format!(
+            "Hotkeys: {} applied, {} skipped",
+            n("hotkeysApplied"),
+            n("hotkeysSkipped")
+        ),
+        format!(
+            "Plugins: {} installed, {} skipped",
+            n("pluginsInstalled"),
+            n("pluginsSkipped")
+        ),
+        format!(
+            "History: {} imported, {} skipped as duplicates, {} skipped by retention",
+            n("historyImported"),
+            n("historySkippedAsDuplicate"),
+            n("historySkippedByRetention")
+        ),
+        format!("Preferences: {} applied", n("preferencesApplied")),
+    ];
+    if n("historySkippedUnreadableDestination") > 0 {
+        lines.push(format!(
+            "Warning: {} history entries were skipped because the existing history could not be read.",
+            n("historySkippedUnreadableDestination")
+        ));
+    }
+    if result["updateChannelApplied"] == true {
+        lines.push("Update channel applied".into());
+    }
+    if result["pluginsRegistryFetchFailed"] == true {
+        lines.push(
+            "Warning: The plugin marketplace could not be reached; some plugins may have been skipped."
+                .into(),
+        );
+    }
+    if n("preferencesApplied") > 0 {
+        lines.push("Restart TypeWhisper for the preferences to take effect.".into());
+    }
+    lines.join("\n")
 }
 
 fn dictation(client: &Client, options: &Options) -> Result<String, Failure> {
@@ -779,7 +959,7 @@ Without a command, {command} opens TypeWhisper. Its options:
   --statistics             Open Statistics
   --dictionary             Open Dictionary
   --snippets               Open Snippets
-  --sync-backup            Open History & Sync
+  --sync-backup            Open Backup & Restore under Advanced
   --history [<id>]         Open History, or the entry with this ID
   --setup                  Open the setup wizard
   --account                Show About TypeWhisper
@@ -794,6 +974,8 @@ Commands:
   dictation start          Start a dictation that inserts its text
   dictation stop|status    Stop the dictation or show its state
   dictation result <id>    Get a dictation session result
+  export <file>            Export a settings backup as JSON (- for stdout)
+  import <file>            Import all settings from a JSON backup (- for stdin)
   completions <shell>      Print a completion script for bash, zsh or fish
 
 Global options:
@@ -805,6 +987,10 @@ Global options:
 
 Dictation options:
   --workflow <id>          Run this workflow on the dictation, whatever its trigger
+
+Import options:
+  --replace                Overwrite workflows with the same name (default: only
+                           add new items)
 
 Transcribe options:
   --language <code>        Source language (e.g. en, de)
@@ -828,9 +1014,12 @@ Examples:
         usage.push_str(&format!(
             "  {command} transcribe - < recording.wav
   {command} transcribe - --language de --json < recording.wav
+  {command} export - > typewhisper-settings.json
+  {command} import - --replace < typewhisper-settings.json
   {command} completions bash > ~/.local/share/bash-completion/completions/typewhisper
 
-The Flatpak cannot read files outside its sandbox, so audio comes on stdin.
+The Flatpak cannot read or write files outside its sandbox, so audio and
+backups go through stdin and stdout.
 For a shorter command, add this alias to your shell's startup file:
   alias typewhisper='{FLATPAK_COMMAND}'
 "
@@ -843,6 +1032,8 @@ For a shorter command, add this alias to your shell's startup file:
   {command} transcribe - < audio.wav
   cat audio.wav | {command} transcribe -
   {command} dictation start
+  {command} export typewhisper-settings.json
+  {command} import typewhisper-settings.json --replace
   {command} completions fish > ~/.config/fish/completions/typewhisper.fish
 "
         ));
@@ -916,7 +1107,7 @@ _typewhisper() {
     case "$cmd" in
         "")
             if [[ "$cur" != -* ]]; then
-                COMPREPLY=($(compgen -W "transcribe status models dictation completions" -- "$cur"))
+                COMPREPLY=($(compgen -W "transcribe status models dictation export import completions" -- "$cur"))
                 return 0
             fi
             opts="$opts --background --settings --page --dashboard --statistics --dictionary --snippets --sync-backup --history --setup --account --files --transcribe-file"
@@ -931,6 +1122,10 @@ _typewhisper() {
         dictation)
             if [[ "$cur" != -* && $npos -eq 0 ]]; then COMPREPLY=($(compgen -W "start stop status result" -- "$cur")); return 0; fi
             [[ "${positionals[0]}" == start ]] && opts="$opts --workflow"
+            ;;
+        export|import)
+            [[ "$cmd" == import ]] && opts="$opts --replace"
+            if [[ "$cur" != -* && $npos -eq 0 ]]; then _typewhisper_files; return 0; fi
             ;;
         completions)
             if [[ "$cur" != -* && $npos -eq 0 ]]; then COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur")); fi
@@ -1005,6 +1200,8 @@ _typewhisper() {
           'status:Show server status'
           'models:List available models'
           'dictation:Start, stop or check a dictation'
+          'export:Export a settings backup as JSON'
+          'import:Import all settings from a JSON backup'
           'completions:Print a shell completion script'
         )
         _describe -t commands 'typewhisper command' commands
@@ -1018,7 +1215,7 @@ _typewhisper() {
         '--statistics:Open Statistics'
         '--dictionary:Open Dictionary'
         '--snippets:Open Snippets'
-        '--sync-backup:Open History & Sync'
+        '--sync-backup:Open Backup & Restore under Advanced'
         '--history:Open History, or the entry with the ID that follows'
         '--setup:Open the setup wizard'
         '--account:Show About TypeWhisper'
@@ -1058,6 +1255,10 @@ _typewhisper() {
         return
       fi
       [[ ${positionals[1]} == start ]] && opts+=('--workflow:Workflow ID')
+      ;;
+    export|import)
+      [[ $cmd == import ]] && opts+=('--replace:Overwrite workflows with the same name')
+      if [[ $cur != -* && ${#positionals} -eq 0 ]]; then _files; return; fi
       ;;
     completions)
       if [[ $cur != -* && ${#positionals} -eq 0 ]]; then compadd bash zsh fish; fi
@@ -1151,7 +1352,7 @@ complete -c typewhisper -n '__typewhisper_at' -l dashboard -d 'Open Home'
 complete -c typewhisper -n '__typewhisper_at' -l statistics -d 'Open Statistics'
 complete -c typewhisper -n '__typewhisper_at' -l dictionary -d 'Open Dictionary'
 complete -c typewhisper -n '__typewhisper_at' -l snippets -d 'Open Snippets'
-complete -c typewhisper -n '__typewhisper_at' -l sync-backup -d 'Open History & Sync'
+complete -c typewhisper -n '__typewhisper_at' -l sync-backup -d 'Open Backup & Restore under Advanced'
 complete -c typewhisper -n '__typewhisper_at' -l history -d 'Open History, or the entry with the ID that follows'
 complete -c typewhisper -n '__typewhisper_at' -l setup -d 'Open the setup wizard'
 complete -c typewhisper -n '__typewhisper_at' -l account -d 'Show About TypeWhisper'
@@ -1162,6 +1363,8 @@ complete -c typewhisper -n '__typewhisper_at' -a transcribe -d 'Transcribe an au
 complete -c typewhisper -n '__typewhisper_at' -a status -d 'Show server status'
 complete -c typewhisper -n '__typewhisper_at' -a models -d 'List available models'
 complete -c typewhisper -n '__typewhisper_at' -a dictation -d 'Start, stop or check a dictation'
+complete -c typewhisper -n '__typewhisper_at' -a export -d 'Export a settings backup as JSON'
+complete -c typewhisper -n '__typewhisper_at' -a import -d 'Import all settings from a JSON backup'
 complete -c typewhisper -n '__typewhisper_at' -a completions -d 'Print a shell completion script'
 
 complete -c typewhisper -n '__typewhisper_at transcribe' -F
@@ -1181,6 +1384,9 @@ complete -c typewhisper -n '__typewhisper_at dictation' -a stop -d 'Stop the dic
 complete -c typewhisper -n '__typewhisper_at dictation' -a status -d 'Show the dictation state'
 complete -c typewhisper -n '__typewhisper_at dictation' -a result -d 'Get a dictation session result'
 complete -c typewhisper -n '__typewhisper_sub dictation start' -l workflow -x -d 'Workflow ID'
+
+complete -c typewhisper -n '__typewhisper_at export; or __typewhisper_at import' -F
+complete -c typewhisper -n '__typewhisper_cmd import' -l replace -d 'Overwrite workflows with the same name'
 
 complete -c typewhisper -n '__typewhisper_at completions' -a 'bash zsh fish'
 "#;
@@ -1331,6 +1537,10 @@ mod tests {
             .positionals[0],
             "result"
         );
+        let o = options(&["import", "backup.json", "--replace"]);
+        assert_eq!(o.positionals, ["backup.json"]);
+        assert!(o.replace);
+        assert_eq!(options(&["export", "-"]).positionals, ["-"]);
     }
 
     #[test]
@@ -1347,9 +1557,20 @@ mod tests {
             &["history"],
             &["nonsense"],
             &["transcribe", "--unknown"],
+            &["export", "a.json", "--replace"],
+            &["import", "a.json", "b.json"],
         ] {
             assert!(parse(args).is_err(), "{args:?}");
         }
+        // The messages of the macOS tool.
+        assert_eq!(
+            parse(&["export"]),
+            Err("export requires exactly one output file.".into())
+        );
+        assert_eq!(
+            parse(&["import", "--replace"]),
+            Err("import requires exactly one input file.".into())
+        );
     }
 
     #[test]
@@ -1385,6 +1606,33 @@ mod tests {
             ["base", "large-v3"]
         );
         assert!(complete_ids(&models, "models", Some("groq")).is_empty());
+        let result = json!({
+            "workflowsImported": 2, "workflowsUpdated": 1, "workflowsSkipped": 0,
+            "dictionaryImported": 3, "dictionarySkipped": 1,
+            "snippetsImported": 0, "snippetsSkipped": 2,
+            "promptActionsImported": 0, "promptActionsUpdated": 0, "promptActionsSkipped": 1,
+            "profilesImported": 0, "profilesUpdated": 0, "profilesSkipped": 1,
+            "hotkeysApplied": 0, "hotkeysSkipped": 2,
+            "pluginsInstalled": 0, "pluginsSkipped": 2,
+            "historyImported": 5, "historySkippedAsDuplicate": 1,
+            "historySkippedByRetention": 4, "historySkippedUnreadableDestination": 0,
+            "preferencesApplied": 17, "updateChannelApplied": false,
+            "pluginsRegistryFetchFailed": false,
+        });
+        assert_eq!(
+            format_import(&result, false),
+            "Workflows: 2 imported, 1 updated, 0 skipped\n\
+             Dictionary: 3 imported, 1 skipped\n\
+             Snippets: 0 imported, 2 skipped\n\
+             Prompt Actions: 0 imported, 0 updated, 1 skipped\n\
+             Profiles: 0 imported, 0 updated, 1 skipped\n\
+             Hotkeys: 0 applied, 2 skipped\n\
+             Plugins: 0 installed, 2 skipped\n\
+             History: 5 imported, 1 skipped as duplicates, 4 skipped by retention\n\
+             Preferences: 17 applied\n\
+             Restart TypeWhisper for the preferences to take effect."
+        );
+        assert_eq!(format_import(&result, true), pretty(&result));
     }
 
     #[test]
@@ -1440,6 +1688,64 @@ mod tests {
         let request = server.join().unwrap();
         assert!(request.starts_with("GET /v1/dictation/status HTTP/1.1\r\n"));
         assert!(request.contains("Authorization: Bearer secret\r\n"));
+
+        // A backup goes as the app wrote it; an import as the file is.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for answer in [
+                &b"{\"b\": 1.0, \"a\": 2}"[..],
+                b"{\"preferencesApplied\": 0}",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                // The head, then as much body as it announces.
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let read = stream.read(&mut buffer).unwrap();
+                    request.extend_from_slice(&buffer[..read]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text
+                            .lines()
+                            .find_map(|l| l.strip_prefix("Content-Length: "))
+                            .map_or(0, |l| l.parse::<usize>().unwrap());
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).into_owned());
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                    answer.len()
+                );
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(answer).unwrap();
+            }
+            requests
+        });
+        let dir = std::env::temp_dir().join(format!("tw-cli-backup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("backup.json");
+        let client = Client { port, token: None };
+        let mut o = options(&["export", file.to_str().unwrap()]);
+        assert_eq!(
+            export(&client, &o),
+            Ok(format!("Exported settings to {}", file.display()))
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"{\"b\": 1.0, \"a\": 2}");
+        o.command = "import".into();
+        o.replace = true;
+        assert_eq!(import(&client, &o), Ok(json!({"preferencesApplied": 0})));
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("GET /v1/settings/export HTTP/1.1\r\n"));
+        assert!(requests[1].starts_with("POST /v1/settings/import?mode=replace HTTP/1.1\r\n"));
+        assert!(requests[1].ends_with("\r\n\r\n{\"b\": 1.0, \"a\": 2}"));
+        o.positionals = vec![dir.join("missing.json").display().to_string()];
+        assert!(matches!(import(&client, &o), Err(Failure::Input(_))));
+        let _ = std::fs::remove_dir_all(dir);
 
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = closed.local_addr().unwrap().port();
