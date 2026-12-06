@@ -248,7 +248,7 @@ pub fn record(seconds: f32) -> Result<Vec<f32>, String> {
 }
 
 /// The level of the last chunk of `samples`, from 0 to 1.
-fn level_of(samples: &[f32]) -> f32 {
+pub(crate) fn level_of(samples: &[f32]) -> f32 {
     if samples.is_empty() {
         return 0.0;
     }
@@ -276,7 +276,7 @@ impl LevelMeter {
         f32::from_bits(self.0.load(Ordering::Relaxed))
     }
 
-    fn set(&self, level: f32) {
+    pub(crate) fn set(&self, level: f32) {
         self.0.store(level.to_bits(), Ordering::Relaxed);
     }
 }

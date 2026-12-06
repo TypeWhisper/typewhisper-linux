@@ -19,7 +19,8 @@
     "--talk-name=org.kde.keyboard",
     "--system-talk-name=org.freedesktop.login1",
     "--talk-name=org.mpris.MediaPlayer2.*",
-    "--filesystem=xdg-run/at-spi"
+    "--filesystem=xdg-run/at-spi",
+    "--filesystem=xdg-documents/TypeWhisper Recordings:create"
   ],
   "add-extensions": {
     "com.typewhisper.TypeWhisper.Plugin": {

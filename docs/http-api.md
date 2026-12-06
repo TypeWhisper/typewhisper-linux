@@ -64,6 +64,10 @@ the codes of the macOS app as well, listed under
 | `POST /v1/dictation/stop` | Stops the recording, also one a hotkey started |
 | `GET /v1/dictation/status` | `state` (`idle`, `recording`, `processing`), `is_recording`, `active_model`, and during a dictation `active_workflow` and `active_workflow_id` |
 | `GET /v1/dictation/transcription?id=…` | The session's `status` (`recording`, `processing`, `completed`, `failed`) with its `transcription` or `error`; the last 32 sessions are kept |
+| `POST /v1/recorder/start?mic=…&system_audio=…` | Starts a recording on Recorder, as its Start Recording button does. `mic` and `system_audio` (`true`, `false`, `1` or `0`) override the switches on Recorder for this recording. Returns the session `id` |
+| `POST /v1/recorder/stop` | Stops the recording, also one started on Recorder. Returns the session `id` with `status` `finalizing` |
+| `GET /v1/recorder/status` | `recording`: whether a recording runs, also while it is paused |
+| `GET /v1/recorder/session?id=…` | The session's `status` (`recording`, `finalizing`, `completed`, `failed`), `output_file` and `error`; the last 32 sessions are kept |
 | `GET /v1/workflows` | The enabled workflows that process text: `id`, `name`, `template` |
 | `POST /v1/workflows/run` | Runs a workflow on a text: `{"workflow_id": "…", "text": "…"}`, optionally with `language`. Returns `text`, `workflow_id`, `workflow_name` |
 | `GET /v1/llm/models` | The language models of the enabled plugins that the managed settings offer: `provider_id`, `provider_name`, `model_id`, `name`, `ready` |
@@ -97,6 +101,9 @@ Where this app differs from the others:
   accepted and has no effect yet.
 - As on macOS, transcriptions are not saved to History; dictations started
   through the API are, as those of the hotkeys.
+- A recorder session has no `text`: the recording goes to File Transcription
+  when "Send to File Transcription" is on, and the session is `completed` once
+  its file is saved. `GET /v1/recorder/recordings` is missing.
 - GStreamer reads the audio, as on File Transcription: every audio and video
   format its installed plugins read, whatever the file's extension. macOS
   refuses a local file whose extension it does not list. Audio that cannot be

@@ -14,6 +14,7 @@ mod managed;
 mod microphone;
 mod packages;
 mod preroll;
+mod recorder;
 mod setup;
 mod support;
 mod text_processing;
@@ -172,6 +173,7 @@ struct Ui {
     recovery: RecoveryPage,
     hotkeys: HotkeysPage,
     files: FileTranscriptionPage,
+    recorder: crate::pages::recorder::RecorderPage,
     history: HistoryPage,
     statistics: Rc<StatisticsPage>,
     advanced: AdvancedPage,
@@ -349,6 +351,8 @@ struct App {
     appearance: RefCell<appearance::Appearance>,
     /// The files on File Transcription and the batch that transcribes them.
     files: RefCell<files::Files>,
+    /// The recording on Recorder, its folder and its player.
+    recorder: RefCell<recorder::Recorder>,
     /// The settings an administrator manages, and what they allow.
     managed: RefCell<managed::Managed>,
     /// History and the usage statistics.
@@ -622,6 +626,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         vocabulary,
         appearance: RefCell::new(appearance::Appearance::new()),
         files: RefCell::default(),
+        recorder: RefCell::default(),
         managed: RefCell::new(managed),
         usage: usage::Usage::new(&data_dir),
         workflows: RefCell::default(),
@@ -883,6 +888,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             {
                 eprintln!("typewhisper: the recording did not stop in time; quitting anyway");
             }
+            recorder::quit(&app);
             feedback::quit(&app);
             http_api::quit(&app);
             if app.state.borrow().kwin_script
@@ -911,6 +917,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
     general::start(&app);
     appearance::start(&app);
     files::start(&app);
+    recorder::start(&app);
     discover::start(&app, restart_page);
     license::start(&app);
     managed::start(&app);
@@ -1105,6 +1112,7 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
     let recovery = RecoveryPage::new();
     let hotkeys = HotkeysPage::new();
     let files = FileTranscriptionPage::new();
+    let recorder = crate::pages::recorder::RecorderPage::new();
     let history = HistoryPage::new();
     let statistics = StatisticsPage::new();
     let advanced = AdvancedPage::new();
@@ -1124,6 +1132,7 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
             (window::RECOVERY, recovery.page.clone().upcast()),
             (window::HOTKEYS, hotkeys.page.clone().upcast()),
             (window::FILE_TRANSCRIPTION, files.page.clone().upcast()),
+            (window::RECORDER, recorder.page.clone().upcast()),
             (window::HISTORY, history.page.clone().upcast()),
             (window::STATISTICS, statistics.page.clone().upcast()),
             (window::ADVANCED, advanced.page.clone().upcast()),
@@ -1144,6 +1153,7 @@ fn build_ui(application: &adw::Application, vocabulary: &vocabulary::Vocabulary)
         recovery,
         hotkeys,
         files,
+        recorder,
         history,
         statistics,
         advanced,

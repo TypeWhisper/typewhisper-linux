@@ -1,0 +1,494 @@
+//! The Recorder: the microphone and the system audio, mixed or on separate
+//! channels, into a WAV file, as on macOS. Linux records the system audio
+//! from the monitor of the default output, which PipeWire and PulseAudio
+//! offer as a source like a microphone.
+//!
+//! Each source has a thread that reads its stream; a writer thread mixes
+//! what both delivered and writes it as it comes, sealing the file every
+//! second. A pause ends the streams, as on Windows, so the microphone is
+//! free meanwhile; resuming opens them again and the file goes on without a
+//! gap. A source that fails leaves its channel silent while the other goes
+//! on; once all have failed, the recording ends by itself.
+
+mod mix;
+mod stream;
+pub mod wav;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crate::audio::LevelMeter;
+use crate::i18n::{tr, tr_with};
+use mix::Mixer;
+use stream::{DEFAULT_MONITOR, Input};
+use wav::WavWriter;
+
+/// The rate of the Recorder's files, as on macOS.
+pub const RATE: u32 = 48_000;
+/// The files are stereo, as on macOS: separate tracks need two channels.
+pub const CHANNELS: u16 = 2;
+/// The longest recording, a little below what a WAV file can hold at this
+/// rate: 6 hours.
+pub const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
+/// The longest a source's thread waits for the audio server at a time, so
+/// that a pause or a stop ends its stream soon.
+const POLL: Duration = Duration::from_millis(50);
+/// How often the writer mixes what came.
+const TICK: Duration = Duration::from_millis(100);
+/// How often the writer puts the sizes in the file's header.
+const SEAL_EVERY: Duration = Duration::from_secs(1);
+
+/// How the sources share the file's channels. The macOS values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tracks {
+    /// Both sources on both channels.
+    #[default]
+    Mixed,
+    /// The microphone left, the system audio right.
+    Separate,
+}
+
+impl Tracks {
+    pub const ALL: [Tracks; 2] = [Tracks::Mixed, Tracks::Separate];
+
+    pub fn raw(self) -> &'static str {
+        match self {
+            Tracks::Mixed => "mixed",
+            Tracks::Separate => "separate",
+        }
+    }
+
+    pub fn from_raw(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.raw() == raw)
+    }
+}
+
+/// How much echo handling turns the microphone down while the system audio
+/// is loud, in mixed recordings. The macOS values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EchoHandling {
+    #[default]
+    Aggressive,
+    Medium,
+    Off,
+}
+
+impl EchoHandling {
+    pub const ALL: [EchoHandling; 3] = [
+        EchoHandling::Aggressive,
+        EchoHandling::Medium,
+        EchoHandling::Off,
+    ];
+
+    pub fn raw(self) -> &'static str {
+        match self {
+            EchoHandling::Aggressive => "aggressive",
+            EchoHandling::Medium => "medium",
+            EchoHandling::Off => "off",
+        }
+    }
+
+    pub fn from_raw(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.raw() == raw)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Microphone,
+    SystemAudio,
+}
+
+/// What a recording records.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Options {
+    /// The microphone, as a PulseAudio source name or `Some(None)` for the
+    /// default input; `None` without the microphone.
+    pub microphone: Option<Option<String>>,
+    /// The system audio, from the monitor of the default output.
+    pub system_audio: bool,
+    pub tracks: Tracks,
+    pub echo: EchoHandling,
+}
+
+/// A recording that was saved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub path: PathBuf,
+    pub seconds: f64,
+}
+
+/// How a recording ended.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// The file, unless nothing was recorded; then it was removed.
+    pub saved: Option<Saved>,
+    /// Why it ended before it was stopped, or what went wrong with its file.
+    pub problem: Option<String>,
+}
+
+/// What the threads of a recording share.
+struct Shared {
+    mixer: Mutex<Mixer>,
+    microphone_level: LevelMeter,
+    system_level: LevelMeter,
+    /// The frames in the file.
+    frames: AtomicU64,
+    paused: AtomicBool,
+    /// The recording ended by itself; [`Session::stop`] returns why.
+    ended: AtomicBool,
+    /// The sources whose stream failed in this segment, and why.
+    lost: Mutex<Vec<(Source, String)>>,
+}
+
+impl Shared {
+    fn mixer(&self) -> MutexGuard<'_, Mixer> {
+        self.mixer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lost(&self) -> MutexGuard<'_, Vec<(Source, String)>> {
+        self.lost.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The stream of `source` failed: its channel is silent from here on
+    /// in this segment.
+    fn lose(&self, source: Source, error: String) {
+        self.mixer().fail(source);
+        self.lost().push((source, error));
+    }
+
+    fn level(&self, source: Source) -> &LevelMeter {
+        match source {
+            Source::Microphone => &self.microphone_level,
+            Source::SystemAudio => &self.system_level,
+        }
+    }
+}
+
+enum Command {
+    Pause,
+    Resume,
+    Stop,
+}
+
+/// A running recording. Dropping it stops it, as [`Session::stop`] does.
+pub struct Session {
+    shared: Arc<Shared>,
+    commands: mpsc::Sender<Command>,
+    writer: Option<JoinHandle<Outcome>>,
+}
+
+impl Session {
+    /// Creates the file at `path`, which must not exist yet, and starts
+    /// recording into it. The sources open on threads of their own; one that
+    /// cannot be opened shows in [`Session::lost`].
+    pub fn start(path: &Path, options: Options) -> Result<Self, String> {
+        if options.microphone.is_none() && !options.system_audio {
+            return Err(tr("Turn on the microphone or the system audio to record."));
+        }
+        let writer = WavWriter::create(path, RATE, CHANNELS).map_err(|e| {
+            tr_with(
+                "The recording could not be saved: {error}",
+                &[("error", &e.to_string())],
+            )
+        })?;
+        let shared = Arc::new(Shared {
+            mixer: Mutex::new(Mixer::new(
+                options.microphone.is_some(),
+                options.system_audio,
+                options.tracks,
+                options.echo,
+            )),
+            microphone_level: LevelMeter::default(),
+            system_level: LevelMeter::default(),
+            frames: AtomicU64::new(0),
+            paused: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            lost: Mutex::default(),
+        });
+        let (commands, inbox) = mpsc::channel();
+        let path = path.to_owned();
+        let engine = Arc::clone(&shared);
+        let started = std::thread::Builder::new()
+            .name("tw-rec-writer".into())
+            .spawn(move || write(&engine, &inbox, writer, &path, &options));
+        match started {
+            Ok(writer) => Ok(Self {
+                shared,
+                commands,
+                writer: Some(writer),
+            }),
+            Err(error) => Err(tr_with(
+                "Could not start the recorder: {error}",
+                &[("error", &error.to_string())],
+            )),
+        }
+    }
+
+    /// Ends the streams; the microphone is free until [`Session::resume`].
+    pub fn pause(&self) {
+        let _ = self.commands.send(Command::Pause);
+    }
+
+    /// Opens the streams again and goes on where the pause began.
+    pub fn resume(&self) {
+        let _ = self.commands.send(Command::Resume);
+    }
+
+    pub fn paused(&self) -> bool {
+        self.shared.paused.load(Ordering::Acquire)
+    }
+
+    /// The length of what is in the file.
+    pub fn seconds(&self) -> f64 {
+        self.shared.frames.load(Ordering::Relaxed) as f64 / f64::from(RATE)
+    }
+
+    pub fn level(&self, source: Source) -> f32 {
+        self.shared.level(source).level()
+    }
+
+    /// The sources whose stream failed since the recording started or
+    /// resumed, and why. Their channel is silent meanwhile.
+    pub fn lost(&self) -> Vec<(Source, String)> {
+        self.shared.lost().clone()
+    }
+
+    /// The recording ended by itself, as when every source failed or it
+    /// reached [`LONGEST`]. [`Session::stop`] says why.
+    pub fn ended(&self) -> bool {
+        self.shared.ended.load(Ordering::Acquire)
+    }
+
+    /// Stops the recording and closes its file. Waits for the threads, a
+    /// moment, and for the file to reach the disk, so call it from a worker
+    /// thread.
+    pub fn stop(mut self) -> Outcome {
+        self.finish()
+    }
+
+    fn finish(&mut self) -> Outcome {
+        let _ = self.commands.send(Command::Stop);
+        self.writer
+            .take()
+            .and_then(|writer| writer.join().ok())
+            .unwrap_or_else(|| Outcome {
+                saved: None,
+                problem: Some(tr("The recorder stopped unexpectedly.")),
+            })
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.writer.is_some() {
+            let _ = self.finish();
+        }
+    }
+}
+
+/// The threads that read the sources between a start or resume and the
+/// next pause or stop.
+struct Segment {
+    running: Arc<AtomicBool>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Segment {
+    fn start(shared: &Arc<Shared>, options: &Options) -> Self {
+        let running = Arc::new(AtomicBool::new(true));
+        let mut threads = Vec::new();
+        let sources = [
+            options
+                .microphone
+                .as_ref()
+                .map(|source| (Source::Microphone, source.clone())),
+            options
+                .system_audio
+                .then(|| (Source::SystemAudio, Some(DEFAULT_MONITOR.to_owned()))),
+        ];
+        for (source, name) in sources.into_iter().flatten() {
+            let reader = Arc::clone(shared);
+            let flag = Arc::clone(&running);
+            let spawned = std::thread::Builder::new()
+                .name("tw-rec-source".into())
+                .spawn(move || read(&reader, source, name.as_deref(), &flag));
+            match spawned {
+                Ok(thread) => threads.push(thread),
+                Err(error) => shared.lose(source, error.to_string()),
+            }
+        }
+        Self { running, threads }
+    }
+
+    /// Ends the streams and waits for their threads, which let go of the
+    /// audio server within [`POLL`].
+    fn end(self) {
+        self.running.store(false, Ordering::Release);
+        for thread in self.threads {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Reads `source` into the mixer until the segment ends or its stream fails.
+fn read(shared: &Shared, source: Source, name: Option<&str>, running: &AtomicBool) {
+    let wanted = || running.load(Ordering::Acquire);
+    let stream_name = match source {
+        Source::Microphone => "Recorder Microphone",
+        Source::SystemAudio => "Recorder System Audio",
+    };
+    let result = (|| {
+        let Some(mut input) = Input::open(name, stream_name, mix::channels(source), &wanted)?
+        else {
+            return Ok(());
+        };
+        let mut samples = Vec::with_capacity(4096);
+        while wanted() {
+            samples.clear();
+            input.read(&mut samples)?;
+            if !samples.is_empty() {
+                shared.level(source).set(crate::audio::level_of(&samples));
+                shared.mixer().push(source, &samples);
+            }
+        }
+        Ok::<(), String>(())
+    })();
+    shared.level(source).set(0.0);
+    if let Err(error) = result {
+        shared.lose(source, error);
+    }
+}
+
+/// Why a source's channel is silent.
+pub fn lost_text(source: Source, error: &str) -> String {
+    match source {
+        Source::Microphone => tr_with("The microphone stopped: {error}", &[("error", error)]),
+        Source::SystemAudio => tr_with("The system audio stopped: {error}", &[("error", error)]),
+    }
+}
+
+/// Why a recording ended before it was stopped.
+enum Ending {
+    /// Every source failed.
+    Lost(Vec<(Source, String)>),
+    TooLong,
+    /// The file could not be written.
+    Unwritable(String),
+}
+
+impl Ending {
+    fn text(&self) -> String {
+        match self {
+            Ending::Lost(lost) => lost
+                .iter()
+                .map(|(source, error)| lost_text(*source, error))
+                .collect::<Vec<_>>()
+                .join(" "),
+            Ending::TooLong => tr("The recording reached 6 hours and stopped."),
+            Ending::Unwritable(error) => tr_with(
+                "The recording could not be saved: {error}",
+                &[("error", error)],
+            ),
+        }
+    }
+}
+
+/// The writer: mixes what the sources delivered, writes it and seals the
+/// file, and carries out the commands, until a stop or until it ends by
+/// itself.
+fn write(
+    shared: &Arc<Shared>,
+    commands: &mpsc::Receiver<Command>,
+    mut file: WavWriter,
+    path: &Path,
+    options: &Options,
+) -> Outcome {
+    let longest = LONGEST.as_secs() * u64::from(RATE);
+    let mut segment = Some(Segment::start(shared, options));
+    let mut frames = Vec::new();
+    let mut sealed = Instant::now();
+    // Mixes and writes; `flush` takes what only some sources delivered.
+    let mut drain = |file: &mut WavWriter, flush: bool| -> Result<(), Ending> {
+        frames.clear();
+        shared.mixer().take(&mut frames, flush);
+        let room = (longest - file.frames().min(longest)) as usize * usize::from(CHANNELS);
+        frames.truncate(room);
+        file.write(&frames)
+            .map_err(|e| Ending::Unwritable(e.to_string()))?;
+        shared.frames.store(file.frames(), Ordering::Relaxed);
+        Ok(())
+    };
+    let ending = loop {
+        let command = match commands.recv_timeout(TICK) {
+            Ok(command) => Some(command),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Command::Stop),
+        };
+        let stop = matches!(command, Some(Command::Stop));
+        if (stop || matches!(command, Some(Command::Pause)))
+            && let Some(running) = segment.take()
+        {
+            running.end();
+            if let Err(ending) = drain(&mut file, true) {
+                break Some(ending);
+            }
+            shared.paused.store(!stop, Ordering::Release);
+        }
+        if stop {
+            break None;
+        }
+        if matches!(command, Some(Command::Resume)) && segment.is_none() {
+            shared.mixer().restart();
+            shared.lost().clear();
+            segment = Some(Segment::start(shared, options));
+            shared.paused.store(false, Ordering::Release);
+        }
+        if segment.is_some() {
+            let all_failed = shared.mixer().all_failed();
+            if let Err(ending) = drain(&mut file, all_failed) {
+                break Some(ending);
+            }
+            if all_failed {
+                break Some(Ending::Lost(shared.lost().clone()));
+            }
+            if file.frames() >= longest {
+                break Some(Ending::TooLong);
+            }
+        }
+        if sealed.elapsed() >= SEAL_EVERY {
+            if let Err(error) = file.seal() {
+                break Some(Ending::Unwritable(error.to_string()));
+            }
+            sealed = Instant::now();
+        }
+    };
+    if let Some(running) = segment.take() {
+        running.end();
+    }
+    let recorded = file.frames();
+    let closed = file.finish();
+    shared.ended.store(true, Ordering::Release);
+    let problem = match (ending, closed) {
+        (Some(ending), _) => Some(ending.text()),
+        (None, Err(error)) => Some(Ending::Unwritable(error.to_string()).text()),
+        (None, Ok(())) => None,
+    };
+    if recorded == 0 {
+        let _ = std::fs::remove_file(path);
+        return Outcome {
+            saved: None,
+            problem: problem.or_else(|| Some(tr("Nothing was recorded."))),
+        };
+    }
+    Outcome {
+        saved: Some(Saved {
+            path: path.to_owned(),
+            seconds: recorded as f64 / f64::from(RATE),
+        }),
+        problem,
+    }
+}

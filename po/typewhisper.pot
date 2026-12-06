@@ -21,12 +21,12 @@ msgstr ""
 msgid "Recording failed: {error}"
 msgstr ""
 
-#: crates/tw-platform/src/audio.rs
+#: crates/tw-platform/src/audio.rs crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
 msgid "The recorder stopped unexpectedly."
 msgstr ""
 
 #. Leave {error} as it is.
-#: crates/tw-platform/src/audio.rs
+#: crates/tw-platform/src/audio.rs crates/tw-platform/src/recorder.rs
 msgid "Could not start the recorder: {error}"
 msgstr ""
 
@@ -54,6 +54,38 @@ msgstr ""
 
 #: crates/tw-platform/src/insert.rs
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/playback.rs crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be played: {error}"
+msgstr ""
+
+#: crates/tw-platform/src/recorder.rs
+msgid "Turn on the microphone or the system audio to record."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be saved: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/recorder.rs
+msgid "The microphone stopped: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/recorder.rs
+msgid "The system audio stopped: {error}"
+msgstr ""
+
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording reached 6 hours and stopped."
+msgstr ""
+
+#: crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
+msgid "Nothing was recorded."
 msgstr ""
 
 #: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
@@ -107,7 +139,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/recorder.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr ""
 
@@ -364,7 +396,7 @@ msgid "Export Transcript"
 msgstr ""
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/files.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/recorder.rs
 msgid "The file dialog could not be opened: {error}"
 msgstr ""
 
@@ -786,7 +818,26 @@ msgstr ""
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr ""
 
-#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be renamed: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be moved to the Trash: {error}"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The folder could not be opened: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/app/recorder.rs
+msgid "Choose the folder for new recordings."
+msgstr ""
+
+#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Recording"
 msgstr ""
 
@@ -884,7 +935,7 @@ msgstr ""
 msgid "This deletes all history stored on this computer. This cannot be undone."
 msgstr ""
 
-#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
 msgstr ""
 
@@ -929,7 +980,7 @@ msgstr ""
 msgid "Default Language Model"
 msgstr ""
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Off"
 msgstr ""
 
@@ -941,7 +992,7 @@ msgstr ""
 msgid "Low"
 msgstr ""
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/server_profiles.rs
 msgid "Medium"
 msgstr ""
 
@@ -989,7 +1040,7 @@ msgstr ""
 msgid "New Workflow"
 msgstr ""
 
-#: crates/typewhisper/src/app/workflow_editor.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Name"
 msgstr ""
 
@@ -1065,7 +1116,7 @@ msgstr ""
 msgid "Language Model"
 msgstr ""
 
-#: crates/typewhisper/src/app/workflow_editor.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Output Format"
 msgstr ""
 
@@ -1771,7 +1822,7 @@ msgstr ""
 msgid "Remove API key"
 msgstr ""
 
-#: crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
+#: crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
 msgid "Transcription"
 msgstr ""
 
@@ -1904,7 +1955,7 @@ msgstr ""
 msgid "Export as…"
 msgstr ""
 
-#: crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Play"
 msgstr ""
 
@@ -2085,7 +2136,7 @@ msgstr ""
 msgid "The keys reach other apps until the hotkeys are resumed."
 msgstr ""
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Resume"
 msgstr ""
 
@@ -3291,7 +3342,7 @@ msgstr ""
 msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
 msgstr ""
 
-#: crates/typewhisper/src/pages/appearance.rs
+#: crates/typewhisper/src/pages/appearance.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Position"
 msgstr ""
 
@@ -3423,7 +3474,7 @@ msgstr ""
 msgid "Import…"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs
 msgid "More"
 msgstr ""
 
@@ -3835,7 +3886,7 @@ msgstr ""
 msgid "Auto-save folder"
 msgstr ""
 
-#: crates/typewhisper/src/pages/file_transcription.rs
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Select Folder…"
 msgstr ""
 
@@ -4174,7 +4225,7 @@ msgstr ""
 msgid "Test Microphone"
 msgstr ""
 
-#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
 msgid "Microphone"
 msgstr ""
 
@@ -4473,6 +4524,188 @@ msgstr ""
 msgid "Commercial license active"
 msgstr ""
 
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Ready to record"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "System Audio"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Start Recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Pause"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Stop Recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "The microphone set on Dictation"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "What plays on the default output, such as the other side of a call"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Track Mode"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Echo Handling"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Turns the microphone down while the system audio is loud"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "WAV · 48 kHz stereo"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Audio Sources"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Affects only TypeWhisper recordings and transcriptions, not your live meeting microphone."
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Send to File Transcription"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "After each recording, File Transcription opens with it, ready to transcribe."
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Save new recordings to"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Use Default"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Select the folder for new recordings"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Open Folder"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Open the recordings folder"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Recordings Folder"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Recordings lists the recordings in this folder. Changing the folder leaves earlier recordings where they are."
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Stop Playback"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "No recordings yet"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/recovery.rs
+msgid "Recordings"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Paused"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Saving…"
+msgstr ""
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Pause {name}"
+msgstr ""
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Play {name}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/status_menu.rs
+msgid "Recording…"
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "The folder could not be read: {error}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Transcribe"
+msgstr ""
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Transcribe {name}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Rename…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Show in Folder"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Move to Trash"
+msgstr ""
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "More for {name}"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Mixed"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Separate (Mic L / System R)"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Aggressive"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Rename Recording"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Rename"
+msgstr ""
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Move “{name}” to the Trash?"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "You can restore it from the Trash in your file manager."
+msgstr ""
+
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"
 msgstr ""
@@ -4490,10 +4723,6 @@ msgid "The last three successful dictations are also kept for up to 24 hours so 
 msgstr ""
 
 #: crates/typewhisper/src/pages/recovery.rs
-msgid "Recordings"
-msgstr ""
-
-#: crates/typewhisper/src/pages/recovery.rs
 msgid "Transcribe uses the engine and the spoken language set on Dictation."
 msgstr ""
 
@@ -4507,10 +4736,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Recent successful dictation"
-msgstr ""
-
-#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/spoken_language.rs
-msgid "Transcribe"
 msgstr ""
 
 #. Leave {date} as it is.
@@ -4893,6 +5118,26 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/workflows.rs
 msgid "Edit"
+msgstr ""
+
+#: crates/typewhisper/src/recorder.rs
+msgid "Enter a name."
+msgstr ""
+
+#: crates/typewhisper/src/recorder.rs
+msgid "A name cannot contain “/”."
+msgstr ""
+
+#: crates/typewhisper/src/recorder.rs
+msgid "A name cannot start with a dot."
+msgstr ""
+
+#: crates/typewhisper/src/recorder.rs
+msgid "This name is too long."
+msgstr ""
+
+#: crates/typewhisper/src/recorder.rs
+msgid "A recording with this name already exists."
 msgstr ""
 
 #: crates/typewhisper/src/recovery.rs
@@ -5338,10 +5583,6 @@ msgstr ""
 
 #: crates/typewhisper/src/sounds.rs
 msgid "Default"
-msgstr ""
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Recording…"
 msgstr ""
 
 #: crates/typewhisper/src/status_menu.rs

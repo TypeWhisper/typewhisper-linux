@@ -18,6 +18,7 @@ pub const DICTATION: &str = "dictation";
 pub const RECOVERY: &str = "recovery";
 pub const HOTKEYS: &str = "hotkeys";
 pub const FILE_TRANSCRIPTION: &str = "file-transcription";
+pub const RECORDER: &str = "recorder";
 pub const HISTORY: &str = "history";
 pub const STATISTICS: &str = "statistics";
 pub const ADVANCED: &str = "advanced";
@@ -52,7 +53,7 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
             n_("File Transcription"),
             "text-x-generic-symbolic",
         ),
-        ("recorder", n_("Recorder"), "media-record-symbolic"),
+        (RECORDER, n_("Recorder"), "media-record-symbolic"),
         ("speakers", n_("Speakers"), "avatar-default-symbolic"),
     ],
     &[
