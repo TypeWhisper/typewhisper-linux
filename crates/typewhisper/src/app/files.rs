@@ -1186,11 +1186,19 @@ async fn configure_and_load(
     if takes_settings {
         let configured =
             configure_plugin(app, &spec.engine, Arc::clone(plugin), Some(&spec.model)).await?;
-        if !configured.configured {
+        if lacks_setup(&spec.engine, configured.configured) {
             return Err(CallError::NeedsKey);
         }
     }
     load_model(&spec.engine, Arc::clone(plugin), spec.model.clone()).await
+}
+
+/// Whether the plugin's answer to its settings keeps files from loading the
+/// model. The OpenAI-compatible engine answers for the profile Dictation
+/// chose, which may not be the files' one; loading the files' profile checks
+/// that one and names it when it lacks a server or a model.
+fn lacks_setup(engine: &InstalledPlugin, configured: bool) -> bool {
+    !configured && !is_server_engine(engine)
 }
 
 /// Stopping waits for the process to exit, so it happens off the main
@@ -1696,6 +1704,30 @@ mod tests {
             not_ready_text(&engine, &status),
             "An API key is required for transcription."
         );
+    }
+
+    #[test]
+    fn a_server_profile_for_files_is_checked_when_it_loads() {
+        let engine = |id: &str, locality: &str| InstalledPlugin {
+            manifest: serde_json::from_value(json!({
+                "id": id, "name": id,
+                "version": "1.0.0", "protocolVersion": 1, "minHostVersion": "0.1.0",
+                "executable": "bin/plugin", "categories": ["transcription"],
+                "locality": locality, "architectures": ["x64", "arm64"]
+            }))
+            .unwrap(),
+            dir: id.into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        };
+        // Its answer is about Dictation's profile, so it stops nothing.
+        let server = engine(tw_openai_compatible::PLUGIN_ID, "configurable");
+        assert!(!lacks_setup(&server, false));
+        assert!(!lacks_setup(&server, true));
+        // A cloud engine without its key does not load.
+        let groq = engine("com.typewhisper.groq", "cloud");
+        assert!(lacks_setup(&groq, false));
+        assert!(!lacks_setup(&groq, true));
     }
 
     #[test]
