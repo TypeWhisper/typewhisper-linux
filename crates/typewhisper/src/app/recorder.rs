@@ -6,7 +6,8 @@
 //! transcript, through the app's `add-files` action that `typewhisper
 //! <files>` and Open With use too.
 
-use std::collections::VecDeque;
+use std::cell::RefCell;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -35,6 +36,9 @@ const SETTLE: Duration = Duration::from_millis(300);
 const KEPT_SESSIONS: usize = 32;
 /// How long the quit waits for the Recorder's file to be closed.
 const QUIT_SAVE_WAIT: Duration = Duration::from_secs(10);
+/// How long `GET /v1/recorder/session` waits to learn whether its
+/// recording is still where it was, as the folder may not answer.
+const SESSION_LOOKUP_WAIT: Duration = Duration::from_secs(1);
 /// How long the folder chooser waits to learn whether the folder is there,
 /// to open in it, as one on a network share may not answer.
 const FOLDER_PROBE_WAIT: Duration = Duration::from_millis(250);
@@ -68,6 +72,9 @@ pub(super) struct Recorder {
     reads: u64,
     /// The list is read again once that read is done.
     read_again: bool,
+    /// The sessions of the local API whose file is being looked for on a
+    /// worker thread, which a folder that does not answer holds.
+    looking: Rc<RefCell<HashSet<String>>>,
     sessions: VecDeque<ApiSession>,
 }
 
@@ -937,17 +944,20 @@ fn play(app: &Rc<App>, path: PathBuf) {
 /// answer would hold up the window, and then follows it to its new name.
 async fn rename(app: Rc<App>, path: PathBuf, name: String) {
     let held = files::paths(&app);
+    // The sessions of the local API with this file; one that starts
+    // meanwhile may take its old name.
+    let sessions = sessions_of(&app, &path);
     let from = path.clone();
     let renaming = gio::spawn_blocking(move || recorder::rename(&from, &name, &held));
     let Ok(result) = renaming.await else {
         return;
     };
     match result {
-        Ok(renamed) => moved(&app, &path, &renamed),
+        Ok(renamed) => moved(&app, &path, &renamed, &sessions),
         Err(failed) => match failed.moved_to {
             // It could not keep its name either and went to a free one.
             Some(kept) => {
-                moved(&app, &path, &kept);
+                moved(&app, &path, &kept, &sessions);
                 let name = kept
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -969,7 +979,7 @@ async fn rename(app: Rc<App>, path: PathBuf, name: String) {
 /// The recording at `from` is at `to` now: the player reads the same file
 /// under its new name, File Transcription has it under that name, and so
 /// does its session of the local API.
-fn moved(app: &App, from: &Path, to: &Path) {
+fn moved(app: &App, from: &Path, to: &Path, sessions: &[String]) {
     if to == from {
         return;
     }
@@ -981,12 +991,23 @@ fn moved(app: &App, from: &Path, to: &Path) {
             loaded.path = to.to_owned();
         }
         for session in &mut recorder.sessions {
-            if session.output_file.as_deref() == Some(from) {
+            if sessions.contains(&session.id) && session.output_file.as_deref() == Some(from) {
                 session.output_file = Some(to.to_owned());
             }
         }
     }
     files::renamed(app, from, to);
+}
+
+/// The sessions of the local API whose file is at `path`.
+fn sessions_of(app: &App, path: &Path) -> Vec<String> {
+    app.recorder
+        .borrow()
+        .sessions
+        .iter()
+        .filter(|s| s.output_file.as_deref() == Some(path))
+        .map(|s| s.id.clone())
+        .collect()
 }
 
 async fn trash(app: Rc<App>, path: PathBuf) {
@@ -1215,14 +1236,29 @@ pub(super) async fn api_session(app: &App, request: &ApiRequest) -> Response {
     };
     // A file manager may have moved the recording, and a later one may
     // have taken its name: only the recording's own file is named. Looked
-    // at on a worker thread, as the folder may not answer.
+    // at on a worker thread and only so long, as the folder may not answer;
+    // a session whose earlier look still waits is not looked at again, so
+    // that polls do not hold more workers.
     let output_file = match (output_file, file) {
         (Some(path), Some(file)) => {
-            let at = path.clone();
-            let ours = gio::spawn_blocking(move || FileId::at(&at) == Some(file))
-                .await
-                .unwrap_or(false);
-            ours.then_some(path)
+            let looking = Rc::clone(&app.recorder.borrow().looking);
+            if looking.borrow().contains(&id) {
+                None
+            } else {
+                looking.borrow_mut().insert(id.clone());
+                let at = path.clone();
+                let worker = gio::spawn_blocking(move || FileId::at(&at) == Some(file));
+                let done = id.clone();
+                // Runs on until the worker answers, also once this request
+                // stopped waiting.
+                let lookup = glib::spawn_future_local(async move {
+                    let ours = worker.await.unwrap_or(false);
+                    looking.borrow_mut().remove(&done);
+                    ours
+                });
+                let ours = glib::future_with_timeout(SESSION_LOOKUP_WAIT, lookup).await;
+                matches!(ours, Ok(Ok(true))).then_some(path)
+            }
         }
         (output_file, _) => output_file,
     };
