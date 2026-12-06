@@ -3765,6 +3765,10 @@ msgid "5 seconds"
 msgstr "5 segundos"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "not ready"
+msgstr "no listo"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Style"
 msgstr "Estilo"
 
@@ -3881,12 +3885,16 @@ msgid "Minimal shows only the right side."
 msgstr "Mínimo solo muestra el lado derecho."
 
 #: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "La vista previa en vivo se ejecuta en este motor, mientras que la transcripción final sigue usando tu motor de dictado. Un motor local rápido evita solicitudes de red adicionales mientras hablas."
-
-#: crates/typewhisper/src/pages/appearance.rs
 msgid "The chosen engine is not installed, so no preview is shown."
 msgstr "El motor elegido no está instalado, así que no se muestra ninguna vista previa."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "El motor elegido está desactivado o no funciona en este equipo, así que no se muestra ninguna vista previa."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "La vista previa en vivo se ejecuta en este motor, mientras que la transcripción final sigue usando tu motor de dictado. Un motor local rápido evita solicitudes de red adicionales mientras hablas."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
@@ -3895,6 +3903,10 @@ msgstr "Tu motor de dictado no tiene transmisión en vivo. Para que tu audio no 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."
 msgstr "X11 no tiene indicador. Elige «Ventana flotante» para ver el texto."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On X11 the window manager places the window, and you can move it."
+msgstr "En X11, el gestor de ventanas coloca la ventana y puedes moverla."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "The GNOME Shell extension needs an update"

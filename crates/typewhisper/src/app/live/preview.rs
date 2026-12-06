@@ -29,6 +29,7 @@ use super::super::{
 use super::stabilize::{Activity, Tracker};
 use super::{Command, Flags, POLL};
 use crate::engine_setup::ModelInfo;
+use crate::managed::{Refusal, Restrictions};
 
 /// How long the recording runs before the first preview, and the time
 /// between the start of one and the next, as on Windows.
@@ -55,14 +56,30 @@ pub(crate) const MATCH_DICTATION: &str = "";
 /// The engine that previews a dictation on `engine`, as the user chose:
 /// the dictation's engine, or another of the installed `plugins` that is
 /// local. `None` where none previews: the dictation's engine sends its audio
-/// to a service, or the chosen one is not installed, not local or not
-/// allowed. A cloud engine would get the audio every few seconds, so none
-/// previews a dictation, as on macOS and Windows.
+/// to a service, or the chosen one is not installed, not local, turned off
+/// or not allowed. A cloud engine would get the audio every few seconds, so
+/// none previews a dictation, as on macOS and Windows.
 pub(super) fn engine(
     app: &App,
     plugins: &[InstalledPlugin],
     chosen: &str,
     engine: Option<&InstalledPlugin>,
+) -> Option<Engine> {
+    let restrictions = app.restrictions();
+    let settings = app.settings.borrow();
+    choose(plugins, chosen, engine, &restrictions, |id| {
+        settings.plugin_enabled(id)
+    })
+}
+
+/// [`engine`], with the managed `restrictions` and whether the user has a
+/// plugin on.
+fn choose(
+    plugins: &[InstalledPlugin],
+    chosen: &str,
+    engine: Option<&InstalledPlugin>,
+    restrictions: &Restrictions,
+    enabled: impl Fn(&str) -> bool,
 ) -> Option<Engine> {
     let dictation = engine?;
     if chosen == MATCH_DICTATION || chosen == dictation.manifest.id {
@@ -73,12 +90,12 @@ pub(super) fn engine(
         .find(|plugin| plugin.manifest.id == chosen)
         .filter(|plugin| can_preview(plugin))
         .cloned()?;
-    let manifest = &own.manifest;
-    let restrictions = app.restrictions();
-    let refused = restrictions
-        .plugin(chosen, &manifest.locality, &manifest.categories)
-        .or_else(|| restrictions.engine(chosen, &manifest.locality));
-    if let Some(refusal) = refused {
+    // A plugin the user turned off does not start, as for a dictation.
+    if !enabled(chosen) {
+        eprintln!("typewhisper: the preview engine {chosen} is turned off");
+        return None;
+    }
+    if let Some(refusal) = refusal(restrictions, &own) {
         eprintln!(
             "typewhisper: the managed settings do not offer the preview engine: {}",
             refusal.text()
@@ -86,6 +103,16 @@ pub(super) fn engine(
         return None;
     }
     Some(Engine::Own(Box::new(own)))
+}
+
+/// Why the managed `restrictions` do not let `plugin` preview a dictation,
+/// when it runs as an engine of its own; also checked again when they
+/// change during the dictation.
+pub(super) fn refusal(restrictions: &Restrictions, plugin: &InstalledPlugin) -> Option<Refusal> {
+    let manifest = &plugin.manifest;
+    restrictions
+        .plugin(&manifest.id, &manifest.locality, &manifest.categories)
+        .or_else(|| restrictions.engine(&manifest.id, &manifest.locality))
 }
 
 /// The engine runs on this computer.
@@ -309,13 +336,14 @@ impl Preview {
         self.next.unwrap_or(started + INTERVAL)
     }
 
-    /// Transcribes the last ten seconds, unless they hold no speech or the
-    /// recording stopped meanwhile.
+    /// Transcribes the last ten seconds, unless they hold no speech, their
+    /// text shows nowhere now, or the recording stopped meanwhile.
     fn transcribe(&mut self) -> Option<String> {
         let plugin = self.plugin.clone()?;
         let window = &self.window[self.window.len().saturating_sub(WINDOW)..];
         let began = Instant::now();
-        if window.len() < LEAST || !Activity::of(window).worth_previewing() {
+        let hidden = self.flags.hidden.load(Ordering::SeqCst);
+        if hidden || window.len() < LEAST || !Activity::of(window).worth_previewing() {
             self.next = Some(began + INTERVAL);
             return None;
         }
@@ -400,6 +428,106 @@ mod tests {
         // No plugin yet: nothing to transcribe with.
         assert_eq!(preview.transcribe(), None);
         assert!(preview.next.is_none());
+    }
+
+    fn engine(id: &str, locality: &str) -> InstalledPlugin {
+        let manifest = serde_json::json!({
+            "id": id, "name": id, "version": "0.1.0", "protocolVersion": 1,
+            "minHostVersion": "0.1.0", "executable": "bin/plugin",
+            "categories": ["transcription"], "locality": locality,
+            "architectures": ["x64", "arm64"]
+        });
+        InstalledPlugin {
+            manifest: serde_json::from_value(manifest).unwrap(),
+            dir: id.into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        }
+    }
+
+    #[test]
+    fn an_engine_of_its_own_previews_only_while_it_is_on_and_allowed() {
+        let (whisper, parakeet) = ("com.typewhisper.whisper-cpp", "com.typewhisper.parakeet");
+        let cloud = engine("com.example.cloud", "cloud");
+        let local = engine(parakeet, "local");
+        let own = engine(whisper, "local");
+        let plugins = [cloud.clone(), local.clone(), own.clone()];
+        let open = Restrictions::default();
+        let on = |_: &str| true;
+        let chosen = |chosen, dictation, restrictions, enabled: &dyn Fn(&str) -> bool| {
+            let engine = choose(&plugins, chosen, Some(dictation), restrictions, enabled);
+            engine.map(|engine| match engine {
+                Engine::Own(own) => own.manifest.id,
+                Engine::Dictation => "dictation".to_owned(),
+            })
+        };
+        // A local dictation engine previews on its own process, a cloud one
+        // not at all, unless another engine is chosen.
+        assert_eq!(
+            chosen(MATCH_DICTATION, &local, &open, &on).as_deref(),
+            Some("dictation")
+        );
+        assert_eq!(chosen(MATCH_DICTATION, &cloud, &open, &on), None);
+        assert_eq!(
+            chosen(whisper, &cloud, &open, &on).as_deref(),
+            Some(whisper)
+        );
+        // Turned off, the chosen engine does not start, as for a dictation.
+        assert_eq!(chosen(whisper, &cloud, &open, &|id| id != whisper), None);
+        // Removed, or a cloud engine, as a backup from macOS may choose.
+        assert_eq!(chosen("com.example.gone", &cloud, &open, &on), None);
+        assert_eq!(chosen("com.example.cloud", &local, &open, &on), None);
+        // The managed settings refuse it.
+        let snapshot = tw_platform::policy::validate(tw_platform::policy::Reading::Object(
+            serde_json::json!({"AllowedPlugins": ["com.example.cloud"]})
+                .as_object()
+                .unwrap()
+                .clone(),
+            Vec::new(),
+        ));
+        let managed = Restrictions::new(&snapshot);
+        assert_eq!(refusal(&managed, &own), Some(Refusal::Plugin));
+        assert_eq!(refusal(&open, &own), None);
+        assert_eq!(chosen(whisper, &cloud, &managed, &on), None);
+    }
+
+    #[test]
+    fn a_preview_whose_text_shows_nowhere_waits() {
+        let flags = Arc::new(Flags::default());
+        let mut preview = Preview::new(Arc::clone(&flags), TranscriptionOptions::default());
+        let (plugin, input) = super::super::tests::fake_plugin("hidden");
+        assert!(preview.take(Command::Plugin(Arc::clone(&plugin))));
+        preview.audio(&[0.2; 32_000]);
+        // What the plugin got, once its script is there to keep it: at
+        // first the start's request.
+        let asked = || {
+            if input.exists() {
+                super::super::tests::received(&input).0.len()
+            } else {
+                0
+            }
+        };
+        let got = |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while asked() < count && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            asked()
+        };
+        let before = got(1);
+        assert!(before > 0);
+        flags.hidden.store(true, Ordering::SeqCst);
+        assert_eq!(preview.transcribe(), None);
+        // It looks again a little later, and asks nothing of the plugin.
+        assert!(preview.next.is_some());
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(asked(), before);
+        // Once the text shows again, the preview goes on.
+        flags.hidden.store(false, Ordering::SeqCst);
+        preview.transcribe();
+        assert!(got(before + 1) > before);
+        drop((preview, plugin));
+        let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
     }
 
     #[test]

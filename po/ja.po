@@ -3761,6 +3761,10 @@ msgid "5 seconds"
 msgstr "5秒"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "not ready"
+msgstr "準備されていません"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Style"
 msgstr "スタイル"
 
@@ -3877,12 +3881,16 @@ msgid "Minimal shows only the right side."
 msgstr "ミニマルでは右側だけを表示します。"
 
 #: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "ライブプレビューはこのエンジンで実行され、最終的な文字起こしには引き続きディクテーションエンジンが使用されます。高速なローカルエンジンを使えば、話している間の余分なネットワークリクエストを回避できます。"
-
-#: crates/typewhisper/src/pages/appearance.rs
 msgid "The chosen engine is not installed, so no preview is shown."
 msgstr "選択したエンジンがインストールされていないため、プレビューは表示されません。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "選択したエンジンがオフになっているか、このコンピューターでは動作しないため、プレビューは表示されません。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "ライブプレビューはこのエンジンで実行され、最終的な文字起こしには引き続きディクテーションエンジンが使用されます。高速なローカルエンジンを使えば、話している間の余分なネットワークリクエストを回避できます。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
@@ -3891,6 +3899,10 @@ msgstr "ディクテーションエンジンにはライブストリームがあ
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."
 msgstr "X11 にはインジケーターがありません。テキストを表示するには「フローティングウインドウ」を選択してください。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On X11 the window manager places the window, and you can move it."
+msgstr "X11 ではウインドウマネージャーがウインドウを配置します。ウインドウは移動できます。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "The GNOME Shell extension needs an update"

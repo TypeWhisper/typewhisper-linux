@@ -3765,6 +3765,10 @@ msgid "5 seconds"
 msgstr "5 Sekunden"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "not ready"
+msgstr "nicht bereit"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Style"
 msgstr "Stil"
 
@@ -3881,12 +3885,16 @@ msgid "Minimal shows only the right side."
 msgstr "Minimal zeigt nur die rechte Seite."
 
 #: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "Die Live-Vorschau läuft auf dieser Engine, während die endgültige Transkription weiterhin deine Diktat-Engine verwendet. Eine schnelle lokale Engine vermeidet zusätzliche Netzwerkanfragen während des Sprechens."
-
-#: crates/typewhisper/src/pages/appearance.rs
 msgid "The chosen engine is not installed, so no preview is shown."
 msgstr "Die gewählte Engine ist nicht installiert, daher wird keine Vorschau angezeigt."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "Die gewählte Engine ist ausgeschaltet oder läuft nicht auf diesem Computer, daher wird keine Vorschau angezeigt."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "Die Live-Vorschau läuft auf dieser Engine, während die endgültige Transkription weiterhin deine Diktat-Engine verwendet. Eine schnelle lokale Engine vermeidet zusätzliche Netzwerkanfragen während des Sprechens."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
@@ -3895,6 +3903,10 @@ msgstr "Deine Diktat-Engine hat keinen Live-Stream. Damit dein Audio nicht alle 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."
 msgstr "X11 hat keinen Indikator. Wähle „Schwebendes Fenster“, um den Text zu sehen."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On X11 the window manager places the window, and you can move it."
+msgstr "Unter X11 platziert der Fenstermanager das Fenster, und du kannst es verschieben."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "The GNOME Shell extension needs an update"

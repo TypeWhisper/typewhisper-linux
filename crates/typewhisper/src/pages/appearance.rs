@@ -17,6 +17,16 @@ use crate::indicator::{
     Placement, RESULT_DURATIONS, Screen, Style, Visibility, result_duration_index,
 };
 
+/// The engine chosen to preview the text, where it cannot: removed, turned
+/// off, or one that does not run on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unavailable {
+    /// Its plugin's name, or its ID once the plugin is gone.
+    pub name: String,
+    /// Whether its plugin is still installed.
+    pub installed: bool,
+}
+
 /// What the page says about the indicator on this desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
@@ -39,9 +49,9 @@ pub struct AppearancePage {
     pub live: adw::SwitchRow,
     /// The engine that previews it for a model that does not stream.
     pub live_engine: adw::ComboRow,
-    /// The plugin IDs of the engines it offers after "Match dictation
-    /// engine", in its order.
-    live_engines: std::cell::RefCell<Vec<String>>,
+    /// The plugin IDs and titles of the engines it offers after "Match
+    /// dictation engine", in its order.
+    live_engines: std::cell::RefCell<Vec<(String, String)>>,
     pub live_size: adw::SpinRow,
     pub live_placement: adw::ComboRow,
     pub live_position: adw::ComboRow,
@@ -106,6 +116,23 @@ const CSS: &str = "
 }
 .tw-spot-button:checked .tw-spot { background-color: var(--accent-bg-color); }
 ";
+
+/// The engines the preview engine row offers after "Match dictation
+/// engine", by ID and title: those that can preview, and after them the
+/// `chosen` one where it cannot, as on macOS, so that "Match dictation
+/// engine" stays a choice of its own.
+fn live_choices(
+    engines: &[(String, String)],
+    chosen: &str,
+    unavailable: Option<&Unavailable>,
+) -> Vec<(String, String)> {
+    let mut offered = engines.to_vec();
+    if let Some(unavailable) = unavailable {
+        let title = format!("{} ({})", unavailable.name, tr("not ready"));
+        offered.push((chosen.to_owned(), title));
+    }
+    offered
+}
 
 impl AppearancePage {
     pub fn new() -> Self {
@@ -317,59 +344,66 @@ impl AppearancePage {
     /// Shows whether the indicator shows the text while the user speaks,
     /// and how. `engines` are the local engines that can preview it, by ID
     /// and name, `chosen` the ID of the one chosen or empty to match the
-    /// dictation's engine, and `dictation_shows` whether the dictation's
-    /// engine shows text itself: it runs on this computer, or its model
-    /// streams. On `x11` nothing is beside an indicator.
+    /// dictation's engine, `unavailable` the chosen one where it cannot
+    /// preview, and `dictation_shows` whether the dictation's engine shows
+    /// text itself: it runs on this computer, or its model streams. On
+    /// `x11` nothing is beside an indicator, and the window manager places
+    /// the floating window.
+    #[allow(clippy::too_many_arguments)]
     pub fn show_live(
         &self,
         enabled: bool,
         look: &LiveLook,
         engines: &[(String, String)],
         chosen: &str,
+        unavailable: Option<&Unavailable>,
         dictation_shows: bool,
         x11: bool,
     ) {
         self.showing.set(true);
         self.live.set_active(enabled);
-        let ids: Vec<String> = engines.iter().map(|(id, _)| id.clone()).collect();
-        if *self.live_engines.borrow() != ids {
+        let offered = live_choices(engines, chosen, unavailable);
+        if *self.live_engines.borrow() != offered {
             let mut titles = vec![tr("Match dictation engine")];
-            titles.extend(engines.iter().map(|(_, name)| name.clone()));
+            titles.extend(offered.iter().map(|(_, title)| title.clone()));
             let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
             self.live_engine
                 .set_model(Some(&gtk::StringList::new(&titles)));
-            *self.live_engines.borrow_mut() = ids;
+            *self.live_engines.borrow_mut() = offered;
         }
         let index = self
             .live_engines
             .borrow()
             .iter()
-            .position(|id| id == chosen)
+            .position(|(id, _)| id == chosen)
             .map_or(0, |found| found + 1);
         self.live_engine.set_selected(index as u32);
-        self.live_engine.set_subtitle(&if index > 0 {
-            tr(
+        self.live_engine.set_subtitle(&match unavailable {
+            Some(Unavailable {
+                installed: false, ..
+            }) => tr("The chosen engine is not installed, so no preview is shown."),
+            Some(_) => tr(
+                "The chosen engine is turned off or does not run on this computer, so no preview is shown.",
+            ),
+            None if index > 0 => tr(
                 "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak.",
-            )
-        } else if !chosen.is_empty() {
-            tr("The chosen engine is not installed, so no preview is shown.")
-        } else if dictation_shows {
-            String::new()
-        } else {
-            tr(
+            ),
+            None if dictation_shows => String::new(),
+            None => tr(
                 "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one.",
-            )
+            ),
         });
         self.live_size.set_value(look.font_size() as f64);
         let floating = look.placement == Placement::Floating;
         self.live_placement.set_selected(u32::from(floating));
-        self.live_placement.set_subtitle(&if !floating && x11 {
-            tr("X11 has no indicator. Choose Floating window to see the text.")
-        } else {
-            String::new()
+        self.live_placement.set_subtitle(&match (x11, floating) {
+            (true, false) => tr("X11 has no indicator. Choose Floating window to see the text."),
+            (true, true) => tr("On X11 the window manager places the window, and you can move it."),
+            (false, _) => String::new(),
         });
         self.live_position.set_selected(look.position as u32);
-        self.live_position.set_visible(floating);
+        // On X11 the window manager places the window.
+        self.live_position.set_visible(floating && !x11);
         for row in [
             self.live_engine.upcast_ref::<gtk::Widget>(),
             self.live_size.upcast_ref(),
@@ -387,7 +421,12 @@ impl AppearancePage {
         let index = self.live_engine.selected() as usize;
         index
             .checked_sub(1)
-            .and_then(|index| self.live_engines.borrow().get(index).cloned())
+            .and_then(|index| {
+                self.live_engines
+                    .borrow()
+                    .get(index)
+                    .map(|(id, _)| id.clone())
+            })
             .unwrap_or_default()
     }
 
@@ -551,4 +590,29 @@ fn position_row() -> (adw::PreferencesRow, Vec<gtk::ToggleButton>, gtk::Label) {
         .child(&content)
         .build();
     (row, buttons, chosen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unavailable_engine_is_a_choice_of_its_own() {
+        let engines = [(
+            "com.typewhisper.parakeet".to_owned(),
+            "NVIDIA Parakeet".to_owned(),
+        )];
+        assert_eq!(live_choices(&engines, "", None), engines);
+        let gone = Unavailable {
+            name: "com.example.gone".into(),
+            installed: false,
+        };
+        let offered = live_choices(&engines, "com.example.gone", Some(&gone));
+        assert_eq!(offered.len(), 2);
+        assert_eq!(offered[0], engines[0]);
+        // After "Match dictation engine" and the engines that can preview,
+        // so that choosing "Match dictation engine" changes the choice.
+        assert_eq!(offered[1].0, "com.example.gone");
+        assert_eq!(offered[1].1, "com.example.gone (not ready)");
+    }
 }

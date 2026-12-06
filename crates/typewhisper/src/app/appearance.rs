@@ -23,7 +23,7 @@ use crate::indicator::{
 use crate::kwin_capture;
 use crate::live_window::{self, LiveWindow};
 use crate::output_order;
-use crate::pages::appearance::Support;
+use crate::pages::appearance::{Support, Unavailable};
 use crate::window;
 
 /// How long the notice card shows a notice, and a long one, as on Windows.
@@ -232,21 +232,18 @@ fn show_page(app: &App) {
 }
 
 /// Shows the rows of the text while the user speaks, with the local engines
-/// installed now.
+/// installed and on now.
 fn show_live(app: &App) {
-    let engines: Vec<(String, String)> = app
-        .state
-        .borrow()
-        .plugins
-        .iter()
-        .filter(|p| super::live::previews(p))
-        .map(|p| (p.manifest.id.clone(), p.manifest.name.clone()))
-        .collect();
-    let chosen = app
-        .settings
-        .borrow()
-        .string(settings::LIVE_PREVIEW_ENGINE_ID)
-        .unwrap_or_default();
+    let (engines, chosen, unavailable) = {
+        let settings = app.settings.borrow();
+        let state = app.state.borrow();
+        let chosen = settings
+            .string(settings::LIVE_PREVIEW_ENGINE_ID)
+            .unwrap_or_default();
+        let (engines, unavailable) =
+            live_engines(&state.plugins, &chosen, |id| settings.plugin_enabled(id));
+        (engines, chosen, unavailable)
+    };
     // A local engine previews itself, and a model that streams sends its text.
     let dictation_shows = app.engine().is_none_or(|e| super::live::is_local(&e))
         || app.current_model().is_some_and(|model| model.streams);
@@ -256,9 +253,36 @@ fn show_live(app: &App) {
         &appearance.live_look,
         &engines,
         &chosen,
+        unavailable.as_ref(),
         dictation_shows,
         live_window::is_x11(),
     );
+}
+
+/// The engines of `plugins` that can preview the text, local ones the user
+/// has on, by ID and name, and the engine `chosen` to preview it where it
+/// cannot: it stays in the list on its own, so that "Match dictation engine"
+/// is still a choice that saves.
+fn live_engines(
+    plugins: &[tw_plugin_host::InstalledPlugin],
+    chosen: &str,
+    enabled: impl Fn(&str) -> bool,
+) -> (Vec<(String, String)>, Option<Unavailable>) {
+    let engines: Vec<(String, String)> = plugins
+        .iter()
+        .filter(|p| super::live::previews(p) && enabled(&p.manifest.id))
+        .map(|p| (p.manifest.id.clone(), p.manifest.name.clone()))
+        .collect();
+    let unavailable = (chosen != super::live::MATCH_DICTATION
+        && !engines.iter().any(|(id, _)| id == chosen))
+    .then(|| {
+        let installed = plugins.iter().find(|p| p.manifest.id == chosen);
+        Unavailable {
+            name: installed.map_or_else(|| chosen.to_owned(), |p| p.manifest.name.clone()),
+            installed: installed.is_some(),
+        }
+    });
+    (engines, unavailable)
 }
 
 /// Saves a new look of the text while the user speaks and shows it.
@@ -715,8 +739,11 @@ fn live_shown(appearance: &Appearance, shown_state: &str, floats: bool) -> Strin
 }
 
 /// Hands the text beside the indicator to the extension and the overlay
-/// when it changed.
+/// when it changed. A preview of the dictation that runs waits while its
+/// text shows nowhere.
 fn send_live(app: &App) {
+    let shows = shows_live_text(app, &app.state.borrow());
+    super::live::shows(app, shows);
     let floats = floats(&app.state.borrow());
     let text = {
         let appearance = app.appearance.borrow();
@@ -987,6 +1014,70 @@ pub(super) fn notice(app: &App, text: &str, long: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn engine(id: &str, name: &str, locality: &str) -> tw_plugin_host::InstalledPlugin {
+        let manifest = serde_json::json!({
+            "id": id, "name": name, "version": "0.1.0", "protocolVersion": 1,
+            "minHostVersion": "0.1.0", "executable": "bin/plugin",
+            "categories": ["transcription"], "locality": locality,
+            "architectures": ["x64", "arm64"]
+        });
+        tw_plugin_host::InstalledPlugin {
+            manifest: serde_json::from_value(manifest).unwrap(),
+            dir: id.into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        }
+    }
+
+    #[test]
+    fn a_chosen_engine_that_cannot_preview_stays_apart_from_the_dictation_engine() {
+        let (parakeet, whisper) = ("com.typewhisper.parakeet", "com.typewhisper.whisper-cpp");
+        let plugins = [
+            engine(parakeet, "NVIDIA Parakeet", "local"),
+            engine(whisper, "Whisper", "local"),
+            engine("com.example.cloud", "Cloud", "cloud"),
+        ];
+        let on = |_: &str| true;
+        let listed = |engines: &[(String, String)]| -> Vec<String> {
+            engines.iter().map(|(id, _)| id.clone()).collect()
+        };
+        // Only local engines are offered, and only while they are on.
+        let (engines, unavailable) = live_engines(&plugins, "", on);
+        assert_eq!(listed(&engines), [parakeet, whisper]);
+        assert_eq!(unavailable, None);
+        let (engines, unavailable) = live_engines(&plugins, whisper, on);
+        assert_eq!(listed(&engines), [parakeet, whisper]);
+        assert_eq!(unavailable, None);
+        // Turned off, it is no longer offered, but stays as the choice.
+        let (engines, unavailable) = live_engines(&plugins, whisper, |id| id != whisper);
+        assert_eq!(listed(&engines), [parakeet]);
+        assert_eq!(
+            unavailable,
+            Some(Unavailable {
+                name: "Whisper".into(),
+                installed: true
+            })
+        );
+        // Removed, by its ID.
+        let (_, unavailable) = live_engines(&plugins, "com.example.gone", on);
+        assert_eq!(
+            unavailable,
+            Some(Unavailable {
+                name: "com.example.gone".into(),
+                installed: false
+            })
+        );
+        // A cloud engine, as a backup from macOS may choose.
+        let (_, unavailable) = live_engines(&plugins, "com.example.cloud", on);
+        assert_eq!(
+            unavailable,
+            Some(Unavailable {
+                name: "Cloud".into(),
+                installed: true
+            })
+        );
+    }
 
     fn state(state: &str, text: &str) -> (String, String) {
         (state.to_owned(), text.to_owned())

@@ -36,7 +36,7 @@ use crate::engine_setup::ForDictation;
 mod preview;
 mod stabilize;
 
-pub(super) use preview::{can_preview as previews, is_local};
+pub(super) use preview::{MATCH_DICTATION, can_preview as previews, is_local};
 use stabilize::{Activity, Tracker};
 
 /// How often the worker looks for the plugin's text between samples, and
@@ -74,6 +74,9 @@ struct Flags {
     /// Set once the recording has stopped: no preview begins any more, so
     /// the dictation's engine is free for the whole recording.
     recorded: AtomicBool,
+    /// Set while the text shows nowhere, as after a switch to a place that
+    /// does not show it: the preview waits until it shows again.
+    hidden: AtomicBool,
 }
 
 /// What the app keeps of the stream of dictation `run` until the dictation
@@ -86,6 +89,9 @@ pub(super) struct Control {
     asked: TranscriptionOptions,
     options: TranscriptionOptions,
     flags: Arc<Flags>,
+    /// The preview's engine of its own, which the managed settings may also
+    /// refuse while the dictation runs.
+    own: Option<Box<tw_plugin_host::InstalledPlugin>>,
 }
 
 impl Control {
@@ -190,12 +196,17 @@ impl Live {
     /// What the app keeps to stop the stream of dictation `run`, see
     /// [`Control`].
     pub(super) fn control(&self, run: u64) -> Control {
+        let own = match &self.preview {
+            Some(preview::Engine::Own(engine)) => Some(engine.clone()),
+            _ => None,
+        };
         Control {
             run,
             commands: self.commands.clone(),
             asked: self.asked.clone(),
             options: self.options.clone(),
             flags: Arc::clone(&self.flags),
+            own,
         }
     }
 
@@ -371,15 +382,24 @@ fn allowed(app: &App, asked: &TranscriptionOptions, options: &TranscriptionOptio
 
 /// Stops the stream of the dictation that runs when the managed settings
 /// changed so that its audio may no longer go out as it began, also after
-/// its recording stopped. They apply to a dictation that already runs: its
-/// own transcription refuses it at the end, as one without a stream.
+/// its recording stopped, and its preview when they no longer allow the
+/// preview's engine of its own. They apply to a dictation that already
+/// runs: its own transcription refuses it at the end, as one without a
+/// stream.
 pub(super) fn recheck(app: &App) {
     let refused = {
         let state = app.state.borrow();
         let Some(control) = state.live.as_ref() else {
             return;
         };
-        if control.is_stopped() || allowed(app, &control.asked, &control.options) {
+        if control.is_stopped() {
+            return;
+        }
+        let own_refused = control
+            .own
+            .as_ref()
+            .is_some_and(|own| preview::refusal(&app.restrictions(), own).is_some());
+        if !own_refused && allowed(app, &control.asked, &control.options) {
             return;
         }
         control.stop();
@@ -388,6 +408,16 @@ pub(super) fn recheck(app: &App) {
     if refused {
         eprintln!("typewhisper: the managed settings stopped the live transcription");
         app.live_text("");
+    }
+}
+
+/// Lets the preview of the dictation that runs go on while its text `shows`
+/// somewhere, and holds it while it shows nowhere, as after a switch to a
+/// place that does not show it. A stream goes on either way: its text is
+/// the dictation's result.
+pub(super) fn shows(app: &App, shows: bool) {
+    if let Some(control) = app.state.borrow().live.as_ref() {
+        control.flags.hidden.store(!shows, Ordering::SeqCst);
     }
 }
 
@@ -878,7 +908,7 @@ mod tests {
     }
 
     /// The requests and the samples the plugin got.
-    fn received(input: &std::path::Path) -> (Vec<String>, Vec<f32>) {
+    pub(super) fn received(input: &std::path::Path) -> (Vec<String>, Vec<f32>) {
         use tw_plugin_protocol::{Frame, read_frame};
         let bytes = std::fs::read(input).unwrap();
         let mut reader = bytes.as_slice();

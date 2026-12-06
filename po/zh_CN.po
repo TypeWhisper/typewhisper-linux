@@ -3761,6 +3761,10 @@ msgid "5 seconds"
 msgstr "5 秒"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "not ready"
+msgstr "尚未就绪"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Style"
 msgstr "风格"
 
@@ -3877,12 +3881,16 @@ msgid "Minimal shows only the right side."
 msgstr "极简样式仅显示右侧。"
 
 #: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "实时预览使用此引擎，最终转录仍使用听写引擎。选择快速的本地引擎可避免说话时产生额外网络请求。"
-
-#: crates/typewhisper/src/pages/appearance.rs
 msgid "The chosen engine is not installed, so no preview is shown."
 msgstr "所选引擎未安装，因此不显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "所选引擎已关闭或无法在此电脑上运行，因此不显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "实时预览使用此引擎，最终转录仍使用听写引擎。选择快速的本地引擎可避免说话时产生额外网络请求。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
@@ -3891,6 +3899,10 @@ msgstr "你的听写引擎没有实时流。为避免每隔几秒重新上传音
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."
 msgstr "X11 没有指示器。请选择“浮动窗口”以查看文本。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "On X11 the window manager places the window, and you can move it."
+msgstr "在 X11 上，窗口由窗口管理器放置，你可以移动它。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "The GNOME Shell extension needs an update"
