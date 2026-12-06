@@ -522,7 +522,7 @@ msgstr "GNOME Software または Discover でアドオンを開けませんで�
 msgid "Close"
 msgstr "閉じる"
 
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs
+#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/home.rs crates/typewhisper/src/pages/sound.rs
 msgid "Copy"
 msgstr "コピー"
 
@@ -533,6 +533,10 @@ msgstr "コマンドをコピーしました。"
 #: crates/typewhisper/src/app/discover.rs
 msgid "A plugin is being installed or removed. Restart once that is done."
 msgstr "プラグインをインストール中または削除中です。完了してから再起動してください。"
+
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
+msgid "Copied to clipboard"
+msgstr "クリップボードにコピーしました"
 
 #: crates/typewhisper/src/app/feedback.rs
 msgid "Sound files"
@@ -675,10 +679,6 @@ msgstr "音声ファイルと動画ファイル"
 #: crates/typewhisper/src/app/files.rs
 msgid "Choose Files"
 msgstr "ファイルを選択"
-
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
-msgid "Copied to clipboard"
-msgstr "クリップボードにコピーしました"
 
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app.rs
 msgid "The speech model stopped unexpectedly."
@@ -3622,7 +3622,7 @@ msgid "List models:"
 msgstr "モデル一覧:"
 
 #. Leave {name} as it is.
-#: crates/typewhisper/src/pages/advanced.rs
+#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/sound.rs
 msgid "Copy {name} command"
 msgstr "「{name}」のコマンドをコピー"
 
@@ -5399,6 +5399,15 @@ msgstr "録音中の音量"
 #: crates/typewhisper/src/pages/sound.rs
 msgid "Percentage of your current volume to use during recording. 0% mutes completely."
 msgstr "録音中の現在の音量の％。0％はミュートします。"
+
+#: crates/typewhisper/src/pages/sound.rs
+msgid "Other apps keep their volume in the Flatpak"
+msgstr "Flatpak 版では他のアプリの音量は変わりません"
+
+#. Leave {command} as it is.
+#: crates/typewhisper/src/pages/sound.rs
+msgid "PipeWire lets a Flatpak app change other apps' volume only with access to all devices. To allow that, run {command} and restart TypeWhisper. Media Pause works without it."
+msgstr "PipeWire では、Flatpak アプリが他のアプリの音量を変更できるのは、すべてのデバイスへのアクセス権がある場合だけです。許可するには {command} を実行し、TypeWhisper を再起動してください。メディア再生の一時停止はこの権限がなくても動作します。"
 
 #: crates/typewhisper/src/pages/sound.rs
 msgid "Audio Ducking"
