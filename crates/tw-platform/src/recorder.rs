@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::audio::LevelMeter;
 use crate::i18n::{tr, tr_with};
-use cues::Cues;
+use cues::{Cues, Heard};
 use mix::{Mixer, Placement};
 use stream::{DEFAULT_MONITOR, Input};
 use wav::{FileId, WavWriter};
@@ -47,6 +47,10 @@ const POLL: Duration = Duration::from_millis(50);
 const TICK: Duration = Duration::from_millis(100);
 /// How often the writer puts the sizes in the file's header.
 const SEAL_EVERY: Duration = Duration::from_secs(1);
+/// How long the end of a segment waits for the audio server to say whether
+/// the playback streams that appeared or changed just before are cues, so
+/// that another app's sound there is not kept out.
+const LOOKUP_WAIT: Duration = Duration::from_millis(250);
 
 /// How the sources share the file's channels. The macOS values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -460,6 +464,14 @@ fn read(
                 None => deliver(&samples, &mut placement),
             }
         }
+        // Streams that appeared just before the end are looked up first, so
+        // that only cues are kept out there.
+        if let Some(cues) = cues.as_mut() {
+            settle(cues, LOOKUP_WAIT, || {
+                input.listen().ok()?;
+                Some(input.heard())
+            });
+        }
         Ok::<(), String>(())
     })();
     // What was held back comes before the end of the stream, or its failure.
@@ -472,6 +484,22 @@ fn read(
     shared.level(source).set(0.0);
     if let Err(error) = result {
         shared.lose(source, error);
+    }
+}
+
+/// Hears what `poll` brings until every playback stream that appeared or
+/// changed is known to be a cue or not, for at most `limit`, or until the
+/// stream ends, which `poll` says with `None`. Those still not known count
+/// as cues when the rest goes out.
+fn settle(cues: &mut Cues, limit: Duration, mut poll: impl FnMut() -> Option<Vec<Heard>>) {
+    let deadline = Instant::now() + limit;
+    while cues.undecided() && Instant::now() < deadline {
+        let Some(heard) = poll() else {
+            return;
+        };
+        for heard in heard {
+            cues.hear(heard);
+        }
     }
 }
 
@@ -723,6 +751,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Runs `polls` through [`settle`]: each poll brings the next of them,
+    /// `None` ends the stream. Returns the audio of a stream that appeared
+    /// at frame 1,000 of 2,000 and how many polls were made.
+    fn settled(polls: Vec<Option<Vec<Heard>>>, limit: Duration) -> (Vec<f32>, usize) {
+        let mut cues = Cues::new(1);
+        cues.push(&vec![1.0; 1_000]);
+        cues.hear(Heard::Appeared {
+            index: 7,
+            at: 1_000,
+        });
+        cues.push(&vec![1.0; 1_000]);
+        let mut polls = polls.into_iter();
+        let mut made = 0;
+        settle(&mut cues, limit, || {
+            made += 1;
+            polls.next().unwrap_or_else(|| Some(Vec::new()))
+        });
+        let mut out = Vec::new();
+        cues.flush(&mut out);
+        (out, made)
+    }
+
+    #[test]
+    fn a_stream_that_appeared_just_before_the_end_is_looked_up_first() {
+        let other = Heard::Identified {
+            index: 7,
+            cue: false,
+        };
+        // The answer comes with the third look: another app's sound stays.
+        let (out, made) = settled(
+            vec![Some(Vec::new()), Some(Vec::new()), Some(vec![other])],
+            Duration::from_secs(5),
+        );
+        assert_eq!(made, 3);
+        assert_eq!(out, vec![1.0; 2_000]);
+        // Without an answer in time it counts as a cue, as before.
+        let asked = Instant::now();
+        let (out, _) = settled(Vec::new(), Duration::from_millis(50));
+        assert!(asked.elapsed() < Duration::from_secs(5));
+        assert!(out[1_000..].iter().all(|&s| s == 0.0));
+        // Nor once the stream ended.
+        let (out, made) = settled(vec![Some(Vec::new()), None], Duration::from_secs(5));
+        assert_eq!(made, 2);
+        assert!(out[1_000..].iter().all(|&s| s == 0.0));
     }
 
     /// A file with a second of audio at `path`.

@@ -4,9 +4,10 @@
 //! recording that may take over the pre-roll, which the Recorder never does.
 //!
 //! The stream of the system audio also hears from the server when playback
-//! streams appear and go, so that the Recorder can keep TypeWhisper's own
-//! cues out (see `cues`): those that play on the output whose monitor it
-//! records.
+//! streams appear, change and go, so that the Recorder can keep
+//! TypeWhisper's own cues out (see `cues`): those that play on the output
+//! whose monitor it records. When that output changes, every stream is
+//! looked at again.
 
 use libpulse_binding::callbacks::ListResult;
 use libpulse_binding::context::introspect::SinkInputInfo;
@@ -19,7 +20,7 @@ use libpulse_binding::stream::{FlagSet as StreamFlags, PeekResult, State as Stre
 use libpulse_binding::time::MicroSeconds;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -34,9 +35,10 @@ pub const DEFAULT_MONITOR: &str = "@DEFAULT_MONITOR@";
 /// How long the server may take to answer when the cues are first watched.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// How long a cue that has no output yet is asked about again. The server
-/// can name a playback stream before it is linked to an output; the
-/// Recorder holds the audio back for this long, as `cues` does.
+/// How long a cue that has no output yet is asked about again, also while
+/// the output whose monitor is recorded is being asked. The server can name
+/// a playback stream before it is linked to an output; the Recorder holds
+/// the audio back for this long, as `cues` does.
 const UNLINKED_FOR: Duration = Duration::from_millis(500);
 
 /// An open record stream, read in the thread that opened it. Dropping it
@@ -67,8 +69,9 @@ struct Watch {
     appeared: Rc<RefCell<Vec<u32>>>,
     /// When the streams being looked up were first asked about.
     asked: Rc<RefCell<HashMap<u32, Instant>>>,
-    /// The output whose monitor the stream records, once the server told.
-    monitored: Rc<Cell<Option<u32>>>,
+    /// The output whose monitor the stream records: `None` while the server
+    /// is asked, `Some(None)` when it could not tell.
+    monitored: Rc<Cell<Option<Option<u32>>>>,
     /// The server moved the stream to another source, as when the default
     /// output changed.
     moved: Rc<Cell<bool>>,
@@ -165,16 +168,7 @@ impl Input {
         if out.len() > before {
             return Ok(());
         }
-        let ended = matches!(
-            self.stream.get_state(),
-            StreamState::Failed | StreamState::Terminated
-        ) || matches!(
-            self.context.get_state(),
-            ContextState::Failed | ContextState::Terminated
-        );
-        if ended {
-            return Err(format!("{}", self.context.errno()));
-        }
+        self.check()?;
         wait(&mut self.mainloop)?;
         self.take_fragments(out)
     }
@@ -209,28 +203,60 @@ impl Input {
         let appeared = Rc::new(RefCell::new(Vec::new()));
         let monitored = Rc::new(Cell::new(None));
         let moved = Rc::new(Cell::new(false));
-        let moves = Rc::clone(&moved);
-        self.stream
-            .set_moved_callback(Some(Box::new(move || moves.set(true))));
+        // The playback streams there are.
+        let streams = Rc::new(RefCell::new(HashSet::new()));
+        // The place the recording has reached.
+        let reached = {
+            let (taken, waiting, frame) =
+                (Rc::clone(&self.taken), Rc::clone(&self.waiting), self.frame);
+            move || (taken.get() + waiting.get()) / frame
+        };
+        let (events, lookups, sink, moves, known) = (
+            Rc::clone(&heard),
+            Rc::clone(&appeared),
+            Rc::clone(&monitored),
+            Rc::clone(&moved),
+            Rc::clone(&streams),
+        );
+        let at_move = reached.clone();
+        self.stream.set_moved_callback(Some(Box::new(move || {
+            // From here on the recording may come from another output.
+            let at = at_move();
+            sink.set(None);
+            moves.set(true);
+            for &index in known.borrow().iter() {
+                events.borrow_mut().push(Heard::Changed { index, at });
+                lookups.borrow_mut().push(index);
+            }
+        })));
         // Answered before the list, as the server answers in order.
-        let told = self.ask_monitored(&monitored);
-        let (events, lookups) = (Rc::clone(&heard), Rc::clone(&appeared));
-        let (taken, waiting, frame) =
-            (Rc::clone(&self.taken), Rc::clone(&self.waiting), self.frame);
+        self.ask_monitored(&monitored);
+        let (events, lookups, known) =
+            (Rc::clone(&heard), Rc::clone(&appeared), Rc::clone(&streams));
         self.context
             .set_subscribe_callback(Some(Box::new(move |facility, operation, index| {
                 if facility != Some(Facility::SinkInput) {
                     return;
                 }
-                let at = (taken.get() + waiting.get()) / frame;
-                match operation {
+                let at = reached();
+                let event = match operation {
                     Some(Operation::New) => {
-                        events.borrow_mut().push(Heard::Appeared { index, at });
-                        lookups.borrow_mut().push(index);
+                        known.borrow_mut().insert(index);
+                        Heard::Appeared { index, at }
                     }
-                    Some(Operation::Removed) => events.borrow_mut().push(Heard::Gone { index, at }),
-                    _ => {}
-                }
+                    // Moved to another output, among other changes.
+                    Some(Operation::Changed) if known.borrow().contains(&index) => {
+                        Heard::Changed { index, at }
+                    }
+                    Some(Operation::Removed) => {
+                        known.borrow_mut().remove(&index);
+                        events.borrow_mut().push(Heard::Gone { index, at });
+                        return;
+                    }
+                    _ => return,
+                };
+                events.borrow_mut().push(event);
+                lookups.borrow_mut().push(index);
             })));
         let subscribed = Rc::new(Cell::new(None));
         let answer = Rc::clone(&subscribed);
@@ -238,12 +264,13 @@ impl Input {
             .subscribe(InterestMaskSet::SINK_INPUT, move |ok| answer.set(Some(ok)));
         let listed = Rc::new(Cell::new(None));
         let (done, found, sink) = (Rc::clone(&listed), Rc::clone(&heard), Rc::clone(&monitored));
-        let unlinked = Rc::clone(&appeared);
+        let (unlinked, known) = (Rc::clone(&appeared), Rc::clone(&streams));
         self.context
             .introspect()
             .get_sink_input_info_list(move |result| match result {
                 ListResult::Item(info) => {
                     let index = info.index;
+                    known.borrow_mut().insert(index);
                     match identify(info, sink.get()) {
                         Some(true) => found.borrow_mut().extend([
                             Heard::Appeared { index, at: 0 },
@@ -262,7 +289,7 @@ impl Input {
         let deadline = Instant::now() + ANSWER_TIMEOUT;
         loop {
             match (subscribed.get(), listed.get()) {
-                (Some(true), Some(true)) if told.get() => break,
+                (Some(true), Some(true)) if monitored.get().is_some() => break,
                 (Some(false), _) | (_, Some(false)) => {
                     return Err("the playback streams could not be watched".into());
                 }
@@ -292,32 +319,52 @@ impl Input {
     }
 
     /// Asks the server which output's monitor the stream records; it goes
-    /// to `monitored`. The cell returned says once the answer came. Without
-    /// one, every cue counts, wherever it plays.
-    fn ask_monitored(&mut self, monitored: &Rc<Cell<Option<u32>>>) -> Rc<Cell<bool>> {
-        let told = Rc::new(Cell::new(false));
+    /// to `monitored` once the answer came. Without one, every cue counts,
+    /// wherever it plays.
+    fn ask_monitored(&mut self, monitored: &Rc<Cell<Option<Option<u32>>>>) {
+        monitored.set(None);
         let Some(source) = self.stream.get_device_index() else {
-            monitored.set(None);
-            told.set(true);
-            return told;
+            monitored.set(Some(None));
+            return;
         };
-        let (sink, done) = (Rc::clone(monitored), Rc::clone(&told));
+        let sink = Rc::clone(monitored);
         self.context
             .introspect()
             .get_source_info_by_index(source, move |result| match result {
-                ListResult::Item(info) => sink.set(info.monitor_of_sink),
-                ListResult::End => done.set(true),
-                ListResult::Error => {
-                    sink.set(None);
-                    done.set(true);
+                ListResult::Item(info) => sink.set(Some(info.monitor_of_sink)),
+                ListResult::End | ListResult::Error => {
+                    if sink.get().is_none() {
+                        sink.set(Some(None));
+                    }
                 }
             });
-        told
+    }
+
+    /// Waits for the server at most [`POLL`] and handles what it sent,
+    /// without taking what it recorded.
+    pub fn listen(&mut self) -> Result<(), String> {
+        self.check()?;
+        wait(&mut self.mainloop)
+    }
+
+    /// An error once the stream or its connection ended.
+    fn check(&self) -> Result<(), String> {
+        let ended = matches!(
+            self.stream.get_state(),
+            StreamState::Failed | StreamState::Terminated
+        ) || matches!(
+            self.context.get_state(),
+            ContextState::Failed | ContextState::Terminated
+        );
+        if ended {
+            return Err(format!("{}", self.context.errno()));
+        }
+        Ok(())
     }
 
     /// What was heard about playback streams since the last look, after
     /// [`Input::watch_cues`]. Asks the server about the streams that
-    /// appeared; its answers come with a later look.
+    /// appeared or changed; its answers come with a later look.
     pub fn heard(&mut self) -> Vec<Heard> {
         let Some(watch) = &self.watch else {
             return Vec::new();
@@ -330,7 +377,10 @@ impl Input {
             return Vec::new();
         };
         let now = Instant::now();
-        for index in watch.appeared.take() {
+        let mut asking = watch.appeared.take();
+        asking.sort_unstable();
+        asking.dedup();
+        for index in asking {
             let since = *watch.asked.borrow_mut().entry(index).or_insert(now);
             let heard = Rc::clone(&watch.heard);
             let monitored = Rc::clone(&watch.monitored);
@@ -348,8 +398,8 @@ impl Input {
                                     again.borrow_mut().push(index);
                                     return;
                                 }
-                                // Still on no output: kept out, as when the
-                                // recorded output is not known.
+                                // Still on no output, or the recorded one
+                                // still not known: kept out.
                                 None => true,
                             }
                         }
@@ -367,13 +417,15 @@ impl Input {
 }
 
 /// Whether a playback stream is one of TypeWhisper's cues on the output
-/// whose monitor is recorded, `monitored`, or on any output while that is
-/// not known. `None` for a cue that is on no output yet.
-fn identify(info: &SinkInputInfo, monitored: Option<u32>) -> Option<bool> {
+/// whose monitor is recorded, `monitored`, or on any output when the server
+/// could not tell which that is: a moment of silence is better than the
+/// app's own sound in the recording. `None` for a cue while that output is
+/// being asked, and for a cue that is on no output yet.
+fn identify(info: &SinkInputInfo, monitored: Option<Option<u32>>) -> Option<bool> {
     if info.proplist.get_str(CUE_MARKER).is_none() {
         return Some(false);
     }
-    match monitored {
+    match monitored? {
         None => Some(true),
         Some(_) if info.sink == INVALID_INDEX => None,
         Some(sink) => Some(info.sink == sink),

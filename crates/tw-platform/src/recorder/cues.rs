@@ -32,6 +32,10 @@ pub enum Heard {
     Appeared { index: u32, at: u64 },
     /// Whether the stream is one of TypeWhisper's cues.
     Identified { index: u32, cue: bool },
+    /// The stream may play on another output from `at` on, or the output
+    /// whose monitor is recorded changed there: whether it is a cue is
+    /// asked again, and the answer counts from `at` on.
+    Changed { index: u32, at: u64 },
     /// The stream went when the recording had reached `at`.
     Gone { index: u32, at: u64 },
 }
@@ -155,6 +159,17 @@ impl Cues {
                     }
                 }
             }
+            Heard::Changed { index, at } => {
+                if let Some(mut span) = self.playing.remove(&index) {
+                    span.end = Some(at);
+                    self.ended.push(span);
+                }
+                // One still asked about keeps its place.
+                self.unknown.entry(index).or_insert(Span {
+                    start: at,
+                    end: None,
+                });
+            }
             Heard::Gone { index, at } => {
                 if let Some(mut span) = self.playing.remove(&index) {
                     span.end = Some(at);
@@ -164,6 +179,11 @@ impl Cues {
                 }
             }
         }
+    }
+
+    /// Whether a stream is not known yet to be a cue or not.
+    pub fn undecided(&self) -> bool {
+        !self.unknown.is_empty()
     }
 
     /// Takes the next samples of the system audio.
@@ -429,6 +449,63 @@ mod tests {
             ],
         );
         assert_silent(&out, frames(100) - BEFORE, frames(500) + AFTER);
+    }
+
+    fn changed(index: u32, at: u64) -> (u64, Heard) {
+        (at, Heard::Changed { index, at })
+    }
+
+    #[test]
+    fn a_cue_that_no_longer_plays_on_the_recorded_output_stops_its_silence() {
+        // The recorded output changes while the cue plays on the old one.
+        let (start, moved) = (frames(200), frames(600));
+        let out = run(
+            frames(2000),
+            480,
+            &[
+                appeared(3, start),
+                identified(3, true, start + 50),
+                changed(3, moved),
+                identified(3, false, moved + 50),
+                gone(3, frames(1500)),
+            ],
+        );
+        assert_silent(&out, start - BEFORE, moved + AFTER);
+    }
+
+    #[test]
+    fn a_cue_that_still_plays_on_the_recorded_output_stays_silent() {
+        let (start, moved, end) = (frames(200), frames(600), frames(1500));
+        let out = run(
+            frames(2000),
+            480,
+            &[
+                appeared(3, start),
+                identified(3, true, start + 50),
+                changed(3, moved),
+                identified(3, true, moved + 50),
+                gone(3, end),
+            ],
+        );
+        assert_silent(&out, start - BEFORE, end + AFTER);
+    }
+
+    #[test]
+    fn a_cue_that_comes_to_the_recorded_output_is_silent_from_there() {
+        // It played on another output, which counted as no cue.
+        let (moved, end) = (frames(600), frames(1500));
+        let out = run(
+            frames(2000),
+            480,
+            &[
+                appeared(3, frames(200)),
+                identified(3, false, frames(250)),
+                changed(3, moved),
+                identified(3, true, moved + 50),
+                gone(3, end),
+            ],
+        );
+        assert_silent(&out, moved - BEFORE, end + AFTER);
     }
 
     #[test]
