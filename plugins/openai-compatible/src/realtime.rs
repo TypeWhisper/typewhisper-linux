@@ -8,8 +8,8 @@
 //! so it also works while a recording is still running. Interim text goes out
 //! as `transcription.partial` notifications, and a session that breaks off
 //! before the commit says so with `transcription.interrupted`. Until the
-//! commit, the session pings the server, so that a connection that drops
-//! without a word is noticed within [`SILENCE_LIMIT`].
+//! connection took the commit, the session pings the server, so that a
+//! connection that drops without a word is noticed within [`SILENCE_LIMIT`].
 
 use std::collections::{HashMap, HashSet};
 use std::io::{ErrorKind, Read, Write};
@@ -285,13 +285,23 @@ fn send(socket: &mut Socket, text: String) -> Result<(), Failure> {
         .map_err(from_socket_error)
 }
 
-/// Sends `message` during the exchange. While the connection takes nothing,
-/// the message stays queued for the next write or flush, and the heartbeat
-/// decides when the connection is gone.
-fn queue<S: Read + Write>(socket: &mut WebSocket<S>, message: Message) -> Result<(), Failure> {
+/// Sends `message` during the exchange; false while the connection takes
+/// nothing. The message then stays queued for the next write or flush, and
+/// the heartbeat decides when the connection is gone.
+fn queue<S: Read + Write>(socket: &mut WebSocket<S>, message: Message) -> Result<bool, Failure> {
     match socket.send(message) {
-        Err(tungstenite::Error::Io(e)) if waits(&e) => Ok(()),
-        outcome => outcome.map_err(from_socket_error),
+        Ok(()) => Ok(true),
+        Err(tungstenite::Error::Io(e)) if waits(&e) => Ok(false),
+        Err(error) => Err(from_socket_error(error)),
+    }
+}
+
+/// Writes what is still queued; true once the connection took all of it.
+fn flushed<S: Read + Write>(socket: &mut WebSocket<S>) -> Result<bool, Failure> {
+    match socket.flush() {
+        Ok(()) => Ok(true),
+        Err(tungstenite::Error::Io(e)) if waits(&e) => Ok(false),
+        Err(error) => Err(from_socket_error(error)),
     }
 }
 
@@ -394,16 +404,13 @@ fn exchange(
         let _ = stream.set_read_timeout(Some(POLL));
         let _ = stream.set_write_timeout(Some(POLL));
     }
-    let mut upsampler = Upsampler::default();
-    let mut pacer = Pacer::default();
+    let mut outgoing = Outgoing::default();
     let mut heartbeat = Heartbeat::new(Instant::now());
-    let mut pending: Vec<f32> = Vec::new();
-    let mut commit_sent = false;
     let mut last_partial = String::new();
     loop {
         loop {
             match commands.try_recv() {
-                Ok(Command::Audio(samples)) if !*committed => pending.extend(samples),
+                Ok(Command::Audio(samples)) if !*committed => outgoing.pending.extend(samples),
                 Ok(Command::Audio(_)) => {}
                 // The commit goes out after the audio before it.
                 Ok(Command::Commit) => *committed = true,
@@ -415,25 +422,8 @@ fn exchange(
                 }
             }
         }
-        let now = Instant::now();
-        while pending.len() >= CHUNK_SAMPLES && pacer.take(CHUNK_SAMPLES, now) {
-            let chunk: Vec<f32> = pending.drain(..CHUNK_SAMPLES).collect();
-            send_audio(&mut socket, &upsampler.push(&chunk))?;
-        }
-        if *committed
-            && !commit_sent
-            && pending.len() < CHUNK_SAMPLES
-            && pacer.take(pending.len(), now)
-        {
-            let mut rest = upsampler.push(&pending);
-            pending.clear();
-            rest.extend(upsampler.finish());
-            send_audio(&mut socket, &rest)?;
-            let commit = json!({"type": "input_audio_buffer.commit"}).to_string();
-            queue(&mut socket, Message::Text(commit.into()))?;
-            commit_sent = true;
-        }
-        if !commit_sent {
+        outgoing.pump(&mut socket, *committed, Instant::now())?;
+        if !outgoing.commit_sent() {
             let now = Instant::now();
             if heartbeat.lost(now) {
                 // Closing would wait on a connection that takes nothing.
@@ -441,8 +431,11 @@ fn exchange(
                     "The server stopped answering the live transcription.",
                 ));
             }
-            if heartbeat.ping_due(now) {
-                queue(&mut socket, Message::Ping(Vec::new().into()))?;
+            // A ping would only wait behind what the connection does not
+            // take; the next one goes once it takes data again.
+            if !outgoing.blocked && heartbeat.ping_due(now) {
+                let taken = queue(&mut socket, Message::Ping(Vec::new().into()))?;
+                outgoing.took(taken);
             }
         }
         let read = socket.read();
@@ -471,16 +464,93 @@ fn exchange(
             Err(tungstenite::Error::Io(e)) if waits(&e) => {
                 // Sends what is still queued: audio the connection did not
                 // take yet, or a pong to the server's ping.
-                let _ = socket.flush();
+                let taken = flushed(&mut socket)?;
+                outgoing.took(taken);
             }
             Err(error) => return Err(from_socket_error(error)),
         }
     }
 }
 
-fn send_audio(socket: &mut Socket, pcm: &[i16]) -> Result<(), Failure> {
+/// The audio and the commit on their way to the server, at most at
+/// [`PACE`]. While the connection takes nothing, no more audio joins what
+/// waits in the WebSocket, so that once it takes data again the pace still
+/// holds back the audio that came meanwhile, rather than all of it going out
+/// at once.
+#[derive(Default)]
+struct Outgoing {
+    /// Audio not sent yet.
+    pending: Vec<f32>,
+    upsampler: Upsampler,
+    pacer: Pacer,
+    /// A message waits for room in the send buffer.
+    blocked: bool,
+    /// The commit is queued, behind the rest of the audio.
+    commit_queued: bool,
+    /// The connection took the commit.
+    commit_sent: bool,
+}
+
+impl Outgoing {
+    /// Sends what may go out at `now`, and once the host asked for the
+    /// commit, the rest of the audio and the commit.
+    fn pump<S: Read + Write>(
+        &mut self,
+        socket: &mut WebSocket<S>,
+        committed: bool,
+        now: Instant,
+    ) -> Result<(), Failure> {
+        if self.blocked {
+            let taken = flushed(socket)?;
+            self.took(taken);
+        }
+        while !self.blocked
+            && self.pending.len() >= CHUNK_SAMPLES
+            && self.pacer.take(CHUNK_SAMPLES, now)
+        {
+            let chunk: Vec<f32> = self.pending.drain(..CHUNK_SAMPLES).collect();
+            let pcm = self.upsampler.push(&chunk);
+            let taken = send_audio(socket, &pcm)?;
+            self.took(taken);
+        }
+        if committed
+            && !self.commit_queued
+            && !self.blocked
+            && self.pending.len() < CHUNK_SAMPLES
+            && self.pacer.take(self.pending.len(), now)
+        {
+            let mut rest = self.upsampler.push(&self.pending);
+            self.pending.clear();
+            rest.extend(self.upsampler.finish());
+            send_audio(socket, &rest)?;
+            // Right behind the rest; the connection takes them in order.
+            let commit = json!({"type": "input_audio_buffer.commit"}).to_string();
+            self.commit_queued = true;
+            let taken = queue(socket, Message::Text(commit.into()))?;
+            self.took(taken);
+        }
+        Ok(())
+    }
+
+    /// Notes whether the connection took everything that was queued.
+    fn took(&mut self, all: bool) {
+        self.blocked = !all;
+        if all && self.commit_queued {
+            self.commit_sent = true;
+        }
+    }
+
+    /// The connection took the commit: from then on the server may take its
+    /// time for the final transcript.
+    fn commit_sent(&self) -> bool {
+        self.commit_sent
+    }
+}
+
+/// Sends an append of `pcm`; false while the connection takes nothing.
+fn send_audio<S: Read + Write>(socket: &mut WebSocket<S>, pcm: &[i16]) -> Result<bool, Failure> {
     if pcm.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
     queue(socket, Message::Text(audio_append(pcm).to_string().into()))
 }
@@ -956,13 +1026,20 @@ mod tests {
         let mut socket = WebSocket::from_raw_socket(clogged, Role::Client, None);
         let audio = audio_append(&[1, -2, 3]).to_string();
         // A full send buffer is no failure: the heartbeat decides.
-        assert!(queue(&mut socket, Message::Text(audio.clone().into())).is_ok());
-        assert!(queue(&mut socket, Message::Ping(Vec::new().into())).is_ok());
+        assert_eq!(
+            queue(&mut socket, Message::Text(audio.clone().into())).ok(),
+            Some(false)
+        );
+        assert_eq!(
+            queue(&mut socket, Message::Ping(Vec::new().into())).ok(),
+            Some(false)
+        );
         assert_eq!(socket.get_ref().sent.len(), 10);
+        assert_eq!(flushed(&mut socket).ok(), Some(false));
 
         // Once the connection takes data again, all of it goes out in order.
         socket.get_mut().room = usize::MAX;
-        socket.flush().unwrap();
+        assert_eq!(flushed(&mut socket).ok(), Some(true));
         let sent = std::mem::take(&mut socket.get_mut().sent);
         let mut server = WebSocket::from_raw_socket(std::io::Cursor::new(sent), Role::Server, None);
         assert_eq!(server.read().unwrap(), Message::Text(audio.into()));
@@ -985,6 +1062,97 @@ mod tests {
         }
         let mut broken = WebSocket::from_raw_socket(Broken, Role::Client, None);
         assert!(queue(&mut broken, Message::Ping(Vec::new().into())).is_err());
+    }
+
+    /// The messages a client sent, as the server reads them.
+    fn messages(sent: Vec<u8>) -> Vec<Message> {
+        use tungstenite::protocol::Role;
+        let mut server = WebSocket::from_raw_socket(std::io::Cursor::new(sent), Role::Server, None);
+        std::iter::from_fn(|| server.read().ok()).collect()
+    }
+
+    #[test]
+    fn a_blocked_connection_takes_no_more_audio_and_paces_it_afterwards() {
+        use tungstenite::protocol::Role;
+
+        let clogged = Clogged {
+            room: 10,
+            sent: Vec::new(),
+        };
+        let mut socket = WebSocket::from_raw_socket(clogged, Role::Client, None);
+        // Twenty seconds of audio wait, as after a stall.
+        let waiting = SOURCE_RATE as usize * 20;
+        let mut outgoing = Outgoing {
+            pending: vec![0.25; waiting],
+            ..Outgoing::default()
+        };
+        let start = Instant::now();
+        outgoing.pump(&mut socket, false, start).unwrap();
+        // The first append did not fit, and nothing joins it.
+        assert!(outgoing.blocked);
+        assert_eq!(outgoing.pending.len(), waiting - CHUNK_SAMPLES);
+        outgoing
+            .pump(&mut socket, false, start + Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(outgoing.pending.len(), waiting - CHUNK_SAMPLES);
+        // Ten seconds on, the connection takes data again: the append that
+        // waited goes out, and the head start, not the ten seconds since.
+        socket.get_mut().room = usize::MAX;
+        outgoing
+            .pump(&mut socket, false, start + Duration::from_secs(10))
+            .unwrap();
+        assert!(!outgoing.blocked);
+        let head_start = (HEAD_START.as_millis() / 200) as usize;
+        let sent = messages(std::mem::take(&mut socket.get_mut().sent));
+        assert_eq!(sent.len(), 1 + head_start);
+        assert_eq!(
+            outgoing.pending.len(),
+            waiting - (1 + head_start) * CHUNK_SAMPLES
+        );
+    }
+
+    #[test]
+    fn the_commit_counts_once_the_connection_took_it() {
+        use tungstenite::protocol::Role;
+
+        let clogged = Clogged {
+            room: 0,
+            sent: Vec::new(),
+        };
+        let mut socket = WebSocket::from_raw_socket(clogged, Role::Client, None);
+        let mut outgoing = Outgoing {
+            pending: vec![0.25; CHUNK_SAMPLES / 2],
+            ..Outgoing::default()
+        };
+        let start = Instant::now();
+        outgoing.pump(&mut socket, true, start).unwrap();
+        // Queued behind the rest of the audio, but not taken: the heartbeat
+        // still watches the connection.
+        assert!(outgoing.commit_queued && !outgoing.commit_sent());
+        outgoing
+            .pump(&mut socket, true, start + Duration::from_secs(1))
+            .unwrap();
+        assert!(!outgoing.commit_sent());
+        socket.get_mut().room = usize::MAX;
+        outgoing
+            .pump(&mut socket, true, start + Duration::from_secs(2))
+            .unwrap();
+        assert!(outgoing.commit_sent());
+        // A pong that waits later does not wake the heartbeat again.
+        outgoing.took(false);
+        assert!(outgoing.commit_sent());
+        let sent = messages(std::mem::take(&mut socket.get_mut().sent));
+        let types: Vec<String> = sent
+            .iter()
+            .map(|message| {
+                let event: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+                event["type"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        assert_eq!(
+            types,
+            ["input_audio_buffer.append", "input_audio_buffer.commit"]
+        );
     }
 
     #[test]
