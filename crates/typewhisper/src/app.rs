@@ -3991,6 +3991,12 @@ async fn find_engines(app: &Rc<App>) -> Result<Found, String> {
     .await;
     let plugins = match searched {
         Ok((done, plugins)) => {
+            // A plugin installed, updated or removed again may list other
+            // models than File Transcription remembers, also at the same
+            // version, as a removal with data deletes its models.
+            for (change, _) in &done {
+                files::settings_changed(app, change.id());
+            }
             installer::applied(app, done);
             plugins?
         }

@@ -274,6 +274,19 @@ pub(super) enum Change {
     },
 }
 
+impl Change {
+    /// The plugin the change is about.
+    pub(super) fn id(&self) -> &str {
+        match self {
+            Self::Put { id, .. }
+            | Self::Remove { id, .. }
+            | Self::Adopt { id, .. }
+            | Self::Forget { id, .. }
+            | Self::Cleanup { id, .. } => id,
+        }
+    }
+}
+
 /// What a removal could not remove yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Leftovers {
@@ -1128,6 +1141,44 @@ pub(super) fn show(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_change_names_its_plugin() {
+        let id = "com.typewhisper.whisper";
+        let changes = [
+            Change::Put {
+                id: id.into(),
+                name: "Whisper".into(),
+                staged: PathBuf::new(),
+                replaces: None,
+                update: true,
+                generation: 1,
+            },
+            Change::Remove {
+                id: id.into(),
+                name: "Whisper".into(),
+                dir: PathBuf::new(),
+                data: Some(PathBuf::new()),
+            },
+            Change::Adopt {
+                id: id.into(),
+                name: "Whisper".into(),
+            },
+            Change::Forget {
+                id: id.into(),
+                name: "Whisper".into(),
+                data: None,
+            },
+            Change::Cleanup {
+                id: id.into(),
+                name: "Whisper".into(),
+                left: Leftovers::default(),
+            },
+        ];
+        for change in &changes {
+            assert_eq!(change.id(), id);
+        }
+    }
 
     fn temporary(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tw-installer-{}-{name}", std::process::id()));
