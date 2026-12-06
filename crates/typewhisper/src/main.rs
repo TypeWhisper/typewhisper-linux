@@ -1,6 +1,8 @@
 mod announce;
 mod api;
 mod app;
+mod backup;
+mod backup_dialog;
 mod catalog;
 mod cli;
 mod cloud;
@@ -48,6 +50,7 @@ mod status_menu;
 mod terminals;
 mod transcript_export;
 mod tray;
+mod user_data;
 mod waveform;
 mod window;
 

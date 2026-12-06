@@ -12,6 +12,9 @@
 //! One flow asks Polar at most once for each. An activation to end that the
 //! keyring cannot take waits in memory for the next pass, and the user is
 //! told, as it is lost when the app quits.
+//!
+//! "Delete All Data" ends this device's activations first, as on macOS, see
+//! [`release_for_erase`].
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -50,6 +53,12 @@ const RETIRE_TIMER_LONGEST: Duration = Duration::from_secs(30 * 60);
 /// When the timer finds another request running, it comes again after this
 /// many seconds.
 const RETIRE_WHILE_BUSY: u32 = 60;
+/// How long "Delete All Data" waits for Polar to end this device's
+/// activations, all requests together, so that a slow or unreachable Polar
+/// does not hold the user up for long.
+const ERASE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often "Delete All Data" looks whether a request of License ended.
+const ERASE_WAIT_STEP: Duration = Duration::from_millis(100);
 /// When a check of its own could not read the keyring, a pass that is due
 /// waits this many seconds, so that a cancelled unlock dialog does not come
 /// right back.
@@ -99,6 +108,9 @@ pub(super) struct License {
     held_told: HashSet<String>,
     /// A save failed, so the settings may lack when the next pass is due.
     due_unsaved: bool,
+    /// "Delete All Data" runs: no request starts any more, and none that
+    /// waited follows, as on macOS.
+    erasing: bool,
 }
 
 /// What follows a request that ended.
@@ -142,6 +154,9 @@ impl License {
     /// deactivation first, then an activation.
     fn end_request(&mut self) -> Next {
         self.busy = None;
+        if self.erasing {
+            return Next::Nothing;
+        }
         if let Some(kind) = self.deactivation_waits.take() {
             Next::Deactivate(kind)
         } else if std::mem::take(&mut self.activation_waits) {
@@ -684,8 +699,11 @@ async fn store_activation(
 }
 
 fn confirm_deactivation(app: &Rc<App>, kind: Kind) {
-    if app.license.borrow().busy.is_some() {
-        return;
+    {
+        let license = app.license.borrow();
+        if license.busy.is_some() || license.erasing {
+            return;
+        }
     }
     let name = match kind {
         Kind::Commercial => tr("Commercial License"),
@@ -777,11 +795,12 @@ async fn release_device(app: Rc<App>, kind: Kind) {
     );
 }
 
-/// Marks the start of a request; false while another one runs.
+/// Marks the start of a request; false while another one runs, or once
+/// "Delete All Data" began.
 fn begin(app: &App, busy: Busy) -> bool {
     {
         let mut license = app.license.borrow_mut();
-        if license.busy.is_some() {
+        if license.busy.is_some() || license.erasing {
             return false;
         }
         license.busy = Some(busy);
@@ -821,13 +840,139 @@ async fn store_credential(app: &App, kind: Kind, credential: &Credential) -> Res
 /// Removes a key Polar no longer has. A failure leaves an entry no status
 /// points to, which the next activation of its kind replaces.
 async fn delete_credential(app: &App, kind: Kind) {
-    let deleted = match secret_store(app).await {
-        Ok(store) => store.delete(LICENSE_OWNER, kind.secret_entry()).await,
-        Err(error) => Err(error),
-    };
-    if let Err(error) = deleted {
+    if let Err(error) = remove_credential(app, kind).await {
         eprintln!("typewhisper: license: the key stays in the keyring: {error}");
     }
+}
+
+async fn remove_credential(app: &App, kind: Kind) -> Result<(), String> {
+    let store = secret_store(app).await.map_err(|e| e.to_string())?;
+    store
+        .delete(LICENSE_OWNER, kind.secret_entry())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// What "Delete All Data" left of this device's activations, see
+/// [`release_for_erase`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Released {
+    /// The keyring holds none: Polar ended them, or there were none.
+    All,
+    /// Polar did not end one, or did not answer in time. Their entries stay
+    /// in the keyring, as on macOS, so that this device can still end them:
+    /// the key entered again under License takes its old activation.
+    NotAll,
+    /// The keyring could not be read, so Polar was not asked, and the
+    /// license entries stay.
+    Unknown,
+}
+
+/// Whether this device holds an activated key, for "Delete All Data"'s
+/// question. The keyring is read only once the user confirmed.
+pub(super) fn holds_activation(app: &App) -> bool {
+    let license = app.license.borrow();
+    Kind::ALL
+        .iter()
+        .any(|&kind| license.licenses.activated(kind))
+}
+
+/// "Delete All Data" ends this device's activations in Polar before the
+/// keyring goes, as on macOS. From here on no request of License starts,
+/// and a request that runs ends first: each of its requests has a time
+/// limit, and one cut short could leave an activation without its key.
+pub(super) async fn release_for_erase(app: &Rc<App>) -> Released {
+    app.license.borrow_mut().erasing = true;
+    while app.license.borrow().busy.is_some() {
+        glib::timeout_future(ERASE_WAIT_STEP).await;
+    }
+    release_all(app, ERASE_TIMEOUT).await
+}
+
+/// Ends the activation of each key this device holds, as Deactivate on
+/// License does, then makes a pass over the activations that wait to be
+/// ended, with those held in memory. Polar gets `timeout` for all of it;
+/// what it did not end, or not in time, stays in the keyring.
+async fn release_all(ledger: &impl Ledger, timeout: Duration) -> Released {
+    let mut stored = Vec::new();
+    for kind in Kind::ALL {
+        match ledger.credential(kind).await {
+            Ok(credential) => stored.extend(credential.map(|c| (kind, c))),
+            Err(error) => {
+                eprintln!("typewhisper: license: keyring: {error}; no activation ended");
+                return Released::Unknown;
+            }
+        }
+    }
+    let before = match ledger.list().await {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("typewhisper: license: activations to end: {error}; none ended");
+            return Released::Unknown;
+        }
+    };
+    let mut list = before.clone();
+    list.merge(ledger.take_held());
+    if stored.is_empty() && list.is_empty() {
+        return Released::All;
+    }
+    let keys = stored.clone();
+    let pending = list.clone();
+    let request = ledger.polar(move |client| end_all(client, keys, pending));
+    let Ok(Some((released, after))) = glib::future_with_timeout(timeout, request).await else {
+        eprintln!("typewhisper: license: no answer from Polar in time; the activations stay");
+        // Those held in memory go into the keyring with the rest.
+        if list != before
+            && let Err(error) = ledger.store(&list).await
+        {
+            eprintln!("typewhisper: license: the activations to end could not be saved: {error}");
+        }
+        return Released::NotAll;
+    };
+    for kind in &released {
+        if let Err(error) = ledger.delete_credential(*kind).await {
+            eprintln!("typewhisper: license: the key stays in the keyring: {error}");
+        }
+    }
+    if after != before
+        && let Err(error) = ledger.store(&after).await
+    {
+        eprintln!("typewhisper: license: the activations to end could not be saved: {error}");
+    }
+    if released.len() < stored.len() || !after.is_empty() {
+        Released::NotAll
+    } else {
+        Released::All
+    }
+}
+
+/// Asks Polar to end the activation of each key in `stored`, then makes a
+/// pass over `list`, which only drops the keys' own activations, as they
+/// were asked already. The kinds whose activation Polar ended or no longer
+/// knows, and what the list holds then. Blocks until Polar answered.
+fn end_all<T: Transport>(
+    client: &Client<T>,
+    stored: Vec<(Kind, Credential)>,
+    mut list: Retirements,
+) -> (Vec<Kind>, Retirements) {
+    let mut released = Vec::new();
+    for (kind, credential) in &stored {
+        match client.deactivate(credential) {
+            Ok(()) | Err(Error::NotFound) => released.push(*kind),
+            Err(error) => eprintln!("typewhisper: license: deactivation: {error}"),
+        }
+    }
+    if !list.is_empty() {
+        let in_use: Vec<&str> = stored
+            .iter()
+            .map(|(_, c)| c.activation_id.as_str())
+            .collect();
+        let pass = list.retire(client, &in_use, &mut Asked::new());
+        for error in &pass.errors {
+            eprintln!("typewhisper: license: an activation was not ended: {error}");
+        }
+    }
+    (released, list)
 }
 
 /// Whether a pass over the activations that wait in the keyring is due.
@@ -1028,6 +1173,8 @@ trait Ledger {
     async fn credential(&self, kind: Kind) -> Result<Option<Credential>, String>;
     /// Stores the key of `kind` in place of the one before.
     async fn store_credential(&self, kind: Kind, credential: &Credential) -> Result<(), String>;
+    /// Removes the key of `kind`.
+    async fn delete_credential(&self, kind: Kind) -> Result<(), String>;
     /// Keeps activations to end that the keyring could not take for the
     /// next pass of this session, and sees that one comes.
     fn hold(&self, held: Retirements);
@@ -1061,6 +1208,10 @@ impl Ledger for Rc<App> {
 
     async fn store_credential(&self, kind: Kind, credential: &Credential) -> Result<(), String> {
         store_credential(self, kind, credential).await
+    }
+
+    async fn delete_credential(&self, kind: Kind) -> Result<(), String> {
+        remove_credential(self, kind).await
     }
 
     fn hold(&self, held: Retirements) {
@@ -1696,6 +1847,8 @@ mod tests {
         answers: Vec<(&'static str, Result<Answer, Error>)>,
         /// The activations Polar was asked to end.
         sent: Arc<Mutex<Vec<String>>>,
+        /// Polar never answers.
+        hangs: bool,
     }
 
     impl Saved {
@@ -1801,6 +1954,17 @@ mod tests {
             Ok(())
         }
 
+        async fn delete_credential(&self, kind: Kind) -> Result<(), String> {
+            let mut keys = self.keys.borrow_mut();
+            for (_, credential) in keys.iter().filter(|(held, _)| *held == kind) {
+                self.steps
+                    .borrow_mut()
+                    .push(format!("delete key {}", credential.activation_id));
+            }
+            keys.retain(|(held, _)| *held != kind);
+            Ok(())
+        }
+
         fn hold(&self, held: Retirements) {
             if held.is_empty() {
                 return;
@@ -1818,6 +1982,9 @@ mod tests {
             &self,
             request: impl FnOnce(&Client<Polar>) -> R + Send + 'static,
         ) -> Option<R> {
+            if self.hangs {
+                std::future::pending::<()>().await;
+            }
             Some(request(&self.client()))
         }
     }
@@ -2252,6 +2419,122 @@ mod tests {
         license.busy = Some(Busy::Deactivating(Kind::Supporter));
         assert_eq!(license.end_request(), Next::Activate);
         assert_eq!(license.end_request(), Next::Nothing);
+    }
+
+    #[test]
+    fn starts_nothing_that_waited_once_the_data_is_deleted() {
+        let mut license = License {
+            busy: Some(Busy::Retiring),
+            deactivation_waits: Some(Kind::Supporter),
+            activation_waits: true,
+            erasing: true,
+            ..License::default()
+        };
+        assert_eq!(license.end_request(), Next::Nothing);
+        assert_eq!(license.busy, None);
+    }
+
+    /// Runs `release_all` on a main context, which its time limit needs.
+    fn released(saved: &Saved, timeout: Duration) -> Released {
+        glib::MainContext::new().block_on(release_all(saved, timeout))
+    }
+
+    fn keys_of_both_kinds() -> RefCell<Vec<(Kind, Credential)>> {
+        RefCell::new(vec![
+            (Kind::Commercial, credential("c1")),
+            (Kind::Supporter, credential("s1")),
+        ])
+    }
+
+    #[test]
+    fn deleting_all_data_ends_every_activation_of_this_device() {
+        let saved = Saved {
+            keys: keys_of_both_kinds(),
+            list: RefCell::new(list(&["a1", "a2"])),
+            held: RefCell::new(list(&["h1"])),
+            ..Saved::default()
+        };
+        assert_eq!(released(&saved, ERASE_TIMEOUT), Released::All);
+        assert_eq!(saved.sent(), ["c1", "s1", "a1", "a2", "h1"]);
+        assert!(saved.keys().is_empty());
+        assert!(saved.listed().is_empty());
+        assert_eq!(steps(&saved), ["delete key c1", "delete key s1", "store 0"]);
+    }
+
+    #[test]
+    fn deleting_all_data_keeps_what_polar_did_not_end() {
+        let saved = Saved {
+            keys: keys_of_both_kinds(),
+            list: RefCell::new(list(&["a1", "a2"])),
+            answers: vec![("c1", offline()), ("a2", offline())],
+            ..Saved::default()
+        };
+        assert_eq!(released(&saved, ERASE_TIMEOUT), Released::NotAll);
+        assert_eq!(saved.sent(), ["c1", "s1", "a1", "a2"]);
+        // The key Polar did not release stays, so that entering it again
+        // takes its activation rather than another device.
+        assert_eq!(saved.keys(), [(Kind::Commercial, "c1".to_owned())]);
+        assert_eq!(saved.listed(), ["a2"]);
+        // A key Polar no longer knows counts as released.
+        let saved = Saved {
+            keys: keys_of_both_kinds(),
+            answers: vec![(
+                "c1",
+                Ok(Answer {
+                    status: 404,
+                    version: Some(API_VERSION.to_owned()),
+                    body: r#"{"error":"ResourceNotFound"}"#.to_owned(),
+                }),
+            )],
+            ..Saved::default()
+        };
+        assert_eq!(released(&saved, ERASE_TIMEOUT), Released::All);
+        assert!(saved.keys().is_empty());
+    }
+
+    #[test]
+    fn deleting_all_data_asks_nothing_without_an_activation() {
+        let saved = Saved::default();
+        assert_eq!(released(&saved, ERASE_TIMEOUT), Released::All);
+        assert!(saved.sent().is_empty());
+        assert!(steps(&saved).is_empty());
+    }
+
+    #[test]
+    fn deleting_all_data_asks_nothing_when_the_keyring_cannot_be_read() {
+        let saved = Saved {
+            keys: keys_of_both_kinds(),
+            locked: true,
+            ..Saved::default()
+        };
+        assert_eq!(released(&saved, ERASE_TIMEOUT), Released::Unknown);
+        let saved = Saved {
+            keys: keys_of_both_kinds(),
+            unreadable: true,
+            ..Saved::default()
+        };
+        assert_eq!(released(&saved, ERASE_TIMEOUT), Released::Unknown);
+        assert!(saved.sent().is_empty());
+        assert_eq!(saved.keys().len(), 2);
+    }
+
+    #[test]
+    fn deleting_all_data_keeps_every_activation_when_polar_does_not_answer_in_time() {
+        let saved = Saved {
+            keys: keys_of_both_kinds(),
+            list: RefCell::new(list(&["a1"])),
+            held: RefCell::new(list(&["h1"])),
+            hangs: true,
+            ..Saved::default()
+        };
+        assert_eq!(
+            released(&saved, Duration::from_millis(20)),
+            Released::NotAll
+        );
+        assert_eq!(saved.keys().len(), 2);
+        // Those held in memory join the list in the keyring.
+        assert_eq!(saved.listed(), ["a1", "h1"]);
+        assert!(saved.held().is_empty());
     }
 
     #[test]

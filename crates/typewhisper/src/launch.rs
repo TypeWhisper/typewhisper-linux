@@ -39,7 +39,8 @@ const ALIASES: [(&str, &str); 4] = [
     ("shortcuts", window::HOTKEYS),
     ("plugins", window::DISCOVER_PLUGINS),
     ("audio", window::DICTATION),
-    ("sync-backup", window::HISTORY),
+    // Backup & Restore is on Advanced, as on macOS.
+    ("sync-backup", window::ADVANCED),
 ];
 
 /// What one of [`ROUTES`] opens.
@@ -73,8 +74,8 @@ const ROUTES: [(&str, Route, &str); 10] = [
     ),
     (
         "sync-backup",
-        Route::Page(window::HISTORY),
-        n_("Open History & Sync"),
+        Route::Page(window::ADVANCED),
+        n_("Open Backup & Restore under Advanced"),
     ),
     (
         "history",
@@ -383,9 +384,9 @@ mod tests {
         assert_eq!(chosen(Some("Hotkeys")), Ok(page("hotkeys")));
         assert_eq!(chosen(Some("shortcuts")), Ok(page("hotkeys")));
         assert_eq!(chosen(Some("plugins")), Ok(page("discover-plugins")));
-        // History & Sync, as Windows opens its History settings.
         assert_eq!(chosen(Some("history")), Ok(page("history")));
-        assert_eq!(chosen(Some("sync-backup")), Ok(page("history")));
+        // Where Backup & Restore is, as on macOS.
+        assert_eq!(chosen(Some("sync-backup")), Ok(page("advanced")));
         assert_eq!(chosen(Some("snippets")), Ok(page("snippets")));
         assert_eq!(chosen(Some("setup")), Ok(page("setup")));
         // Windows shows About on the page with the account.
@@ -425,7 +426,7 @@ mod tests {
         assert_eq!(destination_of(&["tw", "--snippets"]), Ok(page("snippets")));
         assert_eq!(
             destination_of(&["tw", "--sync-backup"]),
-            Ok(page("history"))
+            Ok(page("advanced"))
         );
         assert_eq!(destination_of(&["tw", "--account"]), Ok(page("about")));
         assert_eq!(destination_of(&["tw", "--setup"]), Ok(page("setup")));
@@ -445,7 +446,7 @@ mod tests {
         // The same page twice is still one.
         assert_eq!(
             destination_of(&["tw", "--sync-backup", "--page", "sync-backup"]),
-            Ok(page("history"))
+            Ok(page("advanced"))
         );
         // A page or a window comes before a start in the background.
         let start = started(&["tw", "--background", "--settings"]);

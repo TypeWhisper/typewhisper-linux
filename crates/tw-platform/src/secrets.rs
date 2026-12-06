@@ -242,6 +242,38 @@ impl SecretStore {
         }
         Ok(())
     }
+
+    /// Removes every secret of the app, the license keys too, for "Delete
+    /// All Data", except those of the owners in `kept`, such as
+    /// [`LICENSE_OWNER`] while an activation is still to be ended. Items of
+    /// other apps have another schema and stay.
+    pub async fn delete_everything(&self, kept: &[&str]) -> Result<(), SecretError> {
+        match &self.backend {
+            Backend::Keyring(keyring) => {
+                unlock(keyring).await?;
+                let everything = [(oo7::XDG_SCHEMA_ATTRIBUTE, SCHEMA)];
+                if kept.is_empty() {
+                    keyring.delete(&everything).await?;
+                    return Ok(());
+                }
+                for item in keyring.search_items(&everything).await? {
+                    if item.is_locked().await? {
+                        item.unlock().await?;
+                    }
+                    let owner = item.attributes().await?.remove(PLUGIN_ATTRIBUTE);
+                    if owner.is_some_and(|owner| kept.contains(&owner.as_str())) {
+                        continue;
+                    }
+                    item.delete().await?;
+                }
+            }
+            Backend::Memory(secrets, locked) => {
+                locked.store(false, Ordering::Relaxed);
+                memory(secrets).retain(|(plugin, _), _| kept.contains(&plugin.as_str()));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The file that `oo7::Keyring::new` keeps the keyring in inside Flatpak,
@@ -425,6 +457,48 @@ mod tests {
             assert!(store.delete_all(LICENSE_OWNER).await.is_err());
             assert!(store.delete_all(" com.typewhisper.license").await.is_err());
             assert_eq!(store.load_all(LICENSE_OWNER).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn deleting_everything_takes_the_license_keys_too() {
+        let store = SecretStore::in_memory();
+        async_io::block_on(async {
+            store.store(TEST_PLUGIN, "api-key", "one").await.unwrap();
+            store
+                .store(LICENSE_OWNER, "polar-license", "{}")
+                .await
+                .unwrap();
+            store.delete_everything(&[]).await.unwrap();
+            assert!(store.load_all(TEST_PLUGIN).await.unwrap().is_empty());
+            assert!(store.load_all(LICENSE_OWNER).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn deleting_everything_can_keep_the_license_keys() {
+        let store = SecretStore::in_memory();
+        async_io::block_on(async {
+            store.store(TEST_PLUGIN, "api-key", "one").await.unwrap();
+            store
+                .store(LICENSE_OWNER, "polar-license", "{}")
+                .await
+                .unwrap();
+            store
+                .store(LICENSE_OWNER, "polar-license-retirements", "[]")
+                .await
+                .unwrap();
+            store.delete_everything(&[LICENSE_OWNER]).await.unwrap();
+            assert!(store.load_all(TEST_PLUGIN).await.unwrap().is_empty());
+            assert_eq!(
+                store
+                    .load_all(LICENSE_OWNER)
+                    .await
+                    .unwrap()
+                    .into_keys()
+                    .collect::<Vec<_>>(),
+                ["polar-license", "polar-license-retirements"]
+            );
         });
     }
 

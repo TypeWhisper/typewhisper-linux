@@ -380,6 +380,22 @@ impl History {
         saved
     }
 
+    /// Adds entries without recordings, such as those of a settings
+    /// backup, and saves once. When saving fails, none is added.
+    pub fn add_all(&mut self, records: Vec<Record>) -> io::Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let before = self.records.clone();
+        self.records.extend(records);
+        self.sort();
+        let saved = self.save();
+        if saved.is_err() {
+            self.records = before;
+        }
+        saved
+    }
+
     /// Changes each time History is cleared. An entry whose recording is
     /// written meanwhile is added with [`History::add_begun`].
     pub fn generation(&self) -> u64 {

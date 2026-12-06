@@ -1,0 +1,304 @@
+{
+  "appVersion" : "1.4.0",
+  "dictionaryEntries" : [
+    {
+      "caseSensitive" : true,
+      "ctcMinSimilarity" : 0.75,
+      "isEnabled" : true,
+      "isRegex" : false,
+      "original" : "TypeWhisper",
+      "source" : "manual",
+      "type" : "term"
+    },
+    {
+      "caseSensitive" : false,
+      "isEnabled" : true,
+      "isRegex" : false,
+      "original" : "type whisper",
+      "replacement" : "TypeWhisper",
+      "source" : "autoLearned",
+      "type" : "correction"
+    },
+    {
+      "caseSensitive" : false,
+      "isEnabled" : false,
+      "isRegex" : true,
+      "original" : "\\bk8s\\b",
+      "replacement" : "Kubernetes",
+      "source" : "manual",
+      "type" : "correction"
+    }
+  ],
+  "exportedAt" : "2026-12-05T09:30:00Z",
+  "history" : [
+    {
+      "appBundleIdentifier" : "com.apple.mail",
+      "appName" : "Mail",
+      "durationSeconds" : 2.5,
+      "engineUsed" : "parakeet",
+      "finalText" : "Hello, world.",
+      "language" : "en",
+      "llmUsage" : {
+        "entries" : [
+          {
+            "inputTokens" : 120,
+            "model" : "llama-3.3-70b-versatile",
+            "outputTokens" : 30,
+            "providerId" : "com.typewhisper.groq",
+            "providerName" : "Groq",
+            "requestCount" : 1
+          }
+        ]
+      },
+      "modelUsed" : "parakeet-tdt-0.6b-v3",
+      "pipelineSteps" : [
+        "Dictionary",
+        "Workflow"
+      ],
+      "rawText" : "hello world",
+      "timestamp" : "2026-12-04T08:15:30Z"
+    },
+    {
+      "appBundleIdentifier" : "com.apple.Safari",
+      "appName" : "Safari",
+      "appURL" : "https:\/\/docs.example.com\/page",
+      "durationSeconds" : 1.25,
+      "engineUsed" : "whisper",
+      "finalText" : "Check the docs.",
+      "pipelineSteps" : [
+
+      ],
+      "rawText" : "check the docs",
+      "timestamp" : "2026-12-03T17:00:05Z"
+    },
+    {
+      "durationSeconds" : 1,
+      "engineUsed" : "parakeet",
+      "finalText" : "An old one.",
+      "language" : "en",
+      "pipelineSteps" : [
+
+      ],
+      "rawText" : "an old one",
+      "timestamp" : "2020-01-01T00:00:00Z"
+    }
+  ],
+  "hotkeys" : {
+    "hybridHotkeys" : [
+      {
+        "isDoubleTap" : false,
+        "isFn" : false,
+        "keyCode" : 2,
+        "modifierFlags" : 1179648,
+        "modifierKeyCodes" : [
+
+        ]
+      }
+    ],
+    "pttHotkeys" : [
+      {
+        "isDoubleTap" : false,
+        "isFn" : false,
+        "keyCode" : 65535,
+        "modifierFlags" : 1572864,
+        "modifierKeyCodes" : [
+
+        ]
+      }
+    ]
+  },
+  "plugins" : [
+    {
+      "id" : "com.typewhisper.deepgram",
+      "name" : "Deepgram",
+      "version" : "1.2.0",
+      "wasEnabled" : true
+    },
+    {
+      "id" : "com.example.community",
+      "name" : "Community Plugin",
+      "version" : "0.3.1",
+      "wasEnabled" : false
+    }
+  ],
+  "preferences" : {
+    "audioDuckingEnabled" : true,
+    "audioDuckingLevel" : 0.3,
+    "cancellationBehavior" : "singleEscape",
+    "dictationRecoveryHedgeThresholdSeconds" : 4,
+    "dictationRecoveryRetentionDays" : 7,
+    "indicatorTheme" : "dark",
+    "mediaPauseEnabled" : false,
+    "microphoneBoostEnabled" : true,
+    "microphoneGainMode" : "manual",
+    "microphoneManualGainDB" : 9,
+    "preserveClipboard" : true,
+    "recorderOutputFormat" : "m4a",
+    "recorderTrackMode" : "separate",
+    "selectedLanguage" : "de",
+    "selectedTask" : "transcribe",
+    "showMenuBarIcon" : false,
+    "soundError" : "system:Glass",
+    "soundFeedbackEnabled" : true,
+    "soundFeedbackVolume" : 0.8,
+    "soundRecordingStarted" : "bundled:recording_start",
+    "soundTranscriptionSuccess" : "none",
+    "terminalAppBundleIdentifiers" : [
+      "com.googlecode.iterm2"
+    ],
+    "transcribeShortQuietClipsAggressively" : false,
+    "transcriptionNumberNormalizationEnabled" : true,
+    "transcriptionNumberNormalizationMinimumValue" : 100
+  },
+  "profiles" : [
+    {
+      "autoEnterEnabled" : true,
+      "bundleIdentifiers" : [
+        "com.tinyspeck.slackmacgap"
+      ],
+      "inlineCommandsEnabled" : false,
+      "inputLanguage" : "en",
+      "isEnabled" : true,
+      "memoryEnabled" : false,
+      "name" : "Slack",
+      "priority" : 0,
+      "promptActionId" : "0B1C2D3E-4F50-6172-8394-A5B6C7D8E9F0",
+      "urlPatterns" : [
+
+      ]
+    }
+  ],
+  "promptActions" : [
+    {
+      "icon" : "sparkles",
+      "isEnabled" : true,
+      "localId" : "0B1C2D3E-4F50-6172-8394-A5B6C7D8E9F0",
+      "name" : "Fix Grammar",
+      "prompt" : "Fix the grammar.",
+      "temperatureModeRaw" : "inheritProviderSetting"
+    }
+  ],
+  "schemaVersion" : 1,
+  "snippets" : [
+    {
+      "caseSensitive" : false,
+      "isEnabled" : true,
+      "replacement" : "Musterstraße 1, 12345 Berlin",
+      "trigger" : "my address"
+    },
+    {
+      "caseSensitive" : true,
+      "isEnabled" : false,
+      "replacement" : "Best regards\n{{DATE}}",
+      "trigger" : "sig"
+    }
+  ],
+  "updateChannel" : "release-candidate",
+  "workflows" : [
+    {
+      "behavior" : {
+        "cloudModel" : "llama-3.3-70b-versatile",
+        "fineTuning" : "Sign with my first name.",
+        "microphoneBoostOverride" : true,
+        "providerId" : "com.typewhisper.groq",
+        "settings" : {
+          "writingTone" : "formal"
+        },
+        "temperatureModeRaw" : "custom",
+        "temperatureValue" : 0.4
+      },
+      "isEnabled" : true,
+      "name" : "Mail Reply",
+      "output" : {
+        "autoEnter" : false,
+        "autoEnterModeRaw" : "never",
+        "format" : "plainText"
+      },
+      "sortOrder" : 0,
+      "template" : "emailReply",
+      "trigger" : {
+        "appBundleIdentifiers" : [
+          "com.apple.mail",
+          "org.gnome.Evolution"
+        ],
+        "hotkeyBehavior" : "startDictation",
+        "hotkeys" : [
+
+        ],
+        "kind" : "app",
+        "websitePatterns" : [
+
+        ]
+      }
+    },
+    {
+      "behavior" : {
+        "fineTuning" : "",
+        "settings" : {
+          "targetLanguage" : "en"
+        }
+      },
+      "isEnabled" : false,
+      "name" : "Translate to English",
+      "output" : {
+        "autoEnter" : true,
+        "targetActionPluginId" : "com.example.notes-action"
+      },
+      "sortOrder" : 1,
+      "template" : "translation",
+      "trigger" : {
+        "appBundleIdentifiers" : [
+
+        ],
+        "hotkeyBehavior" : "processSelectedText",
+        "hotkeys" : [
+          {
+            "isDoubleTap" : false,
+            "isFn" : false,
+            "keyCode" : 2,
+            "modifierFlags" : 1179648,
+            "modifierKeyCodes" : [
+
+            ]
+          }
+        ],
+        "kind" : "hotkey",
+        "websitePatterns" : [
+
+        ]
+      }
+    },
+    {
+      "behavior" : {
+        "fineTuning" : "",
+        "settings" : {
+
+        }
+      },
+      "isEnabled" : true,
+      "name" : "Clean Everything",
+      "output" : {
+        "autoEnter" : false,
+        "numberNormalizationModeRaw" : "disabled"
+      },
+      "sortOrder" : 2,
+      "template" : "cleanedText",
+      "trigger" : {
+        "appBundleIdentifiers" : [
+
+        ],
+        "excludedAppBundleIdentifiers" : [
+          "com.apple.Terminal"
+        ],
+        "hotkeyBehavior" : "startDictation",
+        "hotkeys" : [
+
+        ],
+        "kind" : "global",
+        "websitePatterns" : [
+
+        ]
+      }
+    }
+  ]
+}

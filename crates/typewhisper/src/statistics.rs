@@ -263,6 +263,19 @@ impl Statistics {
         self.save()
     }
 
+    /// Counts several transcriptions, such as those a settings backup adds
+    /// to History, and saves once.
+    pub fn record_all(&mut self, uses: &[Use<'_>]) -> io::Result<()> {
+        if uses.is_empty() {
+            return Ok(());
+        }
+        for used in uses {
+            let (day, hour) = local(used.time);
+            self.record_on(day, hour, used);
+        }
+        self.save()
+    }
+
     fn record_on(&mut self, day: Day, hour: u32, used: &Use<'_>) {
         let totals = self.days.entry(day).or_insert_with(|| DayTotals::new(day));
         totals.transcription_count += 1;

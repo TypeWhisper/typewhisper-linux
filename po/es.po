@@ -164,6 +164,229 @@ msgstr "Listo"
 msgid "Polish Dictation"
 msgstr "Pulir dictado"
 
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
+msgstr "TypeWhisper se abre al iniciar sesión para que los atajos de dictado funcionen de inmediato."
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "The license could not be released on the license server, so this computer's activation stays on your license account. Remove it in Polar's customer portal, or enter the key under License again and deactivate it there."
+msgstr "No se pudo liberar la licencia en el servidor de licencias, así que la activación de este equipo sigue en tu cuenta de licencia. Elimínala en el portal de clientes de Polar, o vuelve a introducir la clave en Licencia y desactívala allí."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "The dictionary could not be saved: {error}"
+msgstr "No se pudo guardar el diccionario: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "The snippets could not be saved: {error}"
+msgstr "No se pudieron guardar los fragmentos: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/usage.rs
+msgid "History could not be saved: {error}"
+msgstr "No se pudo guardar el historial: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "The preferences could not be saved: {error}"
+msgstr "No se pudieron guardar las preferencias: {error}"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Export Settings"
+msgstr "Exportar ajustes"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/pages/mod.rs
+msgid "JSON files"
+msgstr "Archivos JSON"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Settings exported to {file}"
+msgstr "Ajustes exportados a {file}"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Backup Failed"
+msgstr "Error en la copia de seguridad"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "The backup could not be saved: {error}"
+msgstr "No se pudo guardar la copia de seguridad: {error}"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Import Settings"
+msgstr "Importar ajustes"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/files.rs
+msgid "The file could not be read."
+msgstr "No se pudo leer el archivo."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "The file could not be read: {error}"
+msgstr "No se pudo leer el archivo: {error}"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "The file is too large for a TypeWhisper settings backup."
+msgstr "El archivo es demasiado grande para una copia de seguridad de ajustes de TypeWhisper."
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "The file is not a valid TypeWhisper settings backup."
+msgstr "El archivo no es una copia de seguridad de ajustes de TypeWhisper válida."
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Workflows: {count} imported"
+msgstr "Flujos de trabajo: {count} importados"
+
+#. Leave {skipped} and {updated} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Workflows: {updated} updated, {skipped} skipped (already present)"
+msgstr "Flujos de trabajo: {updated} actualizados, {skipped} omitidos (ya existentes)"
+
+#. Leave {imported} and {skipped} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Dictionary: {imported} imported, {skipped} skipped (already present)"
+msgstr "Diccionario: {imported} importados, {skipped} omitidos (ya existentes)"
+
+#. Leave {imported} and {skipped} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Snippets: {imported} imported, {skipped} skipped (already present)"
+msgstr "Fragmentos: {imported} importados, {skipped} omitidos (ya existentes)"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Plugins: {count} already installed"
+msgstr "Plugins: {count} ya instalados"
+
+#. Leave {names} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Plugins to install from Discover Plugins: {names}"
+msgstr "Plugins para instalar desde Descubrir plugins: {names}"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "History: {count} imported"
+msgstr "Historial: {count} importados"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "History: {count} skipped (older than your retention setting)"
+msgstr "Historial: {count} omitidos (anteriores a tu ajuste de conservación)"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "History: {count} skipped (already present)"
+msgstr "Historial: {count} omitidos (ya existentes)"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Preferences: {count} applied"
+msgstr "Preferencias: {count} aplicadas"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Preferences: {count} not used on Linux, kept for your next export"
+msgstr "Preferencias: {count} no se usan en Linux y se conservan para tu próxima exportación"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "The preferences take effect after restarting TypeWhisper."
+msgstr "Las preferencias se aplicarán después de reiniciar TypeWhisper."
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Import Complete"
+msgstr "Importación completada"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/general.rs
+msgid "Later"
+msgstr "Más tarde"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/general.rs
+msgid "Restart Now"
+msgstr "Reiniciar ahora"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/files.rs
+msgid "OK"
+msgstr "Aceptar"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/discover.rs
+msgid "Restart TypeWhisper once the dictation is done."
+msgstr "Reinicia TypeWhisper cuando termine el dictado."
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
+msgid "TypeWhisper could not restart: {error}"
+msgstr "No se pudo reiniciar TypeWhisper: {error}"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/pages/advanced.rs
+msgid "Export All Data"
+msgstr "Exportar todos los datos"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "ZIP archives"
+msgstr "Archivos ZIP"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Exporting all data…"
+msgstr "Exportando todos los datos…"
+
+#. Leave {file} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "All data exported to {file}"
+msgstr "Todos los datos exportados a {file}"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/files.rs
+msgid "Export Failed"
+msgstr "Error al exportar"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "The data could not be exported: {error}"
+msgstr "No se pudieron exportar los datos: {error}"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete the data once the dictation and plugin installs are done."
+msgstr "Elimina los datos cuando terminen el dictado y las instalaciones de plugins."
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgstr "TypeWhisper libera primero la activación de licencia de este equipo para que puedas usar la licencia en otro equipo. Después elimina en este equipo su historial y audio, el diccionario, los fragmentos, los flujos de trabajo, los ajustes, los plugins, los modelos descargados e importados, las claves API y las claves de licencia, y se cierra. Los archivos exportados, los datos de otros dispositivos y los atajos que guarda tu escritorio no cambian. Esta acción no se puede deshacer."
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "TypeWhisper deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer, then quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
+msgstr "TypeWhisper elimina en este equipo su historial y audio, el diccionario, los fragmentos, los flujos de trabajo, los ajustes, los plugins, los modelos descargados e importados, las claves API y las claves de licencia, y después se cierra. Los archivos exportados, los datos de otros dispositivos y los atajos que guarda tu escritorio no cambian. Esta acción no se puede deshacer."
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete All Data?"
+msgstr "¿Eliminar todos los datos?"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+msgid "Cancel"
+msgstr "Cancelar"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete All Data and Quit"
+msgstr "Eliminar todos los datos y salir"
+
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app.rs
+msgid "Deleting all data…"
+msgstr "Eliminando todos los datos…"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "The keyring: {error}"
+msgstr "El depósito de claves: {error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/backup.rs
+msgid "Launch at Login: {error}"
+msgstr "Abrir al iniciar sesión: {error}"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Not all data could be deleted"
+msgstr "No se pudieron eliminar todos los datos"
+
 #: crates/typewhisper/src/app/discover.rs
 msgid "The catalog's address must start with https:// or file://."
 msgstr "La dirección del catálogo debe empezar por https:// o file://."
@@ -295,17 +518,8 @@ msgid "Command copied."
 msgstr "Comando copiado."
 
 #: crates/typewhisper/src/app/discover.rs
-msgid "Restart TypeWhisper once the dictation is done."
-msgstr "Reinicia TypeWhisper cuando termine el dictado."
-
-#: crates/typewhisper/src/app/discover.rs
 msgid "A plugin is being installed or removed. Restart once that is done."
 msgstr "Se está instalando o quitando un plugin. Reinicia cuando termine."
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
-msgid "TypeWhisper could not restart: {error}"
-msgstr "No se pudo reiniciar TypeWhisper: {error}"
 
 #: crates/typewhisper/src/app/feedback.rs
 msgid "Sound files"
@@ -344,10 +558,6 @@ msgstr "Elegir archivos"
 msgid "Copied to clipboard"
 msgstr "Copiado en el portapapeles"
 
-#: crates/typewhisper/src/app/files.rs
-msgid "The file could not be read."
-msgstr "No se pudo leer el archivo."
-
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "El host de plugins se bloqueó."
@@ -364,11 +574,6 @@ msgstr "El modelo de voz se detuvo de forma inesperada."
 #: crates/typewhisper/src/app/files.rs
 msgid "GStreamer is not available: {error}"
 msgstr "GStreamer no está disponible: {error}"
-
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
-msgid "The file could not be read: {error}"
-msgstr "No se pudo leer el archivo: {error}"
 
 #: crates/typewhisper/src/app/files.rs
 msgid "This is not an audio or video file."
@@ -408,22 +613,10 @@ msgstr "No se pudo abrir el diálogo de archivos: {error}"
 msgid "Select Auto-Save Folder"
 msgstr "Seleccionar carpeta de guardado automático"
 
-#: crates/typewhisper/src/app/files.rs
-msgid "Export Failed"
-msgstr "Error al exportar"
-
 #. Leave {files} as it is.
 #: crates/typewhisper/src/app/files.rs
 msgid "These transcripts weren't saved:\n{files}"
 msgstr "Estas transcripciones no se guardaron:\n{files}"
-
-#: crates/typewhisper/src/app/files.rs
-msgid "OK"
-msgstr "Aceptar"
-
-#: crates/typewhisper/src/app/general.rs
-msgid "TypeWhisper starts when you log in, so the dictation hotkeys work right away."
-msgstr "TypeWhisper se abre al iniciar sesión para que los atajos de dictado funcionen de inmediato."
 
 #: crates/typewhisper/src/app/general.rs
 msgid "Restart Required"
@@ -432,14 +625,6 @@ msgstr "Es necesario reiniciar"
 #: crates/typewhisper/src/app/general.rs crates/typewhisper/src/pages/general.rs
 msgid "The language change will take effect after restarting TypeWhisper."
 msgstr "El cambio de idioma se aplicará después de reiniciar TypeWhisper."
-
-#: crates/typewhisper/src/app/general.rs
-msgid "Later"
-msgstr "Más tarde"
-
-#: crates/typewhisper/src/app/general.rs
-msgid "Restart Now"
-msgstr "Reiniciar ahora"
 
 #: crates/typewhisper/src/app/general.rs
 msgid "the desktop did not answer in time"
@@ -889,10 +1074,6 @@ msgstr "No se pudo eliminar el registro de diagnóstico: {error}"
 msgid "Export Diagnostics"
 msgstr "Exportar diagnóstico"
 
-#: crates/typewhisper/src/app/support.rs crates/typewhisper/src/pages/mod.rs
-msgid "JSON files"
-msgstr "Archivos JSON"
-
 #. Leave {file} as it is.
 #: crates/typewhisper/src/app/support.rs
 msgid "Diagnostics exported to {file}"
@@ -926,11 +1107,6 @@ msgstr "No se pudo exportar el registro de diagnóstico: {error}"
 msgid "The transcription could not be saved to History: {error}"
 msgstr "No se pudo guardar la transcripción en el historial: {error}"
 
-#. Leave {error} as it is.
-#: crates/typewhisper/src/app/usage.rs
-msgid "History could not be saved: {error}"
-msgstr "No se pudo guardar el historial: {error}"
-
 #: crates/typewhisper/src/app/usage.rs
 msgid "Delete All History?"
 msgstr "¿Eliminar todo el historial?"
@@ -938,10 +1114,6 @@ msgstr "¿Eliminar todo el historial?"
 #: crates/typewhisper/src/app/usage.rs
 msgid "This deletes all history stored on this computer. This cannot be undone."
 msgstr "Esto elimina todo el historial guardado en este ordenador. No se puede deshacer."
-
-#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
-msgid "Cancel"
-msgstr "Cancelar"
 
 #: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/server_profiles.rs
 msgid "Delete"
@@ -1801,6 +1973,126 @@ msgstr "No se pudo eliminar una grabación: {error}"
 msgid "The recording could not be read: {error}"
 msgstr "No se pudo leer la grabación: {error}"
 
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "Flujos de trabajo"
+
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/window.rs
+msgid "Dictionary"
+msgstr "Diccionario"
+
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/window.rs
+msgid "Snippets"
+msgstr "Fragmentos"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Profiles"
+msgstr "Perfiles"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Prompt Actions"
+msgstr "Acciones de prompt"
+
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
+msgid "Hotkeys"
+msgstr "Atajos de teclado"
+
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/discover.rs
+msgid "Plugins"
+msgstr "Plugins"
+
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/status_menu.rs
+msgid "History"
+msgstr "Historial"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Preferences"
+msgstr "Preferencias"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Custom workflow triggers, templates, and output rules."
+msgstr "Activadores, plantillas y reglas de salida personalizados de los flujos de trabajo."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Recognition corrections and replacement terms."
+msgstr "Correcciones de reconocimiento y términos de reemplazo."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Trigger-to-text expansion shortcuts."
+msgstr "Atajos que expanden un activador en texto."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Per-app / per-URL settings profiles."
+msgstr "Perfiles de ajustes por app o por URL."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Custom AI prompt actions. Built-in presets are never exported."
+msgstr "Acciones de prompt de IA personalizadas. Los ajustes predefinidos integrados nunca se exportan."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Global keyboard shortcuts."
+msgstr "Atajos de teclado globales."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Installed plugins. Missing ones are named after the import, to install from Discover Plugins."
+msgstr "Plugins instalados. Los que falten se indican después de importar, para instalarlos desde Descubrir plugins."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Transcription history text and metadata. Saved audio is never included."
+msgstr "Texto y metadatos del historial de transcripciones. Nunca se incluye el audio guardado."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Portable preferences such as language, sounds, clipboard, microphone gain and the Escape key. Preferences only another device uses are kept for it."
+msgstr "Preferencias transferibles, como el idioma, los sonidos, el portapapeles, la ganancia del micrófono y la tecla Escape. Las preferencias que solo usa otro dispositivo se conservan para él."
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "{count} item"
+msgid_plural "{count} items"
+msgstr[0] "{count} elemento"
+msgstr[1] "{count} elementos"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Choose what to include in the backup file."
+msgstr "Elige qué incluir en el archivo de copia de seguridad."
+
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Export…"
+msgstr "Exportar…"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Choose what to restore from this file."
+msgstr "Elige qué restaurar de este archivo."
+
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Import…"
+msgstr "Importar…"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Select All"
+msgstr "Seleccionar todo"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Select None"
+msgstr "No seleccionar nada"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Not available on Linux. Skipped on import."
+msgstr "No disponible en Linux. Se omite al importar."
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Replace existing items"
+msgstr "Reemplazar elementos existentes"
+
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "Overwrites workflows with the same name. Nothing is deleted. When off, only new items are added."
+msgstr "Sobrescribe los flujos de trabajo con el mismo nombre. No se elimina nada. Si está desactivado, solo se agregan elementos nuevos."
+
+#. Leave {selected} and {total} as it is.
+#: crates/typewhisper/src/backup_dialog.rs
+msgid "{selected} of {total} categories selected"
+msgstr "{selected} de {total} categorías seleccionadas"
+
 #: crates/typewhisper/src/catalog/job.rs
 msgid "The download was interrupted."
 msgstr "La descarga se interrumpió."
@@ -2014,10 +2306,6 @@ msgstr "Buscar en el historial"
 #: crates/typewhisper/src/history_window.rs
 msgid "Audio available"
 msgstr "Audio disponible"
-
-#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/status_menu.rs
-msgid "History"
-msgstr "Historial"
 
 #: crates/typewhisper/src/history_window.rs
 msgid "No History Yet"
@@ -2785,8 +3073,8 @@ msgid "Open Snippets"
 msgstr "Abrir Fragmentos"
 
 #: crates/typewhisper/src/launch.rs
-msgid "Open History & Sync"
-msgstr "Abrir Historial y sincronización"
+msgid "Open Backup & Restore under Advanced"
+msgstr "Abrir Copia de seguridad y restauración en Avanzado"
 
 #: crates/typewhisper/src/launch.rs
 msgid "Open History, or the entry with the ID that follows"
@@ -3043,10 +3331,6 @@ msgstr "Mostrar"
 msgid "Errors TypeWhisper recorded, such as failed dictations."
 msgstr "Errores que TypeWhisper registró, como dictados fallidos."
 
-#: crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
-msgid "Export…"
-msgstr "Exportar…"
-
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Creates a JSON support report with app, system, desktop, permission, plugin, settings and audio device diagnostics. It contains no API keys, dictated text or audio. Microphone names may contain personal names."
 msgstr "Crea un informe de soporte en JSON con diagnósticos de la app, el sistema, el escritorio, los permisos, los plugins, los ajustes y los dispositivos de audio. No contiene claves de API, texto dictado ni audio. Los nombres de los micrófonos pueden contener nombres de personas."
@@ -3078,6 +3362,34 @@ msgstr "Exporta el registro y adjúntalo cuando contactes con el soporte."
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Support Diagnostics"
 msgstr "Diagnóstico para soporte"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Saves workflows, dictionary, snippets, installed plugins, history (text only, no saved audio) and preferences to one file, which you can import here, on another computer or on a Mac."
+msgstr "Guarda los flujos de trabajo, el diccionario, los fragmentos, los plugins instalados, el historial (solo texto, sin audio guardado) y las preferencias en un archivo que puedes importar aquí, en otro equipo o en un Mac."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Restores a backup made here, on another computer or on a Mac. You choose what to restore first."
+msgstr "Restaura una copia de seguridad hecha aquí, en otro equipo o en un Mac. Antes eliges qué restaurar."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Backup & Restore"
+msgstr "Copia de seguridad y restauración"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "API keys, the license, Launch at Login, the selected engine and model, and settings only this app has are not included."
+msgstr "No se incluyen las claves API, la licencia, Abrir al iniciar sesión, el motor y el modelo seleccionados ni los ajustes que solo tiene esta app."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "A ZIP archive with everything TypeWhisper stores on this computer: history with saved audio, dictionary, snippets, workflows, plugin data, logs, all settings and an importable settings backup. API keys, license keys, models and installed plugins are not included."
+msgstr "Un archivo ZIP con todo lo que TypeWhisper guarda en este equipo: el historial con el audio guardado, el diccionario, los fragmentos, los flujos de trabajo, los datos de los plugins, los registros, todos los ajustes y una copia de seguridad de ajustes que se puede importar. No se incluyen las claves API, las claves de licencia, los modelos ni los plugins instalados."
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Delete All Data…"
+msgstr "Eliminar todos los datos…"
+
+#: crates/typewhisper/src/pages/advanced.rs
+msgid "Your Data"
+msgstr "Tus datos"
 
 #: crates/typewhisper/src/pages/advanced.rs
 msgid "Strategy"
@@ -3555,10 +3867,6 @@ msgstr "Agregar término"
 msgid "Add Correction"
 msgstr "Agregar corrección"
 
-#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
-msgid "Import…"
-msgstr "Importar…"
-
 #: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs
 msgid "More"
 msgstr "Más"
@@ -3845,10 +4153,6 @@ msgstr "Filtrar por local o en la nube"
 #: crates/typewhisper/src/pages/discover.rs
 msgid "No plugins match this search or filter."
 msgstr "Ningún plugin coincide con esta búsqueda o filtro."
-
-#: crates/typewhisper/src/pages/discover.rs
-msgid "Plugins"
-msgstr "Plugins"
 
 #: crates/typewhisper/src/pages/discover.rs
 msgid "Loading Plugins"
@@ -4179,17 +4483,9 @@ msgstr "Ver todo el historial"
 msgid "Recent Transcriptions"
 msgstr "Transcripciones recientes"
 
-#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
-msgid "Hotkeys"
-msgstr "Atajos de teclado"
-
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
 msgid "The keys are assigned in the desktop's settings."
 msgstr "Las teclas se asignan en los ajustes del escritorio."
-
-#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "Flujos de trabajo"
 
 #: crates/typewhisper/src/pages/hotkeys.rs
 msgid "Each starts a dictation through its workflow. Turn a workflow's hotkey on in its trigger."
@@ -5802,14 +6098,6 @@ msgstr "Historial y sincronización"
 #: crates/typewhisper/src/window.rs
 msgid "Statistics"
 msgstr "Estadísticas"
-
-#: crates/typewhisper/src/window.rs
-msgid "Dictionary"
-msgstr "Diccionario"
-
-#: crates/typewhisper/src/window.rs
-msgid "Snippets"
-msgstr "Fragmentos"
 
 #: crates/typewhisper/src/window.rs
 msgid "Premium"
