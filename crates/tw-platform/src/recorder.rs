@@ -130,6 +130,9 @@ pub struct Options {
 pub struct Saved {
     pub path: PathBuf,
     pub seconds: f64,
+    /// Its file, whatever its name, so that a later file of the same name
+    /// is not taken for it.
+    pub file: FileId,
 }
 
 /// How a recording ended.
@@ -653,25 +656,45 @@ fn write(
 
 /// Closes the file that was created at `path`, and says how the recording
 /// ended and how many frames it has. The file may have been renamed or
-/// moved meanwhile, as in a file manager, and another one may have taken
-/// its name: the outcome has the file where it is now, or none, when the
-/// system cannot tell where that is.
+/// moved meanwhile, as in a file manager, also while it was closed, and
+/// another one may have taken its name: the outcome has the file where it
+/// is now, or none, when the system cannot tell where that is.
 fn close(file: WavWriter, path: &Path, ending: Option<Ending>) -> (Outcome, u64) {
-    let ours = file.id().ok();
-    let ours_at = |at: &Path| ours.is_some() && FileId::at(at) == ours;
-    let moved_to = file.location();
+    close_then(file, path, ending, || {})
+}
+
+/// [`close`], with `closed` run once the file is on the disk, for the
+/// tests.
+fn close_then(
+    file: WavWriter,
+    path: &Path,
+    ending: Option<Ending>,
+    closed: impl FnOnce(),
+) -> (Outcome, u64) {
+    // Open until it is known where the file is.
+    let handle = file.handle().ok();
     // What a player finds in the file, also when closing it failed.
     let (recorded, closing) = file.finish();
+    closed();
     let problem = problem(ending, closing.err());
-    let at = if ours_at(path) {
-        Some(path.to_owned())
-    } else {
-        moved_to.filter(|moved| ours_at(moved))
-    };
+    let ours = handle.as_ref().and_then(|file| FileId::of(file).ok());
+    let at = ours.and_then(|id| {
+        let ours_at = |at: &Path| FileId::at(at) == Some(id);
+        let at = if ours_at(path) {
+            Some(path.to_owned())
+        } else {
+            handle
+                .as_ref()
+                .and_then(wav::location)
+                .filter(|moved| ours_at(moved))
+        };
+        at.map(|at| (at, id))
+    });
+    drop(handle);
     if recorded == 0 {
         // Only the recording's own file goes; another one that took its
         // name meanwhile stays.
-        if let Some(at) = at {
+        if let Some((at, _)) = at {
             let _ = std::fs::remove_file(at);
         }
         let outcome = Outcome {
@@ -680,7 +703,7 @@ fn close(file: WavWriter, path: &Path, ending: Option<Ending>) -> (Outcome, u64)
         };
         return (outcome, 0);
     }
-    let Some(at) = at else {
+    let Some((at, id)) = at else {
         let moved = tr(
             "The recording's file was moved or deleted while it was recorded, so TypeWhisper cannot tell where it is.",
         );
@@ -700,6 +723,7 @@ fn close(file: WavWriter, path: &Path, ending: Option<Ending>) -> (Outcome, u64)
         saved: Some(Saved {
             path: at,
             seconds: recorded as f64 / f64::from(RATE),
+            file: id,
         }),
         problem,
     };
@@ -827,6 +851,25 @@ mod tests {
         let file = recorded(&dir.join("stays.wav"));
         let (outcome, _) = close(file, &dir.join("stays.wav"), None);
         assert_eq!(outcome.saved.unwrap().path, dir.join("stays.wav"));
+    }
+
+    #[test]
+    fn a_recording_renamed_while_its_file_is_closed_is_saved_where_it_is_now() {
+        let dir = temp("closing");
+        let path = dir.join("take.wav");
+        let file = recorded(&path);
+        let id = file.id().unwrap();
+        let renamed = dir.join("call.wav");
+        // A file manager renames it once it is on the disk, before the
+        // recorder looks where it is.
+        let (outcome, frames) = close_then(file, &path, None, || {
+            std::fs::rename(&path, &renamed).unwrap();
+        });
+        assert_eq!(frames, u64::from(RATE));
+        assert_eq!(outcome.problem, None);
+        let saved = outcome.saved.unwrap();
+        assert_eq!(saved.path, renamed);
+        assert_eq!(saved.file, id);
     }
 
     #[test]

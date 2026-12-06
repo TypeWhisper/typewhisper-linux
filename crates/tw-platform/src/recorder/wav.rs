@@ -36,14 +36,31 @@ pub struct WavWriter {
 pub struct FileId(u64, u64);
 
 impl FileId {
-    fn of(metadata: &std::fs::Metadata) -> Self {
+    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
         Self(metadata.dev(), metadata.ino())
+    }
+
+    /// The file that `file` has open.
+    pub fn of(file: &File) -> io::Result<Self> {
+        file.metadata().map(|m| Self::from_metadata(&m))
     }
 
     /// What is at `path` now, without following a link.
     pub fn at(path: &Path) -> Option<Self> {
-        std::fs::symlink_metadata(path).ok().map(|m| Self::of(&m))
+        std::fs::symlink_metadata(path)
+            .ok()
+            .map(|m| Self::from_metadata(&m))
     }
+}
+
+/// Where the file that `file` has open is now, also once it was moved or
+/// renamed. `None` once it was removed, or where the system does not tell.
+pub fn location(file: &File) -> Option<PathBuf> {
+    let fd = file.as_raw_fd();
+    let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+    // A removed file's link ends in " (deleted)", which names nothing.
+    let id = FileId::of(file).ok()?;
+    (FileId::at(&path) == Some(id)).then_some(path)
 }
 
 impl WavWriter {
@@ -107,18 +124,18 @@ impl WavWriter {
 
     /// The file that is written, also once it was moved or renamed.
     pub fn id(&self) -> io::Result<FileId> {
-        self.file.get_ref().metadata().map(|m| FileId::of(&m))
+        FileId::of(self.file.get_ref())
     }
 
-    /// Where the file that is written is now, also once it was moved or
-    /// renamed. `None` once it was removed, or where the system does not
-    /// tell.
+    /// Where the file that is written is now, see [`location`].
     pub fn location(&self) -> Option<PathBuf> {
-        let fd = self.file.get_ref().as_raw_fd();
-        let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
-        // A removed file's link ends in " (deleted)", which names nothing.
-        let id = self.id().ok()?;
-        (FileId::at(&path) == Some(id)).then_some(path)
+        location(self.file.get_ref())
+    }
+
+    /// Another handle on the file that is written, which stays open after
+    /// [`WavWriter::finish`].
+    pub fn handle(&self) -> io::Result<File> {
+        self.file.get_ref().try_clone()
     }
 
     /// Writes out what is buffered and puts its sizes in the header.
