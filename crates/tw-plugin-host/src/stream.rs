@@ -87,7 +87,13 @@ impl PluginProcess {
         // the process.
         let ticket = StreamTicket(self.next_id + 1);
         let request_id = ticket.request_id();
-        let mut begin = serde_json::to_value(options).map_err(io::Error::from)?;
+        // Only a stream says that its audio comes while the user speaks, so
+        // that the plugin opens its service's live session.
+        let live = TranscriptionOptions {
+            live: true,
+            ..options.clone()
+        };
+        let mut begin = serde_json::to_value(&live).map_err(io::Error::from)?;
         begin["requestId"] = json!(request_id);
         // The plugin drops the open stream, whether or not the new one opens.
         self.stream = None;

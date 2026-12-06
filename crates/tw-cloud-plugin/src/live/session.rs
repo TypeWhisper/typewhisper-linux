@@ -2,7 +2,7 @@
 //! the recording starts, takes the audio as it comes, and at the end gives
 //! its transcript, unless the plugin does better with the batch API: when
 //! the session never opened, broke off, or still has much audio to send, as
-//! when the host hands over a whole recording at once.
+//! when the host held the audio back until the model was ready.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -20,8 +20,8 @@ pub const OPEN_TIME: Duration = Duration::from_secs(20);
 /// transcript once the audio is complete.
 pub const FINAL_TIME: Duration = Duration::from_secs(10);
 /// How much audio may still wait to be sent at the end. With more, as when
-/// the host hands over a whole recording at once, the batch API is faster
-/// than a stream at three times real time.
+/// the host held the audio back until the model was ready, the batch API is
+/// faster than a stream at three times real time.
 pub const LAG_LIMIT: Duration = Duration::from_secs(5);
 
 /// A service's live session for one recording.

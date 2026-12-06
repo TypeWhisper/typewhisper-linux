@@ -16,10 +16,11 @@
 //! whenever they change.
 //!
 //! With the `live` feature, an engine whose models stream opens a live
-//! session for each stream the host begins, see [`live`]: the text so far
-//! goes to the host while the user speaks, and the final text comes from the
-//! stream or, where it cannot finish the recording, from
-//! [`Engine::transcribe`].
+//! session for each stream the host begins with `"live": true`, see [`live`]:
+//! the text so far goes to the host while the user speaks, and the final text
+//! comes from the stream or, where it cannot finish the recording, from
+//! [`Engine::transcribe`]. Every other request, such as a file, goes to
+//! [`Engine::transcribe`] only.
 
 pub mod chunks;
 #[cfg(feature = "live")]
@@ -137,15 +138,16 @@ pub trait Engine {
     fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error>;
 
     /// Whether `model` streams with the plugin's `settings`: the host then
-    /// begins a stream for each dictation and shows the text so far.
+    /// begins a stream for each dictation with the live preview and shows
+    /// the text so far.
     #[cfg(feature = "live")]
     fn streams(&self, _model: &'static Model, _settings: &Map<String, Value>) -> bool {
         false
     }
 
-    /// The live session for a dictation with a streaming model, or `None`
-    /// when it goes to [`Engine::transcribe`] only, as for languages the
-    /// stream cannot take. The job has no samples yet.
+    /// The live session for a stream the host begins with a streaming
+    /// model, or `None` when it goes to [`Engine::transcribe`] only, as for
+    /// languages the stream cannot take. The job has no samples yet.
     #[cfg(feature = "live")]
     fn live(&self, _job: &Job<'_>) -> Option<live::Live> {
         None
@@ -355,9 +357,9 @@ impl<E: Engine> Plugin<E> {
                     models.configure(&settings);
                     answer["llmProviders"] = json!([models.provider()]);
                 }
-                self.settings = settings.values;
+                let before = std::mem::replace(&mut self.settings, settings.values);
                 // Whether a model streams can depend on the settings.
-                if self.lists_models_on_update() {
+                if self.lists_models_on_update(&before) {
                     answer["models"] = self.listed_models();
                 }
                 Ok(answer)
@@ -452,18 +454,21 @@ impl<E: Engine> Plugin<E> {
 
     /// Whether the answer to `settings.update` lists the models again: for
     /// an engine with streaming models, whose settings can switch streaming
-    /// on or off. Other engines keep the list of `initialize`.
+    /// on or off, when a model streams by default, with the settings
+    /// `before` the update or with the new ones. Other engines keep the list
+    /// of `initialize`.
     #[cfg(feature = "live")]
-    fn lists_models_on_update(&self) -> bool {
+    fn lists_models_on_update(&self, before: &Map<String, Value>) -> bool {
         let defaults = Map::new();
-        self.engine
-            .models()
-            .into_iter()
-            .any(|m| self.engine.streams(m, &defaults) || self.engine.streams(m, &self.settings))
+        self.engine.models().into_iter().any(|m| {
+            [&defaults, before, &self.settings]
+                .into_iter()
+                .any(|settings| self.engine.streams(m, settings))
+        })
     }
 
     #[cfg(not(feature = "live"))]
-    fn lists_models_on_update(&self) -> bool {
+    fn lists_models_on_update(&self, _before: &Map<String, Value>) -> bool {
         false
     }
 
@@ -573,13 +578,18 @@ impl<E: Engine> Plugin<E> {
 
     /// Starts the live session of a stream the host begins with a
     /// streaming model, unless the engine leaves the dictation to the batch
-    /// API.
+    /// API. Requests without `live`, such as files, dictations without the
+    /// live preview and the host's second try after a stream broke off,
+    /// open none: their audio comes all at once.
     #[cfg(feature = "live")]
     fn open_live(
         &self,
         options: &TranscriptionOptions,
         request_id: &Value,
     ) -> Option<live::LiveSession> {
+        if !options.live {
+            return None;
+        }
         let api_key = self.api_key.as_deref()?;
         let model = self.engine.model(self.model.id).unwrap_or(self.model);
         // The streams transcribe; a translation goes to the batch API.
@@ -1051,12 +1061,15 @@ pub mod testing {
         }
 
         /// Begins a stream with the params of `transcription.begin` and
-        /// waits until its live session is ready, for five seconds at most.
-        /// Returns what the plugin writes from then on.
+        /// `"live": true`, as the host does, and waits until its live
+        /// session is ready, for five seconds at most. Returns what the
+        /// plugin writes from then on.
         pub fn begin_stream<E: Engine>(plugin: &mut Plugin<E>, begin: &Value) -> Written {
             let written = Written::default();
             plugin.output = Some(written.output());
-            let begun = plugin.answer("transcription.begin", begin);
+            let mut begin = begin.clone();
+            begin["live"] = json!(true);
+            let begun = plugin.answer("transcription.begin", &begin);
             assert!(begun.is_ok(), "{begun:?}");
             let waited = Instant::now();
             while !plugin.live_ready() && waited.elapsed() < Duration::from_secs(5) {
@@ -1572,9 +1585,10 @@ mod tests {
 #[cfg(all(test, feature = "live"))]
 mod live_tests {
     use super::live::{Final, Live, Message, Protocol, pcm16_bytes};
-    use super::testing::{begin_stream, configure, fake_live_service, initialize, stream};
+    use super::testing::{begin_stream, configure, dictate, fake_live_service, initialize, stream};
     use super::*;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     static STREAMING: Model = Model::new("streaming", "Streaming");
     static UPLOAD: Model = Model::new("upload", "Upload");
@@ -1586,6 +1600,10 @@ mod live_tests {
         final_from: Final,
         /// The samples of each batch request.
         uploads: Mutex<Vec<usize>>,
+        /// The live sessions the plugin asked for.
+        sessions: AtomicUsize,
+        /// Streams only with the mode `live`, not by default.
+        opt_in: bool,
     }
 
     impl Streamer {
@@ -1594,6 +1612,8 @@ mod live_tests {
                 url,
                 final_from,
                 uploads: Mutex::default(),
+                sessions: AtomicUsize::new(0),
+                opt_in: false,
             }
         }
     }
@@ -1619,10 +1639,15 @@ mod live_tests {
             })
         }
         fn streams(&self, model: &'static Model, settings: &Map<String, Value>) -> bool {
-            model.id == STREAMING.id
-                && settings.get("mode").and_then(Value::as_str) != Some("batch")
+            let streams = match settings.get("mode").and_then(Value::as_str) {
+                Some("batch") => false,
+                Some("live") => true,
+                _ => !self.opt_in,
+            };
+            model.id == STREAMING.id && streams
         }
         fn live(&self, _job: &Job<'_>) -> Option<Live> {
+            self.sessions.fetch_add(1, Ordering::SeqCst);
             Some(Live {
                 url: self.url.clone(),
                 headers: Vec::new(),
@@ -1719,6 +1744,24 @@ mod live_tests {
     }
 
     #[test]
+    fn lists_the_models_again_when_a_stream_by_choice_is_switched_off() {
+        let engine = Streamer {
+            opt_in: true,
+            ..Streamer::at("ws://127.0.0.1:9".into(), Final::Stream)
+        };
+        let mut plugin = Plugin::new(engine);
+        let info = initialize(&mut plugin);
+        assert!(info["models"][0].get("streaming").is_none(), "{info}");
+        let live = configure(&mut plugin, json!({"values": {"mode": "live"}}));
+        assert_eq!(live["models"][0]["streaming"], true, "{live}");
+        // Neither the defaults nor the new settings stream, but the host
+        // still has the model as streaming.
+        let off = configure(&mut plugin, json!({"values": {}}));
+        assert_eq!(off["models"][0]["id"], "streaming", "{off}");
+        assert!(off["models"][0].get("streaming").is_none(), "{off}");
+    }
+
+    #[test]
     fn the_stream_gives_the_text_once_it_had_all_the_audio() {
         let (url, server) = service("Aus dem Stream.");
         let mut plugin = configured(Streamer::at(url, Final::Stream), json!({}));
@@ -1727,6 +1770,29 @@ mod live_tests {
         assert_eq!(reply["result"]["text"], "Aus dem Stream.", "{reply}");
         assert_eq!(server.join().unwrap(), 16000);
         assert!(plugin.engine().uploads.lock().unwrap().is_empty());
+        assert_eq!(plugin.engine().sessions.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_request_the_host_does_not_stream_opens_no_live_session() {
+        // A file, a dictation without the live preview, or the host's second
+        // try after a stream broke off: `transcription.begin` without `live`.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let mut plugin = configured(Streamer::at(url, Final::Stream), json!({}));
+        let file = json!({"requestId": "dictation", "language": "de"});
+        let reply = dictate(&mut plugin, file, &[0.1; 8000]);
+        assert_eq!(reply["result"]["text"], "Aus dem Upload.", "{reply}");
+        let older = json!({"requestId": "dictation", "live": false});
+        let reply = dictate(&mut plugin, older, &[0.1; 1600]);
+        assert_eq!(reply["result"]["text"], "Aus dem Upload.", "{reply}");
+        assert_eq!(*plugin.engine().uploads.lock().unwrap(), [8000, 1600]);
+        assert_eq!(plugin.engine().sessions.load(Ordering::SeqCst), 0);
+        // A session thread would have connected by now.
+        std::thread::sleep(Duration::from_millis(200));
+        let connected = listener.accept().map(drop).map_err(|e| e.kind());
+        assert_eq!(connected, Err(std::io::ErrorKind::WouldBlock));
     }
 
     #[test]
@@ -1736,8 +1802,8 @@ mod live_tests {
         let begin = json!({"requestId": "dictation-2", "language": "de"});
         let _written = begin_stream(&mut plugin, &begin);
         assert!(plugin.live_ready());
-        // Eight seconds at once leave more than five to send at three times
-        // real time.
+        // Eight seconds at once, as after a model that took long to load,
+        // leave more than five to send at three times real time.
         plugin.audio(vec![0.1; 8 * 16_000]);
         let ended = plugin.answer("transcription.end", &json!({"requestId": "dictation-2"}));
         assert_eq!(ended.unwrap()["text"], "Aus dem Upload.");

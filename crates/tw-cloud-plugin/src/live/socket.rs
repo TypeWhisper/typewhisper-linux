@@ -27,13 +27,37 @@ pub type Socket = WebSocket<MaybeTlsStream<Retrying>>;
 /// timeout on the socket, Linux does not restart them after the process was
 /// stopped and continued, as by SIGSTOP and SIGCONT, see signal(7); without
 /// this, TLS and the WebSocket took the `EINTR` for a broken connection.
+///
+/// While the connection opens, each read and write waits at most until its
+/// deadline: TLS and the WebSocket's upgrade read on as long as data comes,
+/// so a server that sends its answer a few bytes at a time would otherwise
+/// hold them past it.
 #[derive(Debug)]
-pub struct Retrying(pub TcpStream);
+pub struct Retrying {
+    stream: TcpStream,
+    opening_by: Option<Instant>,
+}
+
+impl Retrying {
+    /// Sets the socket's timeout of a read or write to the time left until
+    /// the opening's deadline; a timeout once it has passed.
+    fn bound(&self, set: fn(&TcpStream, Option<Duration>) -> io::Result<()>) -> io::Result<()> {
+        let Some(deadline) = self.opening_by else {
+            return Ok(());
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        set(&self.stream, Some(left.min(READY_TIMEOUT)))
+    }
+}
 
 impl Read for Retrying {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
-            match self.0.read(buffer) {
+            self.bound(TcpStream::set_read_timeout)?;
+            match self.stream.read(buffer) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 other => return other,
             }
@@ -44,7 +68,8 @@ impl Read for Retrying {
 impl Write for Retrying {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         loop {
-            match self.0.write(bytes) {
+            self.bound(TcpStream::set_write_timeout)?;
+            match self.stream.write(bytes) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 other => return other,
             }
@@ -53,7 +78,7 @@ impl Write for Retrying {
 
     fn flush(&mut self) -> io::Result<()> {
         loop {
-            match self.0.flush() {
+            match self.stream.flush() {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 other => return other,
             }
@@ -129,7 +154,7 @@ pub fn host_and_port(url: &str) -> Result<(String, u16), SocketError> {
 
 /// Opens the WebSocket at `url`, on `host` and `port`, with `headers`, by
 /// `deadline`: a connect timeout for each address, and the server's answer
-/// within [`READY_TIMEOUT`].
+/// within [`READY_TIMEOUT`] and the deadline.
 pub fn connect(
     url: &str,
     host: &str,
@@ -153,11 +178,8 @@ pub fn connect(
     let stream = stream.ok_or_else(|| {
         SocketError::Network(last_error.map_or_else(|| "no address".to_owned(), |e| e.to_string()))
     })?;
-    let timeout = READY_TIMEOUT.min(time_left(deadline)?);
     stream
-        .set_read_timeout(Some(timeout))
-        .and_then(|()| stream.set_write_timeout(Some(timeout)))
-        .and_then(|()| stream.set_nodelay(true))
+        .set_nodelay(true)
         .map_err(|e| SocketError::Network(e.to_string()))?;
 
     let mut request = url
@@ -172,11 +194,29 @@ pub fn connect(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
-    match tungstenite::client_tls_with_config(request, Retrying(stream), Some(config), None) {
-        Ok((socket, _)) => Ok(socket),
-        Err(tungstenite::HandshakeError::Failure(error)) => Err(error.into()),
-        Err(tungstenite::HandshakeError::Interrupted(_)) => Err(SocketError::Timeout),
+    let opening = Retrying {
+        stream,
+        opening_by: Some(deadline),
+    };
+    let mut socket = match tungstenite::client_tls_with_config(request, opening, Some(config), None)
+    {
+        Ok((socket, _)) => socket,
+        Err(tungstenite::HandshakeError::Failure(error)) => return Err(error.into()),
+        Err(tungstenite::HandshakeError::Interrupted(_)) => return Err(SocketError::Timeout),
+    };
+    // The session's own steps set their times from here on; until they do,
+    // a read or write waits as long as it may while the session opens.
+    let timeout = READY_TIMEOUT.min(time_left(deadline)?);
+    let retrying = match socket.get_mut() {
+        MaybeTlsStream::Plain(stream) => Some(stream),
+        MaybeTlsStream::Rustls(stream) => Some(stream.get_mut()),
+        _ => None,
+    };
+    if let Some(retrying) = retrying {
+        retrying.opening_by = None;
     }
+    set_timeouts(&socket, timeout);
+    Ok(socket)
 }
 
 /// The server's addresses. A lookup takes no timeout, so it runs in a thread
@@ -242,8 +282,8 @@ pub fn waits(error: &io::Error) -> bool {
 /// The TCP stream under the WebSocket and TLS.
 pub fn tcp(socket: &Socket) -> Option<&TcpStream> {
     match socket.get_ref() {
-        MaybeTlsStream::Plain(stream) => Some(&stream.0),
-        MaybeTlsStream::Rustls(stream) => Some(&stream.get_ref().0),
+        MaybeTlsStream::Plain(stream) => Some(&stream.stream),
+        MaybeTlsStream::Rustls(stream) => Some(&stream.get_ref().stream),
         _ => None,
     }
 }
@@ -295,6 +335,43 @@ mod tests {
         assert_eq!(
             connect(&url, "127.0.0.1", port, &[], Instant::now()).err(),
             Some(SocketError::Timeout)
+        );
+    }
+
+    #[test]
+    fn a_server_that_answers_a_byte_at_a_time_does_not_hold_the_opening() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // A server that begins its answer to the upgrade and then sends one
+        // byte every 50 ms, for five seconds, never ending the headers.
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nX-Pad: ");
+            for _ in 0..100 {
+                if stream.write_all(b"a").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let started = Instant::now();
+        let url = format!("ws://127.0.0.1:{port}/v1/realtime");
+        let opened = connect(
+            &url,
+            "127.0.0.1",
+            port,
+            &[],
+            started + Duration::from_millis(300),
+        );
+        assert_eq!(opened.err(), Some(SocketError::Timeout));
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            started.elapsed()
         );
     }
 

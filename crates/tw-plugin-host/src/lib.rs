@@ -2243,12 +2243,24 @@ mod tests {
         let mut reader = bytes.as_slice();
         let mut audio = Vec::new();
         let mut methods = Vec::new();
+        let mut begin = Value::Null;
         while let Ok(Some(frame)) = read_frame(&mut reader) {
             match frame {
-                Frame::Json(message) => methods.push(message["method"].clone()),
+                Frame::Json(message) => {
+                    if message["method"] == "transcription.begin" {
+                        begin = message["params"].clone();
+                    }
+                    methods.push(message["method"].clone());
+                }
                 Frame::Pcm(samples) => audio.extend(samples),
             }
         }
+        // Only a stream is live; a transcription after the fact leaves it
+        // out, see `sends_language_hints_and_translation`.
+        assert_eq!(
+            begin,
+            json!({"requestId": "dictation-2", "language": "en", "live": true})
+        );
         assert_eq!(audio.len(), 2400);
         assert_eq!(audio[1999], 0.25);
         assert_eq!(audio[2000], 0.5);

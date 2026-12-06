@@ -20,10 +20,10 @@
 //! Dictations stream to `/v1/listen` over a WebSocket, as on macOS and
 //! Windows: the audio goes out as 16 kHz PCM while the user speaks, the text
 //! so far comes back with each result, and the final results make up the
-//! text. Nova-3 streams with one language or `multi`; Nova-2, which knows
-//! `multi` only for English and Spanish, streams only with one language and
-//! otherwise waits for the recording. A stream that cannot finish the
-//! recording leaves it to the request above.
+//! text. Nova-3 streams with one language or `multi` and the same hints;
+//! Nova-2, which knows `multi` only for English and Spanish, streams only
+//! with one language and otherwise waits for the recording. A stream that
+//! cannot finish the recording leaves it to the request above.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Map, Value};
@@ -118,18 +118,18 @@ impl Deepgram {
     /// one language.
     fn live_url(&self, base: &str, job: &Job<'_>) -> Option<String> {
         let nova_3 = job.model.id.starts_with("nova-3");
-        let language = match job.languages().as_slice() {
-            [language] => (*language).to_owned(),
-            _ if nova_3 => MULTILINGUAL.to_owned(),
+        let languages = job.languages();
+        let language = match languages.as_slice() {
+            [language] => format!("&language={}", encoded(language)),
+            _ if nova_3 => multilingual(&languages),
             _ => return None,
         };
         let mut url = format!(
             "{base}/v1/listen?model={}&encoding=linear16&sample_rate={}&channels=1\
              &smart_format=true&punctuate=true&interim_results=true&endpointing=300\
-             &language={}",
+             {language}",
             encoded(job.model.id),
             cloud::SAMPLE_RATE,
-            encoded(&language)
         );
         let terms = if nova_3 { "keyterm" } else { "keywords" };
         for term in job.terms().into_iter().take(MAXIMUM_TERMS) {
@@ -149,12 +149,7 @@ impl Deepgram {
         );
         match languages {
             [language] => url.push_str(&format!("&language={}", encoded(language))),
-            _ if nova_3 => {
-                url.push_str(&format!("&language={MULTILINGUAL}"));
-                for hint in listed(languages, NOVA_3_HINTS) {
-                    url.push_str(&format!("&language_hint={}", encoded(hint)));
-                }
-            }
+            _ if nova_3 => url.push_str(&multilingual(languages)),
             _ => {
                 let among = listed(languages, DETECTED_LANGUAGES);
                 if among.is_empty() {
@@ -227,7 +222,9 @@ impl Engine for Deepgram {
 
 /// Deepgram's live results: interim ones revise the words in progress, final
 /// ones finish them. After `CloseStream`, Deepgram sends the rest, its
-/// metadata, and closes the connection.
+/// metadata, and closes the connection. Only the metadata completes the
+/// transcript: a connection that ends before it, with or without a close
+/// frame, may have lost final results, so the recording goes to the request.
 /// <https://developers.deepgram.com/docs/lower-level-websockets>
 #[derive(Default)]
 struct Listen {
@@ -321,10 +318,6 @@ impl Protocol for Listen {
         self.complete
     }
 
-    fn closed(&mut self) -> bool {
-        true
-    }
-
     fn refused(&self, code: u16, reason: &str) -> Option<String> {
         (code != 1000 && !reason.is_empty()).then(|| format!("{reason} ({code})"))
     }
@@ -332,6 +325,15 @@ impl Protocol for Listen {
     fn ended(&mut self) {
         self.ended = true;
     }
+}
+
+/// Nova-3's `multi`, with those of `languages` it takes as hints.
+fn multilingual(languages: &[&str]) -> String {
+    let mut query = format!("&language={MULTILINGUAL}");
+    for hint in listed(languages, NOVA_3_HINTS) {
+        query.push_str(&format!("&language_hint={}", encoded(hint)));
+    }
+    query
 }
 
 /// Each of `languages` as `list` names it, the code itself or else its
@@ -655,10 +657,13 @@ mod tests {
                  &keyterm=TypeWhisper&keyterm=Gr%C3%BCezi%20%26%20Co"
             )
         );
-        // Nova-3 streams several languages, or none, as `multi`.
-        let several = url(&NOVA_3, json!({"languageHints": ["de", "en"]})).unwrap();
-        assert!(several.contains("&language=multi"), "{several}");
-        assert!(!several.contains("language_hint"));
+        // Nova-3 streams several languages, or none, as `multi`, with the
+        // hints of the request after the recording.
+        let several = url(&NOVA_3, json!({"languageHints": ["de-CH", "ka", "en"]})).unwrap();
+        assert!(
+            several.ends_with("&endpointing=300&language=multi&language_hint=de&language_hint=en"),
+            "{several}"
+        );
         let none = url(&NOVA_3, json!({"prompt": "Groq"})).unwrap();
         assert!(none.ends_with("&language=multi&keyterm=Groq"), "{none}");
         // Nova-2 streams only one language, with the terms as keywords.
@@ -851,6 +856,55 @@ mod tests {
         assert_eq!(reply["result"]["text"], "Hallo Welt.", "{reply}");
         assert!(target(&received.recv().unwrap()).starts_with("/v1/listen?model=nova-3"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_stream_that_ends_before_its_metadata_leaves_the_recording_to_the_request() {
+        use cloud::testing::{ServerSocket, fake_live_service, stream};
+        use std::time::Duration;
+
+        // After `CloseStream`, Deepgram sends one final result and ends the
+        // connection before the rest and the metadata: without a close
+        // frame, or with 1000.
+        let ends: [fn(&mut ServerSocket); 2] = [
+            |socket| {
+                let _ = socket.get_mut().shutdown(std::net::Shutdown::Both);
+            },
+            |socket| {
+                let _ = socket.close(None);
+                while socket.read().is_ok() {}
+            },
+        ];
+        for (i, end) in ends.into_iter().enumerate() {
+            let (live_url, server) = fake_live_service(move |_, socket| {
+                loop {
+                    match socket.read() {
+                        Ok(Message::Text(text)) if text.as_str() == r#"{"type":"CloseStream"}"# => {
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(_) => return,
+                    }
+                }
+                let first = result("Hallo", true);
+                socket.send(Message::Text(first.into())).unwrap();
+                end(socket);
+            });
+            let (url, received) = fake_service(vec![answer("Hallo Welt.", json!({}))]);
+            let mut plugin = Plugin::new(Deepgram {
+                live_url: Some(live_url),
+                ..Deepgram::new(&url)
+            });
+            configure(
+                &mut plugin,
+                json!({"values": {"selectedModel": "nova-3"}, "secrets": {"api-key": "dg-test"}}),
+            );
+            let begin = json!({"requestId": "dictation-4", "language": "de"});
+            let (reply, _) = stream(&mut plugin, begin, &[0.1; 8000], Duration::from_millis(10));
+            assert_eq!(reply["result"]["text"], "Hallo Welt.", "{i}: {reply}");
+            assert!(target(&received.recv().unwrap()).starts_with("/v1/listen?model=nova-3"));
+            server.join().unwrap();
+        }
     }
 
     #[test]
