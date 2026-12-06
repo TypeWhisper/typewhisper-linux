@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use tungstenite::error::ProtocolError;
 use tungstenite::protocol::CloseFrame;
+use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, WebSocket};
 
 use super::socket::{self, Socket, SocketError, flushed, queue, waits};
@@ -92,9 +93,10 @@ pub trait Protocol {
     /// The transcript is complete.
     fn is_final(&self) -> bool;
 
-    /// The server closed the connection after the end of the audio; true
-    /// when that completes the transcript, as it does for services that
-    /// close once they sent the last of it.
+    /// The server closed the connection after the end of the audio, with
+    /// 1000 or without a close frame; true when that completes the
+    /// transcript, as it does for services that close once they sent the
+    /// last of it. Any other close code is a failure.
     fn closed(&mut self) -> bool {
         false
     }
@@ -229,6 +231,11 @@ fn closed<P: Protocol + ?Sized>(protocol: &P, frame: Option<&CloseFrame>) -> Liv
         .map_or(LiveError::Closed, LiveError::Rejected)
 }
 
+/// The server closed the connection as done, with 1000 or without a code.
+fn normal(frame: Option<&CloseFrame>) -> bool {
+    frame.is_none_or(|frame| frame.code == CloseCode::Normal)
+}
+
 /// The connection ended without a close frame.
 fn dropped(error: &tungstenite::Error) -> bool {
     matches!(
@@ -330,7 +337,10 @@ pub fn exchange<P: Protocol + ?Sized>(
                 }
             }
             Ok(Message::Close(frame)) => {
-                if outgoing.end_sent() && protocol.closed() {
+                // A server that fails after the end, as with 1011 before the
+                // rest of the transcript, leaves the recording to the batch
+                // API.
+                if outgoing.end_sent() && normal(frame.as_ref()) && protocol.closed() {
                     return Ok(());
                 }
                 return Err(closed(protocol, frame.as_ref()));

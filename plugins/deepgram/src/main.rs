@@ -812,6 +812,48 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_that_fails_after_closestream_leaves_the_recording_to_the_request() {
+        use cloud::testing::{fake_live_service, stream};
+        use live::tungstenite::protocol::CloseFrame;
+        use live::tungstenite::protocol::frame::coding::CloseCode;
+        use std::time::Duration;
+
+        // Deepgram sends a final result, then fails before the rest.
+        let (live_url, server) = fake_live_service(|_, socket| {
+            loop {
+                match socket.read() {
+                    Ok(Message::Text(text)) if text.as_str() == r#"{"type":"CloseStream"}"# => {
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            let first = result("Hallo", true);
+            socket.send(Message::Text(first.into())).unwrap();
+            let _ = socket.close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: "".into(),
+            }));
+            while socket.read().is_ok() {}
+        });
+        let (url, received) = fake_service(vec![answer("Hallo Welt.", json!({}))]);
+        let mut plugin = Plugin::new(Deepgram {
+            live_url: Some(live_url),
+            ..Deepgram::new(&url)
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {"selectedModel": "nova-3"}, "secrets": {"api-key": "dg-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-3", "language": "de"});
+        let (reply, _) = stream(&mut plugin, begin, &[0.1; 8000], Duration::from_millis(10));
+        assert_eq!(reply["result"]["text"], "Hallo Welt.", "{reply}");
+        assert!(target(&received.recv().unwrap()).starts_with("/v1/listen?model=nova-3"));
+        server.join().unwrap();
+    }
+
+    #[test]
     fn the_manifest_names_the_plugin_and_takes_dictionary_terms() {
         let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
         assert_eq!(manifest["id"], PLUGIN_ID);
