@@ -311,12 +311,12 @@ impl Placement {
             return;
         };
         if let Some(opened) = self.opened {
+            // The delivery that ends the wait still counts for the first
+            // frames, which have not gone out yet.
             if arrived.saturating_duration_since(opened) >= SETTLE {
                 self.opened = None;
-            } else if self.apart.is_none()
-                && self.offsets.len() == 1
-                && (lowest as f64) < self.settled
-            {
+            }
+            if self.apart.is_none() && self.offsets.len() == 1 && (lowest as f64) < self.settled {
                 // The first frames came late: the stream begins where the
                 // lowest offset says.
                 self.offsets[0].1 = lowest;
@@ -563,7 +563,10 @@ impl Mixer {
                 (Some((mic, _, _)), Some((mono, left, right))) => match self.tracks {
                     Tracks::Separate => (mic, mono),
                     Tracks::Mixed => {
-                        let gain = self.ducking.as_mut().map_or(1.0, |d| d.gain(mono));
+                        // The louder channel: their sum can be silent while
+                        // both are loud, as with opposite phases.
+                        let loudest = left.abs().max(right.abs());
+                        let gain = self.ducking.as_mut().map_or(1.0, |d| d.gain(loudest));
                         (mic * gain + left, mic * gain + right)
                     }
                 },
@@ -865,6 +868,17 @@ mod tests {
         // whose last frame is -0.3.
         let last = f32::from(out[out.len() - 2]) / 32767.0;
         assert!((last - (0.5 * 0.18 - 0.3)).abs() < 0.01, "{last}");
+        // Loud audio whose channels have opposite phases, whose sum is
+        // silent, turns the microphone down too.
+        let mut ducked = Mixer::new(true, true, Tracks::Mixed, EchoHandling::Aggressive);
+        ducked.push(Source::Microphone, 0, &vec![0.5; frames]);
+        let opposite: Vec<f32> = (0..2 * frames)
+            .map(|i| if i % 2 == 0 { 0.3 } else { -0.3 })
+            .collect();
+        ducked.push(Source::SystemAudio, 0, &opposite);
+        let out = take(&mut ducked, false);
+        let last = f32::from(out[out.len() - 2]) / 32767.0;
+        assert!((last - (0.5 * 0.18 + 0.3)).abs() < 0.01, "{last}");
         // Separate tracks are never ducked.
         assert!(
             Mixer::new(true, true, Tracks::Separate, EchoHandling::Aggressive)
@@ -1132,6 +1146,28 @@ mod tests {
         reader.finish();
         let every: Vec<Option<u64>> = (0..30 * FRAGMENT).map(|n| Some(n % 30_000)).collect();
         assert_eq!(reader.mix(), every);
+    }
+
+    #[test]
+    fn frames_that_catch_up_as_the_wait_ends_keep_the_first_ones() {
+        // The first fragment comes 300 ms late; the frames captured since
+        // come at once, half a second later or just after that.
+        for catch_up in [833, 834, 900] {
+            let mut reader = Reader::new();
+            reader.read(FRAGMENT, reader.at(333));
+            assert_eq!(reader.delivered, 0);
+            let read = catch_up * MS;
+            reader.read(read - FRAGMENT, reader.at(catch_up));
+            for i in 1..=20u64 {
+                reader.read(FRAGMENT, reader.at(catch_up + i * 33));
+            }
+            assert_eq!(reader.offsets, [(0, 0)], "{catch_up}");
+            reader.finish();
+            // The mix has every frame, in order, from the first on.
+            let frames = read + 20 * FRAGMENT;
+            let every: Vec<Option<u64>> = (0..frames).map(|n| Some(n % 30_000)).collect();
+            assert!(reader.mix() == every, "{catch_up}");
+        }
     }
 
     #[test]
