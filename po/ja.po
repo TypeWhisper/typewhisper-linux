@@ -1139,6 +1139,14 @@ msgid "Search workflows..."
 msgstr "ワークフローを検索..."
 
 #: crates/typewhisper/src/app/palette.rs
+msgid "Search workflows"
+msgstr "ワークフローを検索"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "ワークフロー"
+
+#: crates/typewhisper/src/app/palette.rs
 msgid "No matching workflows"
 msgstr "一致するワークフローはありません"
 
@@ -1157,6 +1165,20 @@ msgstr "選択したテキスト"
 #: crates/typewhisper/src/app/palette.rs
 msgid "Text from the clipboard"
 msgstr "クリップボードのテキスト"
+
+#. Leave {source} and {text} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "{source}: {text}"
+msgstr "{source}：{text}"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "The workflow “{name}” can no longer process text."
+msgstr "ワークフロー「{name}」はテキストを処理できなくなりました。"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
+msgstr "デスクトップポータルに接続できません。"
 
 #: crates/typewhisper/src/app/palette.rs
 msgid "The workflow returned no text. Your selected text was not changed."
@@ -1179,10 +1201,6 @@ msgstr "処理に失敗しました。{reason}"
 #: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
 msgid "Inserted"
 msgstr "挿入しました"
-
-#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
-msgstr "デスクトップポータルに接続できません。"
 
 #. Leave {error} and {name} as it is.
 #: crates/typewhisper/src/app/recorder.rs
@@ -2167,10 +2185,6 @@ msgstr "録音を削除できませんでした: {error}"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
 msgstr "録音を読み込めませんでした: {error}"
-
-#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "ワークフロー"
 
 #: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/window.rs
 msgid "Dictionary"

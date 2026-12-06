@@ -1142,6 +1142,14 @@ msgid "Search workflows..."
 msgstr "Workflows durchsuchen …"
 
 #: crates/typewhisper/src/app/palette.rs
+msgid "Search workflows"
+msgstr "Workflows durchsuchen"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "Workflows"
+
+#: crates/typewhisper/src/app/palette.rs
 msgid "No matching workflows"
 msgstr "Keine passenden Workflows"
 
@@ -1160,6 +1168,20 @@ msgstr "Markierter Text"
 #: crates/typewhisper/src/app/palette.rs
 msgid "Text from the clipboard"
 msgstr "Text aus der Zwischenablage"
+
+#. Leave {source} and {text} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "{source}: {text}"
+msgstr "{source}: {text}"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "The workflow “{name}” can no longer process text."
+msgstr "Der Workflow „{name}“ kann keinen Text mehr verarbeiten."
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
+msgstr "Keine Verbindung zu den Desktop-Portalen."
 
 #: crates/typewhisper/src/app/palette.rs
 msgid "The workflow returned no text. Your selected text was not changed."
@@ -1182,10 +1204,6 @@ msgstr "Die Verarbeitung ist fehlgeschlagen. {reason}"
 #: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
 msgid "Inserted"
 msgstr "Eingefügt"
-
-#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
-msgstr "Keine Verbindung zu den Desktop-Portalen."
 
 #. Leave {error} and {name} as it is.
 #: crates/typewhisper/src/app/recorder.rs
@@ -2170,10 +2188,6 @@ msgstr "Eine Aufnahme konnte nicht gelöscht werden: {error}"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
 msgstr "Die Aufnahme konnte nicht gelesen werden: {error}"
-
-#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "Workflows"
 
 #: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/window.rs
 msgid "Dictionary"

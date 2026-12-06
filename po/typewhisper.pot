@@ -1142,6 +1142,14 @@ msgid "Search workflows..."
 msgstr ""
 
 #: crates/typewhisper/src/app/palette.rs
+msgid "Search workflows"
+msgstr ""
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr ""
+
+#: crates/typewhisper/src/app/palette.rs
 msgid "No matching workflows"
 msgstr ""
 
@@ -1159,6 +1167,20 @@ msgstr ""
 
 #: crates/typewhisper/src/app/palette.rs
 msgid "Text from the clipboard"
+msgstr ""
+
+#. Leave {source} and {text} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "{source}: {text}"
+msgstr ""
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "The workflow “{name}” can no longer process text."
+msgstr ""
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
 msgstr ""
 
 #: crates/typewhisper/src/app/palette.rs
@@ -1181,10 +1203,6 @@ msgstr ""
 
 #: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
 msgid "Inserted"
-msgstr ""
-
-#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
 msgstr ""
 
 #. Leave {error} and {name} as it is.
@@ -2169,10 +2187,6 @@ msgstr ""
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
-msgstr ""
-
-#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
 msgstr ""
 
 #: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/window.rs

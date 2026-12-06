@@ -1139,6 +1139,14 @@ msgid "Search workflows..."
 msgstr "搜索工作流…"
 
 #: crates/typewhisper/src/app/palette.rs
+msgid "Search workflows"
+msgstr "搜索工作流"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "工作流"
+
+#: crates/typewhisper/src/app/palette.rs
 msgid "No matching workflows"
 msgstr "没有匹配的工作流"
 
@@ -1157,6 +1165,20 @@ msgstr "选中的文本"
 #: crates/typewhisper/src/app/palette.rs
 msgid "Text from the clipboard"
 msgstr "剪贴板中的文本"
+
+#. Leave {source} and {text} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "{source}: {text}"
+msgstr "{source}：{text}"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "The workflow “{name}” can no longer process text."
+msgstr "工作流“{name}”已无法处理文本。"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
+msgstr "未连接到桌面门户。"
 
 #: crates/typewhisper/src/app/palette.rs
 msgid "The workflow returned no text. Your selected text was not changed."
@@ -1179,10 +1201,6 @@ msgstr "处理失败。{reason}"
 #: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
 msgid "Inserted"
 msgstr "已插入"
-
-#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
-msgstr "未连接到桌面门户。"
 
 #. Leave {error} and {name} as it is.
 #: crates/typewhisper/src/app/recorder.rs
@@ -2167,10 +2185,6 @@ msgstr "无法删除录音：{error}"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
 msgstr "无法读取录音：{error}"
-
-#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "工作流"
 
 #: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/window.rs
 msgid "Dictionary"
