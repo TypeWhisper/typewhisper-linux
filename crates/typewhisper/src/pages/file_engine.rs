@@ -20,8 +20,12 @@ pub enum Control {
     Nothing,
     /// The models are listed, or the model is unpacked.
     Busy,
-    /// The fraction downloaded, with Cancel.
-    Progress(f64),
+    /// The fraction downloaded, with Cancel unless the download is
+    /// Dictation's.
+    Progress {
+        fraction: f64,
+        cancel: bool,
+    },
     Download,
     /// Lists the models again after a failure.
     ListAgain,
@@ -75,6 +79,7 @@ pub struct FileEngineGroup {
     progress: gtk::Box,
     progress_bar: gtk::ProgressBar,
     progress_label: gtk::Label,
+    cancel: gtk::Button,
     spinner: adw::Spinner,
     ready: gtk::Box,
     same_language: adw::SwitchRow,
@@ -232,6 +237,7 @@ impl FileEngineGroup {
             progress,
             progress_bar,
             progress_label,
+            cancel,
             spinner,
             ready,
             same_language,
@@ -283,11 +289,12 @@ impl FileEngineGroup {
             self.spinner.set_visible(*control == Control::Busy);
             self.ready.set_visible(*control == Control::Ready);
             self.progress
-                .set_visible(matches!(control, Control::Progress(_)));
-            if let Control::Progress(fraction) = control {
+                .set_visible(matches!(control, Control::Progress { .. }));
+            if let Control::Progress { fraction, cancel } = control {
                 self.progress_bar.set_fraction(*fraction);
                 self.progress_label
                     .set_label(&format!("{}%", crate::catalog::job::percent(*fraction)));
+                self.cancel.set_visible(*cancel);
             }
             self.download
                 .update_property(&[gtk::accessible::Property::Description(&status.title)]);

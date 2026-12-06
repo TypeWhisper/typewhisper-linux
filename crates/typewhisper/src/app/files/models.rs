@@ -99,6 +99,8 @@ pub enum Status {
         refused: Option<String>,
         /// Why its last download failed.
         failed: Option<String>,
+        /// The download shown is Dictation's, which files cannot cancel.
+        dictation: bool,
     },
 }
 
@@ -315,14 +317,14 @@ pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<
                 .iter()
                 .any(|m| m.id == model.id && m.installed)
     };
-    let state = if let Some(progress) = files.models.downloading(id, &model.id) {
-        ModelState::Downloading(progress)
+    let (state, dictation) = if let Some(progress) = files.models.downloading(id, &model.id) {
+        (ModelState::Downloading(progress), false)
     } else if let Beside::Same(state) = &beside {
-        state.clone()
+        (state.clone(), true)
     } else if installed {
-        ModelState::Ready
+        (ModelState::Ready, false)
     } else {
-        ModelState::NotDownloaded
+        (ModelState::NotDownloaded, false)
     };
     let not_downloaded = state == ModelState::NotDownloaded;
     let failed = files
@@ -349,6 +351,7 @@ pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<
         state,
         refused,
         failed,
+        dictation,
     }
 }
 
@@ -409,6 +412,12 @@ async fn run_download(app: Rc<App>, engine: InstalledPlugin, model: ModelInfo) {
     if outcome.is_ok() && !cancelled {
         // The plugin says which models are on the disk now.
         list_again(&app, &engine);
+        // Dictation's list of the engine's models has it too, so it does
+        // not download the model again.
+        app.request(crate::engine_setup::Request::ModelDownloaded {
+            engine: engine.manifest.id.clone(),
+            model: model.id.clone(),
+        });
         app.notice(&tr_with(
             "{model} is downloaded.",
             &[("model", &model.label())],

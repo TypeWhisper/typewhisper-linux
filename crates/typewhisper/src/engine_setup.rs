@@ -259,6 +259,9 @@ pub enum Request {
     /// The settings of the engine with this ID changed, such as the server
     /// profiles.
     SettingsChanged(String),
+    /// A model of the engine with this ID was downloaded for files. It is
+    /// not downloaded again here, and it loads if it is the one chosen.
+    ModelDownloaded { engine: String, model: String },
     /// The dictation that [`EngineSetup::begin_dictation`] counted is over.
     DictationEnded(Ending),
     /// The plugin with this ID, from [`ForDictation::Ready`], died outside a
@@ -986,6 +989,26 @@ impl<P: Clone> EngineSetup<P> {
                 self.keys.push((engine, key));
             }
             Request::SettingsChanged(engine) => self.settings_changed(&engine, false),
+            Request::ModelDownloaded { engine, model } => {
+                let listed = self
+                    .models_engine
+                    .and_then(|index| self.engines.get(index))
+                    .is_some_and(|e| e.manifest.id == engine);
+                let Some(downloaded) = self
+                    .models
+                    .iter_mut()
+                    .filter(|_| listed)
+                    .find(|m| m.id == model && !m.installed)
+                else {
+                    return;
+                };
+                downloaded.installed = true;
+                // A failed download of the chosen model, as when files
+                // downloaded the engine's models, no longer holds.
+                if self.current_model().is_some_and(|m| m.id == model) {
+                    self.want.asked += 1;
+                }
+            }
             Request::DictationEnded(ending) => {
                 let Some(Dictation { want, reload }) = self.dictation.take() else {
                     return;
@@ -2182,6 +2205,40 @@ mod tests {
         test.handle(Input::Progress(generation, Some(1.0)));
         assert_eq!(*test.setup.state(), ModelState::Loading);
         assert!(test.setup.models()[2].installed);
+    }
+
+    #[test]
+    fn a_model_downloaded_for_files_loads_without_a_second_download() {
+        let downloaded = |engine: &str, model: &str| Request::ModelDownloaded {
+            engine: engine.to_owned(),
+            model: model.to_owned(),
+        };
+        let mut test = Test::whisper();
+        // Another engine's model, or a model that is not chosen, changes
+        // nothing that runs.
+        assert!(test.ask(downloaded(GROQ, "base")).is_empty());
+        assert!(!test.setup.models()[2].installed);
+        assert!(test.ask(downloaded(WHISPER, "base")).is_empty());
+        assert!(test.setup.models()[2].installed);
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        assert_eq!(
+            test.choose_model("base"),
+            ["save model base", "load base in 1"]
+        );
+
+        // The chosen model, also after Dictation's own download of it
+        // failed while files downloaded it.
+        let mut test = Test::whisper();
+        assert_eq!(test.choose_model("base"), ["save model base"]);
+        assert_eq!(test.press(ModelAction::Download), ["download base in 1"]);
+        let refused = Outcome::Downloaded(Err(CallError::Failed("files".into())));
+        assert!(test.finish(refused).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Failed("files".into()));
+        assert_eq!(test.ask(downloaded(WHISPER, "base")), ["load base in 1"]);
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(*test.setup.state(), ModelState::Ready);
+        // Once more changes nothing.
+        assert!(test.ask(downloaded(WHISPER, "base")).is_empty());
     }
 
     #[test]

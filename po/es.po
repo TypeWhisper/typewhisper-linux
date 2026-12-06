@@ -384,6 +384,10 @@ msgstr "{engine} no está disponible ahora, así que los archivos usan el motor 
 msgid "Starting…"
 msgstr "Iniciando…"
 
+#: crates/typewhisper/src/app/files.rs
+msgid "Downloading for Dictation…"
+msgstr "Descargando para Dictado…"
+
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "Downloading…"
 msgstr "Descargando…"

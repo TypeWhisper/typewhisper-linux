@@ -384,6 +384,10 @@ msgstr "{engine} ist gerade nicht verfügbar, daher nutzen Dateien die Standard-
 msgid "Starting…"
 msgstr "Wird gestartet …"
 
+#: crates/typewhisper/src/app/files.rs
+msgid "Downloading for Dictation…"
+msgstr "Wird für „Diktat“ heruntergeladen …"
+
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "Downloading…"
 msgstr "Wird heruntergeladen …"

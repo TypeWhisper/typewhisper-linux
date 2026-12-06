@@ -381,6 +381,10 @@ msgstr "{engine} 当前不可用，因此文件使用默认引擎。"
 msgid "Starting…"
 msgstr "正在启动…"
 
+#: crates/typewhisper/src/app/files.rs
+msgid "Downloading for Dictation…"
+msgstr "正在为“听写”下载…"
+
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "Downloading…"
 msgstr "正在下载…"

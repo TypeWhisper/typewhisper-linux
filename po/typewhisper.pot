@@ -384,6 +384,10 @@ msgstr ""
 msgid "Starting…"
 msgstr ""
 
+#: crates/typewhisper/src/app/files.rs
+msgid "Downloading for Dictation…"
+msgstr ""
+
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "Downloading…"
 msgstr ""

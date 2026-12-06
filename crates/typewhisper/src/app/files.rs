@@ -622,6 +622,7 @@ fn model_view(engine: &InstalledPlugin, status: &models::Status) -> ModelView {
             state,
             refused,
             failed,
+            dictation,
         } => {
             let summary = if is_server_engine(engine) || is_cloud(engine) {
                 tr(super::CLOUD_MODEL_SUMMARY)
@@ -629,9 +630,21 @@ fn model_view(engine: &InstalledPlugin, status: &models::Status) -> ModelView {
                 tr(super::MODEL_SUMMARY)
             };
             let (subtitle, control) = match state {
-                ModelState::Downloading(Some(fraction)) => {
-                    (tr("Downloading…"), Control::Progress(*fraction))
-                }
+                // Cancel here would not reach Dictation's download.
+                ModelState::Downloading(Some(fraction)) if *dictation => (
+                    tr("Downloading for Dictation…"),
+                    Control::Progress {
+                        fraction: *fraction,
+                        cancel: false,
+                    },
+                ),
+                ModelState::Downloading(Some(fraction)) => (
+                    tr("Downloading…"),
+                    Control::Progress {
+                        fraction: *fraction,
+                        cancel: true,
+                    },
+                ),
                 ModelState::Downloading(None) => (tr("Unpacking…"), Control::Busy),
                 ModelState::Ready => (summary, Control::Ready),
                 _ => match (refused, failed) {
@@ -1570,6 +1583,55 @@ mod tests {
         let running = spec(&files, "1.0.0", "profile-1");
         files.revisions.insert("com.typewhisper.groq".to_owned(), 5);
         assert!(running.same(&spec(&files, "1.0.0", "profile-1")));
+    }
+
+    #[test]
+    fn dictations_download_shows_without_cancel() {
+        let engine = InstalledPlugin {
+            manifest: serde_json::from_value(json!({
+                "id": "com.typewhisper.whisper-cpp", "name": "Whisper",
+                "version": "1.0.0", "protocolVersion": 1, "minHostVersion": "0.1.0",
+                "executable": "bin/plugin", "categories": ["transcription"],
+                "locality": "local", "architectures": ["x64", "arm64"]
+            }))
+            .unwrap(),
+            dir: "whisper-cpp".into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        };
+        let status = |dictation: bool| models::Status::Model {
+            model: ModelInfo {
+                id: "base".into(),
+                name: "Base".into(),
+                english_only: false,
+                recommended: false,
+                size_bytes: 0,
+                installed: false,
+                languages: Default::default(),
+            },
+            state: ModelState::Downloading(Some(0.5)),
+            refused: None,
+            failed: None,
+            dictation,
+        };
+        let own = model_view(&engine, &status(false));
+        assert_eq!(own.subtitle, "Downloading…");
+        assert_eq!(
+            own.control,
+            Control::Progress {
+                fraction: 0.5,
+                cancel: true
+            }
+        );
+        let dictations = model_view(&engine, &status(true));
+        assert_eq!(dictations.subtitle, "Downloading for Dictation…");
+        assert_eq!(
+            dictations.control,
+            Control::Progress {
+                fraction: 0.5,
+                cancel: false
+            }
+        );
     }
 
     #[test]

@@ -381,6 +381,10 @@ msgstr "{engine} は現在利用できないため、ファイルにはデフォ
 msgid "Starting…"
 msgstr "起動中…"
 
+#: crates/typewhisper/src/app/files.rs
+msgid "Downloading for Dictation…"
+msgstr "「ディクテーション」用にダウンロード中…"
+
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "Downloading…"
 msgstr "ダウンロード中…"
