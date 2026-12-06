@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -32,8 +32,12 @@ use crate::failure::{self, Failure};
 
 pub const SOURCE_RATE: u32 = 16_000;
 pub const TARGET_RATE: u32 = 24_000;
-// The steps together stay below the host's limit of 30 seconds plus the length
-// of the audio, so the plugin reports a slow server before the host stops it.
+/// How long opening a session may take in all, from looking up the server
+/// to its acknowledgement of the session settings. The host stops a plugin
+/// whose `transcription.begin` of a stream takes 30 seconds, and the
+/// recording then goes to the plugin again after the dictation; the plugin
+/// reports a slow server well before.
+const OPEN_TIME: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the server has to accept the session settings.
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -101,7 +105,9 @@ impl Session {
         }
         let url = endpoint::realtime_url(profile)?;
         let withheld = withholds_api_key(&url, key);
-        let mut socket = connect(&url, key).map_err(|f| f.explain_withheld_key(withheld))?;
+        let deadline = Instant::now() + OPEN_TIME;
+        let mut socket =
+            connect(&url, key, deadline).map_err(|f| f.explain_withheld_key(withheld))?;
         let live = profile.uses_live_protocol();
         let hints = if live {
             live_languages(options)
@@ -113,7 +119,7 @@ impl Session {
         let update = session_update(model, live, &hints, options.prompt.as_deref());
         send(&mut socket, update.to_string())?;
         let mut collector = Collector::default();
-        wait_until_ready(&mut socket, &mut collector)?;
+        wait_until_ready(&mut socket, &mut collector, deadline)?;
 
         let (commands, command_rx) = mpsc::channel();
         let (result_tx, result) = mpsc::channel();
@@ -180,20 +186,18 @@ fn interrupted() -> Failure {
 }
 
 /// Opens the WebSocket with a connect timeout, the key under the key rule and
-/// TLS from the same roots as the HTTP requests.
-fn connect(url: &str, key: Option<&str>) -> Result<Socket, Failure> {
+/// TLS from the same roots as the HTTP requests, by `deadline`.
+fn connect(url: &str, key: Option<&str>, deadline: Instant) -> Result<Socket, Failure> {
     let parts = server_url::parse(url).map_err(|_| Failure::NotConfigured(failure::INVALID_URL))?;
     let port = parts
         .port
         .unwrap_or(if parts.scheme == "wss" { 443 } else { 80 });
-    let addresses: Vec<_> = (parts.host, port)
-        .to_socket_addrs()
-        .map_err(failure::network)?
-        .collect();
+    let addresses = resolve(parts.host, port, deadline)?;
     let mut last_error = None;
     let mut stream = None;
     for address in addresses {
-        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+        let left = time_left(deadline)?;
+        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT.min(left)) {
             Ok(connected) => {
                 stream = Some(connected);
                 break;
@@ -204,9 +208,10 @@ fn connect(url: &str, key: Option<&str>) -> Result<Socket, Failure> {
     let stream = stream.ok_or_else(|| {
         failure::network(last_error.map_or_else(|| "no address".to_owned(), |e| e.to_string()))
     })?;
+    let timeout = READY_TIMEOUT.min(time_left(deadline)?);
     stream
-        .set_read_timeout(Some(READY_TIMEOUT))
-        .and_then(|()| stream.set_write_timeout(Some(READY_TIMEOUT)))
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
         .and_then(|()| stream.set_nodelay(true))
         .map_err(failure::network)?;
 
@@ -226,6 +231,34 @@ fn connect(url: &str, key: Option<&str>) -> Result<Socket, Failure> {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::HandshakeError::Failure(error)) => Err(from_socket_error(error)),
         Err(tungstenite::HandshakeError::Interrupted(_)) => Err(failure::timeout()),
+    }
+}
+
+/// The server's addresses. A lookup takes no timeout, so it runs in a thread
+/// of its own, which the session leaves behind at the deadline.
+fn resolve(host: &str, port: u16, deadline: Instant) -> Result<Vec<SocketAddr>, Failure> {
+    let (found, addresses) = mpsc::channel();
+    let host = host.to_owned();
+    std::thread::Builder::new()
+        .name("realtime-lookup".into())
+        .spawn(move || {
+            let looked_up = (host.as_str(), port).to_socket_addrs();
+            let _ = found.send(looked_up.map(Iterator::collect));
+        })
+        .map_err(failure::network)?;
+    match addresses.recv_timeout(time_left(deadline)?) {
+        Ok(addresses) => addresses.map_err(failure::network),
+        Err(_) => Err(failure::timeout()),
+    }
+}
+
+/// The time until `deadline`; a timeout once it has passed.
+fn time_left(deadline: Instant) -> Result<Duration, Failure> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err(failure::timeout())
+    } else {
+        Ok(left)
     }
 }
 
@@ -281,8 +314,12 @@ fn set_read_timeout(socket: &Socket, timeout: Duration) {
     }
 }
 
-fn wait_until_ready(socket: &mut Socket, collector: &mut Collector) -> Result<(), Failure> {
-    let deadline = Instant::now() + READY_TIMEOUT;
+fn wait_until_ready(
+    socket: &mut Socket,
+    collector: &mut Collector,
+    deadline: Instant,
+) -> Result<(), Failure> {
+    let deadline = deadline.min(Instant::now() + READY_TIMEOUT);
     while !collector.session_ready {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -948,6 +985,29 @@ mod tests {
         }
         let mut broken = WebSocket::from_raw_socket(Broken, Role::Client, None);
         assert!(queue(&mut broken, Message::Ping(Vec::new().into())).is_err());
+    }
+
+    #[test]
+    fn opening_gives_up_by_its_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // A server that takes the connection and never answers the handshake.
+        std::thread::spawn(move || {
+            let held = listener.accept();
+            std::thread::sleep(Duration::from_secs(5));
+            drop(held);
+        });
+        let started = Instant::now();
+        let url = format!("ws://127.0.0.1:{port}/v1/realtime");
+        let opened = connect(&url, None, started + Duration::from_millis(300));
+        assert!(opened.is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        // A deadline that has passed tries nothing.
+        assert!(connect(&url, None, Instant::now()).is_err());
     }
 
     #[test]
