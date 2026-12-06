@@ -333,6 +333,12 @@ pub fn exchange<P: Protocol + ?Sized>(
                 }
                 if protocol.is_final() {
                     let _ = socket.close(None);
+                    // A service that ends the session on its own before the
+                    // end of the audio, as at its time limit, did not hear
+                    // all of it.
+                    if !outgoing.end_queued {
+                        return Err(LiveError::Closed);
+                    }
                     return Ok(());
                 }
             }

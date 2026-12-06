@@ -645,7 +645,14 @@ impl<E: Engine> Plugin<E> {
         let due = session.commit();
         match session.final_from() {
             live::Final::Stream => match session.transcript(due) {
-                Ok(transcript) => Ok(transcript),
+                Ok(transcript) if !transcript.text.trim().is_empty() => Ok(transcript),
+                // A stream that ends without any text may have missed the
+                // speech, as macOS assumes: the recording goes to the API.
+                Ok(_) => {
+                    eprintln!("{name}: the live session ended without text");
+                    drop(session);
+                    self.engine.transcribe(job)
+                }
                 Err(error) => {
                     eprintln!(
                         "{name}: the live session did not finish: {}",

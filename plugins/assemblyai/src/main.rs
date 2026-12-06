@@ -1707,6 +1707,88 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_without_text_leaves_the_recording_to_the_sync_api() {
+        // `Termination` right after `Terminate`, without a turn.
+        let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
+            let _ = socket.send(Message::Text(r#"{"type":"Begin","id":"5c4a"}"#.into()));
+            loop {
+                match socket.read() {
+                    Ok(Message::Text(text)) if text.as_str() == r#"{"type":"Terminate"}"# => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            let _ = socket.send(Message::Text(r#"{"type":"Termination"}"#.into()));
+            while socket.read().is_ok() {}
+        });
+        let body = json!({"text": "Danke.", "audio_duration_ms": 500});
+        let (url, received) = fake_service(vec![ok(body)]);
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at(&url)
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        let (reply, _) =
+            cloud::testing::stream(&mut plugin, begin, &[0.1; 8_000], Duration::from_millis(5));
+        assert_eq!(reply["result"]["text"], "Danke.", "{reply}");
+        assert!(received.recv().unwrap().head.starts_with("POST /sync "));
+        drop(plugin);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_session_the_service_ends_before_the_audio_does_is_interrupted() {
+        // `Termination` after the first audio, as at the session's limit.
+        let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
+            let send = |socket: &mut cloud::testing::ServerSocket, text: String| {
+                let _ = socket.send(Message::Text(text.into()));
+            };
+            send(socket, r#"{"type":"Begin","id":"5c4a"}"#.into());
+            loop {
+                match socket.read() {
+                    Ok(Message::Binary(_)) => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            send(socket, turn(0, "Hallo.", true, true, 450));
+            send(socket, r#"{"type":"Termination"}"#.into());
+            while socket.read().is_ok() {}
+        });
+        let body = json!({"text": "Hallo Welt.", "audio_duration_ms": 2000});
+        let (url, received) = fake_service(vec![ok(body)]);
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at(&url)
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        let (reply, notifications) = cloud::testing::stream(
+            &mut plugin,
+            begin,
+            &[0.1; 32_000],
+            Duration::from_millis(20),
+        );
+        assert_eq!(reply["result"]["text"], "Hallo Welt.", "{reply}");
+        assert!(received.recv().unwrap().head.starts_with("POST /sync "));
+        assert!(
+            notifications
+                .iter()
+                .any(|n| n["method"] == "transcription.interrupted"),
+            "{notifications:?}"
+        );
+        drop(plugin);
+        server.join().unwrap();
+    }
+
+    #[test]
     fn a_cancelled_dictation_terminates_its_session() {
         let (live_url, server) = realtime_service();
         let mut plugin = Plugin::new(AssemblyAi {
