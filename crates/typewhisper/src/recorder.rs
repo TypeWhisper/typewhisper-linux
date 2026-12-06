@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use tw_platform::i18n::tr;
 use tw_platform::recorder::wav;
@@ -395,6 +395,20 @@ pub fn mark_unfinished(marks: &Path, id: &str, recording: &Path) -> io::Result<(
     std::fs::rename(&new, marks.join(id))
 }
 
+/// How long the mark of an unfinished recording whose file cannot be found
+/// or looked at stays: a network folder may come back within that time.
+pub const KEEP_MARK: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Whether the mark of the session `id` was made more than [`KEEP_MARK`]
+/// before `now`.
+pub fn mark_expired(marks: &Path, id: &str, now: SystemTime) -> bool {
+    std::fs::symlink_metadata(marks.join(id))
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|made| now.duration_since(made).ok())
+        .is_some_and(|age| age > KEEP_MARK)
+}
+
 /// The recording of the session `id` has its file closed, or got none.
 pub fn unmark(marks: &Path, id: &str) {
     let _ = std::fs::remove_file(marks.join(id));
@@ -423,19 +437,11 @@ pub fn unfinished(marks: &Path) -> Vec<(String, PathBuf)> {
 /// samples: nothing or no more than the start of a header, as a recording's
 /// file has between its creation and its first samples. One with samples
 /// stays, as what it has can be played. Says whether the file was removed.
-/// Fails when the file's folder is not there: a network folder mounted
-/// after the app starts may still bring the file, so its mark should stay.
+/// Fails when the file is not there: a network folder that is not mounted
+/// yet, or whose mount point is left as an empty folder, may still bring
+/// it, so its mark should stay.
 pub fn remove_if_empty(path: &Path) -> io::Result<bool> {
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return match path.parent().map(std::fs::symlink_metadata) {
-                Some(Err(error)) => Err(error),
-                _ => Ok(false),
-            };
-        }
-        Err(error) => return Err(error),
-    };
+    let metadata = std::fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.len() > wav::HEADER_BYTES {
         return Ok(false);
     }
@@ -759,13 +765,14 @@ mod tests {
             .map(|(n, path)| (format!("id{n}"), (*path).clone()))
             .collect();
         assert_eq!(left, expected);
-        let removed: Vec<bool> = left
+        let removed: Vec<Option<bool>> = left
             .iter()
-            .map(|(_, path)| remove_if_empty(path).unwrap())
+            .map(|(_, path)| remove_if_empty(path).ok())
             .collect();
-        // The empty ones go; one with samples, another file and a missing
-        // one stay as they are.
-        assert_eq!(removed, [true, true, true, false, false, false, true]);
+        // The empty ones go; one with samples and another file stay as they
+        // are. A missing one fails, as its folder may not be mounted yet.
+        let (yes, no) = (Some(true), Some(false));
+        assert_eq!(removed, [yes, yes, yes, no, no, None, yes]);
         assert!(samples.exists() && other.exists());
         for (id, _) in &left {
             unmark(&marks, id);
@@ -778,6 +785,24 @@ mod tests {
         let unmounted = dir.join("not-mounted").join("20261206 - Recording.wav");
         let error = remove_if_empty(&unmounted).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        // So does one whose folder is a mount point left empty.
+        let mount_point = dir.join("mount-point");
+        std::fs::create_dir(&mount_point).unwrap();
+        let error = remove_if_empty(&mount_point.join("Recording.wav")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn marks_of_missing_recordings_expire() {
+        let marks = folder("expire").join("marks");
+        mark_unfinished(&marks, "id", Path::new("/media/share/Recording.wav")).unwrap();
+        let (now, minute) = (SystemTime::now(), Duration::from_secs(60));
+        assert!(!mark_expired(&marks, "id", now));
+        assert!(!mark_expired(&marks, "id", now + KEEP_MARK - minute));
+        assert!(mark_expired(&marks, "id", now + KEEP_MARK + minute));
+        // A mark that is gone is not one that expired.
+        unmark(&marks, "id");
+        assert!(!mark_expired(&marks, "id", now + KEEP_MARK * 2));
     }
 
     #[test]

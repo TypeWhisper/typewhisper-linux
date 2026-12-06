@@ -238,6 +238,13 @@ impl Playback {
     pub fn event(&self) -> Option<Event> {
         lock(&self.shared).event.take()
     }
+
+    /// Whether an end or a failure came that [`Playback::event`] has not
+    /// taken yet: it may come just after the caller looked, together with
+    /// the player stopping.
+    pub fn pending(&self) -> bool {
+        lock(&self.shared).event.is_some()
+    }
 }
 
 impl Drop for Playback {
@@ -379,6 +386,20 @@ mod tests {
         assert!(playback.playing());
         playback.pause();
         assert!(!playback.playing());
+    }
+
+    #[test]
+    fn an_event_not_taken_yet_is_pending() {
+        let (commands, _inbox) = mpsc::channel();
+        let playback = Playback {
+            commands,
+            shared: Arc::new(Mutex::new(Shared::default())),
+        };
+        assert!(!playback.pending());
+        lock(&playback.shared).event = Some(Event::Ended);
+        assert!(playback.pending());
+        assert!(matches!(playback.event(), Some(Event::Ended)));
+        assert!(!playback.pending());
     }
 
     #[test]

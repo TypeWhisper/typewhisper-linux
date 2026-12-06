@@ -11,7 +11,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -230,9 +230,11 @@ fn unmark(id: &str) {
 
 /// Removes the empty files that an earlier run created for a recording and
 /// could not close, as when it quit while a folder that stopped answering
-/// still created the file. A file with samples stays. On a worker thread,
-/// as that folder may still not answer; the marks are read now, so that
-/// those of this run's recordings are not among them.
+/// still created the file. A file with samples stays. A file that cannot be
+/// found or looked at keeps its mark for a later run, as its folder may be
+/// mounted then, until the mark is older than [`recorder::KEEP_MARK`]. On a
+/// worker thread, as that folder may still not answer; the marks are read
+/// now, so that those of this run's recordings are not among them.
 fn clean_unfinished(app: &Rc<App>) {
     let Some(marks) = marks() else {
         return;
@@ -249,10 +251,17 @@ fn clean_unfinished(app: &Rc<App>) {
                     removed |= gone;
                     recorder::unmark(&marks, &id);
                 }
-                Err(error) => eprintln!(
-                    "typewhisper: recorder: cannot look at the unfinished recording {}: {error}",
-                    path.display()
-                ),
+                Err(error) => {
+                    let expired = recorder::mark_expired(&marks, &id, SystemTime::now());
+                    eprintln!(
+                        "typewhisper: recorder: cannot look at the unfinished recording {}{}: {error}",
+                        path.display(),
+                        if expired { ", giving up on it" } else { "" }
+                    );
+                    if expired {
+                        recorder::unmark(&marks, &id);
+                    }
+                }
             }
         }
         removed
@@ -744,10 +753,13 @@ fn tick(app: &Rc<App>) -> glib::ControlFlow {
     if !settling && let Some(loaded) = recorder.player.as_mut() {
         loaded.seeking = None;
     }
+    // An end or a failure that came after the event was taken above, as
+    // the player stopped, is taken on the next tick: asked after playing.
     let needed = recorder.running.is_some()
         || recorder.saving.is_some()
         || settling
-        || recorder.player.as_ref().is_some_and(|l| l.player.playing());
+        || recorder.player.as_ref().is_some_and(|l| l.player.playing())
+        || recorder.player.as_ref().is_some_and(|l| l.player.pending());
     if needed {
         glib::ControlFlow::Continue
     } else {
