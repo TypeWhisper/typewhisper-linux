@@ -191,6 +191,10 @@ pub const RESULT_PREVIEW_MILLISECONDS: &str = "previewBubbleAutoHideMilliseconds
 /// Whether screen recordings and screen shares show the indicator, where the
 /// desktop lets the app hide it from them. On by default, as on macOS.
 pub const INDICATOR_VISIBLE_IN_SCREEN_CAPTURES: &str = "indicatorVisibleInScreenCaptures";
+/// Whether the indicator shows the text of a dictation while the user still
+/// speaks, for an engine whose model streams. On by default, as on macOS;
+/// off, the audio goes to the engine only after the recording. The macOS key.
+pub const INDICATOR_TRANSCRIPT_PREVIEW_ENABLED: &str = "indicatorTranscriptPreviewEnabled";
 /// Save each dictation in History. On by default, as on macOS.
 pub const HISTORY_ENABLED: &str = "historyEnabled";
 /// Keep each dictation's recording with its History entry. Off by default,

@@ -125,6 +125,10 @@ msgid "Ready"
 msgstr "Listo"
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "Hello, this is a live preview of the streaming text..."
+msgstr "Hola, esta es una vista previa en vivo del texto en tiempo real..."
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr "Pulir dictado"
 
@@ -758,6 +762,10 @@ msgstr "El estado de Supporter por sí solo no desbloquea funciones Premium."
 #: crates/typewhisper/src/app/license.rs
 msgid "Activated on this device as “{device}”."
 msgstr "Activada en este dispositivo como «{device}»."
+
+#: crates/typewhisper/src/app/live.rs
+msgid "Live connection interrupted. The full recording will be transcribed after stopping."
+msgstr "Conexión en vivo interrumpida. La grabación completa se transcribirá al detenerla."
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -3206,6 +3214,14 @@ msgstr "Duración de la vista previa del resultado"
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "How long the indicator shows that the text was inserted."
 msgstr "Cuánto tiempo muestra el indicador que el texto se insertó."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show live transcript preview"
+msgstr "Mostrar la vista previa de la transcripción en vivo"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "When disabled, TypeWhisper skips live transcript requests for the indicator and only runs the final transcription after you stop recording."
+msgstr "Si está desactivado, TypeWhisper omite las solicitudes de transcripción en vivo para el indicador y solo ejecuta la transcripción final cuando dejas de grabar."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Indicator"

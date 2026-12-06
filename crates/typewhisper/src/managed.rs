@@ -1531,6 +1531,7 @@ mod tests {
             size_bytes: 1,
             installed,
             languages: tw_plugin_protocol::SpokenLanguages::default(),
+            streams: false,
         };
         let models = [
             model("whisper-large-v3-turbo", true),

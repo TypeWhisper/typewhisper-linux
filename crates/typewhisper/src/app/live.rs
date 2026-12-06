@@ -1,0 +1,475 @@
+//! The text of a dictation while the user still speaks, for a model that
+//! streams, as on macOS and Windows: the recording's samples go to the plugin
+//! as they come, its text so far shows beside the indicator, and its final
+//! text is the dictation's result. A stream that fails, or that missed some
+//! of the samples, leaves the result to a transcription of the whole
+//! recording, as before.
+//!
+//! A worker thread talks to the plugin, holding its lock only for one short
+//! call at a time. It keeps the samples until the model is ready, so that a
+//! model that loads again for the dictation still gets all of them.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+
+use gtk::glib;
+use serde_json::Value;
+use tw_platform::i18n::tr;
+use tw_platform::settings;
+use tw_plugin_host::{PluginError, StreamEvent};
+use tw_plugin_protocol::TranscriptionOptions;
+
+use super::{App, Plugin, dictation_options};
+use crate::engine_setup::ForDictation;
+
+/// How often the worker looks for the plugin's text between samples.
+const POLL: Duration = Duration::from_millis(50);
+/// Samples go to the plugin in frames of 100 ms.
+const FRAME: usize = 1600;
+/// How much text the indicator shows: about four lines of its card. A wide
+/// character, as in Chinese or Japanese, counts twice.
+const SHOWN_WIDTH: usize = 200;
+
+/// The stream of the dictation that records.
+pub(super) struct Live {
+    commands: mpsc::Sender<Command>,
+    /// What the stream asked of the engine. A dictation whose options
+    /// changed by the end goes to the engine again.
+    options: TranscriptionOptions,
+    events: Option<async_channel::Receiver<StreamEvent>>,
+    finished: bool,
+}
+
+enum Command {
+    Audio(Vec<f32>),
+    Plugin(Plugin),
+    Finish {
+        samples: usize,
+        plugin: Plugin,
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
+    Cancel,
+}
+
+impl Live {
+    /// A stream for the dictation that begins, when the user wants the text
+    /// while speaking and the model takes audio that way.
+    pub(super) fn start(app: &App) -> Option<Self> {
+        let wanted = app
+            .settings
+            .borrow()
+            .bool(settings::INDICATOR_TRANSCRIPT_PREVIEW_ENABLED, true);
+        if !wanted || !app.current_model().is_some_and(|model| model.streams) {
+            return None;
+        }
+        let options = dictation_options(app, app.transcription_options().options).ok()?;
+        let (commands, received) = mpsc::channel();
+        let (events, shown) = async_channel::unbounded();
+        let begin = options.clone();
+        let spawned = std::thread::Builder::new()
+            .name("live-transcription".into())
+            .spawn(move || run(&received, &begin, &events));
+        if let Err(error) = spawned {
+            eprintln!("typewhisper: starting the live transcription: {error}");
+            return None;
+        }
+        Some(Self {
+            commands,
+            options,
+            events: Some(shown),
+            finished: false,
+        })
+    }
+
+    /// What the recorder's tap calls with each chunk, besides the tap.
+    pub(super) fn feed(&self) -> impl FnMut(&[f32]) + Send + 'static {
+        let commands = self.commands.clone();
+        move |samples: &[f32]| {
+            let _ = commands.send(Command::Audio(samples.to_vec()));
+        }
+    }
+
+    /// Hands the plugin to the stream once the model is ready, and the text
+    /// to the indicator while dictation `run` lasts.
+    pub(super) fn follow(&mut self, app: &Rc<App>, run: u64) {
+        let commands = self.commands.clone();
+        let weak = Rc::downgrade(app);
+        glib::spawn_future_local(async move {
+            loop {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                if !app.state.borrow().runs.is_current(run) {
+                    return;
+                }
+                let changed = app.setup_changed();
+                let now = app.setup.borrow().dictation_plugin();
+                match now {
+                    ForDictation::Ready { plugin, .. } => {
+                        let _ = commands.send(Command::Plugin(plugin));
+                        return;
+                    }
+                    ForDictation::Loading => {}
+                    // The dictation's own transcription reports why.
+                    ForDictation::Failed(_) | ForDictation::None => return,
+                }
+                drop(app);
+                let _ = changed.recv().await;
+            }
+        });
+        let Some(events) = self.events.take() else {
+            return;
+        };
+        let weak = Rc::downgrade(app);
+        glib::spawn_future_local(async move {
+            while let Ok(mut event) = events.recv().await {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                if !app.state.borrow().runs.is_current(run) {
+                    return;
+                }
+                // Only the newest text counts.
+                while let Ok(next) = events.try_recv() {
+                    if matches!(event, StreamEvent::Interrupted(_)) {
+                        break;
+                    }
+                    event = next;
+                }
+                match event {
+                    StreamEvent::Partial(text) => app.live_text(&shown_text(&text)),
+                    StreamEvent::Interrupted(reason) => {
+                        eprintln!("typewhisper: the live transcription broke off: {reason}");
+                        app.live_text("");
+                        app.notice(&tr(
+                            "Live connection interrupted. The full recording will be transcribed after stopping.",
+                        ));
+                    }
+                }
+            }
+        });
+    }
+
+    /// The stream's result for a recording of `samples` samples, which the
+    /// dictation asked of `plugin` with `options`; `Err` when the recording
+    /// has to go to the engine again. Blocks until the plugin has answered.
+    /// A model that loaded during the recording may come here first; the
+    /// stream then gets all samples now.
+    pub(super) fn finish(
+        mut self,
+        samples: usize,
+        options: &TranscriptionOptions,
+        plugin: &Plugin,
+    ) -> Result<Value, String> {
+        if *options != self.options {
+            return Err("the dictation's options changed".into());
+        }
+        self.finished = true;
+        let (reply, result) = mpsc::channel();
+        let finish = Command::Finish {
+            samples,
+            plugin: Arc::clone(plugin),
+            reply,
+        };
+        self.commands
+            .send(finish)
+            .map_err(|_| "the live transcription ended".to_owned())?;
+        result
+            .recv()
+            .unwrap_or_else(|_| Err("the live transcription ended".into()))
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.commands.send(Command::Cancel);
+        }
+    }
+}
+
+/// The recorder's `tap`, which also hands each chunk to `live`.
+pub(super) fn with_feed(
+    live: Option<&Live>,
+    mut tap: impl FnMut(&[f32]) + Send + 'static,
+) -> impl FnMut(&[f32]) + Send + 'static {
+    let mut feed = live.map(Live::feed);
+    move |samples: &[f32]| {
+        tap(samples);
+        if let Some(feed) = feed.as_mut() {
+            feed(samples);
+        }
+    }
+}
+
+/// The worker: begins the stream once the plugin comes, sends the samples
+/// and passes the plugin's text on, until the dictation finishes or ends.
+fn run(
+    commands: &mpsc::Receiver<Command>,
+    options: &TranscriptionOptions,
+    events: &async_channel::Sender<StreamEvent>,
+) {
+    let mut stream = Stream::default();
+    let forward = &mut |event: StreamEvent| {
+        let _ = events.try_send(event);
+    };
+    loop {
+        match commands.recv_timeout(POLL) {
+            Ok(Command::Audio(samples)) => stream.audio(&samples),
+            Ok(Command::Plugin(plugin)) => stream.begin(plugin, options),
+            Ok(Command::Finish {
+                samples,
+                plugin,
+                reply,
+            }) => {
+                stream.begin(plugin, options);
+                let _ = reply.send(stream.finish(samples, forward));
+                return;
+            }
+            Ok(Command::Cancel) | Err(RecvTimeoutError::Disconnected) => {
+                stream.cancel();
+                return;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        stream.send(false);
+        stream.events(forward);
+    }
+}
+
+/// The worker's side of the stream.
+#[derive(Default)]
+struct Stream {
+    plugin: Option<Plugin>,
+    /// Samples not sent yet: all of them until the plugin comes.
+    pending: Vec<f32>,
+    /// The samples the recorder gave, and those the plugin got.
+    received: usize,
+    sent: usize,
+    /// Why the stream cannot give the result.
+    failed: Option<String>,
+}
+
+impl Stream {
+    fn audio(&mut self, samples: &[f32]) {
+        self.received += samples.len();
+        if self.failed.is_none() {
+            self.pending.extend_from_slice(samples);
+        }
+    }
+
+    fn begin(&mut self, plugin: Plugin, options: &TranscriptionOptions) {
+        if self.failed.is_some() || self.plugin.is_some() {
+            return;
+        }
+        let begun = match plugin.lock() {
+            Ok(mut process) => process.begin_stream(options).map_err(|e| e.to_string()),
+            Err(_) => Err("the plugin is gone".into()),
+        };
+        match begun {
+            Ok(()) => self.plugin = Some(plugin),
+            Err(reason) => self.fail(reason),
+        }
+    }
+
+    /// Sends the whole frames that wait, and with `all` the rest too.
+    fn send(&mut self, all: bool) {
+        let Some(plugin) = self.plugin.as_ref() else {
+            return;
+        };
+        if self.failed.is_some() {
+            return;
+        }
+        let length = if all {
+            self.pending.len()
+        } else {
+            self.pending.len() / FRAME * FRAME
+        };
+        if length == 0 {
+            return;
+        }
+        let sent = match plugin.lock() {
+            Ok(mut process) => process
+                .stream_audio(&self.pending[..length])
+                .map_err(|e| e.to_string()),
+            Err(_) => Err("the plugin is gone".into()),
+        };
+        match sent {
+            Ok(()) => {
+                self.sent += length;
+                self.pending.drain(..length);
+            }
+            Err(reason) => self.fail(reason),
+        }
+    }
+
+    fn events(&mut self, forward: &mut dyn FnMut(StreamEvent)) {
+        let Some(plugin) = self.plugin.as_ref() else {
+            return;
+        };
+        if self.failed.is_some() {
+            return;
+        }
+        let mut interrupted = None;
+        let read = match plugin.lock() {
+            Ok(mut process) => process
+                .stream_events(&mut |event| {
+                    if let StreamEvent::Interrupted(reason) = &event {
+                        interrupted = Some(reason.clone());
+                    }
+                    forward(event);
+                })
+                .map_err(|e| e.to_string()),
+            Err(_) => Err("the plugin is gone".into()),
+        };
+        if let Err(reason) = read {
+            self.fail(reason);
+        } else if let Some(reason) = interrupted {
+            self.fail(reason);
+        }
+    }
+
+    fn finish(
+        &mut self,
+        samples: usize,
+        forward: &mut dyn FnMut(StreamEvent),
+    ) -> Result<Value, String> {
+        self.send(true);
+        if let Some(reason) = self.failed.take() {
+            self.cancel();
+            return Err(reason);
+        }
+        let Some(plugin) = self.plugin.take() else {
+            return Err("the model was not ready before the recording ended".into());
+        };
+        // The recorder hands the tap the same samples as the recording;
+        // a stream that missed some would give a text with a gap.
+        if self.sent != samples || self.received != samples {
+            self.plugin = Some(plugin);
+            self.cancel();
+            return Err(format!("the stream got {} of {samples} samples", self.sent));
+        }
+        let mut process = plugin.lock().map_err(|_| "the plugin is gone".to_owned())?;
+        process
+            .finish_stream(samples, forward)
+            .map_err(|e: PluginError| e.to_string())
+    }
+
+    fn cancel(&mut self) {
+        if let Some(plugin) = self.plugin.take()
+            && let Ok(mut process) = plugin.lock()
+        {
+            let _ = process.cancel_stream();
+        }
+    }
+
+    fn fail(&mut self, reason: String) {
+        if self.failed.is_none() {
+            eprintln!("typewhisper: the live transcription stopped: {reason}");
+            self.failed = Some(reason);
+        }
+        self.pending = Vec::new();
+    }
+}
+
+/// The end of `text` that the indicator shows, from the start of a word, with
+/// an ellipsis where it leaves out the beginning.
+pub(super) fn shown_text(text: &str) -> String {
+    let text = text.trim();
+    let mut width = 0;
+    let mut start = 0;
+    for (index, character) in text.char_indices().rev() {
+        width += if wide(character) { 2 } else { 1 };
+        if width > SHOWN_WIDTH {
+            break;
+        }
+        start = index;
+    }
+    if start == 0 {
+        return text.to_owned();
+    }
+    let rest = &text[start..];
+    // A word cut in two starts after the next space; text without spaces,
+    // as in Chinese, is cut anywhere.
+    let rest = match rest.find(char::is_whitespace) {
+        Some(space) if !text[..start].ends_with(char::is_whitespace) && space < rest.len() / 2 => {
+            &rest[space..]
+        }
+        _ => rest,
+    };
+    format!("…{}", rest.trim_start())
+}
+
+/// Takes the room of two letters, as East Asian wide characters do.
+fn wide(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0x1100..=0x115F
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x20000..=0x3FFFD
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_short_text_whole() {
+        assert_eq!(shown_text("  Hello there "), "Hello there");
+        assert_eq!(shown_text(""), "");
+    }
+
+    #[test]
+    fn shows_the_end_of_long_text_from_a_word() {
+        let words: Vec<String> = (0..100).map(|n| format!("word{n}")).collect();
+        let text = words.join(" ");
+        let shown = shown_text(&text);
+        assert!(shown.starts_with("…word"), "{shown}");
+        assert!(shown.ends_with("word99"));
+        assert!(shown.chars().count() <= SHOWN_WIDTH + 1);
+        // No word cut in two.
+        let first = shown.trim_start_matches('…').split(' ').next().unwrap();
+        assert!(words.iter().any(|w| w == first), "{first}");
+    }
+
+    #[test]
+    fn counts_wide_characters_twice() {
+        let text = "文".repeat(300);
+        let shown = shown_text(&text);
+        assert_eq!(shown.chars().count(), SHOWN_WIDTH / 2 + 1);
+        assert!(shown.starts_with('…'));
+    }
+
+    #[test]
+    fn a_stream_without_its_plugin_leaves_the_result_to_the_engine() {
+        let mut stream = Stream::default();
+        stream.audio(&[0.0; 4000]);
+        stream.send(false);
+        assert_eq!(stream.pending.len(), 4000);
+        let finished = stream.finish(4000, &mut |_| {});
+        assert!(finished.is_err());
+    }
+
+    #[test]
+    fn a_failed_stream_drops_its_samples() {
+        let mut stream = Stream::default();
+        stream.audio(&[0.0; 1600]);
+        stream.fail("closed".into());
+        stream.audio(&[0.0; 1600]);
+        assert!(stream.pending.is_empty());
+        assert_eq!(stream.received, 3200);
+        assert_eq!(stream.finish(3200, &mut |_| {}), Err("closed".into()));
+    }
+}

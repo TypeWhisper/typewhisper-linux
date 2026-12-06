@@ -56,6 +56,7 @@ const SETTINGS: &[&str] = &[
     settings::MEDIA_PAUSE_ENABLED,
     settings::INDICATOR_STYLE,
     settings::INDICATOR_VISIBLE_IN_SCREEN_CAPTURES,
+    settings::INDICATOR_TRANSCRIPT_PREVIEW_ENABLED,
     settings::INDICATOR_VISIBILITY,
     settings::INDICATOR_DISPLAY,
     settings::OVERLAY_POSITION,

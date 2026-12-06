@@ -125,6 +125,10 @@ msgid "Ready"
 msgstr ""
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "Hello, this is a live preview of the streaming text..."
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr ""
 
@@ -757,6 +761,10 @@ msgstr ""
 #. Leave {device} as it is.
 #: crates/typewhisper/src/app/license.rs
 msgid "Activated on this device as “{device}”."
+msgstr ""
+
+#: crates/typewhisper/src/app/live.rs
+msgid "Live connection interrupted. The full recording will be transcribed after stopping."
 msgstr ""
 
 #: crates/typewhisper/src/app/microphone.rs
@@ -3205,6 +3213,14 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "How long the indicator shows that the text was inserted."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show live transcript preview"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "When disabled, TypeWhisper skips live transcript requests for the indicator and only runs the final transcription after you stop recording."
 msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs

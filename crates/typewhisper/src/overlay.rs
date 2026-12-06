@@ -6,7 +6,8 @@
 //! pill with the same states, as a layer surface above all windows that takes
 //! neither the keyboard focus nor clicks. Its style, place and content follow
 //! the [`Layout`] the user set on Appearance; a second surface shows the
-//! notice card beside it.
+//! notice card beside it, and a third the text of a dictation while the user
+//! speaks, between the two.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -27,8 +28,11 @@ const MINIMAL_EDGE_INSET: i32 = 8;
 const SIDE_INSET: i32 = 24;
 /// Transparent room around the pill for its shadow.
 const SHADOW_ROOM: i32 = 16;
-/// Room between the indicator and the notice card.
+/// Room between the indicator and the notice card, and the card with the
+/// text so far.
 const NOTICE_GAP: i32 = 8;
+/// The width of the card with the text so far, in characters.
+const LIVE_CHARS: i32 = 44;
 /// How long a message may grow before it is cut off, in characters.
 const MESSAGE_CHARS: i32 = 60;
 /// How long a workflow or model name may grow, in characters.
@@ -168,6 +172,21 @@ window.tw-overlay { background: none; }
 }
 
 .tw-notice-text {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+/* The text of a dictation while the user speaks. */
+.tw-live {
+  background-color: rgba(0, 0, 0, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 10px 14px;
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+}
+
+.tw-live-text {
   font-size: 13px;
   color: rgba(255, 255, 255, 0.92);
 }
@@ -563,6 +582,50 @@ impl NoticeCard {
     }
 }
 
+/// The card with the text of a dictation so far, beside the indicator.
+struct LiveCard {
+    window: gtk::Window,
+    card: gtk::Box,
+    text: gtk::Label,
+    /// See [`track_screen`].
+    screen: Rc<RefCell<Option<gdk::Monitor>>>,
+}
+
+impl LiveCard {
+    fn new() -> Self {
+        let text = gtk::Label::builder()
+            .css_classes(["tw-live-text"])
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(LIVE_CHARS)
+            .max_width_chars(LIVE_CHARS)
+            .build();
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["tw-live"])
+            .margin_top(SHADOW_ROOM)
+            .margin_bottom(SHADOW_ROOM)
+            .margin_start(SHADOW_ROOM)
+            .margin_end(SHADOW_ROOM)
+            .build();
+        card.append(&text);
+        let window = layer_window("typewhisper-live-text", &card);
+        let screen = track_screen(&window);
+        Self {
+            window,
+            card,
+            text,
+            screen,
+        }
+    }
+
+    /// Its height for the text it has now, also before it was drawn.
+    fn height(&self) -> i32 {
+        self.card.measure(gtk::Orientation::Vertical, -1).1
+    }
+}
+
 pub struct Overlay {
     window: gtk::Window,
     pill: gtk::Box,
@@ -597,6 +660,7 @@ pub struct Overlay {
     /// one, see `crate::output_order`.
     primary: RefCell<Option<String>>,
     notice: NoticeCard,
+    live: LiveCard,
 }
 
 impl Overlay {
@@ -701,9 +765,11 @@ impl Overlay {
             details: RefCell::default(),
             primary: RefCell::default(),
             notice: NoticeCard::new(),
+            live: LiveCard::new(),
         };
         anchor(&overlay.window, &Layout::default(), 0);
         anchor(&overlay.notice.window, &Layout::default(), 0);
+        anchor(&overlay.live.window, &Layout::default(), 0);
         Some(overlay)
     }
 
@@ -716,6 +782,7 @@ impl Overlay {
         for (window, screen) in [
             (&self.window, &self.screen),
             (&self.notice.window, &self.notice.screen),
+            (&self.live.window, &self.live.screen),
         ] {
             if window.is_visible() {
                 map_window(window, screen, window.monitor().as_ref());
@@ -744,6 +811,23 @@ impl Overlay {
             self.show_parts();
         }
         self.place_notice();
+    }
+
+    /// Shows the text of the running dictation so far beside the indicator,
+    /// on its screen; empty text hides it.
+    pub fn set_live_text(&self, text: &str) {
+        let live = &self.live;
+        if text.is_empty() || !self.window.is_visible() || !has_screens() {
+            live.window.set_visible(false);
+            self.place_notice();
+            return;
+        }
+        live.text.set_label(text);
+        self.place_notice();
+        if !live.window.is_visible() {
+            let monitor = self.indicator_monitor().or_else(|| self.layout_monitor());
+            map_window(&live.window, &live.screen, monitor.as_ref());
+        }
     }
 
     /// The output the compositor counts as primary, by its connector name.
@@ -778,6 +862,7 @@ impl Overlay {
                 missing
                     || lost_screen(&self.window, &self.screen)
                     || lost_screen(&self.notice.window, &self.notice.screen)
+                    || lost_screen(&self.live.window, &self.live.screen)
             }
         };
         if moves {
@@ -799,6 +884,7 @@ impl Overlay {
         for (window, screen, show) in [
             (&self.window, &self.screen, show),
             (&self.notice.window, &self.notice.screen, false),
+            (&self.live.window, &self.live.screen, false),
         ] {
             let maps = if window.is_visible() {
                 // Already on the screen the layout names; the compositor
@@ -853,6 +939,7 @@ impl Overlay {
         self.wanted.set(state != "idle");
         if state == "idle" {
             self.window.set_visible(false);
+            self.live.window.set_visible(false);
             self.place_notice();
             return;
         }
@@ -1040,10 +1127,11 @@ impl Overlay {
         });
     }
 
-    /// Keeps the notice card beside the indicator while it shows, without
-    /// covering it.
+    /// Keeps the card with the text so far and the notice card beside the
+    /// indicator while it shows, without covering it or each other.
     fn place_notice(&self) {
-        let offset = if self.window.is_visible() {
+        let layout = self.layout.get();
+        let mut offset = if self.window.is_visible() {
             let height = self.pill.height();
             let height = if height > 0 {
                 height
@@ -1054,7 +1142,11 @@ impl Overlay {
         } else {
             0
         };
-        anchor(&self.notice.window, &self.layout.get(), offset);
+        anchor(&self.live.window, &layout, offset);
+        if self.live.window.is_visible() {
+            offset += self.live.height() + NOTICE_GAP;
+        }
+        anchor(&self.notice.window, &layout, offset);
     }
 }
 

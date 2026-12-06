@@ -33,6 +33,8 @@ pub struct AppearancePage {
     pub style: adw::ComboRow,
     pub visibility: adw::ComboRow,
     pub result: adw::ComboRow,
+    /// Whether the indicator shows the text while the user speaks.
+    pub live: adw::SwitchRow,
     /// In the order of [`POSITIONS`].
     pub positions: Vec<gtk::ToggleButton>,
     position_title: gtk::Label,
@@ -131,6 +133,13 @@ impl AppearancePage {
         result.set_subtitle(&tr(
             "How long the indicator shows that the text was inserted.",
         ));
+        let live = super::switch_row(
+            &tr("Show live transcript preview"),
+            &tr(
+                "When disabled, TypeWhisper skips live transcript requests for the indicator and only runs the final transcription after you stop recording.",
+            ),
+            "media-view-subtitles-symbolic",
+        );
         let indicator = adw::PreferencesGroup::builder()
             .title(tr("Indicator"))
             .description(tr(
@@ -141,6 +150,7 @@ impl AppearancePage {
         indicator.add(&style);
         indicator.add(&visibility);
         indicator.add(&result);
+        indicator.add(&live);
 
         let (position_row, positions, position_title) = position_row();
         let screen = combo(
@@ -192,6 +202,7 @@ impl AppearancePage {
             style,
             visibility,
             result,
+            live,
             positions,
             position_title,
             screen,
@@ -249,6 +260,13 @@ impl AppearancePage {
             tr("Minimal shows only the right side.")
         });
         self.swap.set_sensitive(has_left);
+        self.showing.set(false);
+    }
+
+    /// Shows whether the indicator shows the text while the user speaks.
+    pub fn show_live(&self, enabled: bool) {
+        self.showing.set(true);
+        self.live.set_active(enabled);
         self.showing.set(false);
     }
 

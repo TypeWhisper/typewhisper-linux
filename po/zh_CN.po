@@ -122,6 +122,10 @@ msgid "Ready"
 msgstr "已就绪"
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "Hello, this is a live preview of the streaming text..."
+msgstr "你好，这里会实时显示流式转录预览…"
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr "润色听写"
 
@@ -755,6 +759,10 @@ msgstr "仅有支持者身份不会解锁高级版功能。"
 #: crates/typewhisper/src/app/license.rs
 msgid "Activated on this device as “{device}”."
 msgstr "已在此设备上以“{device}”激活。"
+
+#: crates/typewhisper/src/app/live.rs
+msgid "Live connection interrupted. The full recording will be transcribed after stopping."
+msgstr "实时连接已中断。停止后将转录完整录音。"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -3203,6 +3211,14 @@ msgstr "结果预览时长"
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "How long the indicator shows that the text was inserted."
 msgstr "指示器显示文本已插入的时长。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show live transcript preview"
+msgstr "显示实时转录预览"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "When disabled, TypeWhisper skips live transcript requests for the indicator and only runs the final transcription after you stop recording."
+msgstr "禁用后，TypeWhisper 会跳过为指示器进行的实时转录请求，仅在你停止录音后运行最终转录。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Indicator"

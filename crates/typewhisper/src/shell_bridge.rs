@@ -23,6 +23,8 @@
 //! An extension with `indicator-layout` draws the indicator as the user set it
 //! on Appearance, from `IndicatorLayout`, knows the state `ready` for an
 //! indicator that always shows, and shows `Notice` in a card beside it.
+//! An extension with `live-text` shows the text of a dictation while the user
+//! still speaks, from `LiveText`, in a card between the two.
 //! Each addition keeps protocol version 1: an older extension ignores the new
 //! signals and never calls the new methods.
 
@@ -43,6 +45,8 @@ const CANCEL_KEY: &str = "cancel-key";
 /// The extension's feature for the indicator's layout, the state `ready` and
 /// the notice card.
 const INDICATOR_LAYOUT: &str = "indicator-layout";
+/// The extension's feature for the text of a dictation while it records.
+const LIVE_TEXT: &str = "live-text";
 
 const XML: &str = r#"<node>
   <interface name="com.typewhisper.TypeWhisper.Shell">
@@ -112,6 +116,10 @@ const XML: &str = r#"<node>
       <arg type="s" name="title"/>
       <arg type="s" name="text"/>
       <arg type="u" name="milliseconds"/>
+    </signal>
+    <signal name="LiveText">
+      <arg type="u" name="version"/>
+      <arg type="s" name="text"/>
     </signal>
   </interface>
 </node>"#;
@@ -184,6 +192,10 @@ impl Extension {
 
     fn takes_indicator_layout(&self) -> bool {
         self.has(INDICATOR_LAYOUT)
+    }
+
+    fn shows_live_text(&self) -> bool {
+        self.has(LIVE_TEXT)
     }
 
     /// The owner named `feature` among its features.
@@ -447,6 +459,21 @@ impl ShellBridge {
         );
     }
 
+    /// Shows the text of the running dictation so far beside the indicator;
+    /// empty text hides it. Only an extension that names the feature gets it.
+    pub fn set_live_text(&self, text: &str) {
+        if !self.extension.borrow().shows_live_text() {
+            return;
+        }
+        let _ = self.connection.emit_signal(
+            None,
+            PATH,
+            INTERFACE,
+            "LiveText",
+            Some(&(PROTOCOL_VERSION, text).to_variant()),
+        );
+    }
+
     /// Shows `text` in the indicator in place of the waveform or the step,
     /// until the state changes; empty text removes it.
     pub fn set_warning(&self, text: &str) {
@@ -588,6 +615,8 @@ mod tests {
         // An extension from before Appearance draws the indicator as it always did.
         assert!(!extension(&[CANCEL_KEY]).takes_indicator_layout());
         assert!(extension(&[CANCEL_KEY]).takes_cancel_key());
+        assert!(extension(&[INDICATOR_LAYOUT, LIVE_TEXT]).shows_live_text());
+        assert!(!extension(&[CANCEL_KEY, INDICATOR_LAYOUT]).shows_live_text());
     }
 
     #[test]

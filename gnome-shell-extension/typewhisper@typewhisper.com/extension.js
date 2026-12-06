@@ -3,7 +3,8 @@
 // GNOME gives apps no always-on-top overlay, no way to learn the focused app and no
 // tray. This extension does all three for the TypeWhisper app and nothing else:
 // - it draws the dictation indicator from the app's StateChanged and Level signals, as
-//   the app's IndicatorLayout says, and its notices in a card beside it;
+//   the app's IndicatorLayout says, its notices in a card beside it, and from
+//   LiveText the text of a dictation while the user speaks;
 // - it reports focus changes to the app with FocusChangedWithId, only while the app runs;
 // - it shows the app's status menu from a button in the top bar while the app runs.
 //   The app sends the menu with its texts in the user's language, and shows a tray
@@ -37,14 +38,14 @@ const PROTOCOL_VERSION = 1;
 // Owned while the extension shows the status menu, so that the app shows no tray icon.
 const EXTENSION_NAME = 'com.typewhisper.TypeWhisper.ShellExtension';
 // What the app may ask of this extension beyond the first version of the protocol.
-const FEATURES = ['cancel-key', 'indicator-layout'];
+const FEATURES = ['cancel-key', 'indicator-layout', 'live-text'];
 
 // Distance from the edge of the work area, and the pulse of the recording dot. Minimal
 // sits closer to the edge.
 const EDGE_INSET = 20;
 const MINIMAL_EDGE_INSET = 8;
 const SIDE_INSET = 24;
-// Room between the indicator and the notice card.
+// Room between the indicator, the card with the text so far and the notice card.
 const NOTICE_GAP = 8;
 const PULSE_MS = 1000;
 const STATES = ['ready', 'recording', 'processing', 'inserting', 'copied', 'error', 'cancelled'];
@@ -298,6 +299,20 @@ export default class TypeWhisperExtension extends Extension {
         Main.layoutManager.addTopChrome(this._notice);
         this._noticeFraction = 1;
 
+        // The text of a dictation while the user speaks, between the indicator and the
+        // notice card, as the app shortens it. It takes no clicks.
+        this._live = new St.BoxLayout({
+            style_class: 'tw-live',
+            orientation: Clutter.Orientation.VERTICAL,
+            visible: false,
+        });
+        this._liveText = new St.Label({style_class: 'tw-live-text'});
+        this._liveText.clutter_text.line_wrap = true;
+        this._liveText.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        this._liveText.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._live.add_child(this._liveText);
+        Main.layoutManager.addTopChrome(this._live);
+
         this._menuButton = null;
         this._menuIcon = null;
         this._menuEntries = new Map();
@@ -321,6 +336,7 @@ export default class TypeWhisperExtension extends Extension {
                 this._indicatorLayout = {...DEFAULT_LAYOUT};
                 this._setState('idle', '');
                 this._showNotice('', '', 0);
+                this._setLiveText('');
                 this._removeMenu();
             });
 
@@ -382,6 +398,14 @@ export default class TypeWhisperExtension extends Extension {
                     this._showNotice(title, text, milliseconds);
             });
 
+        this._liveSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'LiveText',
+            APP_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [version, text] = params.deep_unpack();
+                if (version === PROTOCOL_VERSION)
+                    this._setLiveText(text);
+            });
+
         this._levelSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'Level',
             APP_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _sender, _path, _iface, _signal, params) => {
@@ -415,6 +439,7 @@ export default class TypeWhisperExtension extends Extension {
         Gio.DBus.session.signal_unsubscribe(this._warningSub);
         Gio.DBus.session.signal_unsubscribe(this._layoutSub);
         Gio.DBus.session.signal_unsubscribe(this._noticeSub);
+        Gio.DBus.session.signal_unsubscribe(this._liveSub);
         Gio.bus_unwatch_name(this._watchId);
         Gio.bus_unown_name(this._nameId);
         this._removeMenu();
@@ -425,6 +450,9 @@ export default class TypeWhisperExtension extends Extension {
         this._indicator = null;
         this._notice.destroy();
         this._notice = null;
+        this._live.destroy();
+        this._live = null;
+        this._liveText = null;
         this._noticeTitle = null;
         this._noticeText = null;
         this._noticeTrough = null;
@@ -455,6 +483,7 @@ export default class TypeWhisperExtension extends Extension {
         this._text = text;
         if (state === 'idle') {
             this._indicator.hide();
+            this._live.hide();
             this._placeNotice();
             return;
         }
@@ -642,8 +671,23 @@ export default class TypeWhisperExtension extends Extension {
         this._noticeBar.width = Math.max(0, Math.round(width * this._noticeFraction));
     }
 
+    // Shows the text of the running dictation so far beside the indicator; empty text
+    // hides it.
+    _setLiveText(text) {
+        if (!text || !this._indicator.visible) {
+            this._live.hide();
+            this._placeNotice();
+            return;
+        }
+        this._liveText.text = text;
+        this._live.show();
+        this._placeNotice();
+    }
+
+    // Places the card with the text so far and the notice card beside a visible
+    // indicator, without covering it or each other.
     _placeNotice() {
-        if (!this._notice?.visible)
+        if (!this._notice)
             return;
         let offset = 0;
         if (this._indicator.visible) {
@@ -651,6 +695,15 @@ export default class TypeWhisperExtension extends Extension {
             const [, height] = this._indicator.get_preferred_height(width);
             offset = height + NOTICE_GAP;
         }
+        if (this._live.visible) {
+            const [, liveWidth] = this._live.get_preferred_width(-1);
+            const [, liveHeight] = this._live.get_preferred_height(liveWidth);
+            const [liveX, liveY] = this._position(liveWidth, liveHeight, offset);
+            this._live.set_position(liveX, liveY);
+            offset += liveHeight + NOTICE_GAP;
+        }
+        if (!this._notice.visible)
+            return;
         const [, natWidth] = this._notice.get_preferred_width(-1);
         const [, natHeight] = this._notice.get_preferred_height(natWidth);
         const [x, y] = this._position(natWidth, natHeight, offset);

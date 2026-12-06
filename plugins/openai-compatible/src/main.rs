@@ -24,7 +24,8 @@ use tw_openai_compatible::{
 };
 use tw_plugin_protocol::{
     CAPABILITY_LLM, CAPABILITY_SETTINGS, Frame, LLM_PROCESS, LlmChoice, LlmModel, LlmProvider,
-    PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE, Temperature, read_frame, write_frame,
+    PROTOCOL_VERSION, PluginSettings, SETTINGS_UPDATE, TRANSCRIPTION_CANCEL,
+    TRANSCRIPTION_INTERRUPTED, TRANSCRIPTION_PARTIAL, Temperature, read_frame, write_frame,
 };
 
 use crate::batch::Options;
@@ -95,7 +96,8 @@ impl Plugin {
     /// installed; one that lacks a URL or model fails to load with a reason.
     /// Realtime sessions cannot translate, so a profile that uses them offers
     /// no translation. Live Transcribe sessions take several languages, as on
-    /// macOS; every other request takes one.
+    /// macOS; every other request takes one. Realtime sessions take their
+    /// audio while the user speaks.
     fn models(&self) -> Vec<Value> {
         self.profiles()
             .iter()
@@ -106,6 +108,7 @@ impl Plugin {
                     "recommended": profile.is_default(),
                     "supportsTranslation": !profile.uses_realtime(),
                     "acceptsLanguageHints": profile.uses_realtime() && profile.uses_live_protocol(),
+                    "streaming": profile.uses_realtime(),
                     "sizeBytes": 0,
                     "installed": true
                 })
@@ -274,6 +277,7 @@ impl Plugin {
                         key.as_deref(),
                         &options,
                         partial_notifier(Arc::clone(&self.output), request_id.clone()),
+                        interrupted_notifier(Arc::clone(&self.output), request_id.clone()),
                     )
                     .map_err(|f| f.to_error())?;
                     Pending::Realtime {
@@ -321,6 +325,11 @@ impl Plugin {
                 result["audioMs"] = json!(batch::audio_length(samples).as_millis() as u64);
                 result["decodeMs"] = json!(started.elapsed().as_millis() as u64);
                 Ok(result)
+            }
+            TRANSCRIPTION_CANCEL => {
+                // Dropping a realtime session closes its connection.
+                self.pending = None;
+                Ok(json!({}))
             }
             "connection.test" => {
                 let (profile, key) = self.server(params)?;
@@ -387,8 +396,22 @@ fn partial_notifier(output: Output, request_id: Value) -> Box<dyn FnMut(&str) + 
     Box::new(move |text| {
         let notification = json!({
             "jsonrpc": "2.0",
-            "method": "transcription.partial",
+            "method": TRANSCRIPTION_PARTIAL,
             "params": {"requestId": request_id, "text": text}
+        });
+        let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = write_frame(&mut *output, &Frame::Json(notification));
+    })
+}
+
+/// Says that the realtime session broke off before the commit, so that the
+/// app can tell the user while the recording still runs.
+fn interrupted_notifier(output: Output, request_id: Value) -> Box<dyn FnOnce(&Failure) + Send> {
+    Box::new(move |failure| {
+        let notification = json!({
+            "jsonrpc": "2.0",
+            "method": TRANSCRIPTION_INTERRUPTED,
+            "params": {"requestId": request_id, "message": failure.message()}
         });
         let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = write_frame(&mut *output, &Frame::Json(notification));
@@ -466,6 +489,7 @@ mod tests {
         assert_eq!(models[1]["name"], "Cloud");
         assert!(models.iter().all(|m| m["installed"] == true));
         assert!(models.iter().all(|m| m["supportsTranslation"] == true));
+        assert!(models.iter().all(|m| m["streaming"] == false));
 
         assert!(
             plugin
@@ -505,6 +529,8 @@ mod tests {
         ]}});
         let configured = plugin.handle(SETTINGS_UPDATE, &settings).unwrap();
         assert_eq!(configured["models"][0]["supportsTranslation"], false);
+        // It takes the audio while the user speaks; a batch profile does not.
+        assert_eq!(configured["models"][0]["streaming"], true);
         // The language and the translation reach a batch request.
         assert_eq!(configured["models"][0]["acceptsLanguageHints"], false);
         // A Live Transcribe profile takes several languages.
@@ -691,5 +717,25 @@ mod tests {
         );
         let end = plugin.handle("transcription.end", &json!({})).unwrap_err();
         assert_eq!(end["code"], -32003);
+    }
+
+    #[test]
+    fn cancel_drops_the_open_request() {
+        let mut plugin = plugin();
+        configure(&mut plugin);
+        plugin
+            .handle(
+                "transcription.begin",
+                &json!({"requestId": "dictation", "language": null}),
+            )
+            .unwrap();
+        plugin.audio(vec![0.0; 1600]);
+        let cancelled = plugin.handle(TRANSCRIPTION_CANCEL, &json!({"requestId": "dictation"}));
+        assert_eq!(cancelled.unwrap(), json!({}));
+        assert!(plugin.pending.is_none());
+        // Nothing is left to end, and a second cancel does no harm.
+        let end = plugin.handle("transcription.end", &json!({})).unwrap_err();
+        assert_eq!(end["code"], -32003);
+        assert!(plugin.handle(TRANSCRIPTION_CANCEL, &json!({})).is_ok());
     }
 }

@@ -5,7 +5,8 @@
 //!
 //! The session opens with `transcription.begin` and takes audio as it arrives,
 //! so it also works while a recording is still running. Interim text goes out
-//! as `transcription.partial` notifications.
+//! as `transcription.partial` notifications, and a session that breaks off
+//! before the commit says so with `transcription.interrupted`.
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -61,12 +62,14 @@ pub struct Session {
 
 impl Session {
     /// Connects and waits until the server has accepted the session settings.
-    /// `on_partial` gets the text so far whenever it changes.
+    /// `on_partial` gets the text so far whenever it changes, and
+    /// `on_interrupted` the failure that ends the session before the commit.
     pub fn open(
         profile: &Profile,
         key: Option<&str>,
         options: &Options,
         on_partial: Box<dyn FnMut(&str) + Send>,
+        on_interrupted: Box<dyn FnOnce(&Failure) + Send>,
     ) -> Result<Self, Failure> {
         if options.translate {
             return Err(Failure::RealtimeTranslation);
@@ -96,7 +99,7 @@ impl Session {
         let thread = std::thread::Builder::new()
             .name("realtime-session".into())
             .spawn(move || {
-                let outcome = run(socket, collector, command_rx, on_partial);
+                let outcome = run(socket, collector, command_rx, on_partial, on_interrupted);
                 let _ = result_tx.send(outcome);
             })
             .map_err(failure::network)?;
@@ -273,22 +276,50 @@ fn rejected(message: &str) -> Failure {
 }
 
 /// The session thread: sends audio as it comes, reads events in between, and
-/// ends with the committed item's transcript.
+/// ends with the committed item's transcript. A failure before the commit
+/// goes to `on_interrupted` as well, unless the session was dropped.
 fn run(
+    socket: Socket,
+    collector: Collector,
+    commands: mpsc::Receiver<Command>,
+    on_partial: Box<dyn FnMut(&str) + Send>,
+    on_interrupted: Box<dyn FnOnce(&Failure) + Send>,
+) -> Result<String, Failure> {
+    let mut committed = false;
+    let mut dropped = false;
+    let outcome = exchange(
+        socket,
+        collector,
+        &commands,
+        on_partial,
+        &mut committed,
+        &mut dropped,
+    );
+    if let Err(failure) = &outcome
+        && !committed
+        && !dropped
+    {
+        on_interrupted(failure);
+    }
+    outcome
+}
+
+fn exchange(
     mut socket: Socket,
     mut collector: Collector,
-    commands: mpsc::Receiver<Command>,
+    commands: &mpsc::Receiver<Command>,
     mut on_partial: Box<dyn FnMut(&str) + Send>,
+    committed: &mut bool,
+    dropped: &mut bool,
 ) -> Result<String, Failure> {
     set_read_timeout(&socket, POLL);
     let mut upsampler = Upsampler::default();
     let mut pending: Vec<f32> = Vec::new();
-    let mut committed = false;
     let mut last_partial = String::new();
     loop {
         loop {
             match commands.try_recv() {
-                Ok(Command::Audio(samples)) if !committed => {
+                Ok(Command::Audio(samples)) if !*committed => {
                     pending.extend(samples);
                     while pending.len() >= CHUNK_SAMPLES {
                         let chunk: Vec<f32> = pending.drain(..CHUNK_SAMPLES).collect();
@@ -296,7 +327,7 @@ fn run(
                     }
                 }
                 Ok(Command::Audio(_)) => {}
-                Ok(Command::Commit) if !committed => {
+                Ok(Command::Commit) if !*committed => {
                     let mut rest = upsampler.push(&pending);
                     pending.clear();
                     rest.extend(upsampler.finish());
@@ -305,11 +336,12 @@ fn run(
                         &mut socket,
                         json!({"type": "input_audio_buffer.commit"}).to_string(),
                     )?;
-                    committed = true;
+                    *committed = true;
                 }
                 Ok(Command::Commit) => {}
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    *dropped = true;
                     let _ = socket.close(None);
                     return Err(interrupted());
                 }

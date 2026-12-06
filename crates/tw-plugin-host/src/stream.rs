@@ -1,0 +1,195 @@
+//! A transcription that takes its audio while the user still speaks, for a
+//! model that says it streams. See the crate `tw-plugin-protocol`, section
+//! Streaming.
+//!
+//! The calls are short, so that the caller can hold the plugin's lock for one
+//! of them at a time and other work on the plugin, such as listing models for
+//! the settings, still gets through during a long dictation.
+
+use std::io;
+use std::os::fd::AsRawFd;
+
+use serde_json::{Value, json};
+use tw_plugin_protocol::{
+    Frame, TRANSCRIPTION_CANCEL, TRANSCRIPTION_INTERRUPTED, TRANSCRIPTION_PARTIAL,
+    TranscriptionOptions, read_frame, write_frame,
+};
+
+use super::{Limit, PluginError, PluginProcess};
+
+/// The request ID of the stream, as of every dictation.
+const REQUEST_ID: &str = "dictation";
+/// Audio goes out in frames of 100 ms, as in a transcription after the fact.
+const FRAME_SAMPLES: usize = 1600;
+
+/// What a plugin reports while it streams.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// The whole text so far.
+    Partial(String),
+    /// The stream broke off; the plugin's words for why.
+    Interrupted(String),
+}
+
+impl StreamEvent {
+    /// The event a notification of the stream carries, if any.
+    fn from_notification(method: &str, params: &Value) -> Option<Self> {
+        if params["requestId"].as_str() != Some(REQUEST_ID) {
+            return None;
+        }
+        let text = params["text"].as_str();
+        match method {
+            TRANSCRIPTION_PARTIAL => text.map(|t| Self::Partial(t.to_owned())),
+            TRANSCRIPTION_INTERRUPTED => Some(Self::Interrupted(
+                params["message"].as_str().unwrap_or_default().to_owned(),
+            )),
+            _ => None,
+        }
+    }
+}
+
+impl PluginProcess {
+    /// Opens a stream with the loaded model, which must say it streams.
+    pub fn begin_stream(&mut self, options: &TranscriptionOptions) -> Result<(), PluginError> {
+        let limit = Limit::Total(self.limits.quick);
+        let mut begin = serde_json::to_value(options).map_err(io::Error::from)?;
+        begin["requestId"] = json!(REQUEST_ID);
+        self.within("transcription", limit, |process| {
+            process
+                .request("transcription.begin", begin, limit, &mut |_, _| {})
+                .map(drop)
+        })
+    }
+
+    /// Sends audio to the open stream.
+    pub fn stream_audio(&mut self, samples: &[f32]) -> Result<(), PluginError> {
+        // A plugin that stops reading fills the pipe, and the write blocks.
+        let limit = Limit::Total(self.limits.quick);
+        self.within("transcription", limit, |process| {
+            for chunk in samples.chunks(FRAME_SAMPLES) {
+                write_frame(&mut process.input, &Frame::Pcm(chunk.to_vec()))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Hands what the plugin reported since the last call to `on_event`,
+    /// without waiting for more.
+    pub fn stream_events(
+        &mut self,
+        on_event: &mut dyn FnMut(StreamEvent),
+    ) -> Result<(), PluginError> {
+        let limit = Limit::Total(self.limits.quick);
+        self.within("transcription", limit, |process| {
+            while process.has_output()? {
+                match read_frame(&mut process.output)? {
+                    None => {
+                        return Err(PluginError::Protocol(
+                            "plugin exited during transcription".into(),
+                        ));
+                    }
+                    Some(Frame::Pcm(_)) => {
+                        return Err(PluginError::Protocol("unexpected audio from plugin".into()));
+                    }
+                    Some(Frame::Json(message)) => {
+                        let method = message["method"].as_str().unwrap_or_default();
+                        let params = message.get("params").unwrap_or(&Value::Null);
+                        if let Some(event) = StreamEvent::from_notification(method, params) {
+                            on_event(event);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Ends the stream after `samples` samples in all and waits for the
+    /// result, which has the members of `transcription.end`'s answer.
+    pub fn finish_stream(
+        &mut self,
+        samples: usize,
+        on_event: &mut dyn FnMut(StreamEvent),
+    ) -> Result<Value, PluginError> {
+        let limit = Limit::Total(self.limits.transcription(samples));
+        self.within("transcription", limit, |process| {
+            process.request(
+                "transcription.end",
+                json!({"requestId": REQUEST_ID}),
+                limit,
+                &mut |method, params| {
+                    if let Some(event) = StreamEvent::from_notification(method, params) {
+                        on_event(event);
+                    }
+                },
+            )
+        })
+    }
+
+    /// Drops the open stream without a result. A plugin that does not know
+    /// the request has nothing open that would need it.
+    pub fn cancel_stream(&mut self) -> Result<(), PluginError> {
+        match self.call(
+            TRANSCRIPTION_CANCEL,
+            json!({"requestId": REQUEST_ID}),
+            &mut |_, _| {},
+        ) {
+            Ok(_) | Err(PluginError::Plugin { .. }) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The plugin has written something that has not been read yet, or has
+    /// closed its output.
+    fn has_output(&mut self) -> Result<bool, PluginError> {
+        if !self.output.buffer().is_empty() {
+            return Ok(true);
+        }
+        let mut poll = libc::pollfd {
+            fd: self.output.get_ref().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: one valid pollfd for the plugin's open stdout, no wait.
+            let ready = unsafe { libc::poll(&raw mut poll, 1, 0) };
+            if ready >= 0 {
+                break;
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error.into());
+            }
+        }
+        // A closed output reads as the end of the plugin.
+        Ok(poll.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_only_the_events_of_the_stream() {
+        let partial = json!({"requestId": "dictation", "text": "Hello"});
+        assert_eq!(
+            StreamEvent::from_notification(TRANSCRIPTION_PARTIAL, &partial),
+            Some(StreamEvent::Partial("Hello".into()))
+        );
+        let other = json!({"requestId": "file", "text": "Hello"});
+        assert_eq!(
+            StreamEvent::from_notification(TRANSCRIPTION_PARTIAL, &other),
+            None
+        );
+        let interrupted = json!({"requestId": "dictation", "message": "closed"});
+        assert_eq!(
+            StreamEvent::from_notification(TRANSCRIPTION_INTERRUPTED, &interrupted),
+            Some(StreamEvent::Interrupted("closed".into()))
+        );
+        assert_eq!(
+            StreamEvent::from_notification("download.progress", &partial),
+            None
+        );
+    }
+}

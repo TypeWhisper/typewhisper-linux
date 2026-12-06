@@ -10,6 +10,7 @@ mod http_api;
 mod installer;
 mod language_model;
 mod license;
+mod live;
 mod managed;
 mod microphone;
 mod packages;
@@ -392,6 +393,8 @@ struct Recording {
     origin: usage::Origin,
     /// The app it began in, which chooses the workflow.
     destination: workflows::Destination,
+    /// Its stream, for a model that takes the audio while the user speaks.
+    live: Option<live::Live>,
 }
 
 /// What a dictation asks of the engine, and the languages of the text it
@@ -1286,6 +1289,12 @@ impl App {
     fn indicator(&self, state: &str, text: &str) {
         self.state.borrow_mut().indicator_generation += 1;
         appearance::show_state(self, state, text);
+    }
+
+    /// Shows the text of the dictation so far beside the indicator, see
+    /// [`live`]; empty text hides it.
+    fn live_text(&self, text: &str) {
+        appearance::live_text(self, text);
     }
 
     /// Sends the input level, from 0 to 1, to the indicator's waveform.
@@ -4500,7 +4509,9 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
     let source = microphone::source(app);
     let gain = microphone::gain(app);
     let cue = feedback::start_cue(app);
+    let mut live = live::Live::start(app);
     let (tap, phases, watched) = recording_tap(app, cue);
+    let tap = live::with_feed(live.as_ref(), tap);
     // The microphone kept open between dictations, with the last half
     // second before the hotkey, or a stream of its own.
     let started = match preroll::record(app, &source, gain.clone(), tap) {
@@ -4513,6 +4524,9 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
             // The engine and model that transcribe it stay until it ends, as
             // no setup step starts meanwhile.
             let run = state.runs.begin();
+            if let Some(live) = live.as_mut() {
+                live.follow(app, run);
+            }
             let output = Preferences::load(&app.settings.borrow());
             // Only a locked paste needs to know where the recording began.
             let target = (output.delivery() == Delivery::Insert { locked: true }).then(|| {
@@ -4541,6 +4555,7 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
                     app.current_model().as_ref(),
                 ),
                 destination,
+                live,
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
@@ -4711,6 +4726,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         began,
         origin,
         destination,
+        live,
         ..
     } = recording;
     let chosen_language = asked.options.language.clone();
@@ -4753,10 +4769,23 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 recorded = Some((seconds, audio));
                 let shown = Some((run, began));
                 let workflow = Some((&destination, run));
-                transcribe_dictation(&app, samples, source, asked, shown, loading, workflow).await
+                let dictation = Dictation {
+                    shown,
+                    loading,
+                    workflow,
+                    live,
+                };
+                transcribe_dictation(&app, samples, source, asked, dictation).await
             }
-            Ok(Err(heard)) => (Ok(heard), None, None),
-            Err(error) => (Err(error), None, None),
+            // Nothing goes to the engine, so the stream ends now.
+            Ok(Err(heard)) => {
+                drop(live);
+                (Ok(heard), None, None)
+            }
+            Err(error) => {
+                drop(live);
+                (Err(error), None, None)
+            }
         };
         // A cancel already ended the dictation, also for the setup, but a
         // plugin that died in the dropped transcription is still replaced.
@@ -5051,21 +5080,37 @@ fn too_short(ran: Duration, samples: usize) -> bool {
     ran < MIN_RECORDING || samples < MIN_SAMPLES
 }
 
+/// How a dictation's samples go to the engine.
+struct Dictation<'a> {
+    /// Its number and start, as `shown_for` of `plugin_for_dictation`.
+    shown: Option<(u64, Instant)>,
+    /// The indicator already says that the model loads, as `shown` there.
+    loading: bool,
+    /// Where the dictation goes and its number, for its workflow.
+    workflow: Option<(&'a workflows::Destination, u64)>,
+    /// The stream that got the samples while the user spoke, whose text is
+    /// the result unless it failed.
+    live: Option<live::Live>,
+}
+
 /// Transcribes a dictation's samples, once the plugin has its model, and
-/// applies the rules to the text; `shown_for` and `shown` are as for
-/// `plugin_for_dictation`. With `workflow`, where the dictation goes and its
-/// number, the matching workflow's language model then runs on the text, as
-/// on macOS between its steps 200 and 500. Also returns the ID of the plugin
-/// the samples went to, and the steps for the text once the model is ready.
+/// applies the rules to the text. With a workflow, the matching workflow's
+/// language model then runs on the text, as on macOS between its steps 200
+/// and 500. Also returns the ID of the plugin the samples went to, and the
+/// steps for the text once the model is ready.
 async fn transcribe_dictation(
     app: &Rc<App>,
     samples: Vec<f32>,
     source: Source,
     asked: Asked,
-    shown_for: Option<(u64, Instant)>,
-    shown: bool,
-    workflow: Option<(&workflows::Destination, u64)>,
+    dictation: Dictation<'_>,
 ) -> (Result<Heard, CallError>, Option<u64>, Option<Processing>) {
+    let Dictation {
+        shown: shown_for,
+        loading: shown,
+        workflow,
+        live,
+    } = dictation;
     let (plugin, id) = match plugin_for_dictation(app, shown_for, shown).await {
         Ok(found) => found,
         Err(error) => return (Err(error), None, None),
@@ -5093,7 +5138,18 @@ async fn transcribe_dictation(
         as_written: false,
     };
     let transcribed = gio::spawn_blocking(move || {
-        let heard = heard_with_rules(&plugin, &samples, &options, &source, &processing);
+        let streamed = live.map(|live| live.finish(samples.len(), &options, &plugin));
+        let heard = match streamed {
+            Some(Ok(result)) => Ok(heard_from(&result, &processing)),
+            streamed => {
+                if let Some(Err(reason)) = streamed {
+                    eprintln!(
+                        "typewhisper: transcribing the whole recording, as the live transcription could not: {reason}"
+                    );
+                }
+                heard_with_rules(&plugin, &samples, &options, &source, &processing)
+            }
+        };
         (heard, processing)
     })
     .await;
@@ -5158,6 +5214,12 @@ fn heard_with_rules(
         .map_err(|_| CallError::Lost)?
         .transcribe_with(samples, options)
         .map_err(|e| CallError::from_plugin(e, source))?;
+    Ok(heard_from(&result, processing))
+}
+
+/// The text of the engine's `result` with the rules applied, and its raw
+/// text, as for [`heard_with_rules`].
+fn heard_from(result: &Value, processing: &Processing) -> (Heard, String) {
     let text = result["text"].as_str().unwrap_or_default();
     let language = result["language"].as_str();
     // Text the engine left empty gets no steps.
@@ -5169,7 +5231,7 @@ fn heard_with_rules(
             processing.raw(text, language),
         )
     };
-    Ok((Heard::Text(text, language.map(str::to_owned)), raw))
+    (Heard::Text(text, language.map(str::to_owned)), raw)
 }
 
 /// What a dictation's text goes through after the engine, as it was when

@@ -122,6 +122,10 @@ msgid "Ready"
 msgstr "準備完了"
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "Hello, this is a live preview of the streaming text..."
+msgstr "こんにちは。文字起こしの内容がここにリアルタイムで表示されます…"
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr "ディクテーションを整える"
 
@@ -755,6 +759,10 @@ msgstr "サポーターのステータスだけでは Premium 機能は利用で
 #: crates/typewhisper/src/app/license.rs
 msgid "Activated on this device as “{device}”."
 msgstr "このデバイスで「{device}」として有効化されています。"
+
+#: crates/typewhisper/src/app/live.rs
+msgid "Live connection interrupted. The full recording will be transcribed after stopping."
+msgstr "ライブ接続が中断されました。停止後に録音全体を文字起こしします。"
 
 #: crates/typewhisper/src/app/microphone.rs
 msgid "Microphone disconnected"
@@ -3203,6 +3211,14 @@ msgstr "結果プレビューの表示時間"
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "How long the indicator shows that the text was inserted."
 msgstr "テキストを挿入したことをインジケーターが表示する時間。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Show live transcript preview"
+msgstr "ライブ文字起こしのプレビューを表示"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "When disabled, TypeWhisper skips live transcript requests for the indicator and only runs the final transcription after you stop recording."
+msgstr "無効にすると、TypeWhisperはインジケーター用のライブテキストリクエストをスキップし、録音を停止した後にのみ最終的なテキスト生成が実行されます。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Indicator"
