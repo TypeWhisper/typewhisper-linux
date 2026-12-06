@@ -103,6 +103,25 @@ pub const WATCH_FOLDER_OUTPUT_FORMAT: &str = "watchFolderOutputFormat";
 pub const WATCH_FOLDER_DELETE_SOURCE: &str = "watchFolderDeleteSource";
 /// Start watching when the app starts. Off by default. The macOS key.
 pub const WATCH_FOLDER_AUTO_START: &str = "watchFolderAutoStart";
+/// The Recorder records the microphone. On by default. The macOS key.
+pub const RECORDER_MIC_ENABLED: &str = "recorderMicEnabled";
+/// The Recorder records the system audio. Off by default. The macOS key.
+pub const RECORDER_SYSTEM_AUDIO_ENABLED: &str = "recorderSystemAudioEnabled";
+/// How the Recorder's sources share the file: `mixed` (the default) or
+/// `separate`, the microphone left and the system audio right. The macOS
+/// key and values.
+pub const RECORDER_TRACK_MODE: &str = "recorderTrackMode";
+/// How a mixed recording turns the microphone down while the system audio
+/// plays: `aggressive` (the default), `medium` or `off`. The macOS key and
+/// values.
+pub const RECORDER_MIC_DUCKING_MODE: &str = "recorderMicDuckingMode";
+/// A recording goes to File Transcription once it is saved. On by default.
+/// The macOS key; macOS transcribes it in the Recorder.
+pub const RECORDER_TRANSCRIPTION_ENABLED: &str = "recorderTranscriptionEnabled";
+/// The folder for new recordings; missing means `TypeWhisper Recordings` in
+/// Documents. The macOS key; macOS also keeps a security-scoped bookmark
+/// under `recorderFolderBookmark`, which only a Mac can read.
+pub const RECORDER_FOLDER_PATH: &str = "recorderFolderPath";
 /// When a local engine's model is unloaded after its last use, in seconds: 0
 /// for never, -1 right after each use, or 120, 300, 600 (the default), 1800
 /// or 3600. The macOS key and values.

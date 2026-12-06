@@ -15,7 +15,7 @@ use tw_platform::secrets::{LICENSE_OWNER, SecretError};
 use tw_plugin_host::Origin;
 
 use super::license::{self, Released};
-use super::{App, Phase, http_api, installer, usage, workflows};
+use super::{App, Phase, http_api, installer, recorder, usage, workflows};
 use crate::APP_ID;
 use crate::backup::{self, Backup, Category, Mode, Outcome};
 use crate::backup_dialog::{self, Chosen, Purpose};
@@ -558,6 +558,12 @@ fn restart_on_advanced(app: &App) {
         app.notice(&tr("Restart TypeWhisper once the dictation is done."));
         return;
     }
+    if !recorder::idle(app) {
+        app.notice(&tr(
+            "Restart TypeWhisper once the recording is stopped and saved.",
+        ));
+        return;
+    }
     if let Err(error) = restart::request(window::ADVANCED) {
         app.notice(&tr_with(
             "TypeWhisper could not restart: {error}",
@@ -637,6 +643,13 @@ fn confirm_delete(app: &Rc<App>) {
         ));
         return;
     }
+    // The app quits at once, without stopping a recording first.
+    if !recorder::idle(app) {
+        app.toast(&tr(
+            "Delete the data once the recording is stopped and saved.",
+        ));
+        return;
+    }
     let body = if license::holds_activation(app) {
         tr(
             "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone.",
@@ -678,6 +691,12 @@ async fn delete_all_data(app: Rc<App>) {
     if !idle(&app) {
         app.toast(&tr(
             "Delete the data once the dictation and plugin installs are done.",
+        ));
+        return;
+    }
+    if !recorder::idle(&app) {
+        app.toast(&tr(
+            "Delete the data once the recording is stopped and saved.",
         ));
         return;
     }

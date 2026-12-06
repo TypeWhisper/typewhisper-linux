@@ -27,6 +27,9 @@ use libpulse_binding::time::MicroSeconds;
 /// volume. The audio server passes the property on to every client that
 /// lists the streams.
 pub const STREAM_MARKER: &str = "typewhisper.sound";
+/// Marks the streams of the cues and their previews, not the playback of a
+/// recording, so that the Recorder keeps them out of the system audio.
+pub const CUE_MARKER: &str = "typewhisper.cue";
 /// Longer files are cut, so that a song chosen by mistake does not fill the
 /// memory.
 const MAX_DURATION: Duration = Duration::from_secs(10);
@@ -187,17 +190,18 @@ impl Playback {
 /// Plays `clip` on the default output, on a thread of its own. `name` is
 /// what the desktop's sound settings call the stream.
 pub fn play(clip: Arc<Clip>, name: &str) -> Playback {
-    play_within(clip, name, PLAY_TIMEOUT)
+    play_within(clip, name, PLAY_TIMEOUT, true)
 }
 
 /// Plays a recording of any length, such as a dictation's in History, as
 /// [`play`] plays a sound. Unlike a sound from a file, the clip is not cut.
 pub fn play_recording(clip: Arc<Clip>, name: &str) -> Playback {
     let timeout = PLAY_TIMEOUT + clip.duration();
-    play_within(clip, name, timeout)
+    play_within(clip, name, timeout, false)
 }
 
-fn play_within(clip: Arc<Clip>, name: &str, timeout: Duration) -> Playback {
+/// Plays `clip`; a `cue` carries [`CUE_MARKER`].
+fn play_within(clip: Arc<Clip>, name: &str, timeout: Duration, cue: bool) -> Playback {
     let stopped = Arc::new(AtomicBool::new(false));
     let finished = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stopped);
@@ -206,7 +210,7 @@ fn play_within(clip: Arc<Clip>, name: &str, timeout: Duration) -> Playback {
     let spawned = std::thread::Builder::new()
         .name("tw-sound".into())
         .spawn(move || {
-            if let Err(error) = play_now(&clip, &name, &flag, timeout) {
+            if let Err(error) = play_now(&clip, &name, cue, &flag, timeout) {
                 eprintln!("typewhisper: playing the sound \"{name}\": {error}");
             }
             done.store(true, Ordering::Release);
@@ -222,10 +226,15 @@ fn play_within(clip: Arc<Clip>, name: &str, timeout: Duration) -> Playback {
 fn play_now(
     clip: &Clip,
     name: &str,
+    cue: bool,
     stopped: &AtomicBool,
     timeout: Duration,
 ) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
+    // The other connections in the app take turns with this one.
+    let waiting = || Instant::now() <= deadline && !stopped.load(Ordering::Acquire);
+    let turn =
+        crate::pulse::connecting(&waiting).ok_or("no turn to connect to the audio server")?;
     let mut mainloop = Mainloop::new().ok_or("no main loop")?;
     let mut client = Proplist::new().ok_or("no property list")?;
     let _ = client.set_str(properties::APPLICATION_NAME, "TypeWhisper");
@@ -247,6 +256,7 @@ fn play_now(
         }
         step(&mut mainloop, deadline)?;
     }
+    drop(turn);
 
     let spec = Spec {
         format: Format::F32le,
@@ -259,6 +269,9 @@ fn play_now(
     let mut properties = Proplist::new().ok_or("no property list")?;
     let _ = properties.set_str(properties::MEDIA_NAME, name);
     let _ = properties.set_str(STREAM_MARKER, "1");
+    if cue {
+        let _ = properties.set_str(CUE_MARKER, "1");
+    }
     let mut stream = Stream::new_with_proplist(&mut context, name, &spec, None, &mut properties)
         .ok_or("no stream")?;
     stream

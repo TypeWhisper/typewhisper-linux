@@ -21,12 +21,12 @@ msgstr "无法打开麦克风：{error}"
 msgid "Recording failed: {error}"
 msgstr "录音失败：{error}"
 
-#: crates/tw-platform/src/audio.rs
+#: crates/tw-platform/src/audio.rs crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
 msgid "The recorder stopped unexpectedly."
 msgstr "录音意外停止。"
 
 #. Leave {error} as it is.
-#: crates/tw-platform/src/audio.rs
+#: crates/tw-platform/src/audio.rs crates/tw-platform/src/recorder.rs
 msgid "Could not start the recorder: {error}"
 msgstr "无法启动录音：{error}"
 
@@ -55,6 +55,46 @@ msgstr "TypeWhisper 无权输入。请在桌面的对话框中允许远程交互
 #: crates/tw-platform/src/insert.rs
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper 无权使用剪贴板。请在桌面的对话框中允许访问剪贴板。"
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/playback.rs crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be played: {error}"
+msgstr "无法播放录音：{error}"
+
+#: crates/tw-platform/src/recorder.rs
+msgid "Turn on the microphone or the system audio to record."
+msgstr "请打开麦克风或系统音频以进行录音。"
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be saved: {error}"
+msgstr "无法保存录音：{error}"
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/recorder.rs
+msgid "The microphone stopped: {error}"
+msgstr "麦克风已停止：{error}"
+
+#. Leave {error} as it is.
+#: crates/tw-platform/src/recorder.rs
+msgid "The system audio stopped: {error}"
+msgstr "系统音频已停止：{error}"
+
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording reached 6 hours and stopped."
+msgstr "录音已达到 6 小时，已停止。"
+
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording stopped because its file could not be written for a minute."
+msgstr "录音文件一分钟内无法写入，录音已停止。"
+
+#: crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
+msgid "Nothing was recorded."
+msgstr "未录制到任何内容。"
+
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording's file was moved or deleted while it was recorded, so TypeWhisper cannot tell where it is."
+msgstr "录音文件在录制过程中被移动或删除，因此 TypeWhisper 无法确定它的位置。"
 
 #: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
@@ -104,7 +144,7 @@ msgid_plural "{failed} failed"
 msgstr[0] "{failed} 个失败"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/appearance.rs crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/general.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/license.rs crates/typewhisper/src/app/microphone.rs crates/typewhisper/src/app/preroll.rs crates/typewhisper/src/app/recorder.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app/text_processing.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/vocabulary.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/server_profiles.rs
 msgid "The setting could not be saved: {error}"
 msgstr "无法保存设置：{error}"
 
@@ -279,6 +319,10 @@ msgstr "好"
 msgid "Restart TypeWhisper once the dictation is done."
 msgstr "请在听写完成后重启 TypeWhisper。"
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "Restart TypeWhisper once the recording is stopped and saved."
+msgstr "请在录音停止并保存后重启 TypeWhisper。"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
@@ -315,6 +359,10 @@ msgid "Delete the data once the dictation and plugin installs are done."
 msgstr "请在听写和插件安装完成后再删除数据。"
 
 #: crates/typewhisper/src/app/backup.rs
+msgid "Delete the data once the recording is stopped and saved."
+msgstr "请在录音停止并保存后再删除数据。"
+
+#: crates/typewhisper/src/app/backup.rs
 msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
 msgstr "TypeWhisper 会先释放此电脑的许可证激活，以便你在另一台电脑上使用该许可证。然后删除此电脑上的历史记录和音频、词典、快捷短语、工作流、设置、插件、已下载和已导入的模型、API 密钥和许可证密钥，并退出。导出的文件、其他设备上的数据以及桌面环境保存的快捷键不受影响。此操作无法撤销。"
 
@@ -326,7 +374,7 @@ msgstr "TypeWhisper 会删除此电脑上的历史记录和音频、词典、快
 msgid "Delete All Data?"
 msgstr "要删除所有数据吗？"
 
-#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/file_engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/app.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/file_engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Cancel"
 msgstr "取消"
 
@@ -671,7 +719,7 @@ msgid "Export Transcript"
 msgstr "导出转录"
 
 #. Leave {error} as it is.
-#: crates/typewhisper/src/app/files.rs
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/recorder.rs
 msgid "The file dialog could not be opened: {error}"
 msgstr "无法打开文件对话框：{error}"
 
@@ -1077,7 +1125,31 @@ msgstr "系统默认"
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "卸载 {plugin} 也会移除 {packages}。请使用软件包管理器将其移除。"
 
-#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs
+#. Leave {error} and {name} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be renamed and is now named “{name}”: {error}"
+msgstr "无法重命名录音，现在它的名称是“{name}”：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be renamed: {error}"
+msgstr "无法重命名录音：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be moved to the Trash: {error}"
+msgstr "无法将录音移到回收站：{error}"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The folder could not be opened: {error}"
+msgstr "无法打开文件夹：{error}"
+
+#: crates/typewhisper/src/app/recorder.rs
+msgid "Choose the folder for new recordings."
+msgstr "选择用于保存新录音的文件夹。"
+
+#: crates/typewhisper/src/app/setup.rs crates/typewhisper/src/app.rs crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/pages/advanced.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Recording"
 msgstr "录音"
 
@@ -1207,7 +1279,7 @@ msgstr "嗯我觉得我们应该把会议改到周四三点，不对等一下，
 msgid "Default Language Model"
 msgstr "默认语言模型"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/managed.rs crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Off"
 msgstr "关闭"
 
@@ -1219,7 +1291,7 @@ msgstr "最小"
 msgid "Low"
 msgstr "低"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/server_profiles.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/server_profiles.rs
 msgid "Medium"
 msgstr "中"
 
@@ -1299,7 +1371,7 @@ msgstr "代码"
 msgid "New Workflow"
 msgstr "新建工作流"
 
-#: crates/typewhisper/src/app/workflow_editor.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Name"
 msgstr "名称"
 
@@ -1375,7 +1447,7 @@ msgstr "0 到 2。数值越低，结果越稳定。"
 msgid "Language Model"
 msgstr "语言模型"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/watch_folder.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/watch_folder.rs
 msgid "Output Format"
 msgstr "输出格式"
 
@@ -2235,7 +2307,7 @@ msgstr "API 密钥"
 msgid "Remove API key"
 msgstr "移除 API 密钥"
 
-#: crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/file_engine.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
+#: crates/typewhisper/src/diagnostics/error_log.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/discover.rs crates/typewhisper/src/pages/file_engine.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/server_profiles.rs plugins/assemblyai/manifest.json
 msgid "Transcription"
 msgstr "转录"
 
@@ -2360,7 +2432,7 @@ msgstr "没有历史记录符合当前搜索和筛选条件。"
 msgid "Export as…"
 msgstr "导出为…"
 
-#: crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Play"
 msgstr "播放"
 
@@ -2537,7 +2609,7 @@ msgstr "恢复失败：{error}"
 msgid "The keys reach other apps until the hotkeys are resumed."
 msgstr "恢复快捷键之前，按键会传给其他应用。"
 
-#: crates/typewhisper/src/hotkeys.rs
+#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Resume"
 msgstr "恢复"
 
@@ -3780,7 +3852,7 @@ msgstr "此桌面上没有指示器"
 msgid "On GNOME, the TypeWhisper GNOME Shell extension shows the indicator."
 msgstr "在 GNOME 上，由 TypeWhisper 的 GNOME Shell 扩展显示指示器。"
 
-#: crates/typewhisper/src/pages/appearance.rs
+#: crates/typewhisper/src/pages/appearance.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Position"
 msgstr "位置"
 
@@ -3908,7 +3980,7 @@ msgstr "添加词条"
 msgid "Add Correction"
 msgstr "添加修正"
 
-#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/pages/workflows.rs
 msgid "More"
 msgstr "更多"
 
@@ -4329,7 +4401,7 @@ msgstr "自动保存格式"
 msgid "Auto-save folder"
 msgstr "自动保存文件夹"
 
-#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/watch_folder.rs
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/watch_folder.rs
 msgid "Select Folder…"
 msgstr "选择文件夹…"
 
@@ -4660,7 +4732,7 @@ msgstr "麦克风电平"
 msgid "Test Microphone"
 msgstr "测试麦克风"
 
-#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/pages/microphone.rs crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/setup_wizard.rs crates/typewhisper/src/status_menu.rs
 msgid "Microphone"
 msgstr "麦克风"
 
@@ -4959,6 +5031,188 @@ msgstr "支持者状态已激活 · 高级版尚未解锁"
 msgid "Commercial license active"
 msgstr "商业许可证已激活"
 
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Ready to record"
+msgstr "准备录音"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "System Audio"
+msgstr "系统音频"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Start Recording"
+msgstr "开始录音"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Pause"
+msgstr "暂停"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Stop Recording"
+msgstr "停止录音"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "The microphone set on Dictation"
+msgstr "在“听写”中设置的麦克风"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "What plays on the default output, such as the other side of a call"
+msgstr "默认输出设备上播放的声音，例如通话中对方的声音"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Track Mode"
+msgstr "音轨模式"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Echo Handling"
+msgstr "回声处理"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Turns the microphone down while the system audio is loud"
+msgstr "系统音频较响时调低麦克风音量"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "WAV · 48 kHz stereo"
+msgstr "WAV · 48 kHz 立体声"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Audio Sources"
+msgstr "音频来源"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Affects only TypeWhisper recordings and transcriptions, not your live meeting microphone."
+msgstr "仅影响 TypeWhisper 的录音和转录，不会影响你会议中正在使用的实时麦克风。"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Send to File Transcription"
+msgstr "发送到文件转录"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "After each recording, File Transcription opens with it, ready to transcribe."
+msgstr "每次录音结束后，文件转录会打开并载入该录音，随时可以转录。"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Save new recordings to"
+msgstr "新录音保存到"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Use Default"
+msgstr "使用默认"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Select the folder for new recordings"
+msgstr "选择用于保存新录音的文件夹"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Open Folder"
+msgstr "打开文件夹"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Open the recordings folder"
+msgstr "打开录音文件夹"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Recordings Folder"
+msgstr "录音文件夹"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Recordings lists the recordings in this folder. Changing the folder leaves earlier recordings where they are."
+msgstr "“录音”中列出此文件夹中的录音。更改文件夹后，之前的录音仍保留在原位置。"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Stop Playback"
+msgstr "停止播放"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "No recordings yet"
+msgstr "暂无录音"
+
+#: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/recovery.rs
+msgid "Recordings"
+msgstr "录音"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Paused"
+msgstr "已暂停"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Saving…"
+msgstr "正在保存…"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Pause {name}"
+msgstr "暂停 {name}"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Play {name}"
+msgstr "播放 {name}"
+
+#: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/status_menu.rs
+msgid "Recording…"
+msgstr "录音中…"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "The folder could not be read: {error}"
+msgstr "无法读取文件夹：{error}"
+
+#: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/spoken_language.rs
+msgid "Transcribe"
+msgstr "转录"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Transcribe {name}"
+msgstr "转录 {name}"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Rename…"
+msgstr "重命名…"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Show in Folder"
+msgstr "在文件夹中显示"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Move to Trash"
+msgstr "移到回收站"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "More for {name}"
+msgstr "{name} 的更多操作"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Mixed"
+msgstr "混合"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Separate (Mic L / System R)"
+msgstr "分离 (Mic L / 系统 R)"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Aggressive"
+msgstr "激进"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Rename Recording"
+msgstr "重命名录音"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Rename"
+msgstr "重命名"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Move “{name}” to the Trash?"
+msgstr "要将“{name}”移到回收站吗？"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "You can restore it from the Trash in your file manager."
+msgstr "你可以在文件管理器的回收站中恢复它。"
+
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Auto-delete recovery recordings"
 msgstr "自动删除恢复录音"
@@ -4976,10 +5230,6 @@ msgid "The last three successful dictations are also kept for up to 24 hours so 
 msgstr "最近三次成功的听写也会保留最多24小时，以便重新转写不完整的结果。选择“立即”也会禁用此临时保存功能。"
 
 #: crates/typewhisper/src/pages/recovery.rs
-msgid "Recordings"
-msgstr "录音"
-
-#: crates/typewhisper/src/pages/recovery.rs
 msgid "Transcribe uses the engine and the spoken language set on Dictation."
 msgstr "“转录”使用“听写”中设置的引擎和口语语言。"
 
@@ -4994,10 +5244,6 @@ msgstr "恢复录音已停用"
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Recent successful dictation"
 msgstr "最近成功的听写"
-
-#: crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/spoken_language.rs
-msgid "Transcribe"
-msgstr "转录"
 
 #. Leave {date} as it is.
 #: crates/typewhisper/src/pages/recovery.rs
@@ -5459,6 +5705,26 @@ msgstr "启用 {workflow}"
 msgid "Edit"
 msgstr "编辑"
 
+#: crates/typewhisper/src/recorder.rs
+msgid "Enter a name."
+msgstr "请输入名称。"
+
+#: crates/typewhisper/src/recorder.rs
+msgid "A name cannot contain “/”."
+msgstr "名称不能包含“/”。"
+
+#: crates/typewhisper/src/recorder.rs
+msgid "A name cannot start with a dot."
+msgstr "名称不能以点开头。"
+
+#: crates/typewhisper/src/recorder.rs
+msgid "This name is too long."
+msgstr "此名称过长。"
+
+#: crates/typewhisper/src/recorder.rs
+msgid "A recording with this name already exists."
+msgstr "已存在同名录音。"
+
 #: crates/typewhisper/src/recovery.rs
 msgid "Immediately (disable recovery)"
 msgstr "立即（停用恢复）"
@@ -5899,10 +6165,6 @@ msgstr "不支持此文件类型。"
 #: crates/typewhisper/src/sounds.rs
 msgid "Default"
 msgstr "默认"
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Recording…"
-msgstr "录音中…"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "No dictation hotkey set"

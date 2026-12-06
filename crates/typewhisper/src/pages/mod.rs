@@ -18,6 +18,7 @@ pub mod license;
 pub mod microphone;
 pub mod plugin;
 pub mod premium;
+pub mod recorder;
 pub mod recovery;
 pub mod snippets;
 pub mod sound;

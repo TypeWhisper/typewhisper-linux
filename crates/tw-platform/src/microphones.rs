@@ -102,6 +102,8 @@ fn follow(
     sender: &async_channel::Sender<Microphones>,
     last: &mut Option<Microphones>,
 ) -> Result<(), String> {
+    // The other connections in the app take turns with this one.
+    let turn = crate::pulse::connecting_now();
     let mut mainloop = Mainloop::new().ok_or("no main loop")?;
     let mut context = Context::new(&mainloop, "TypeWhisper").ok_or("no context")?;
     context
@@ -115,6 +117,7 @@ fn follow(
         }
         iterate(&mut mainloop)?;
     }
+    drop(turn);
 
     // Each change marks the list as stale; a new listing starts once the
     // running one is complete, so a burst of changes gives few listings.

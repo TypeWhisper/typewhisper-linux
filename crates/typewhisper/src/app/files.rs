@@ -732,6 +732,51 @@ pub(super) fn add(app: &App, paths: Vec<PathBuf>) {
     refresh(app);
 }
 
+/// The files on the page, in any state.
+pub(super) fn paths(app: &App) -> Vec<PathBuf> {
+    let files = app.files.borrow();
+    files.queue.items().iter().map(|i| i.path.clone()).collect()
+}
+
+/// The file at `from` is now at `to`, as after a rename in Recorder's
+/// library: it stays on the page under its new name, and a new file can take
+/// the old one. A file that is read already goes on from the file it
+/// opened; its transcript is saved under the new name.
+pub(super) fn renamed(app: &App, from: &Path, to: &Path) {
+    let moved = {
+        let mut files = app.files.borrow_mut();
+        let ids: Vec<u64> = files
+            .queue
+            .items()
+            .iter()
+            .filter(|i| i.path == from)
+            .map(|i| i.id)
+            .collect();
+        for &id in &ids {
+            if let Some(item) = files.queue.item_mut(id) {
+                item.path = to.to_owned();
+                if let Some(name) = to.file_name() {
+                    item.name = name.to_string_lossy().into_owned();
+                }
+            }
+        }
+        !ids.is_empty()
+    };
+    if moved {
+        // The page keeps the rows it has, with the names they were made
+        // with; after an empty list it makes them again.
+        let running = app.files.borrow().batch.is_some();
+        let view = View {
+            blocked: None,
+            running,
+            folder: None,
+            flatpak: false,
+        };
+        app.ui.files.show(&Queue::default(), &view);
+        refresh(app);
+    }
+}
+
 /// Opens the file dialog and adds the files chosen.
 pub(super) fn choose_files(app: &Rc<App>) {
     let filter = gtk::FileFilter::new();
