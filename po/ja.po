@@ -56,11 +56,6 @@ msgstr "TypeWhisper に入力が許可されていません。デスクトップ
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr "TypeWhisper にクリップボードの使用が許可されていません。デスクトップのダイアログでクリップボードへのアクセスを許可してください。"
 
-#. Leave {error} as it is.
-#: crates/tw-platform/src/playback.rs crates/typewhisper/src/app/recorder.rs
-msgid "The recording could not be played: {error}"
-msgstr "録音を再生できませんでした: {error}"
-
 #: crates/tw-platform/src/recorder.rs
 msgid "Turn on the microphone or the system audio to record."
 msgstr "録音するには、マイクまたはシステムオーディオをオンにしてください。"
@@ -1124,6 +1119,11 @@ msgstr "システム標準"
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "{plugin} をアンインストールすると {packages} も削除されます。パッケージマネージャーで削除してください。"
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be played: {error}"
+msgstr "録音を再生できませんでした: {error}"
 
 #. Leave {error} and {name} as it is.
 #: crates/typewhisper/src/app/recorder.rs
@@ -4438,6 +4438,10 @@ msgstr "自動保存フォルダの指定を解除"
 msgid "Save Next to the Original File"
 msgstr "元のファイルと同じ場所に保存"
 
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr "削除"
+
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Copy the transcript of {file}"
@@ -4447,10 +4451,6 @@ msgstr "{file} の文字起こしをコピー"
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Export the transcript of {file}"
 msgstr "{file} の文字起こしを書き出し"
-
-#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Remove"
-msgstr "削除"
 
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
@@ -5156,6 +5156,10 @@ msgstr "{name} を再生"
 #: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/status_menu.rs
 msgid "Recording…"
 msgstr "録音中…"
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Loading recordings…"
+msgstr "録音を読み込み中…"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/pages/recorder.rs

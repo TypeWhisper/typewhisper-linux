@@ -76,6 +76,9 @@ pub struct Library<'a> {
     pub folder: &'a Path,
     /// The folder was chosen, rather than the default.
     pub chosen: bool,
+    /// The folder is being read for the first time: what it holds is not
+    /// known yet.
+    pub loading: bool,
     /// The file being recorded, which cannot be played or changed yet.
     pub recording: Option<&'a Path>,
     /// The recording loaded for playing, and whether it plays.
@@ -128,6 +131,8 @@ pub struct RecorderPage {
     player_time: gtk::Label,
     list: gtk::ListBox,
     empty: adw::ActionRow,
+    empty_icon: gtk::Image,
+    loading: adw::Spinner,
     rows: RefCell<Vec<Row>>,
     requests: Requests,
     held: Held,
@@ -434,7 +439,10 @@ impl RecorderPage {
             .use_markup(false)
             .css_classes(["dim-label"])
             .build();
-        empty.add_prefix(&gtk::Image::from_icon_name("media-record-symbolic"));
+        let empty_icon = gtk::Image::from_icon_name("media-record-symbolic");
+        let loading = adw::Spinner::builder().visible(false).build();
+        empty.add_prefix(&empty_icon);
+        empty.add_prefix(&loading);
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
@@ -477,6 +485,8 @@ impl RecorderPage {
             player_time,
             list,
             empty,
+            empty_icon,
+            loading,
             rows: RefCell::default(),
             requests,
             held: Held::default(),
@@ -655,11 +665,19 @@ impl RecorderPage {
             });
         }
         *self.rows.borrow_mut() = rows;
+        // Until the folder was read, as on a network share that is slow to
+        // answer, its recordings are not known: none would be wrong.
         self.empty.set_visible(entries.is_empty());
-        self.empty.set_title(&match library.error {
-            Some(error) => tr_with("The folder could not be read: {error}", &[("error", error)]),
-            None => tr("No recordings yet"),
-        });
+        self.empty_icon.set_visible(!library.loading);
+        self.loading.set_visible(library.loading);
+        self.empty
+            .set_title(&match (library.loading, library.error) {
+                (true, _) => tr("Loading recordings…"),
+                (false, Some(error)) => {
+                    tr_with("The folder could not be read: {error}", &[("error", error)])
+                }
+                (false, None) => tr("No recordings yet"),
+            });
     }
 
     /// Shows the player for the loaded recording, or hides it.

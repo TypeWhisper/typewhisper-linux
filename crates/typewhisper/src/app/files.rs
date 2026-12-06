@@ -763,16 +763,8 @@ pub(super) fn renamed(app: &App, from: &Path, to: &Path) {
         !ids.is_empty()
     };
     if moved {
-        // The page keeps the rows it has, with the names they were made
-        // with; after an empty list it makes them again.
-        let running = app.files.borrow().batch.is_some();
-        let view = View {
-            blocked: None,
-            running,
-            folder: None,
-            flatpak: false,
-        };
-        app.ui.files.show(&Queue::default(), &view);
+        // The rows stay, with their new names, and so do the focus and the
+        // place the list is scrolled to.
         refresh(app);
     }
 }

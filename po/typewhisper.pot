@@ -56,11 +56,6 @@ msgstr ""
 msgid "TypeWhisper may not use the clipboard. Allow clipboard access in the desktop's dialog."
 msgstr ""
 
-#. Leave {error} as it is.
-#: crates/tw-platform/src/playback.rs crates/typewhisper/src/app/recorder.rs
-msgid "The recording could not be played: {error}"
-msgstr ""
-
 #: crates/tw-platform/src/recorder.rs
 msgid "Turn on the microphone or the system audio to record."
 msgstr ""
@@ -1126,6 +1121,11 @@ msgstr ""
 #. Leave {packages} and {plugin} as it is.
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
+msgstr ""
+
+#. Leave {error} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be played: {error}"
 msgstr ""
 
 #. Leave {error} and {name} as it is.
@@ -4442,6 +4442,10 @@ msgstr ""
 msgid "Save Next to the Original File"
 msgstr ""
 
+#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
+msgid "Remove"
+msgstr ""
+
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Copy the transcript of {file}"
@@ -4450,10 +4454,6 @@ msgstr ""
 #. Leave {file} as it is.
 #: crates/typewhisper/src/pages/file_transcription.rs
 msgid "Export the transcript of {file}"
-msgstr ""
-
-#: crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/spoken_language.rs crates/typewhisper/src/terminals.rs
-msgid "Remove"
 msgstr ""
 
 #. Leave {file} as it is.
@@ -5159,6 +5159,10 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/recorder.rs crates/typewhisper/src/status_menu.rs
 msgid "Recording…"
+msgstr ""
+
+#: crates/typewhisper/src/pages/recorder.rs
+msgid "Loading recordings…"
 msgstr ""
 
 #. Leave {error} as it is.
