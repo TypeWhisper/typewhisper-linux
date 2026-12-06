@@ -619,6 +619,12 @@ impl PluginProcess {
         Stopper(Arc::clone(&self.child))
     }
 
+    /// Whether the plugin's process has ended, as when it crashed or was
+    /// killed. Its calls fail from then on.
+    pub fn has_exited(&self) -> bool {
+        matches!(lock(&self.child).try_wait(), Ok(Some(_)))
+    }
+
     /// True when the plugin takes [`PluginSettings`].
     pub fn takes_settings(&self) -> bool {
         self.capabilities.iter().any(|c| c == CAPABILITY_SETTINGS)
@@ -1512,6 +1518,7 @@ mod tests {
             ..FAST
         };
         let (mut process, _) = start_fake(&plugin, &root, patient).unwrap();
+        assert!(!process.has_exited());
         let stopper = process.stopper();
         let stopping = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
@@ -1528,6 +1535,7 @@ mod tests {
         ));
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(killed(&process));
+        assert!(process.has_exited());
         drop(process);
         let _ = std::fs::remove_dir_all(root);
     }

@@ -150,6 +150,18 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
+/* The same card on its own, with a title, as wide as the floating window on Windows. */
+.tw-live.tw-live-floating {
+  width: 420px;
+}
+
+.tw-live-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.6);
+  padding-bottom: 4px;
+}
+
 .tw-notice {
   width: 360px;
   spacing: 4px;

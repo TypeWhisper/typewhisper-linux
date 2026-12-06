@@ -169,6 +169,10 @@ msgid "Hello, this is a live preview of the streaming text..."
 msgstr "Hola, esta es una vista previa en vivo del texto en tiempo real..."
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "LIVE TRANSCRIPT"
+msgstr "TRANSCRIPCIÓN EN VIVO"
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr "Pulir dictado"
 
@@ -2734,6 +2738,14 @@ msgstr "Abajo en el centro"
 msgid "Bottom Right"
 msgstr "Abajo a la derecha"
 
+#: crates/typewhisper/src/indicator.rs
+msgid "Attached to recording"
+msgstr "Junto a la grabación"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Floating window"
+msgstr "Ventana flotante"
+
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
 msgstr "TypeWhisper: cancelar el dictado (Esc)"
@@ -3785,6 +3797,30 @@ msgid "While this page is open, the indicator shows a preview."
 msgstr "Mientras esta página está abierta, el indicador muestra una vista previa."
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Live preview engine"
+msgstr "Motor de la vista previa en vivo"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Match dictation engine"
+msgstr "Igual que el motor de dictado"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcript size"
+msgstr "Tamaño de la transcripción en vivo"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live text position"
+msgstr "Posición del texto en vivo"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Floating window position"
+msgstr "Posición de la ventana flotante"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcription"
+msgstr "Transcripción en vivo"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Display"
 msgstr "Pantalla"
 
@@ -3843,6 +3879,22 @@ msgstr "La pantalla que el escritorio considera principal."
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
 msgstr "Mínimo solo muestra el lado derecho."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "La vista previa en vivo se ejecuta en este motor, mientras que la transcripción final sigue usando tu motor de dictado. Un motor local rápido evita solicitudes de red adicionales mientras hablas."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr "El motor elegido no está instalado, así que no se muestra ninguna vista previa."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr "Tu motor de dictado no tiene transmisión en vivo. Para que tu audio no se vuelva a subir cada pocos segundos, no se muestra ninguna vista previa. Elige un motor local para verla."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "X11 has no indicator. Choose Floating window to see the text."
+msgstr "X11 no tiene indicador. Elige «Ventana flotante» para ver el texto."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "The GNOME Shell extension needs an update"

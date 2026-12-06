@@ -23,6 +23,7 @@ mod kwin_capture;
 mod kwin_script;
 mod languages;
 mod launch;
+mod live_window;
 mod login1;
 mod managed;
 mod microphone_priority;

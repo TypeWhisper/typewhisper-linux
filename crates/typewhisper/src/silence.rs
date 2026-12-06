@@ -10,7 +10,7 @@ use tw_platform::i18n::{tr, tr_with};
 
 /// 100 ms frames.
 const FRAMES_PER_SECOND: u32 = 10;
-const FRAME_SAMPLES: usize = (SAMPLE_RATE / FRAMES_PER_SECOND) as usize;
+pub(crate) const FRAME_SAMPLES: usize = (SAMPLE_RATE / FRAMES_PER_SECOND) as usize;
 /// Frames at or above this RMS count as speech, the macOS app's floor.
 const SPEECH_RMS_FLOOR: f32 = 0.004;
 
@@ -62,7 +62,9 @@ pub fn parse_duration(text: &str) -> Option<f64> {
         .map(|v| clamped_duration(Some(v)))
 }
 
-fn frame_contains_speech(frame: &[f32]) -> bool {
+/// Whether a frame of about 100 ms holds speech, by its loudness, as on
+/// macOS. The live text's preview uses it too.
+pub(crate) fn frame_contains_speech(frame: &[f32]) -> bool {
     if frame.is_empty() {
         return false;
     }

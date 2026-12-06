@@ -507,19 +507,14 @@ pub struct Details {
     pub app: Option<TargetApp>,
 }
 
-/// The layout and its details for the GNOME Shell extension, as JSON.
-pub fn protocol_json(layout: &Layout, details: &Details) -> String {
+/// The layout and its details for the GNOME Shell extension, as JSON, with
+/// the look of the live text and the floating card's `title`. An extension
+/// without the feature `live-text-layout` leaves `liveText` out.
+pub fn protocol_json(layout: &Layout, details: &Details, live: &LiveLook, title: &str) -> String {
     json!({
         "style": layout.style.name(),
-        "position": match layout.edge {
-            Edge::Top => "top",
-            Edge::Bottom => "bottom",
-        },
-        "alignment": match layout.alignment {
-            Alignment::Left => "left",
-            Alignment::Center => "center",
-            Alignment::Right => "right",
-        },
+        "position": edge_name(layout.edge),
+        "alignment": alignment_name(layout.alignment),
         "screen": match layout.screen {
             Screen::Active => "active",
             Screen::Primary => "primary",
@@ -533,8 +528,168 @@ pub fn protocol_json(layout: &Layout, details: &Details) -> String {
             "name": app.name,
             "icon": app.icon,
         })),
+        "liveText": live_json(live, title),
     })
     .to_string()
+}
+
+/// Where the text of a dictation shows while the user speaks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Placement {
+    /// In a card beside the indicator.
+    #[default]
+    Attached,
+    /// In a card of its own with a title, at one of the six positions, as
+    /// the floating window on Windows.
+    Floating,
+}
+
+impl Placement {
+    pub const ALL: [Self; 2] = [Self::Attached, Self::Floating];
+
+    /// The names on Windows.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Attached => n_("Attached to recording"),
+            Self::Floating => n_("Floating window"),
+        }
+    }
+
+    fn value(self) -> &'static str {
+        match self {
+            Self::Attached => "attached",
+            Self::Floating => "floating",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        self.value()
+    }
+}
+
+/// The size of the text of a dictation while the user speaks, in pixels,
+/// and how much larger the user may make it, as on macOS.
+pub const LIVE_TEXT_SIZE: i64 = 13;
+pub const LIVE_TEXT_LARGER: i64 = 8;
+
+/// The names under which the floating card's positions are saved, in the
+/// order of [`POSITIONS`].
+const POSITION_VALUES: [&str; 6] = [
+    "topLeft",
+    "topCenter",
+    "topRight",
+    "bottomLeft",
+    "bottomCenter",
+    "bottomRight",
+];
+
+/// How the text of a dictation shows while the user speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveLook {
+    /// Pixels added to [`LIVE_TEXT_SIZE`], up to [`LIVE_TEXT_LARGER`].
+    pub larger: i64,
+    pub placement: Placement,
+    /// The floating card's place in [`POSITIONS`].
+    pub position: usize,
+}
+
+impl Default for LiveLook {
+    /// Beside the indicator; the floating card at the top right, away from
+    /// the indicator's default place.
+    fn default() -> Self {
+        Self {
+            larger: 0,
+            placement: Placement::Attached,
+            position: 2,
+        }
+    }
+}
+
+impl LiveLook {
+    pub fn load(settings: &Settings) -> Self {
+        let defaults = Self::default();
+        let position = settings
+            .string(settings::LIVE_TEXT_FLOATING_POSITION)
+            .and_then(|value| POSITION_VALUES.iter().position(|v| *v == value))
+            .unwrap_or(defaults.position);
+        Self {
+            larger: settings
+                .integer(settings::INDICATOR_TRANSCRIPT_PREVIEW_FONT_SIZE_OFFSET)
+                .unwrap_or(0)
+                .clamp(0, LIVE_TEXT_LARGER),
+            placement: match settings.string(settings::LIVE_TEXT_PLACEMENT).as_deref() {
+                Some("floating") => Placement::Floating,
+                _ => Placement::Attached,
+            },
+            position,
+        }
+    }
+
+    /// The settings that store it.
+    pub fn values(&self) -> Vec<(&'static str, Value)> {
+        vec![
+            (
+                settings::INDICATOR_TRANSCRIPT_PREVIEW_FONT_SIZE_OFFSET,
+                self.larger.into(),
+            ),
+            (settings::LIVE_TEXT_PLACEMENT, self.placement.value().into()),
+            (
+                settings::LIVE_TEXT_FLOATING_POSITION,
+                POSITION_VALUES[self.position.min(5)].into(),
+            ),
+        ]
+    }
+
+    /// The size of the text, in pixels.
+    pub fn font_size(&self) -> i64 {
+        LIVE_TEXT_SIZE + self.larger.clamp(0, LIVE_TEXT_LARGER)
+    }
+
+    /// The floating card's edge and alignment.
+    pub fn floating(&self) -> (Edge, Alignment) {
+        POSITIONS
+            .get(self.position)
+            .copied()
+            .unwrap_or(POSITIONS[2])
+    }
+
+    /// How many letters of the text show: about four lines beside the
+    /// indicator and eight in the floating card, fewer of larger text.
+    pub fn room(&self) -> usize {
+        let letters = match self.placement {
+            Placement::Attached => 200,
+            Placement::Floating => 480,
+        };
+        letters * LIVE_TEXT_SIZE as usize / self.font_size() as usize
+    }
+}
+
+/// The look of the text of a dictation while the user speaks, for the GNOME
+/// Shell extension, with the floating card's `title`.
+fn live_json(look: &LiveLook, title: &str) -> Value {
+    let (edge, alignment) = look.floating();
+    json!({
+        "fontSize": look.font_size(),
+        "placement": look.placement.name(),
+        "position": edge_name(edge),
+        "alignment": alignment_name(alignment),
+        "title": title,
+    })
+}
+
+fn edge_name(edge: Edge) -> &'static str {
+    match edge {
+        Edge::Top => "top",
+        Edge::Bottom => "bottom",
+    }
+}
+
+fn alignment_name(alignment: Alignment) -> &'static str {
+    match alignment {
+        Alignment::Left => "left",
+        Alignment::Center => "center",
+        Alignment::Right => "right",
+    }
 }
 
 /// The choices for how long "Inserted" shows, in milliseconds, as on Windows.
@@ -703,8 +858,9 @@ mod tests {
             ..Layout::default()
         };
         assert_eq!(layout.shown_left(), Content::None);
+        let live = LiveLook::default();
         let json: Value =
-            serde_json::from_str(&protocol_json(&layout, &Details::default())).unwrap();
+            serde_json::from_str(&protocol_json(&layout, &Details::default(), &live, "")).unwrap();
         assert_eq!(json["left"], "none");
         assert_eq!(json["right"], "waveform");
         assert_eq!(json["style"], "minimal");
@@ -731,7 +887,14 @@ mod tests {
                 icon: Some("org.gnome.TextEditor".to_owned()),
             }),
         };
-        let json: Value = serde_json::from_str(&protocol_json(&layout, &details)).unwrap();
+        let live = LiveLook {
+            larger: 4,
+            placement: Placement::Floating,
+            position: 3,
+        };
+        let json: Value =
+            serde_json::from_str(&protocol_json(&layout, &details, &live, "LIVE TRANSCRIPT"))
+                .unwrap();
         let expected: Value = serde_json::from_str(
             r#"{
                 "style": "compact",
@@ -746,11 +909,63 @@ mod tests {
                     "id": "org.gnome.TextEditor",
                     "name": "Text Editor",
                     "icon": "org.gnome.TextEditor"
+                },
+                "liveText": {
+                    "fontSize": 17,
+                    "placement": "floating",
+                    "position": "bottom",
+                    "alignment": "left",
+                    "title": "LIVE TRANSCRIPT"
                 }
             }"#,
         )
         .unwrap();
         assert_eq!(json, expected);
+    }
+
+    #[test]
+    fn the_live_text_look_is_saved_and_read_back() {
+        let dir = TempDir::new();
+        let mut settings = Settings::load_from(dir.0.join("settings.json"));
+        assert_eq!(LiveLook::load(&settings), LiveLook::default());
+        let look = LiveLook {
+            larger: 8,
+            placement: Placement::Floating,
+            position: 5,
+        };
+        settings.set_values(look.values()).unwrap();
+        assert_eq!(LiveLook::load(&settings), look);
+        assert_eq!(look.font_size(), 21);
+        assert_eq!(look.floating(), (Edge::Bottom, Alignment::Right));
+        // Values from elsewhere stay within the range.
+        settings
+            .set_values(vec![
+                (
+                    settings::INDICATOR_TRANSCRIPT_PREVIEW_FONT_SIZE_OFFSET,
+                    40.into(),
+                ),
+                (settings::LIVE_TEXT_FLOATING_POSITION, "middle".into()),
+            ])
+            .unwrap();
+        let loaded = LiveLook::load(&settings);
+        assert_eq!(loaded.larger, 8);
+        assert_eq!(loaded.position, 2);
+    }
+
+    #[test]
+    fn larger_live_text_shows_fewer_letters() {
+        let attached = LiveLook::default();
+        let floating = LiveLook {
+            placement: Placement::Floating,
+            ..attached
+        };
+        assert_eq!(attached.room(), 200);
+        assert!(floating.room() > attached.room());
+        let larger = LiveLook {
+            larger: 8,
+            ..floating
+        };
+        assert!(larger.room() < floating.room());
     }
 
     #[test]

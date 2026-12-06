@@ -166,6 +166,10 @@ msgid "Hello, this is a live preview of the streaming text..."
 msgstr "你好，这里会实时显示流式转录预览…"
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "LIVE TRANSCRIPT"
+msgstr "实时转录"
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr "润色听写"
 
@@ -2730,6 +2734,14 @@ msgstr "底部居中"
 msgid "Bottom Right"
 msgstr "右下"
 
+#: crates/typewhisper/src/indicator.rs
+msgid "Attached to recording"
+msgstr "附着在录音指示器上"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Floating window"
+msgstr "浮动窗口"
+
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
 msgstr "TypeWhisper：取消听写（Esc）"
@@ -3781,6 +3793,30 @@ msgid "While this page is open, the indicator shows a preview."
 msgstr "此页面打开时，指示器会显示预览。"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Live preview engine"
+msgstr "实时预览引擎"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Match dictation engine"
+msgstr "匹配听写引擎"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcript size"
+msgstr "实时转录文字大小"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live text position"
+msgstr "实时文本位置"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Floating window position"
+msgstr "浮动窗口位置"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcription"
+msgstr "实时转录"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Display"
 msgstr "显示"
 
@@ -3839,6 +3875,22 @@ msgstr "桌面指定的主屏幕。"
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
 msgstr "极简样式仅显示右侧。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "实时预览使用此引擎，最终转录仍使用听写引擎。选择快速的本地引擎可避免说话时产生额外网络请求。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr "所选引擎未安装，因此不显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr "你的听写引擎没有实时流。为避免每隔几秒重新上传音频，不显示预览。请选择本地引擎以查看预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "X11 has no indicator. Choose Floating window to see the text."
+msgstr "X11 没有指示器。请选择“浮动窗口”以查看文本。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "The GNOME Shell extension needs an update"

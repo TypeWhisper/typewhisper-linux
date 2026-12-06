@@ -1449,6 +1449,36 @@ impl<P: Clone> EngineSetup<P> {
         self.model = ModelState::Ready;
     }
 
+    /// The plugin with the ID `id`, from [`ForDictation::Ready`], died while
+    /// the dictation that runs recorded, before its transcription began. A
+    /// new one starts with the engine and model the dictation has, and the
+    /// dictation waits for it as for a model that loads again; the effects
+    /// start it. Only once: a dictation that already waits for its model, or
+    /// a later process, is left alone.
+    pub fn restart_for_dictation(&mut self, id: u64) -> Vec<Effect<P>> {
+        let mut effects = Vec::new();
+        let Some(plugin) = self.plugin.as_ref().filter(|p| p.id == id) else {
+            return effects;
+        };
+        let Some(model) = plugin
+            .loaded
+            .clone()
+            .or_else(|| self.current_model().map(|m| m.id.clone()))
+        else {
+            return effects;
+        };
+        let engine = plugin.engine;
+        let Some(dictation) = self.dictation.as_mut().filter(|d| d.reload.is_none()) else {
+            return effects;
+        };
+        dictation.reload = Some(Reload { engine, model });
+        self.stop_plugin(&mut effects);
+        self.halt = None;
+        self.model = ModelState::Searching;
+        self.advance(&mut effects);
+        effects
+    }
+
     /// Sets up again the engine and model a dictation began with while they
     /// were unloaded, whatever was chosen since; a new choice follows when
     /// the dictation ends. A failed step ends it, and the dictation hears of
@@ -1735,6 +1765,12 @@ mod tests {
         fn dictate(&mut self) -> Vec<String> {
             assert!(self.setup.can_dictate());
             let effects = self.setup.begin_dictation();
+            self.log(effects)
+        }
+
+        /// The plugin `id` died while the dictation recorded.
+        fn restart(&mut self, id: u64) -> Vec<String> {
+            let effects = self.setup.restart_for_dictation(id);
             self.log(effects)
         }
 
@@ -2521,6 +2557,39 @@ mod tests {
             test.ask(Request::DictationEnded(Ending::Lost)),
             ["stop 2".to_owned(), format!("start {WHISPER}")]
         );
+    }
+
+    #[test]
+    fn a_plugin_that_died_while_the_user_spoke_starts_again_for_the_dictation() {
+        let mut test = Test::whisper();
+        let id = test.setup.plugin_id().unwrap();
+        test.setup.begin_dictation();
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 1, id }
+        );
+        // The transcription found the process gone before it began.
+        assert_eq!(
+            test.restart(id),
+            ["stop 1".to_owned(), format!("start {WHISPER}")]
+        );
+        assert_eq!(test.dictation_plugin(), ForDictation::Loading);
+        // Asking again, or about the old process, starts nothing more.
+        assert!(test.restart(id).is_empty());
+        assert_eq!(
+            test.started(whisper_models(), false, "tiny"),
+            ["load tiny in 2"]
+        );
+        assert!(test.finish(Outcome::Loaded(Ok(()))).is_empty());
+        assert_eq!(
+            test.dictation_plugin(),
+            ForDictation::Ready { plugin: 2, id: 2 }
+        );
+        assert!(test.ask(Request::DictationEnded(Ending::Done)).is_empty());
+        assert!(test.setup.can_dictate());
+        // Without a dictation, it is no restart for one.
+        assert!(test.restart(2).is_empty());
+        assert!(test.setup.can_dictate());
     }
 
     fn whisper_models() -> Vec<ModelInfo> {

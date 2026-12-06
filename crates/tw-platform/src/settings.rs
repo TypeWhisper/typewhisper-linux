@@ -237,6 +237,20 @@ pub const INDICATOR_VISIBLE_IN_SCREEN_CAPTURES: &str = "indicatorVisibleInScreen
 /// speaks, for an engine whose model streams. On by default, as on macOS;
 /// off, the audio goes to the engine only after the recording. The macOS key.
 pub const INDICATOR_TRANSCRIPT_PREVIEW_ENABLED: &str = "indicatorTranscriptPreviewEnabled";
+/// The engine that previews the text of a dictation whose model does not
+/// stream: empty to follow the dictation's engine, or a local engine's
+/// plugin ID. The macOS key.
+pub const LIVE_PREVIEW_ENGINE_ID: &str = "livePreviewEngineId";
+/// Points added to the size of the text of a dictation while the user
+/// speaks, from 0 to 8, as on macOS.
+pub const INDICATOR_TRANSCRIPT_PREVIEW_FONT_SIZE_OFFSET: &str =
+    "indicatorTranscriptPreviewFontSizeOffset";
+/// Where that text shows: `attached` beside the indicator, or `floating` in
+/// a window of its own, as on Windows.
+pub const LIVE_TEXT_PLACEMENT: &str = "liveTextPlacement";
+/// Where that window of its own shows: `topLeft`, `topCenter`, `topRight`,
+/// `bottomLeft`, `bottomCenter` or `bottomRight`.
+pub const LIVE_TEXT_FLOATING_POSITION: &str = "liveTextFloatingPosition";
 /// Save each dictation in History. On by default, as on macOS.
 pub const HISTORY_ENABLED: &str = "historyEnabled";
 /// Keep each dictation's recording with its History entry. Off by default,

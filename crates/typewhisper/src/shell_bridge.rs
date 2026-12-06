@@ -47,6 +47,9 @@ const CANCEL_KEY: &str = "cancel-key";
 const INDICATOR_LAYOUT: &str = "indicator-layout";
 /// The extension's feature for the text of a dictation while it records.
 const LIVE_TEXT: &str = "live-text";
+/// The extension's feature for the look of that text: its size, and a card
+/// of its own at a position of its own, from `liveText` in the layout.
+const LIVE_TEXT_LAYOUT: &str = "live-text-layout";
 
 const XML: &str = r#"<node>
   <interface name="com.typewhisper.TypeWhisper.Shell">
@@ -199,6 +202,12 @@ impl Extension {
     /// session bus do not get what the user says.
     fn live_text_destination(&self) -> Option<&str> {
         self.owner.as_deref().filter(|_| self.has(LIVE_TEXT))
+    }
+
+    /// The extension shows the text of a dictation as `liveText` in the
+    /// layout says, also in a card of its own.
+    fn takes_live_text_layout(&self) -> bool {
+        self.live_text_destination().is_some() && self.has(LIVE_TEXT_LAYOUT)
     }
 
     /// The owner named `feature` among its features.
@@ -437,6 +446,17 @@ impl ShellBridge {
         self.extension.borrow().takes_indicator_layout()
     }
 
+    /// The extension shows the text of a dictation beside its indicator.
+    pub fn takes_live_text(&self) -> bool {
+        self.extension.borrow().live_text_destination().is_some()
+    }
+
+    /// The extension shows the text of a dictation as the layout's
+    /// `liveText` says, also in a card of its own.
+    pub fn takes_live_text_layout(&self) -> bool {
+        self.extension.borrow().takes_live_text_layout()
+    }
+
     /// Hands the extension the indicator's layout and the details its
     /// content names, as [`crate::indicator::protocol_json`] gives them.
     pub fn set_indicator_layout(&self, layout: String) {
@@ -637,6 +657,10 @@ mod tests {
             features: Some((":1.5".to_owned(), vec![LIVE_TEXT.to_owned()])),
         };
         assert_eq!(former.live_text_destination(), None);
+        // The look of the text needs the text itself.
+        assert!(extension(&[LIVE_TEXT, LIVE_TEXT_LAYOUT]).takes_live_text_layout());
+        assert!(!extension(&[LIVE_TEXT]).takes_live_text_layout());
+        assert!(!extension(&[LIVE_TEXT_LAYOUT]).takes_live_text_layout());
     }
 
     #[test]

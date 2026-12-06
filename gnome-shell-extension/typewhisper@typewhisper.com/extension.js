@@ -38,7 +38,7 @@ const PROTOCOL_VERSION = 1;
 // Owned while the extension shows the status menu, so that the app shows no tray icon.
 const EXTENSION_NAME = 'com.typewhisper.TypeWhisper.ShellExtension';
 // What the app may ask of this extension beyond the first version of the protocol.
-const FEATURES = ['cancel-key', 'indicator-layout', 'live-text'];
+const FEATURES = ['cancel-key', 'indicator-layout', 'live-text', 'live-text-layout'];
 
 // Distance from the edge of the work area, and the pulse of the recording dot. Minimal
 // sits closer to the edge.
@@ -60,6 +60,15 @@ const DEFAULT_LAYOUT = {
     model: '',
     workflow: '',
     app: null,
+};
+// How the text of a dictation shows while the user speaks, as `liveText` in the
+// layout: its size, and beside the indicator or in a card of its own with a title.
+const DEFAULT_LIVE_TEXT = {
+    fontSize: 13,
+    placement: 'attached',
+    position: 'top',
+    alignment: 'right',
+    title: '',
 };
 const STYLES = ['standard', 'compact', 'minimal'];
 const SPACING = {standard: 12, compact: 8, minimal: 8};
@@ -225,6 +234,12 @@ function readLayout(json) {
     const merged = {...DEFAULT_LAYOUT, ...layout};
     if (!STYLES.includes(merged.style))
         merged.style = DEFAULT_LAYOUT.style;
+    const live = typeof layout.liveText === 'object' && layout.liveText !== null
+        ? layout.liveText : {};
+    merged.liveText = {...DEFAULT_LIVE_TEXT, ...live};
+    const size = Number(merged.liveText.fontSize);
+    merged.liveText.fontSize = Number.isFinite(size)
+        ? Math.min(21, Math.max(13, Math.round(size))) : DEFAULT_LIVE_TEXT.fontSize;
     return merged;
 }
 
@@ -306,10 +321,12 @@ export default class TypeWhisperExtension extends Extension {
             orientation: Clutter.Orientation.VERTICAL,
             visible: false,
         });
+        this._liveTitle = new St.Label({style_class: 'tw-live-title', visible: false});
         this._liveText = new St.Label({style_class: 'tw-live-text'});
         this._liveText.clutter_text.line_wrap = true;
         this._liveText.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         this._liveText.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._live.add_child(this._liveTitle);
         this._live.add_child(this._liveText);
         Main.layoutManager.addTopChrome(this._live);
 
@@ -452,6 +469,7 @@ export default class TypeWhisperExtension extends Extension {
         this._notice = null;
         this._live.destroy();
         this._live = null;
+        this._liveTitle = null;
         this._liveText = null;
         this._noticeTitle = null;
         this._noticeText = null;
@@ -483,7 +501,9 @@ export default class TypeWhisperExtension extends Extension {
         this._text = text;
         if (state === 'idle') {
             this._indicator.hide();
-            this._live.hide();
+            // The card of its own comes and goes with its text alone.
+            if (!this._liveFloats())
+                this._live.hide();
             this._placeNotice();
             return;
         }
@@ -520,6 +540,7 @@ export default class TypeWhisperExtension extends Extension {
     _setLayout(layout) {
         const screenChanged = layout.screen !== this._indicatorLayout.screen;
         this._indicatorLayout = layout;
+        this._styleLive();
         if (!this._indicator.visible) {
             this._placeNotice();
             return;
@@ -602,13 +623,13 @@ export default class TypeWhisperExtension extends Extension {
     }
 
     // Where an actor of this size goes on the indicator's monitor: at its edge and
-    // alignment, `offset` further from the edge.
-    _position(width, height, offset) {
+    // alignment, or those of `place`, `offset` further from the edge.
+    _position(width, height, offset, place = null) {
         const layoutManager = Main.layoutManager;
         const index = this._monitorIndex >= 0 && this._monitorIndex < layoutManager.monitors.length
             ? this._monitorIndex : layoutManager.primaryIndex;
         const area = layoutManager.getWorkAreaForMonitor(index);
-        const layout = this._indicatorLayout;
+        const layout = place ?? this._indicatorLayout;
         const inset = (layout.style === 'minimal' ? MINIMAL_EDGE_INSET : EDGE_INSET) + offset;
         let x = area.x + Math.floor((area.width - width) / 2);
         if (layout.alignment === 'left')
@@ -671,17 +692,38 @@ export default class TypeWhisperExtension extends Extension {
         this._noticeBar.width = Math.max(0, Math.round(width * this._noticeFraction));
     }
 
-    // Shows the text of the running dictation so far beside the indicator; empty text
-    // hides it.
+    // Shows the text of the running dictation so far beside the indicator, or in its
+    // card of its own; empty text hides it.
     _setLiveText(text) {
-        if (!text || !this._indicator.visible) {
+        const floats = this._liveFloats();
+        if (!text || (!floats && !this._indicator.visible)) {
             this._live.hide();
             this._placeNotice();
             return;
         }
         this._liveText.text = text;
+        // On its own, the card picks its monitor as the indicator would.
+        if (floats && !this._live.visible && !this._indicator.visible)
+            this._monitorIndex = this._pickMonitor();
         this._live.show();
         this._placeNotice();
+    }
+
+    _liveFloats() {
+        return this._indicatorLayout.liveText?.placement === 'floating';
+    }
+
+    // The size of the text so far, and the title and width of its card of its own.
+    _styleLive() {
+        const live = this._indicatorLayout.liveText ?? DEFAULT_LIVE_TEXT;
+        const floats = this._liveFloats();
+        this._liveText.style = `font-size: ${live.fontSize}px;`;
+        this._liveTitle.text = String(live.title || '');
+        this._liveTitle.visible = floats && this._liveTitle.text !== '';
+        if (floats)
+            this._live.add_style_class_name('tw-live-floating');
+        else
+            this._live.remove_style_class_name('tw-live-floating');
     }
 
     // Places the card with the text so far and the notice card beside a visible
@@ -698,9 +740,21 @@ export default class TypeWhisperExtension extends Extension {
         if (this._live.visible) {
             const [, liveWidth] = this._live.get_preferred_width(-1);
             const [, liveHeight] = this._live.get_preferred_height(liveWidth);
-            const [liveX, liveY] = this._position(liveWidth, liveHeight, offset);
-            this._live.set_position(liveX, liveY);
-            offset += liveHeight + NOTICE_GAP;
+            // The card of its own goes to its own place, and beside the indicator only
+            // where the user put both at the same place.
+            const layout = this._indicatorLayout;
+            const live = layout.liveText ?? DEFAULT_LIVE_TEXT;
+            const apart = this._liveFloats() &&
+                (live.position !== layout.position || live.alignment !== layout.alignment);
+            if (apart) {
+                const place = {style: 'standard', position: live.position, alignment: live.alignment};
+                const [liveX, liveY] = this._position(liveWidth, liveHeight, 0, place);
+                this._live.set_position(liveX, liveY);
+            } else {
+                const [liveX, liveY] = this._position(liveWidth, liveHeight, offset);
+                this._live.set_position(liveX, liveY);
+                offset += liveHeight + NOTICE_GAP;
+            }
         }
         if (!this._notice.visible)
             return;

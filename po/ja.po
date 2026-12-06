@@ -166,6 +166,10 @@ msgid "Hello, this is a live preview of the streaming text..."
 msgstr "こんにちは。文字起こしの内容がここにリアルタイムで表示されます…"
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "LIVE TRANSCRIPT"
+msgstr "ライブトランスクリプト"
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr "ディクテーションを整える"
 
@@ -2730,6 +2734,14 @@ msgstr "下中央"
 msgid "Bottom Right"
 msgstr "右下"
 
+#: crates/typewhisper/src/indicator.rs
+msgid "Attached to recording"
+msgstr "録音表示に固定"
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Floating window"
+msgstr "フローティングウインドウ"
+
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
 msgstr "TypeWhisper: 音声入力をキャンセル（Esc）"
@@ -3781,6 +3793,30 @@ msgid "While this page is open, the indicator shows a preview."
 msgstr "このページを開いている間、インジケーターはプレビューを表示します。"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Live preview engine"
+msgstr "ライブプレビューのエンジン"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Match dictation engine"
+msgstr "ディクテーションエンジンと同じ"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcript size"
+msgstr "ライブトランスクリプトのフォントサイズ"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live text position"
+msgstr "ライブテキストの位置"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Floating window position"
+msgstr "フローティングウインドウの位置"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcription"
+msgstr "ライブ文字起こし"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Display"
 msgstr "ディスプレイ"
 
@@ -3839,6 +3875,22 @@ msgstr "デスクトップがメインに指定している画面。"
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
 msgstr "ミニマルでは右側だけを表示します。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "ライブプレビューはこのエンジンで実行され、最終的な文字起こしには引き続きディクテーションエンジンが使用されます。高速なローカルエンジンを使えば、話している間の余分なネットワークリクエストを回避できます。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr "選択したエンジンがインストールされていないため、プレビューは表示されません。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr "ディクテーションエンジンにはライブストリームがありません。数秒ごとに音声が再アップロードされないよう、プレビューは表示されません。表示するにはローカルエンジンを選択してください。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "X11 has no indicator. Choose Floating window to see the text."
+msgstr "X11 にはインジケーターがありません。テキストを表示するには「フローティングウインドウ」を選択してください。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "The GNOME Shell extension needs an update"

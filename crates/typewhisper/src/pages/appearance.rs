@@ -1,7 +1,9 @@
 //! Appearance: how the dictation indicator looks, where it shows and when, as
 //! on macOS, with the Windows app's styles, six positions and result preview
 //! duration. A sketch of the screen picks the position, in place of the
-//! Windows app's editor window.
+//! Windows app's editor window. The text of a dictation while the user
+//! speaks has its own group: the engine that previews it and its size, as on
+//! macOS, and where it shows, as on Windows.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -11,8 +13,8 @@ use tw_platform::i18n::{n_, tr};
 
 use super::show_full_choices;
 use crate::indicator::{
-    Content, Layout, POSITION_TITLES, POSITIONS, RESULT_DURATIONS, Screen, Style, Visibility,
-    result_duration_index,
+    Content, LIVE_TEXT_LARGER, LIVE_TEXT_SIZE, Layout, LiveLook, POSITION_TITLES, POSITIONS,
+    Placement, RESULT_DURATIONS, Screen, Style, Visibility, result_duration_index,
 };
 
 /// What the page says about the indicator on this desktop.
@@ -35,6 +37,14 @@ pub struct AppearancePage {
     pub result: adw::ComboRow,
     /// Whether the indicator shows the text while the user speaks.
     pub live: adw::SwitchRow,
+    /// The engine that previews it for a model that does not stream.
+    pub live_engine: adw::ComboRow,
+    /// The plugin IDs of the engines it offers after "Match dictation
+    /// engine", in its order.
+    live_engines: std::cell::RefCell<Vec<String>>,
+    pub live_size: adw::SpinRow,
+    pub live_placement: adw::ComboRow,
+    pub live_position: adw::ComboRow,
     /// In the order of [`POSITIONS`].
     pub positions: Vec<gtk::ToggleButton>,
     position_title: gtk::Label,
@@ -150,7 +160,42 @@ impl AppearancePage {
         indicator.add(&style);
         indicator.add(&visibility);
         indicator.add(&result);
-        indicator.add(&live);
+
+        let live_engine = combo(
+            &tr("Live preview engine"),
+            "system-run-symbolic",
+            &[tr("Match dictation engine")],
+        );
+        let live_size = adw::SpinRow::builder()
+            .title(tr("Live transcript size"))
+            .adjustment(&gtk::Adjustment::new(
+                LIVE_TEXT_SIZE as f64,
+                LIVE_TEXT_SIZE as f64,
+                (LIVE_TEXT_SIZE + LIVE_TEXT_LARGER) as f64,
+                1.0,
+                1.0,
+                0.0,
+            ))
+            .build();
+        live_size.add_prefix(&gtk::Image::from_icon_name("format-text-larger-symbolic"));
+        let live_placement = combo(
+            &tr("Live text position"),
+            "view-dual-symbolic",
+            &Placement::ALL.map(|p| tr(p.title())),
+        );
+        let live_position = combo(
+            &tr("Floating window position"),
+            "view-grid-symbolic",
+            &POSITION_TITLES.map(tr),
+        );
+        let live_group = adw::PreferencesGroup::builder()
+            .title(tr("Live transcription"))
+            .build();
+        live_group.add(&live);
+        live_group.add(&live_engine);
+        live_group.add(&live_size);
+        live_group.add(&live_placement);
+        live_group.add(&live_position);
 
         let (position_row, positions, position_title) = position_row();
         let screen = combo(
@@ -195,6 +240,7 @@ impl AppearancePage {
         let page = adw::PreferencesPage::new();
         page.add(&indicator);
         page.add(&layout);
+        page.add(&live_group);
         page.add(&capture_group);
         Self {
             page,
@@ -203,6 +249,11 @@ impl AppearancePage {
             visibility,
             result,
             live,
+            live_engine,
+            live_engines: std::cell::RefCell::default(),
+            live_size,
+            live_placement,
+            live_position,
             positions,
             position_title,
             screen,
@@ -263,11 +314,94 @@ impl AppearancePage {
         self.showing.set(false);
     }
 
-    /// Shows whether the indicator shows the text while the user speaks.
-    pub fn show_live(&self, enabled: bool) {
+    /// Shows whether the indicator shows the text while the user speaks,
+    /// and how. `engines` are the local engines that can preview it, by ID
+    /// and name, `chosen` the ID of the one chosen or empty to match the
+    /// dictation's engine, and `dictation_shows` whether the dictation's
+    /// engine shows text itself: it runs on this computer, or its model
+    /// streams. On `x11` nothing is beside an indicator.
+    pub fn show_live(
+        &self,
+        enabled: bool,
+        look: &LiveLook,
+        engines: &[(String, String)],
+        chosen: &str,
+        dictation_shows: bool,
+        x11: bool,
+    ) {
         self.showing.set(true);
         self.live.set_active(enabled);
+        let ids: Vec<String> = engines.iter().map(|(id, _)| id.clone()).collect();
+        if *self.live_engines.borrow() != ids {
+            let mut titles = vec![tr("Match dictation engine")];
+            titles.extend(engines.iter().map(|(_, name)| name.clone()));
+            let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+            self.live_engine
+                .set_model(Some(&gtk::StringList::new(&titles)));
+            *self.live_engines.borrow_mut() = ids;
+        }
+        let index = self
+            .live_engines
+            .borrow()
+            .iter()
+            .position(|id| id == chosen)
+            .map_or(0, |found| found + 1);
+        self.live_engine.set_selected(index as u32);
+        self.live_engine.set_subtitle(&if index > 0 {
+            tr(
+                "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak.",
+            )
+        } else if !chosen.is_empty() {
+            tr("The chosen engine is not installed, so no preview is shown.")
+        } else if dictation_shows {
+            String::new()
+        } else {
+            tr(
+                "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one.",
+            )
+        });
+        self.live_size.set_value(look.font_size() as f64);
+        let floating = look.placement == Placement::Floating;
+        self.live_placement.set_selected(u32::from(floating));
+        self.live_placement.set_subtitle(&if !floating && x11 {
+            tr("X11 has no indicator. Choose Floating window to see the text.")
+        } else {
+            String::new()
+        });
+        self.live_position.set_selected(look.position as u32);
+        self.live_position.set_visible(floating);
+        for row in [
+            self.live_engine.upcast_ref::<gtk::Widget>(),
+            self.live_size.upcast_ref(),
+            self.live_placement.upcast_ref(),
+            self.live_position.upcast_ref(),
+        ] {
+            row.set_sensitive(enabled);
+        }
         self.showing.set(false);
+    }
+
+    /// The engine chosen to preview the text: a plugin ID, or empty to
+    /// match the dictation's engine.
+    pub fn chosen_live_engine(&self) -> String {
+        let index = self.live_engine.selected() as usize;
+        index
+            .checked_sub(1)
+            .and_then(|index| self.live_engines.borrow().get(index).cloned())
+            .unwrap_or_default()
+    }
+
+    /// The look of the text as the rows set it.
+    pub fn chosen_live_look(&self) -> LiveLook {
+        let size = self.live_size.value().round() as i64;
+        LiveLook {
+            larger: (size - LIVE_TEXT_SIZE).clamp(0, LIVE_TEXT_LARGER),
+            placement: Placement::ALL
+                .get(self.live_placement.selected() as usize)
+                .copied()
+                .unwrap_or_default(),
+            position: (self.live_position.selected() as usize).min(POSITIONS.len() - 1),
+        }
     }
 
     /// Shows the switch for screen captures, where the desktop can leave the

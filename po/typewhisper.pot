@@ -169,6 +169,10 @@ msgid "Hello, this is a live preview of the streaming text..."
 msgstr ""
 
 #: crates/typewhisper/src/app/appearance.rs
+msgid "LIVE TRANSCRIPT"
+msgstr ""
+
+#: crates/typewhisper/src/app/appearance.rs
 msgid "Polish Dictation"
 msgstr ""
 
@@ -2734,6 +2738,14 @@ msgstr ""
 msgid "Bottom Right"
 msgstr ""
 
+#: crates/typewhisper/src/indicator.rs
+msgid "Attached to recording"
+msgstr ""
+
+#: crates/typewhisper/src/indicator.rs
+msgid "Floating window"
+msgstr ""
+
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
 msgstr ""
@@ -3785,6 +3797,30 @@ msgid "While this page is open, the indicator shows a preview."
 msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Live preview engine"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Match dictation engine"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcript size"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live text position"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Floating window position"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Live transcription"
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Display"
 msgstr ""
 
@@ -3842,6 +3878,22 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "X11 has no indicator. Choose Floating window to see the text."
 msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs

@@ -7,7 +7,8 @@
 //! neither the keyboard focus nor clicks. Its style, place and content follow
 //! the [`Layout`] the user set on Appearance; a second surface shows the
 //! notice card beside it, and a third the text of a dictation while the user
-//! speaks, between the two.
+//! speaks, between the two, or as a card of its own with a title at the
+//! position the user chose for it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,7 +18,9 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib};
 use gtk4_layer_shell::{Edge as Anchor, KeyboardMode, Layer, LayerShell};
 
-use crate::indicator::{Alignment, Content, Details, Edge, Layout, Screen, Style};
+use crate::indicator::{
+    Alignment, Content, Details, Edge, Layout, LiveLook, Placement, Screen, Style,
+};
 use crate::waveform::{self, BarModel};
 
 /// Distance from the edge of the area that panels leave free.
@@ -31,8 +34,11 @@ const SHADOW_ROOM: i32 = 16;
 /// Room between the indicator and the notice card, and the card with the
 /// text so far.
 const NOTICE_GAP: i32 = 8;
-/// The width of the card with the text so far, in characters.
+/// The width of the card with the text so far, in characters, beside the
+/// indicator and on its own, where it is as wide as the floating window on
+/// Windows.
 const LIVE_CHARS: i32 = 44;
+const FLOATING_LIVE_CHARS: i32 = 56;
 /// How long a message may grow before it is cut off, in characters.
 const MESSAGE_CHARS: i32 = 60;
 /// How long a workflow or model name may grow, in characters.
@@ -189,6 +195,12 @@ window.tw-overlay { background: none; }
 .tw-live-text {
   font-size: 13px;
   color: rgba(255, 255, 255, 0.92);
+}
+
+.tw-live-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .tw-notice progressbar trough {
@@ -595,17 +607,26 @@ impl NoticeCard {
     }
 }
 
-/// The card with the text of a dictation so far, beside the indicator.
+/// The card with the text of a dictation so far, beside the indicator or on
+/// its own.
 struct LiveCard {
     window: gtk::Window,
     card: gtk::Box,
+    title: gtk::Label,
     text: gtk::Label,
     /// See [`track_screen`].
     screen: Rc<RefCell<Option<gdk::Monitor>>>,
+    look: Cell<LiveLook>,
 }
 
 impl LiveCard {
     fn new() -> Self {
+        let title = gtk::Label::builder()
+            .css_classes(["tw-live-title"])
+            .xalign(0.0)
+            .margin_bottom(4)
+            .visible(false)
+            .build();
         let text = gtk::Label::builder()
             .css_classes(["tw-live-text"])
             .xalign(0.0)
@@ -622,14 +643,34 @@ impl LiveCard {
             .margin_start(SHADOW_ROOM)
             .margin_end(SHADOW_ROOM)
             .build();
+        card.append(&title);
         card.append(&text);
         let window = layer_window("typewhisper-live-text", &card);
         let screen = track_screen(&window);
         Self {
             window,
             card,
+            title,
             text,
             screen,
+            look: Cell::new(LiveLook::default()),
+        }
+    }
+
+    /// A card of its own, apart from the indicator.
+    fn floating(&self) -> bool {
+        self.look.get().placement == Placement::Floating
+    }
+
+    /// The layout the card is anchored by when it is on its own: the
+    /// indicator's screen, at its own position.
+    fn floating_layout(&self, indicator: &Layout) -> Layout {
+        let (edge, alignment) = self.look.get().floating();
+        Layout {
+            style: Style::Standard,
+            edge,
+            alignment,
+            ..*indicator
         }
     }
 
@@ -827,12 +868,13 @@ impl Overlay {
     }
 
     /// Shows the text of the running dictation so far beside the indicator,
-    /// on its screen; empty text hides it. The card keeps the text while the
-    /// indicator is away, and comes back with it.
+    /// on its screen, or in its card of its own; empty text hides it. Beside
+    /// the indicator, the card keeps the text while the indicator is away,
+    /// and comes back with it.
     pub fn set_live_text(&self, text: &str) {
         let live = &self.live;
         live.text.set_label(text);
-        if !live_card_shows(self.window.is_visible(), text) || !has_screens() {
+        if !self.live_shows(self.window.is_visible(), text) || !has_screens() {
             live.window.set_visible(false);
         } else if !live.window.is_visible() {
             let monitor = self.indicator_monitor().or_else(|| self.layout_monitor());
@@ -840,6 +882,39 @@ impl Overlay {
         }
         // Once the card shows, so that the notice card goes below it.
         self.place_notice();
+    }
+
+    /// Takes how the text so far shows: its size, and beside the indicator
+    /// or on its own with `title`.
+    pub fn set_live_look(&self, look: &LiveLook, title: &str) {
+        let live = &self.live;
+        live.look.set(*look);
+        let floating = live.floating();
+        live.title.set_label(title);
+        live.title.set_visible(floating);
+        let width = if floating {
+            FLOATING_LIVE_CHARS
+        } else {
+            LIVE_CHARS
+        };
+        live.text.set_width_chars(width);
+        live.text.set_max_width_chars(width);
+        let attributes = gtk::pango::AttrList::new();
+        attributes.insert(gtk::pango::AttrSize::new_size_absolute(
+            look.font_size() as i32 * gtk::pango::SCALE,
+        ));
+        live.text.set_attributes(Some(&attributes));
+        self.place_notice();
+    }
+
+    /// Whether the card with the text so far shows: beside the indicator
+    /// while it shows and the text is there, on its own while the text is.
+    fn live_shows(&self, indicator: bool, text: &str) -> bool {
+        if self.live.floating() {
+            !text.is_empty()
+        } else {
+            live_card_shows(indicator, text)
+        }
     }
 
     /// The output the compositor counts as primary, by its connector name.
@@ -896,7 +971,7 @@ impl Overlay {
         let monitor = self.layout_monitor();
         // The card comes back with the indicator, as after the compositor
         // closed both on a screen that went away.
-        let live = live_card_shows(show || self.window.is_visible(), &self.live.text.label());
+        let live = self.live_shows(show || self.window.is_visible(), &self.live.text.label());
         for (window, screen, show) in [
             (&self.window, &self.screen, show),
             (&self.notice.window, &self.notice.screen, false),
@@ -948,15 +1023,19 @@ impl Overlay {
         // A new state ends a warning; the app sends it again if it lasts.
         self.warning.borrow_mut().clear();
         self.wanted.set(state != "idle");
+        // The card of its own comes and goes with its text alone.
+        let attached = !self.live.floating();
         if state == "idle" {
             self.window.set_visible(false);
-            self.live.text.set_label("");
-            self.live.window.set_visible(false);
+            if attached {
+                self.live.text.set_label("");
+                self.live.window.set_visible(false);
+            }
             self.place_notice();
             return;
         }
         let began = begins_dictation(&self.shown.borrow().0, state);
-        if began {
+        if began && attached {
             // No text of the last dictation comes back with the indicator.
             self.live.text.set_label("");
             self.live.window.set_visible(false);
@@ -1145,7 +1224,9 @@ impl Overlay {
     }
 
     /// Keeps the card with the text so far and the notice card beside the
-    /// indicator while it shows, without covering it or each other.
+    /// indicator while it shows, without covering it or each other. The card
+    /// on its own sits at its own position, and beside the indicator only
+    /// where the user put both at the same place.
     fn place_notice(&self) {
         let layout = self.layout.get();
         let mut offset = if self.window.is_visible() {
@@ -1159,8 +1240,14 @@ impl Overlay {
         } else {
             0
         };
-        anchor(&self.live.window, &layout, offset);
-        if self.live.window.is_visible() {
+        let place = self.live.look.get().floating();
+        let together = !self.live.floating() || place == (layout.edge, layout.alignment);
+        if together {
+            anchor(&self.live.window, &layout, offset);
+        } else {
+            anchor(&self.live.window, &self.live.floating_layout(&layout), 0);
+        }
+        if together && self.live.window.is_visible() {
             offset += self.live.height() + NOTICE_GAP;
         }
         anchor(&self.notice.window, &layout, offset);
