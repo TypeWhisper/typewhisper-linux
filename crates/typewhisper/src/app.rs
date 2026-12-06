@@ -2408,7 +2408,7 @@ fn show_status_menu(app: &Rc<App>) {
         app,
         move || escape_pressed(&app)
     ));
-    // The extension also takes Esc, once it says that it can.
+    // The extension also takes Esc and Enter, once it says that it can.
     bridge.watch_extension(glib::clone!(
         #[weak]
         app,
@@ -2422,6 +2422,9 @@ fn show_status_menu(app: &Rc<App>) {
             app.show_tray(!shown);
             app.refresh_escape_note();
             app.refresh_cancel_key();
+            // A recording that began without the extension takes Enter
+            // through it as soon as it comes.
+            submit_key::refresh(&app);
             setup::refresh_extension(&app);
             appearance::extension_changed(&app);
         }
