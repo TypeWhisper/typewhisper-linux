@@ -294,8 +294,7 @@ fn handle(app: &Rc<App>, request: Request) {
         }
         Request::Transcribe(path) => transcribe(app, &path),
         Request::Rename(path, name) => {
-            rename(app, &path, &name);
-            refresh_library(app);
+            glib::spawn_future_local(rename(Rc::clone(app), path, name));
         }
         Request::Trash(path) => {
             glib::spawn_future_local(trash(Rc::clone(app), path));
@@ -317,7 +316,9 @@ fn handle(app: &Rc<App>, request: Request) {
             }
             refresh_library(app);
         }
-        Request::OpenFolder => open_folder(app),
+        Request::OpenFolder => {
+            glib::spawn_future_local(open_folder(Rc::clone(app)));
+        }
     }
     show_library(app);
     refresh_player(app);
@@ -920,13 +921,21 @@ fn play(app: &Rc<App>, path: PathBuf) {
     ensure_timer(app);
 }
 
-fn rename(app: &App, path: &Path, name: &str) {
-    match recorder::rename(path, name, &files::paths(app)) {
-        Ok(renamed) => moved(app, path, &renamed),
+/// Renames the recording at `path` on a worker, as a folder that does not
+/// answer would hold up the window, and then follows it to its new name.
+async fn rename(app: Rc<App>, path: PathBuf, name: String) {
+    let held = files::paths(&app);
+    let from = path.clone();
+    let renaming = gio::spawn_blocking(move || recorder::rename(&from, &name, &held));
+    let Ok(result) = renaming.await else {
+        return;
+    };
+    match result {
+        Ok(renamed) => moved(&app, &path, &renamed),
         Err(failed) => match failed.moved_to {
             // It could not keep its name either and went to a free one.
             Some(kept) => {
-                moved(app, path, &kept);
+                moved(&app, &path, &kept);
                 let name = kept
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -942,6 +951,7 @@ fn rename(app: &App, path: &Path, name: &str) {
             )),
         },
     }
+    refresh_library(&app);
 }
 
 /// The recording at `from` is at `to` now: the player reads the same file
@@ -1020,9 +1030,16 @@ fn show_in_folder(app: &App, path: &Path) {
     );
 }
 
-fn open_folder(app: &App) {
-    let (folder, _) = folder(app);
-    if let Err(error) = std::fs::create_dir_all(&folder) {
+/// Makes the folder on a worker, as one that does not answer would hold up
+/// the window, and then opens it.
+async fn open_folder(app: Rc<App>) {
+    let (folder, _) = folder(&app);
+    let made = folder.clone();
+    let making = gio::spawn_blocking(move || std::fs::create_dir_all(&made));
+    let Ok(made) = making.await else {
+        return;
+    };
+    if let Err(error) = made {
         app.notice(&tr_with(
             "The folder could not be opened: {error}",
             &[("error", &error.to_string())],
