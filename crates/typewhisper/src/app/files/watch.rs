@@ -740,11 +740,11 @@ async fn transcribe(
         }
     };
     answer.correct(|texts| vocabulary::correct(app, texts));
-    write(app, spec, path, name, &answer, duration)
+    write(app, spec, path, name, &answer, duration).await
 }
 
 /// Writes the transcript to the output folder, or to the watched one.
-fn write(
+async fn write(
     app: &App,
     spec: &Spec,
     path: &Path,
@@ -777,13 +777,21 @@ fn write(
     let Some(content) = transcript_export::content(&transcript, format) else {
         return Outcome::Failed(tr("No text found"));
     };
-    let base = transcript_export::base_name(name);
-    match transcript_export::write_new_file(&content, &folder, base, format.extension()) {
-        Ok(written) => Outcome::Done(written),
-        Err(error) => Outcome::Failed(tr_with(
+    let base = transcript_export::base_name(name).to_owned();
+    let extension = format.extension();
+    // A network folder may be slow to write to; the window goes on
+    // meanwhile.
+    let written = gio::spawn_blocking(move || {
+        transcript_export::write_new_file(&content, &folder, &base, extension)
+    })
+    .await;
+    match written {
+        Ok(Ok(written)) => Outcome::Done(written),
+        Ok(Err(error)) => Outcome::Failed(tr_with(
             "The transcript could not be saved: {error}",
             &[("error", &error.to_string())],
         )),
+        Err(_) => Outcome::Failed(tr("The transcript could not be saved.")),
     }
 }
 
@@ -805,6 +813,11 @@ async fn delete_source(app: &App, path: &Path, version: Version) {
     if let Err(error) = &result
         && error.matches(gio::IOErrorEnum::NotSupported)
     {
+        // Another program may have put a new file there meanwhile, which
+        // must stay.
+        if Version::read(path) != Some(version) {
+            return;
+        }
         result = file.delete_future(glib::Priority::DEFAULT).await;
     }
     if let Err(error) = result {
