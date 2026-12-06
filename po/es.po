@@ -973,6 +973,38 @@ msgstr "Amable"
 msgid "Professional"
 msgstr "Profesional"
 
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
+msgid "Never"
+msgstr "Nunca"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "When I say “press enter”"
+msgstr "Cuando digo “press enter”"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr "Siempre"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "When I press Enter during dictation"
+msgstr "Cuando presiono Intro durante el dictado"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "TypeWhisper only inserts the dictated text."
+msgstr "TypeWhisper solo inserta el texto dictado."
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Presses Enter when the dictation ends with “press enter” or “press return”."
+msgstr "Presiona Intro cuando el dictado termina con “press enter” o “press return”."
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Presses Enter after every inserted dictation."
+msgstr "Presiona Intro después de cada dictado insertado."
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Not available on Linux yet. Dictations are inserted without pressing Enter."
+msgstr "Todavía no está disponible en Linux. Los dictados se insertan sin presionar Intro."
+
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Auto-Detect"
 msgstr "Detección automática"
@@ -1073,6 +1105,10 @@ msgstr "Formato de salida"
 msgid "None"
 msgstr "Ninguno"
 
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Press Enter after inserting"
+msgstr "Presionar Intro después de insertar"
+
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictation.rs
 msgid "Output"
 msgstr "Salida"
@@ -1084,10 +1120,6 @@ msgstr "Detección automática pide código en terminales y editores de código,
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/microphone.rs
 msgid "Manual"
 msgstr "Manual"
-
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/dictation.rs
-msgid "Always"
-msgstr "Siempre"
 
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/snippets.rs
 msgid "Trigger"
@@ -1112,6 +1144,22 @@ msgstr "Apps excluidas"
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Runs in every app except these."
 msgstr "Se ejecuta en todas las apps excepto en estas."
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Use a Hotkey"
+msgstr "Usar un atajo de teclado"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Keys"
+msgstr "Teclas"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/setup_wizard.rs
+msgid "Hotkey"
+msgstr "Atajo de teclado"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Starts a dictation through this workflow in any app. A short press toggles, holding records until you let go."
+msgstr "Inicia un dictado con este flujo de trabajo en cualquier app. Una presión corta alterna; si mantienes presionado, graba hasta que sueltes."
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Run Test"
@@ -1166,8 +1214,8 @@ msgid "Not set up on this computer."
 msgstr "No está configurado en este equipo."
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "Please select at least one app."
-msgstr "Selecciona al menos una app."
+msgid "Please select at least one app or use a hotkey."
+msgstr "Selecciona al menos una app o usa un atajo de teclado."
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Translation workflows need a target language."
@@ -1199,6 +1247,16 @@ msgstr "{name} se ejecuta como {template} solo en sitios web, algo que Linux tod
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} when you dictate with its hotkey."
+msgstr "{name} se ejecutará como {template} cuando dictes con su atajo de teclado."
+
+#. Leave {apps} and {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} in {apps} and when you dictate with its hotkey."
+msgstr "{name} se ejecutará como {template} en {apps} y cuando dictes con su atajo de teclado."
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "{name} runs as {template} once you select apps."
 msgstr "{name} se ejecutará como {template} cuando selecciones apps."
 
@@ -1224,12 +1282,24 @@ msgid "It runs only on its websites from macOS, also in the apps you select. Lin
 msgstr "Solo se ejecuta en sus sitios web de macOS, también en las apps que selecciones. Linux todavía no admite sitios web, así que aquí no se ejecuta."
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
-msgstr "Los atajos que este flujo de trabajo trae de macOS se conservan, pero Linux todavía no los usa."
+msgid "Its hotkey from macOS runs it on the selected text, which Linux does not support yet. The hotkey is kept."
+msgstr "Su atajo de teclado de macOS lo ejecuta sobre el texto seleccionado, algo que Linux todavía no admite. El atajo se conserva."
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Hide Prompt"
 msgstr "Ocultar prompt"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Assigned in the desktop's dialog after saving"
+msgstr "Se asigna en el diálogo del escritorio después de guardar"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
+msgid "Change…"
+msgstr "Cambiar…"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
+msgid "Set Up"
+msgstr "Configurar"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Result"
@@ -1254,6 +1324,11 @@ msgstr "Seguir editando"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard"
 msgstr "Descartar"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/workflow_hotkeys.rs
+msgid "The workflow “{name}” is turned off."
+msgstr "El flujo de trabajo «{name}» está desactivado."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/workflows.rs
@@ -1328,6 +1403,19 @@ msgstr "Transcribe e inserta sin modelo de lenguaje."
 msgid "Start with a flexible workflow draft."
 msgstr "Empieza con un borrador flexible de flujo de trabajo."
 
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey for selected text, not supported on Linux yet"
+msgstr "Atajo de teclado para texto seleccionado, todavía no compatible con Linux"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey without a key yet"
+msgstr "Atajo de teclado todavía sin tecla"
+
+#. Leave {keys} as it is.
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey {keys}"
+msgstr "Atajo de teclado {keys}"
+
 #. Leave {apps} as it is.
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Always, except in {apps}"
@@ -1340,10 +1428,6 @@ msgstr "Sitios web, todavía no compatible con Linux"
 #: crates/typewhisper/src/app/workflows.rs
 msgid "No apps selected yet"
 msgstr "Todavía no hay apps seleccionadas"
-
-#: crates/typewhisper/src/app/workflows.rs
-msgid "Hotkey, not supported on Linux yet"
-msgstr "Atajo, todavía no compatible con Linux"
 
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Delete Workflow?"
@@ -1796,10 +1880,6 @@ msgstr "General"
 msgid "{model} (English)"
 msgstr "{model} (inglés)"
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
-msgid "Never"
-msgstr "Nunca"
-
 #: crates/typewhisper/src/engine_setup.rs
 msgid "Immediate"
 msgstr "Inmediato"
@@ -2038,10 +2118,6 @@ msgstr "Inserta tu última transcripción en la app activa."
 msgid "Cancel dictation with Esc while it runs"
 msgstr "Cancelar el dictado en curso con Esc"
 
-#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
-msgid "Set Up"
-msgstr "Configurar"
-
 #. Leave {error} as it is.
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Not set: {error}"
@@ -2088,6 +2164,11 @@ msgstr "Las teclas llegan a otras apps hasta que se reanuden los atajos."
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Resume"
 msgstr "Reanudar"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Dictate with workflow “{name}”"
+msgstr "Dictar con el flujo de trabajo «{name}»"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "No key"
@@ -4043,10 +4124,6 @@ msgstr "Ver todo el historial"
 msgid "Recent Transcriptions"
 msgstr "Transcripciones recientes"
 
-#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
-msgid "Change…"
-msgstr "Cambiar…"
-
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
 msgid "Hotkeys"
 msgstr "Atajos de teclado"
@@ -4054,6 +4131,14 @@ msgstr "Atajos de teclado"
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
 msgid "The keys are assigned in the desktop's settings."
 msgstr "Las teclas se asignan en los ajustes del escritorio."
+
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "Flujos de trabajo"
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Each starts a dictation through its workflow. Turn a workflow's hotkey on in its trigger."
+msgstr "Cada uno inicia un dictado con su flujo de trabajo. Activa el atajo de teclado de un flujo de trabajo en su activador."
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/pages/job.rs
@@ -4866,10 +4951,6 @@ msgstr "Gráfico de actividad, {metric}, {total} en total, máximo de {peak} el 
 msgid "{days}d"
 msgstr "{days} d"
 
-#: crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "Flujos de trabajo"
-
 #: crates/typewhisper/src/pages/workflows.rs
 msgid "After a dictation, the first enabled workflow for the app in front runs, else the first one that runs always."
 msgstr "Después de un dictado se ejecuta el primer flujo de trabajo activado para la app en primer plano; si no hay, el primero que se ejecuta siempre."
@@ -5155,10 +5236,6 @@ msgstr "El plugin compatible con OpenAI se detuvo: {error}"
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Welcome"
 msgstr "Bienvenida"
-
-#: crates/typewhisper/src/setup_wizard.rs
-msgid "Hotkey"
-msgstr "Atajo de teclado"
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Finish"

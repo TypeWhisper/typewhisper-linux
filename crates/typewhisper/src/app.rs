@@ -20,6 +20,7 @@ mod text_processing;
 mod usage;
 mod vocabulary;
 mod workflow_editor;
+mod workflow_hotkeys;
 mod workflows;
 
 use std::cell::{Cell, RefCell};
@@ -645,18 +646,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
         shortcut.button.connect_clicked(glib::clone!(
             #[strong]
             app,
-            move |_| {
-                // The same button sets up and resumes, as its notice says.
-                let list = {
-                    let hotkeys = app.hotkeys.borrow();
-                    if hotkeys.is_paused() {
-                        hotkeys.resume_list()
-                    } else {
-                        hotkeys.setup_list()
-                    }
-                };
-                glib::spawn_future_local(bind_hotkeys(Rc::clone(&app), list));
-            }
+            move |_| set_up_hotkeys(&app)
         ));
     }
     app.ui.hotkeys.change.connect_clicked(glib::clone!(
@@ -1488,6 +1478,7 @@ impl App {
             hotkeys.can_configure() && !self.configuring.get(),
         );
         drop(hotkeys);
+        workflow_hotkeys::refresh(self);
         self.refresh_hero();
     }
 
@@ -2127,6 +2118,8 @@ impl App {
         self.refresh_cancel_key();
         microphone::refresh_test(self);
         preroll::refresh(self);
+        // A change of the workflows' shortcuts waits for the recording.
+        workflow_hotkeys::sync(self);
     }
 
     /// Picks the one thing the status card says: an activity first, then the
@@ -2494,6 +2487,20 @@ fn toggle_dictation(app: &Rc<App>) {
     }
 }
 
+/// "Set Up" or "Resume": binds every hotkey, which shows the desktop's
+/// dialog, or resumes the paused ones, as the notice says.
+fn set_up_hotkeys(app: &Rc<App>) {
+    let list = {
+        let hotkeys = app.hotkeys.borrow();
+        if hotkeys.is_paused() {
+            hotkeys.resume_list()
+        } else {
+            hotkeys.setup_list()
+        }
+    };
+    glib::spawn_future_local(bind_hotkeys(Rc::clone(app), list));
+}
+
 /// Pauses the dictation hotkeys, or resumes them: pausing closes the portal
 /// session, so every TypeWhisper key reaches the other apps again; resuming
 /// binds the same list, which needs no dialog.
@@ -2762,7 +2769,7 @@ async fn insert_text(
         return Err(tr("No connection to the desktop portals."));
     };
     let target = paste_target(app).await;
-    paste(app, text, false, &inserter, target, None)
+    paste(app, text, false, false, &inserter, target, None)
         .await
         .map(drop)
 }
@@ -2770,11 +2777,13 @@ async fn insert_text(
 /// Pastes, copies or shows a dictation's text, as the output settings from
 /// the start of its recording and since say. `original` is where a locked
 /// paste must still have the focus, while it is looked up. Text
-/// `as_written` is pasted without app-aware formatting.
+/// `as_written` is pasted without app-aware formatting, and with
+/// `then_enter` Return follows a paste, as the workflow asks.
 async fn deliver(
     app: &Rc<App>,
     text: &str,
     as_written: bool,
+    then_enter: bool,
     inserter: Option<Rc<TextInserter>>,
     at_start: Preferences,
     original: Option<glib::JoinHandle<Target>>,
@@ -2809,7 +2818,17 @@ async fn deliver(
                 None
             };
             Ok(
-                match paste(app, text, as_written, &inserter, target, original.as_ref()).await? {
+                match paste(
+                    app,
+                    text,
+                    as_written,
+                    then_enter,
+                    &inserter,
+                    target,
+                    original.as_ref(),
+                )
+                .await?
+                {
                     Paste::Sent => Delivered::Inserted,
                     Paste::Withheld => Delivered::Review(ReviewReason::PasteBlocked),
                 },
@@ -2837,13 +2856,14 @@ async fn deliver(
 
 /// Pastes `text` where `target` says: fitted to the text around the cursor,
 /// unless `as_written`, with the paste keys of a terminal where one has the
-/// focus. With `locked_to`, the field or window must still have the focus
-/// right before the paste keys go down, after the desktop's approval, which
-/// may have waited for the user.
+/// focus, and with `then_enter` Return after it. With `locked_to`, the field
+/// or window must still have the focus right before the paste keys go down,
+/// after the desktop's approval, which may have waited for the user.
 async fn paste(
     app: &Rc<App>,
     text: &str,
     as_written: bool,
+    then_enter: bool,
     inserter: &TextInserter,
     target: PasteTarget,
     locked_to: Option<&Target>,
@@ -2889,11 +2909,11 @@ async fn paste(
         Some(original) => {
             let still_there = async || output::may_paste(original, &current_target(app).await);
             inserter
-                .insert_checked(&formatted, preserve, keys, input, still_there)
+                .insert_checked(&formatted, preserve, keys, input, then_enter, still_there)
                 .await
         }
         None => inserter
-            .insert(&formatted, preserve, keys, input)
+            .insert(&formatted, preserve, keys, input, then_enter)
             .await
             .map(|()| Paste::Sent),
     };
@@ -3514,7 +3534,7 @@ async fn connect_focused_field(app: Rc<App>, session: zbus::Connection) {
 /// desktop shows its dialog for shortcuts it does not know yet. When the
 /// user closes it on GNOME, the session has no shortcuts at all, so the last
 /// list that bound binds again, without a dialog.
-async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
+async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
     let Some(connection) = app.state.borrow().connection.clone() else {
         return;
     };
@@ -3537,7 +3557,8 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
     }
     let mut list = list;
     loop {
-        match ShortcutSession::bind(&connection, &hotkeys::new_bindings(&list)).await {
+        let bindings = app.hotkeys.borrow().new_bindings(&list);
+        match ShortcutSession::bind(&connection, &bindings).await {
             Ok((session, bindings, signals)) => {
                 let configurable = session.can_configure();
                 {
@@ -3573,17 +3594,21 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<Hotkey>) {
     {
         open_escape_session(&app);
     }
+    // The workflows may have changed while the desktop's dialog was open.
+    workflow_hotkeys::sync(&app);
 }
 
 /// Carries out the hotkeys and follows key changes until the session closes.
 async fn hear_hotkeys(app: Rc<App>, mut signals: impl futures_util::Stream<Item = Signal> + Unpin) {
     while let Some(signal) = signals.next().await {
         match signal {
-            Signal::Key(id, event) => {
-                if let Some(action) = Hotkey::from_id(&id) {
-                    hotkey_event(&app, action, event);
+            Signal::Key(id, event) => match hotkeys::Id::parse(&id) {
+                Some(hotkeys::Id::Action(action)) => hotkey_event(&app, action, event),
+                Some(hotkeys::Id::Workflow(workflow)) => {
+                    workflow_hotkeys::pressed(&app, &workflow, event);
                 }
-            }
+                None => {}
+            },
             Signal::Changed(bindings) => note_keys(&app, &bindings),
         }
     }
@@ -4781,6 +4806,10 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
         let workflow_failed = processing.as_ref().is_some_and(|p| p.workflow_failed);
         // Code from a workflow goes in without app-aware formatting.
         let as_written = processing.as_ref().is_some_and(|p| p.as_written);
+        // When the workflow presses Enter after its text.
+        let auto_enter = processing
+            .as_ref()
+            .map(|p| (p.auto_enter, p.enter_requested));
         let raw = processing.as_ref().map(|p| p.raw.clone());
         // The snippets and corrections first: a correction that removes
         // every word leaves no speech, and the recording is kept as failed.
@@ -4831,9 +4860,19 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 );
                 app.state.borrow_mut().last_transcription = Some(text.clone());
                 app.refresh_status_menu();
-                deliver(&app, &text, as_written, inserter, output, target)
-                    .await
-                    .map(|delivered| (delivered, text))
+                let then_enter = auto_enter.is_some_and(|(mode, requested)| {
+                    tw_workflows::presses_enter_after_inserting(
+                        mode,
+                        requested,
+                        &text,
+                        workflow_failed,
+                    )
+                });
+                deliver(
+                    &app, &text, as_written, then_enter, inserter, output, target,
+                )
+                .await
+                .map(|delivered| (delivered, text))
             }
             Err(CallError::Failed(error)) => Err(error),
             Err(CallError::NeedsKey) => Err(needs_key),
@@ -5081,6 +5120,13 @@ async fn transcribe_dictation(
     };
     // The text runs through the steps with the settings and the engine of
     // the moment the model is ready.
+    let auto_enter = workflow
+        .and_then(|(destination, _)| {
+            let workflows = app.workflows.borrow();
+            workflows::for_dictation(&workflows, destination)
+                .map(|workflow| workflow.output.auto_enter_mode())
+        })
+        .unwrap_or(tw_workflows::AutoEnter::Never);
     let processing = Processing {
         options: text_processing::options(app),
         engine_id: app.engine().map(|e| e.manifest.id),
@@ -5091,9 +5137,12 @@ async fn transcribe_dictation(
         previewed: Vec::new(),
         workflow_failed: false,
         as_written: false,
+        auto_enter,
+        enter_requested: false,
     };
     let transcribed = gio::spawn_blocking(move || {
-        let heard = heard_with_rules(&plugin, &samples, &options, &source, &processing);
+        let mut processing = processing;
+        let heard = heard_with_rules(&plugin, &samples, &options, &source, &mut processing);
         (heard, processing)
     })
     .await;
@@ -5151,7 +5200,7 @@ fn heard_with_rules(
     samples: &[f32],
     options: &TranscriptionOptions,
     source: &Source,
-    processing: &Processing,
+    processing: &mut Processing,
 ) -> Result<(Heard, String), CallError> {
     let result = plugin
         .lock()
@@ -5164,8 +5213,11 @@ fn heard_with_rules(
     let (text, raw) = if text.is_empty() {
         (String::new(), String::new())
     } else {
+        // A spoken "press enter" comes off before the steps, as on macOS.
+        let request = tw_workflows::resolve_auto_enter(text, processing.auto_enter);
+        processing.enter_requested = request.press_enter;
         (
-            processing.rules(text, language),
+            processing.rules(&request.text, language),
             processing.raw(text, language),
         )
     };
@@ -5191,6 +5243,11 @@ struct Processing {
     workflow_failed: bool,
     /// The workflow's language model wrote code, which goes in as it is.
     as_written: bool,
+    /// When the workflow for the dictation presses Enter after its text.
+    auto_enter: tw_workflows::AutoEnter,
+    /// The dictation asked for Enter: it ended with a spoken "press enter",
+    /// which came off, or the workflow always presses it.
+    enter_requested: bool,
 }
 
 impl Processing {
@@ -5680,6 +5737,8 @@ mod tests {
             previewed: Vec::new(),
             workflow_failed: false,
             as_written: false,
+            auto_enter: tw_workflows::AutoEnter::Never,
+            enter_requested: false,
         };
         let english = processing("en");
         // Numbers, as macOS normalizes them where its engine answers.

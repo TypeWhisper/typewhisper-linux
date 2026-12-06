@@ -1,0 +1,146 @@
+//! Workflows with a hotkey of their own, as on macOS: each binds its own
+//! shortcut in the hotkeys' portal session, and a press starts a dictation
+//! through that workflow the way Hybrid does, a short press toggling and a
+//! hold recording until the release. The desktop keeps the keys and asks
+//! for them in its dialog, as for the app's other hotkeys.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
+use gtk::glib;
+use tw_platform::i18n::tr_with;
+use tw_platform::shortcuts::{Command, ShortcutEvent, Trigger};
+use tw_workflows::Workflows;
+
+use super::{
+    App, NOTHING_TO_PASTE_FEEDBACK, Phase, bind_hotkeys, start_recording, stop_recording,
+    workflow_editor, workflows,
+};
+use crate::hotkeys::{Id, Row, WorkflowShortcut};
+
+thread_local! {
+    /// The workflows were read, so that their hotkeys count.
+    static LOADED: Cell<bool> = const { Cell::new(false) };
+    /// The workflows' hotkeys as Hotkeys and Workflows show them, so that
+    /// they are drawn again only when they change.
+    static SHOWN: RefCell<Option<Vec<(String, String, Row)>>> = const { RefCell::new(None) };
+}
+
+/// The workflows whose hotkey starts a dictation, in the user's order. A
+/// workflow whose ID cannot name a shortcut has none.
+fn wanted(workflows: &Workflows) -> Vec<WorkflowShortcut> {
+    workflows
+        .all()
+        .iter()
+        .filter(|w| w.trigger.starts_dictation_by_shortcut() && Id::workflow(&w.id).is_some())
+        .map(|w| WorkflowShortcut {
+            id: w.id.clone(),
+            name: w.name.clone(),
+        })
+        .collect()
+}
+
+/// The workflows were read at the start.
+pub(super) fn start(app: &Rc<App>) {
+    LOADED.set(true);
+    sync(app);
+}
+
+/// The workflows changed, a bind ended or a recording did: the hotkeys take
+/// the workflows' shortcuts, and the open session binds again when it lacks
+/// one, has one of a workflow that is gone, or a workflow got a new name.
+/// The desktop asks for the keys of new ones in its dialog. Not while a
+/// recording runs, whose held key's release the session must hear.
+pub(super) fn sync(app: &Rc<App>) {
+    if !LOADED.get() {
+        return;
+    }
+    let list = wanted(&app.workflows.borrow());
+    let (changed, rebind) = {
+        let mut hotkeys = app.hotkeys.borrow_mut();
+        let before = hotkeys.stored().clone();
+        hotkeys.set_workflows(list);
+        (*hotkeys.stored() != before, hotkeys.needs_rebind())
+    };
+    if changed {
+        app.save_hotkeys();
+    }
+    if rebind && !app.rebind_would_cut_recording() {
+        let list = app.hotkeys.borrow().target_list();
+        glib::spawn_future_local(bind_hotkeys(Rc::clone(app), list));
+    }
+    refresh(app);
+}
+
+/// The hotkey of the workflow with the ID `workflow` went down or up. Like
+/// any dictation hotkey, a press ends the recording that runs. A workflow
+/// that is turned off starts nothing, and the indicator says why.
+pub(super) fn pressed(app: &Rc<App>, workflow: &str, event: ShortcutEvent) {
+    let recording = app.state.borrow().phase == Phase::Recording;
+    if event == ShortcutEvent::Pressed && !recording {
+        let found = app
+            .workflows
+            .borrow()
+            .get(workflow)
+            .filter(|w| w.trigger.starts_dictation_by_shortcut())
+            .map(|w| (w.is_enabled, w.name.clone()));
+        match found {
+            Some((true, _)) => {}
+            Some((false, name)) => {
+                app.indicator_feedback(
+                    "error",
+                    &tr_with("The workflow “{name}” is turned off.", &[("name", &name)]),
+                    NOTHING_TO_PASTE_FEEDBACK,
+                );
+                return;
+            }
+            // Removed, or its hotkey turned off, before the session bound
+            // again.
+            None => return,
+        }
+    }
+    let command = app.state.borrow_mut().interpreter.on_event(
+        Trigger::Hybrid,
+        event,
+        recording,
+        Instant::now(),
+    );
+    match command {
+        Some(Command::Start) => {
+            let _ = start_recording(app, Some(workflow.to_owned()));
+        }
+        Some(Command::Stop) => stop_recording(Rc::clone(app), false),
+        None => {}
+    }
+}
+
+/// Shows the workflows' hotkeys on Hotkeys, in the list of workflows and in
+/// the editor.
+pub(super) fn refresh(app: &App) {
+    let shown: Vec<(String, String, Row)> = {
+        let hotkeys = app.hotkeys.borrow();
+        hotkeys
+            .workflows()
+            .iter()
+            .map(|w| (w.id.clone(), w.name.clone(), hotkeys.workflow_row(&w.id)))
+            .collect()
+    };
+    let changed = SHOWN.with_borrow_mut(|last| {
+        let changed = last.as_ref() != Some(&shown);
+        if changed {
+            *last = Some(shown.clone());
+        }
+        changed
+    });
+    if changed {
+        app.ui.hotkeys.show_workflows(
+            shown
+                .into_iter()
+                .map(|(_, name, row)| (name, row))
+                .collect(),
+        );
+        workflows::refresh(app);
+    }
+    workflow_editor::hotkeys_changed(app);
+}

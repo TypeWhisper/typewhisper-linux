@@ -970,6 +970,38 @@ msgstr "友好"
 msgid "Professional"
 msgstr "专业"
 
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
+msgid "Never"
+msgstr "从不"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "When I say “press enter”"
+msgstr "当我说“press enter”时"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/dictation.rs
+msgid "Always"
+msgstr "始终"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "When I press Enter during dictation"
+msgstr "当我在听写期间按下 Enter 时"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "TypeWhisper only inserts the dictated text."
+msgstr "TypeWhisper 仅插入听写文本。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Presses Enter when the dictation ends with “press enter” or “press return”."
+msgstr "当听写以“press enter”或“press return”结尾时按下 Enter。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Presses Enter after every inserted dictation."
+msgstr "每次插入听写文本后都按下 Enter。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Not available on Linux yet. Dictations are inserted without pressing Enter."
+msgstr "Linux 暂不支持。听写内容插入后不会按下 Enter。"
+
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Auto-Detect"
 msgstr "自动检测"
@@ -1070,6 +1102,10 @@ msgstr "输出格式"
 msgid "None"
 msgstr "无"
 
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Press Enter after inserting"
+msgstr "插入后按下 Enter"
+
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/dictation.rs
 msgid "Output"
 msgstr "输出"
@@ -1081,10 +1117,6 @@ msgstr "自动检测会在终端和代码编辑器中要求代码，在 Markdown
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/microphone.rs
 msgid "Manual"
 msgstr "手动"
-
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app/workflows.rs crates/typewhisper/src/pages/dictation.rs
-msgid "Always"
-msgstr "始终"
 
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/snippets.rs
 msgid "Trigger"
@@ -1109,6 +1141,22 @@ msgstr "排除的应用"
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Runs in every app except these."
 msgstr "在除这些以外的所有应用中运行。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Use a Hotkey"
+msgstr "使用快捷键"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Keys"
+msgstr "按键"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/setup_wizard.rs
+msgid "Hotkey"
+msgstr "快捷键"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Starts a dictation through this workflow in any app. A short press toggles, holding records until you let go."
+msgstr "在任意应用中通过此工作流开始听写。短按切换，按住则一直录音直到松开。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Run Test"
@@ -1163,8 +1211,8 @@ msgid "Not set up on this computer."
 msgstr "此电脑上尚未设置。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "Please select at least one app."
-msgstr "请至少选择一个应用。"
+msgid "Please select at least one app or use a hotkey."
+msgstr "请至少选择一个应用，或使用快捷键。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Translation workflows need a target language."
@@ -1196,6 +1244,16 @@ msgstr "{name} 仅在网站上作为 {template} 运行，Linux 暂不支持网�
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} when you dictate with its hotkey."
+msgstr "使用其快捷键听写时，{name} 将作为 {template} 运行。"
+
+#. Leave {apps} and {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} in {apps} and when you dictate with its hotkey."
+msgstr "在 {apps} 中以及使用其快捷键听写时，{name} 将作为 {template} 运行。"
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "{name} runs as {template} once you select apps."
 msgstr "选择应用后，{name} 将作为 {template} 运行。"
 
@@ -1221,12 +1279,24 @@ msgid "It runs only on its websites from macOS, also in the apps you select. Lin
 msgstr "它仅在来自 macOS 的网站上运行，在你选择的应用中也是如此。Linux 暂不支持网站，因此它不会在此运行。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet."
-msgstr "此工作流来自 macOS 的快捷键会被保留，但 Linux 暂不使用它们。"
+msgid "Its hotkey from macOS runs it on the selected text, which Linux does not support yet. The hotkey is kept."
+msgstr "它来自 macOS 的快捷键会对所选文本运行，Linux 暂不支持。该快捷键会保留。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Hide Prompt"
 msgstr "隐藏提示词"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Assigned in the desktop's dialog after saving"
+msgstr "保存后在桌面的对话框中分配"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
+msgid "Change…"
+msgstr "更改…"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
+msgid "Set Up"
+msgstr "设置"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Result"
@@ -1251,6 +1321,11 @@ msgstr "继续编辑"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard"
 msgstr "放弃"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/workflow_hotkeys.rs
+msgid "The workflow “{name}” is turned off."
+msgstr "工作流“{name}”已关闭。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/workflows.rs
@@ -1325,6 +1400,19 @@ msgstr "转录并插入，不使用语言模型。"
 msgid "Start with a flexible workflow draft."
 msgstr "从可灵活调整的工作流草稿开始。"
 
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey for selected text, not supported on Linux yet"
+msgstr "用于所选文本的快捷键（Linux 暂不支持）"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey without a key yet"
+msgstr "快捷键（尚未分配按键）"
+
+#. Leave {keys} as it is.
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey {keys}"
+msgstr "快捷键 {keys}"
+
 #. Leave {apps} as it is.
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Always, except in {apps}"
@@ -1337,10 +1425,6 @@ msgstr "网站（Linux 暂不支持）"
 #: crates/typewhisper/src/app/workflows.rs
 msgid "No apps selected yet"
 msgstr "尚未选择应用"
-
-#: crates/typewhisper/src/app/workflows.rs
-msgid "Hotkey, not supported on Linux yet"
-msgstr "快捷键（Linux 暂不支持）"
 
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Delete Workflow?"
@@ -1793,10 +1877,6 @@ msgstr "通用"
 msgid "{model} (English)"
 msgstr "{model}（英语）"
 
-#: crates/typewhisper/src/engine_setup.rs crates/typewhisper/src/indicator.rs crates/typewhisper/src/recovery.rs
-msgid "Never"
-msgstr "从不"
-
 #: crates/typewhisper/src/engine_setup.rs
 msgid "Immediate"
 msgstr "立即"
@@ -2035,10 +2115,6 @@ msgstr "将最近一次转录插入当前应用。"
 msgid "Cancel dictation with Esc while it runs"
 msgstr "用 Esc 取消正在进行的听写"
 
-#: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
-msgid "Set Up"
-msgstr "设置"
-
 #. Leave {error} as it is.
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Not set: {error}"
@@ -2085,6 +2161,11 @@ msgstr "恢复快捷键之前，按键会传给其他应用。"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Resume"
 msgstr "恢复"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Dictate with workflow “{name}”"
+msgstr "使用工作流“{name}”听写"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "No key"
@@ -4040,10 +4121,6 @@ msgstr "查看全部历史记录"
 msgid "Recent Transcriptions"
 msgstr "最近转录"
 
-#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
-msgid "Change…"
-msgstr "更改…"
-
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/window.rs
 msgid "Hotkeys"
 msgstr "快捷键"
@@ -4051,6 +4128,14 @@ msgstr "快捷键"
 #: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/setup_wizard.rs
 msgid "The keys are assigned in the desktop's settings."
 msgstr "按键在桌面的设置中分配。"
+
+#: crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "工作流"
+
+#: crates/typewhisper/src/pages/hotkeys.rs
+msgid "Each starts a dictation through its workflow. Turn a workflow's hotkey on in its trigger."
+msgstr "每个快捷键都会通过对应的工作流开始听写。可在工作流的触发设置中开启其快捷键。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/pages/job.rs
@@ -4863,10 +4948,6 @@ msgstr "活动图表，{metric}，共 {total}，峰值 {peak}（{day}）。"
 msgid "{days}d"
 msgstr "{days}天"
 
-#: crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "工作流"
-
 #: crates/typewhisper/src/pages/workflows.rs
 msgid "After a dictation, the first enabled workflow for the app in front runs, else the first one that runs always."
 msgstr "听写后，会运行前台应用的第一个已启用工作流；如果没有，则运行第一个始终运行的工作流。"
@@ -5152,10 +5233,6 @@ msgstr "OpenAI 兼容插件已停止：{error}"
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Welcome"
 msgstr "欢迎"
-
-#: crates/typewhisper/src/setup_wizard.rs
-msgid "Hotkey"
-msgstr "快捷键"
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Finish"

@@ -1,6 +1,7 @@
-//! The hotkeys as the app keeps them: the actions it binds through the
-//! desktop's global shortcuts portal and the keys the desktop gave them,
-//! pausing them, Esc while a dictation runs, and cancelling.
+//! The hotkeys as the app keeps them: the actions and workflow shortcuts it
+//! binds through the desktop's global shortcuts portal and the keys the
+//! desktop gave them, pausing them, Esc while a dictation runs, and
+//! cancelling.
 //!
 //! Nothing here touches GTK or the bus, so the tests can play the flows.
 
@@ -105,16 +106,56 @@ impl Action {
     }
 }
 
-/// The shortcuts to bind for `actions`.
-pub fn new_bindings(actions: &[Action]) -> Vec<NewBinding> {
-    actions
-        .iter()
-        .map(|action| NewBinding {
-            id: action.id().to_owned(),
-            description: tr(action.description()),
-            trigger: action.preferred_trigger(),
-        })
-        .collect()
+/// A shortcut of the session: an action, or a workflow's own, which starts
+/// a dictation through that workflow.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Id {
+    Action(Action),
+    /// By the workflow's ID.
+    Workflow(String),
+}
+
+const WORKFLOW_PREFIX: &str = "workflow-";
+
+impl Id {
+    /// The shortcut of the workflow with this ID, if the ID can name one:
+    /// the desktops keep the IDs in their settings files, so only ASCII
+    /// letters, digits, `-` and `_` go, as in the UUIDs both apps give.
+    pub fn workflow(id: &str) -> Option<Self> {
+        let fits = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        fits.then(|| Id::Workflow(id.to_owned()))
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        Action::from_id(id)
+            .map(Id::Action)
+            .or_else(|| Self::workflow(id.strip_prefix(WORKFLOW_PREFIX)?))
+    }
+
+    /// The ID the portal knows the shortcut by.
+    pub fn portal_id(&self) -> String {
+        match self {
+            Id::Action(action) => action.id().to_owned(),
+            Id::Workflow(workflow) => format!("{WORKFLOW_PREFIX}{workflow}"),
+        }
+    }
+}
+
+impl From<Action> for Id {
+    fn from(action: Action) -> Self {
+        Id::Action(action)
+    }
+}
+
+/// A workflow with a shortcut of its own: its ID and name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowShortcut {
+    pub id: String,
+    pub name: String,
 }
 
 /// The ID of the one shortcut of the second session, which takes Esc while
@@ -134,12 +175,12 @@ pub fn escape_binding() -> NewBinding {
 /// folder. The keys themselves stay with the desktop.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stored {
-    /// The actions of the last session that bound, in order.
-    pub bound: Vec<Action>,
-    /// The actions the desktop's dialog has offered, added or not.
-    pub offered: Vec<Action>,
-    /// What the desktop showed last for each action's keys, by ID, so the
-    /// keys show while the hotkeys are paused.
+    /// The shortcuts of the last session that bound, in order.
+    pub bound: Vec<Id>,
+    /// The shortcuts the desktop's dialog has offered, added or not.
+    pub offered: Vec<Id>,
+    /// What the desktop showed last for each shortcut's keys, by portal
+    /// ID, so the keys show while the hotkeys are paused.
     pub keys: BTreeMap<String, String>,
 }
 
@@ -148,13 +189,13 @@ impl Stored {
         let Ok(value) = serde_json::from_str::<Value>(text) else {
             return Self::default();
         };
-        let actions = |key: &str| -> Vec<Action> {
+        let actions = |key: &str| -> Vec<Id> {
             value[key]
                 .as_array()
                 .map(|ids| {
                     ids.iter()
                         .filter_map(Value::as_str)
-                        .filter_map(Action::from_id)
+                        .filter_map(Id::parse)
                         .collect()
                 })
                 .unwrap_or_default()
@@ -177,14 +218,14 @@ impl Stored {
     /// The first version kept only a flag that its one shortcut was bound.
     pub fn from_first_version() -> Self {
         Self {
-            bound: vec![Action::Hybrid],
-            offered: vec![Action::Hybrid],
+            bound: vec![Action::Hybrid.into()],
+            offered: vec![Action::Hybrid.into()],
             keys: BTreeMap::new(),
         }
     }
 
     pub fn to_json(&self) -> String {
-        let ids = |actions: &[Action]| actions.iter().map(|a| a.id()).collect::<Vec<_>>();
+        let ids = |list: &[Id]| list.iter().map(Id::portal_id).collect::<Vec<_>>();
         json!({
             "bound": ids(&self.bound),
             "offered": ids(&self.offered),
@@ -322,6 +363,14 @@ pub struct Hotkeys {
     /// The keys that another app held when the session bound, in an X11
     /// session.
     taken: Vec<String>,
+    /// The workflows with a shortcut of their own, in the user's order.
+    workflows: Vec<WorkflowShortcut>,
+    /// The names the workflows' shortcuts were last bound with.
+    bound_names: BTreeMap<String, String>,
+    /// The shortcuts and descriptions of the last bind that began, so that
+    /// a change of the workflows binds once, also when the user closes the
+    /// desktop's dialog.
+    attempt: Vec<(String, String)>,
 }
 
 impl Hotkeys {
@@ -369,49 +418,134 @@ impl Hotkeys {
         self.paused || (self.open && !recording)
     }
 
-    /// What to bind at startup, if anything. A list that misses actions of
-    /// this version binds all of them, which shows the desktop's dialog;
-    /// once the dialog offered them, the last list that bound counts, so a
-    /// closed dialog does not come back at every start.
-    pub fn startup_list(&self) -> Option<Vec<Action>> {
+    /// Every shortcut this version has: the actions, then the workflows'.
+    fn wanted(&self) -> impl Iterator<Item = Id> + '_ {
+        Action::ALL.into_iter().map(Id::Action).chain(
+            self.workflows
+                .iter()
+                .map(|workflow| Id::Workflow(workflow.id.clone())),
+        )
+    }
+
+    /// The shortcuts to bind without asking about those the desktop's
+    /// dialog offered before and the user did not add: those that bound
+    /// last time and those never offered, such as the actions a new version
+    /// brings or a workflow's new shortcut. Those never offered show the
+    /// dialog.
+    pub fn target_list(&self) -> Vec<Id> {
+        self.wanted()
+            .filter(|id| self.stored.bound.contains(id) || !self.stored.offered.contains(id))
+            .collect()
+    }
+
+    /// What to bind at startup, if anything: the last list that bound with
+    /// what was added since, so a closed dialog does not come back at every
+    /// start.
+    pub fn startup_list(&self) -> Option<Vec<Id>> {
         if self.paused || self.stored.bound.is_empty() {
             return None;
         }
-        let offered_all = Action::ALL.iter().all(|a| self.stored.offered.contains(a));
-        Some(if offered_all {
-            self.stored.bound.clone()
-        } else {
-            Action::ALL.to_vec()
-        })
+        Some(self.target_list())
     }
 
-    /// The list that "Set Up" binds: every action.
-    pub fn setup_list(&self) -> Vec<Action> {
-        Action::ALL.to_vec()
+    /// The list that "Set Up" binds: every shortcut.
+    pub fn setup_list(&self) -> Vec<Id> {
+        self.wanted().collect()
     }
 
-    /// The list that resuming binds: the one that was paused, without a
-    /// dialog. A pause whose list is lost sets up again, as binding no
-    /// action would make the desktop forget every key.
-    pub fn resume_list(&self) -> Vec<Action> {
+    /// The list that resuming binds: the one that was paused, with the
+    /// workflows' changes since. A pause whose list is lost sets up again,
+    /// as binding no shortcut would make the desktop forget every key.
+    pub fn resume_list(&self) -> Vec<Id> {
         if self.stored.bound.is_empty() {
             self.setup_list()
         } else {
-            self.stored.bound.clone()
+            self.target_list()
         }
     }
 
+    /// The workflows with a shortcut of their own changed, or were read.
+    /// Shortcuts of workflows that are gone, or whose shortcut is off, are
+    /// no longer offered, so turning one on again asks the desktop again.
+    pub fn set_workflows(&mut self, workflows: Vec<WorkflowShortcut>) {
+        self.workflows = workflows;
+        let workflows = &self.workflows;
+        self.stored.offered.retain(|id| match id {
+            Id::Action(_) => true,
+            Id::Workflow(id) => workflows.iter().any(|w| &w.id == id),
+        });
+    }
+
+    pub fn workflows(&self) -> &[WorkflowShortcut] {
+        &self.workflows
+    }
+
+    /// The open session lacks a workflow's shortcut or has one of a
+    /// workflow that is gone, or a workflow has a new name for the
+    /// desktop's settings: binding [`Hotkeys::target_list`] again fixes it.
+    /// What a bind asked once is not asked again by itself.
+    pub fn needs_rebind(&self) -> bool {
+        self.open
+            && !self.binding
+            && !self.paused
+            && self.describe(&self.target_list()) != self.attempt
+    }
+
+    /// The shortcuts to bind for `list`.
+    pub fn new_bindings(&self, list: &[Id]) -> Vec<NewBinding> {
+        list.iter()
+            .map(|id| NewBinding {
+                id: id.portal_id(),
+                description: self.description(id),
+                trigger: match id {
+                    Id::Action(action) => action.preferred_trigger(),
+                    Id::Workflow(_) => None,
+                },
+            })
+            .collect()
+    }
+
+    /// What the desktop's dialog and settings call the shortcut.
+    fn description(&self, id: &Id) -> String {
+        match id {
+            Id::Action(action) => tr(action.description()),
+            Id::Workflow(workflow) => {
+                let name = self
+                    .workflow_name(workflow)
+                    .or_else(|| self.bound_names.get(workflow).map(String::as_str))
+                    .unwrap_or_default();
+                // {name} is the name the user gave the workflow.
+                tr_with("Dictate with workflow “{name}”", &[("name", name)])
+            }
+        }
+    }
+
+    fn workflow_name(&self, workflow: &str) -> Option<&str> {
+        self.workflows
+            .iter()
+            .find(|w| w.id == workflow)
+            .map(|w| w.name.as_str())
+    }
+
+    fn describe(&self, list: &[Id]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|id| (id.portal_id(), self.description(id)))
+            .collect()
+    }
+
     /// A bind of `list` starts; the old session, if any, is closed first.
-    /// The desktop asks the user about the actions the last list that bound
-    /// lacked. Returns the bind's number for [`Hotkeys::still_binding`].
-    pub fn begin_bind(&mut self, list: &[Action]) -> u64 {
+    /// The desktop asks the user about the shortcuts the last list that
+    /// bound lacked. Returns the bind's number for
+    /// [`Hotkeys::still_binding`].
+    pub fn begin_bind(&mut self, list: &[Id]) -> u64 {
         self.binding = true;
-        self.waiting = list.iter().any(|a| !self.stored.bound.contains(a));
+        self.waiting = list.iter().any(|id| !self.stored.bound.contains(id));
         self.binds += 1;
         self.open = false;
         self.error = None;
         self.declined = false;
         self.taken.clear();
+        self.attempt = self.describe(list);
         self.binds
     }
 
@@ -427,9 +561,22 @@ impl Hotkeys {
 
     /// `list` bound in a new session, and the desktop answered with
     /// `bindings`. Ends a pause.
-    pub fn bound(&mut self, list: &[Action], bindings: &[Binding], configurable: bool) {
+    pub fn bound(&mut self, list: &[Id], bindings: &[Binding], configurable: bool) {
         self.stored.bound = list.to_vec();
         self.offer(list);
+        self.bound_names = list
+            .iter()
+            .filter_map(|id| match id {
+                Id::Workflow(workflow) => Some(workflow),
+                Id::Action(_) => None,
+            })
+            .filter_map(|workflow| {
+                let name = self
+                    .workflow_name(workflow)
+                    .or_else(|| self.bound_names.get(workflow).map(String::as_str))?;
+                Some((workflow.clone(), name.to_owned()))
+            })
+            .collect();
         self.take_keys(bindings);
         self.open = true;
         self.binding = false;
@@ -448,7 +595,7 @@ impl Hotkeys {
     /// The user closed the desktop's dialog for `list`. On GNOME the session
     /// then has no shortcuts at all; returns the last list that bound, which
     /// binds again without a dialog, if there is one.
-    pub fn declined(&mut self, list: &[Action]) -> Option<Vec<Action>> {
+    pub fn declined(&mut self, list: &[Id]) -> Option<Vec<Id>> {
         self.offer(list);
         let fallback = self.stored.bound.clone();
         self.waiting = false;
@@ -459,6 +606,7 @@ impl Hotkeys {
         }
         // The fallback binds without a dialog.
         self.binds += 1;
+        self.attempt = self.describe(&fallback);
         Some(fallback)
     }
 
@@ -483,10 +631,10 @@ impl Hotkeys {
         self.paused = true;
     }
 
-    fn offer(&mut self, list: &[Action]) {
-        for action in list {
-            if !self.stored.offered.contains(action) {
-                self.stored.offered.push(*action);
+    fn offer(&mut self, list: &[Id]) {
+        for id in list {
+            if !self.stored.offered.contains(id) {
+                self.stored.offered.push(id.clone());
             }
         }
     }
@@ -498,30 +646,46 @@ impl Hotkeys {
             .stored
             .bound
             .iter()
-            .map(|action| {
+            .map(|id| {
+                let id = id.portal_id();
                 let key = bindings
                     .iter()
-                    .find(|b| b.id == action.id())
+                    .find(|b| b.id == id)
                     .map(|b| b.trigger_description.clone())
                     .unwrap_or_default();
-                (action.id().to_owned(), key)
+                (id, key)
             })
             .collect();
     }
 
-    /// The session has the action, or had it before the pause.
-    pub fn has(&self, action: Action) -> bool {
-        (self.open || self.paused) && self.stored.bound.contains(&action)
+    /// The session has the shortcut, or had it before the pause.
+    fn has_id(&self, id: &Id) -> bool {
+        (self.open || self.paused) && self.stored.bound.contains(id)
     }
 
     /// The action's keys, readable, one by one.
     pub fn keys(&self, action: Action) -> Vec<String> {
-        if !self.has(action) {
+        self.keys_of(&action.into())
+    }
+
+    /// The session has the workflow's own shortcut, or had it before the
+    /// pause.
+    pub fn has_workflow(&self, workflow: &str) -> bool {
+        self.has_id(&Id::Workflow(workflow.to_owned()))
+    }
+
+    /// The keys of the workflow's own shortcut.
+    pub fn workflow_keys(&self, workflow: &str) -> Vec<String> {
+        self.keys_of(&Id::Workflow(workflow.to_owned()))
+    }
+
+    fn keys_of(&self, id: &Id) -> Vec<String> {
+        if !self.has_id(id) {
             return Vec::new();
         }
         self.stored
             .keys
-            .get(action.id())
+            .get(&id.portal_id())
             .map(|description| shortcuts::trigger_keys(description))
             .unwrap_or_default()
     }
@@ -554,7 +718,7 @@ impl Hotkeys {
                 // Starting: the stored list binds in a moment.
                 Notice::None
             }
-        } else if Action::ALL.iter().any(|a| !self.stored.bound.contains(a)) {
+        } else if self.wanted().any(|id| !self.stored.bound.contains(&id)) {
             Notice::Missing
         } else if self.dictation_key().is_empty() {
             if self.taken.is_empty() {
@@ -583,10 +747,19 @@ impl Hotkeys {
     /// What a row on the Hotkeys page shows next to the action: its keys,
     /// or why it has none.
     pub fn row(&self, action: Action) -> Row {
-        let keys = self.keys(action);
+        self.row_of(&action.into())
+    }
+
+    /// The same for the workflow's own shortcut.
+    pub fn workflow_row(&self, workflow: &str) -> Row {
+        self.row_of(&Id::Workflow(workflow.to_owned()))
+    }
+
+    fn row_of(&self, id: &Id) -> Row {
+        let keys = self.keys_of(id);
         let missing = if !keys.is_empty() {
             String::new()
-        } else if self.has(action) {
+        } else if self.has_id(id) {
             tr("No key")
         } else {
             tr("Not set up")
@@ -915,6 +1088,10 @@ mod tests {
         }
     }
 
+    fn all() -> Vec<Id> {
+        Action::ALL.into_iter().map(Id::Action).collect()
+    }
+
     fn all_bound() -> Vec<Binding> {
         vec![
             binding("dictate", "Press <Control><Alt>d"),
@@ -933,7 +1110,7 @@ mod tests {
             assert_eq!(Action::from_id(action.id()), Some(action));
         }
         assert_eq!(Action::from_id("escape"), None);
-        let new = new_bindings(&Action::ALL);
+        let new = Hotkeys::default().new_bindings(&all());
         assert_eq!(new.len(), 6);
         assert_eq!(new[0].trigger, Some("CTRL+ALT+d"));
         assert_eq!(new[0].description, "Start and stop dictation");
@@ -986,14 +1163,14 @@ mod tests {
         // Not while a recording runs; a held key's release would be lost.
         assert!(!hotkeys.can_pause(true));
         // The next start binds the same list, without a dialog.
-        assert_eq!(hotkeys.startup_list(), Some(Action::ALL.to_vec()));
+        assert_eq!(hotkeys.startup_list(), Some(all()));
     }
 
     #[test]
     fn closing_the_first_dialog_leaves_the_hotkeys_not_set_up() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        assert_eq!(hotkeys.declined(&Action::ALL), None);
+        hotkeys.begin_bind(&all());
+        assert_eq!(hotkeys.declined(&all()), None);
         assert_eq!(hotkeys.notice(), Notice::NotSetUp);
         assert!(!hotkeys.is_binding());
         // No dialog at the next start; "Set Up" shows it again.
@@ -1005,30 +1182,30 @@ mod tests {
         let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
         // The new actions bind with the old one: GNOME shows its dialog
         // for all of them, KDE for the new ones.
-        assert_eq!(hotkeys.startup_list(), Some(Action::ALL.to_vec()));
+        assert_eq!(hotkeys.startup_list(), Some(all()));
 
         // KDE: closing the dialog binds the new ones without keys.
         let mut kde = Hotkeys::new(Stored::from_first_version(), false);
-        kde.begin_bind(&Action::ALL);
+        kde.begin_bind(&all());
         let mut bindings = all_bound();
         bindings[2].trigger_description.clear();
-        kde.bound(&Action::ALL, &bindings, true);
+        kde.bound(&all(), &bindings, true);
         assert_eq!(kde.notice(), Notice::None);
         assert_eq!(kde.row(Action::Toggle).missing, "No key");
 
         // GNOME: closing it leaves the session without shortcuts, so the
         // old list binds again at once, without a dialog.
-        let bind = hotkeys.begin_bind(&Action::ALL);
+        let bind = hotkeys.begin_bind(&all());
         assert_eq!(hotkeys.notice(), Notice::Waiting);
-        let fallback = hotkeys.declined(&Action::ALL);
-        assert_eq!(fallback, Some(vec![Action::Hybrid]));
+        let fallback = hotkeys.declined(&all());
+        assert_eq!(fallback, Some(vec![Action::Hybrid.into()]));
         assert!(hotkeys.is_binding());
         assert_eq!(hotkeys.notice(), Notice::None);
         // A late check of the first bind does not concern the fallback.
         assert!(!hotkeys.still_binding(bind));
         assert_eq!(hotkeys.notice(), Notice::None);
         hotkeys.bound(
-            &[Action::Hybrid],
+            &[Action::Hybrid.into()],
             &[binding("dictate", "Press <Control><Alt>d")],
             true,
         );
@@ -1038,15 +1215,15 @@ mod tests {
         assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
         assert_eq!(hotkeys.row(Action::Toggle).missing, "Not set up");
         // The dialog does not come back at every start; "Set Up" brings it.
-        assert_eq!(hotkeys.startup_list(), Some(vec![Action::Hybrid]));
-        assert_eq!(hotkeys.setup_list(), Action::ALL.to_vec());
+        assert_eq!(hotkeys.startup_list(), Some(vec![Action::Hybrid.into()]));
+        assert_eq!(hotkeys.setup_list(), all());
     }
 
     #[test]
     fn pausing_keeps_the_keys_and_resumes_the_same_list() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &all_bound(), true);
         hotkeys.pause();
         assert!(hotkeys.is_paused());
         assert_eq!(hotkeys.notice(), Notice::Paused(None));
@@ -1055,7 +1232,7 @@ mod tests {
         assert!(hotkeys.can_pause(false), "resuming is possible");
         assert!(hotkeys.can_pause(true), "also while recording");
         assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+D");
-        assert_eq!(hotkeys.resume_list(), Action::ALL.to_vec());
+        assert_eq!(hotkeys.resume_list(), all());
 
         // Paused across a restart: nothing binds until the user resumes.
         let restarted = Hotkeys::new(hotkeys.stored().clone(), true);
@@ -1085,23 +1262,19 @@ mod tests {
         hotkeys.bound(&hotkeys.resume_list(), &all_bound(), true);
         assert!(!hotkeys.is_paused());
         assert_eq!(hotkeys.notice(), Notice::None);
-        assert_eq!(hotkeys.resume_list(), Action::ALL.to_vec());
+        assert_eq!(hotkeys.resume_list(), all());
     }
 
     #[test]
     fn gnome_names_only_shortcuts_with_a_key() {
         // GNOME's answer after "Add" with five shortcuts still disabled.
         let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(
-            &Action::ALL,
-            &[binding("dictate", "Press <Control><Alt>y")],
-            true,
-        );
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &[binding("dictate", "Press <Control><Alt>y")], true);
         assert_eq!(hotkeys.notice(), Notice::None);
         assert_eq!(hotkeys.dictation_key(), "Ctrl+Alt+Y");
         assert_eq!(hotkeys.row(Action::Toggle).missing, "No key");
-        assert_eq!(hotkeys.startup_list(), Some(Action::ALL.to_vec()));
+        assert_eq!(hotkeys.startup_list(), Some(all()));
     }
 
     #[test]
@@ -1109,8 +1282,8 @@ mod tests {
         // The app bound every action before, but the desktop no longer has
         // them, so it asks again at the start.
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &all_bound(), true);
         let list = hotkeys.startup_list().unwrap_or_default();
         let bind = hotkeys.begin_bind(&list);
         assert_eq!(hotkeys.notice(), Notice::None, "most binds need no dialog");
@@ -1134,10 +1307,10 @@ mod tests {
         // The stored list itself brought the dialog back, and the user
         // closed it: there is nothing else to bind.
         let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(&Action::ALL, &all_bound(), true);
-        hotkeys.begin_bind(&Action::ALL);
-        assert_eq!(hotkeys.declined(&Action::ALL), None);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &all_bound(), true);
+        hotkeys.begin_bind(&all());
+        assert_eq!(hotkeys.declined(&all()), None);
         assert_eq!(hotkeys.notice(), Notice::NotSetUp);
         assert!(hotkeys.blocks_dictation());
         let (_, _, button) = hotkeys.notice().texts();
@@ -1145,15 +1318,15 @@ mod tests {
         // "Set Up" starts over.
         hotkeys.begin_bind(&hotkeys.setup_list());
         assert_eq!(hotkeys.notice(), Notice::None);
-        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.bound(&all(), &all_bound(), true);
         assert_eq!(hotkeys.notice(), Notice::None);
     }
 
     #[test]
     fn a_failed_resume_says_why() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &all_bound(), true);
         hotkeys.pause();
         hotkeys.begin_bind(&hotkeys.resume_list());
         hotkeys.failed("no portal".into());
@@ -1175,8 +1348,8 @@ mod tests {
             .iter()
             .map(|action| binding(action.id(), ""))
             .collect();
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(&Action::ALL, &empty, false);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &empty, false);
         hotkeys.set_taken(vec!["Ctrl+Alt+D".to_owned()]);
         assert_eq!(hotkeys.notice(), Notice::Taken("Ctrl+Alt+D".to_owned()));
         assert!(hotkeys.blocks_dictation());
@@ -1188,7 +1361,7 @@ mod tests {
         assert_eq!(hotkeys.notice(), Notice::None);
         let mut keys = empty;
         keys[0] = binding(Action::ALL[0].id(), "Ctrl+Alt+D");
-        hotkeys.bound(&Action::ALL, &keys, false);
+        hotkeys.bound(&all(), &keys, false);
         assert_eq!(hotkeys.notice(), Notice::None);
         assert!(!hotkeys.blocks_dictation());
     }
@@ -1196,9 +1369,9 @@ mod tests {
     #[test]
     fn a_fallback_without_a_dictation_key_blocks_dictation() {
         let mut hotkeys = Hotkeys::new(Stored::from_first_version(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.declined(&Action::ALL);
-        hotkeys.bound(&[Action::Hybrid], &[binding("dictate", "")], true);
+        hotkeys.begin_bind(&all());
+        hotkeys.declined(&all());
+        hotkeys.bound(&[Action::Hybrid.into()], &[binding("dictate", "")], true);
         assert_eq!(hotkeys.notice(), Notice::Missing);
         assert!(hotkeys.blocks_dictation());
         assert_eq!(hotkeys.dictation_key(), "");
@@ -1207,8 +1380,8 @@ mod tests {
     #[test]
     fn follows_changes_from_the_desktop() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(&Action::ALL, &all_bound(), false);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &all_bound(), false);
         assert!(!hotkeys.can_configure(), "portal version 1");
         // Each change names the session's shortcuts again: KDE all of them,
         // GNOME those with a key.
@@ -1235,21 +1408,21 @@ mod tests {
     #[test]
     fn a_portal_error_shows_until_a_bind_works() {
         let mut hotkeys = Hotkeys::new(Stored::default(), false);
-        hotkeys.begin_bind(&Action::ALL);
+        hotkeys.begin_bind(&all());
         hotkeys.failed("no portal".into());
         assert_eq!(hotkeys.notice(), Notice::Failed("no portal".into()));
         let (_, text, button) = hotkeys.notice().texts();
         assert_eq!(text, "Not set: no portal");
         assert_eq!(button.as_deref(), Some("Set Up"));
-        hotkeys.begin_bind(&Action::ALL);
-        hotkeys.bound(&Action::ALL, &all_bound(), true);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &all_bound(), true);
         assert_eq!(hotkeys.notice(), Notice::None);
     }
 
     #[test]
     fn stored_state_reads_back_and_skips_unknown_ids() {
         let mut stored = Stored::from_first_version();
-        stored.offered.push(Action::PasteLast);
+        stored.offered.push(Action::PasteLast.into());
         stored
             .keys
             .insert("dictate".into(), "Press <Control><Alt>d".into());
@@ -1257,10 +1430,157 @@ mod tests {
         let read = Stored::from_json(
             r#"{"bound": ["dictate", "palette", 3], "offered": ["toggle"], "keys": {"toggle": 1}}"#,
         );
-        assert_eq!(read.bound, [Action::Hybrid]);
-        assert_eq!(read.offered, [Action::Toggle]);
+        assert_eq!(read.bound, [Id::Action(Action::Hybrid)]);
+        assert_eq!(read.offered, [Id::Action(Action::Toggle)]);
         assert!(read.keys.is_empty());
         assert_eq!(Stored::from_json("not json"), Stored::default());
+    }
+
+    #[test]
+    fn workflow_shortcuts_read_back_and_need_a_plain_id() {
+        let read = Stored::from_json(
+            r#"{"bound": ["dictate", "workflow-6F1C3D3E-0E4B", "workflow-", "workflow-a b", "workflow-ü"], "offered": [], "keys": {}}"#,
+        );
+        assert_eq!(
+            read.bound,
+            [
+                Id::Action(Action::Hybrid),
+                Id::Workflow("6F1C3D3E-0E4B".into())
+            ]
+        );
+        assert_eq!(Stored::from_json(&read.to_json()), read);
+        assert_eq!(Id::workflow("a/b"), None);
+        assert_eq!(Id::workflow(&"x".repeat(65)), None);
+        assert_eq!(Id::Workflow("W1".into()).portal_id(), "workflow-W1");
+    }
+
+    fn shortcut(id: &str, name: &str) -> WorkflowShortcut {
+        WorkflowShortcut {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn with_workflows(ids: &[&str]) -> Vec<Id> {
+        all()
+            .into_iter()
+            .chain(ids.iter().map(|id| Id::Workflow((*id).to_owned())))
+            .collect()
+    }
+
+    /// Every action bound, as most users have them.
+    fn set_up() -> Hotkeys {
+        let mut hotkeys = Hotkeys::new(Stored::default(), false);
+        hotkeys.begin_bind(&all());
+        hotkeys.bound(&all(), &all_bound(), true);
+        hotkeys
+    }
+
+    #[test]
+    fn a_new_workflow_shortcut_binds_with_the_desktops_dialog() {
+        let mut hotkeys = set_up();
+        assert!(!hotkeys.needs_rebind());
+        hotkeys.set_workflows(vec![shortcut("W1", "Mail")]);
+        assert!(hotkeys.needs_rebind());
+        let list = with_workflows(&["W1"]);
+        assert_eq!(hotkeys.target_list(), list);
+        let new = hotkeys.new_bindings(&list);
+        assert_eq!(new[6].id, "workflow-W1");
+        assert_eq!(new[6].description, "Dictate with workflow “Mail”");
+        assert_eq!(new[6].trigger, None, "the user picks the key");
+
+        hotkeys.begin_bind(&list);
+        assert_eq!(hotkeys.notice(), Notice::Waiting);
+        assert!(!hotkeys.needs_rebind(), "not while a bind runs");
+        let mut bindings = all_bound();
+        bindings.push(binding("workflow-W1", "Press <Control><Alt>m"));
+        hotkeys.bound(&list, &bindings, true);
+        assert!(!hotkeys.needs_rebind());
+        assert_eq!(hotkeys.notice(), Notice::None);
+        assert_eq!(hotkeys.workflow_keys("W1"), ["Ctrl+Alt+M"]);
+        assert_eq!(hotkeys.workflow_row("W1").keys, ["Ctrl+Alt+M"]);
+
+        // The next start binds it again, without a dialog.
+        let mut restarted = Hotkeys::new(hotkeys.stored().clone(), false);
+        restarted.set_workflows(vec![shortcut("W1", "Mail")]);
+        assert_eq!(restarted.startup_list(), Some(list));
+    }
+
+    #[test]
+    fn a_closed_dialog_for_a_workflow_does_not_come_back_by_itself() {
+        // GNOME: the session lost its shortcuts, the old list binds again.
+        let mut hotkeys = set_up();
+        hotkeys.set_workflows(vec![shortcut("W1", "Mail")]);
+        let list = hotkeys.target_list();
+        hotkeys.begin_bind(&list);
+        let fallback = hotkeys.declined(&list).unwrap();
+        assert_eq!(fallback, all());
+        hotkeys.bound(&fallback, &all_bound(), true);
+        assert!(!hotkeys.needs_rebind());
+        assert_eq!(hotkeys.notice(), Notice::Missing);
+        assert_eq!(hotkeys.workflow_row("W1").missing, "Not set up");
+        assert_eq!(hotkeys.setup_list(), list, "Set Up asks again");
+
+        // Nor at the next start.
+        let mut restarted = Hotkeys::new(hotkeys.stored().clone(), false);
+        restarted.set_workflows(vec![shortcut("W1", "Mail")]);
+        assert_eq!(restarted.startup_list(), Some(all()));
+
+        // Turning the shortcut off and on again asks again.
+        hotkeys.set_workflows(Vec::new());
+        assert!(!hotkeys.needs_rebind());
+        assert_eq!(hotkeys.notice(), Notice::None);
+        hotkeys.set_workflows(vec![shortcut("W1", "Mail")]);
+        assert!(hotkeys.needs_rebind());
+        assert_eq!(hotkeys.target_list(), list);
+    }
+
+    #[test]
+    fn renaming_or_removing_a_workflow_binds_again() {
+        let mut hotkeys = set_up();
+        hotkeys.set_workflows(vec![shortcut("W1", "Mail"), shortcut("W2", "Notes")]);
+        let list = with_workflows(&["W1", "W2"]);
+        hotkeys.begin_bind(&list);
+        // KDE binds a shortcut without a key when its dialog is closed.
+        hotkeys.bound(&list, &all_bound(), true);
+        assert_eq!(hotkeys.workflow_row("W1").missing, "No key");
+        assert!(!hotkeys.needs_rebind());
+
+        hotkeys.set_workflows(vec![shortcut("W1", "Email"), shortcut("W2", "Notes")]);
+        assert!(hotkeys.needs_rebind());
+        assert_eq!(hotkeys.target_list(), list);
+        assert_eq!(
+            hotkeys.new_bindings(&list)[6].description,
+            "Dictate with workflow “Email”"
+        );
+        hotkeys.begin_bind(&list);
+        hotkeys.bound(&list, &all_bound(), true);
+        assert!(!hotkeys.needs_rebind());
+
+        hotkeys.set_workflows(vec![shortcut("W2", "Notes")]);
+        assert!(hotkeys.needs_rebind());
+        let without = with_workflows(&["W2"]);
+        assert_eq!(hotkeys.target_list(), without);
+        assert!(
+            !hotkeys
+                .stored()
+                .offered
+                .contains(&Id::Workflow("W1".into()))
+        );
+        // A fallback to the old list still names the workflow that is gone.
+        assert_eq!(
+            hotkeys.new_bindings(&[Id::Workflow("W1".into())])[0].description,
+            "Dictate with workflow “Email”"
+        );
+
+        // Changes wait while the hotkeys are paused, and resuming binds them.
+        hotkeys.pause();
+        assert!(!hotkeys.needs_rebind());
+        assert_eq!(hotkeys.resume_list(), without);
+        assert_eq!(
+            Hotkeys::new(hotkeys.stored().clone(), true).startup_list(),
+            None
+        );
     }
 
     #[test]
