@@ -1160,11 +1160,11 @@ async fn trash(app: Rc<App>, path: PathBuf) {
 
 /// Shows the recording in its folder. GTK opens the file for the desktop's
 /// portal on the window's thread, which a folder that does not answer would
-/// hold up: the file is looked at on a worker first, as Open Folder makes
-/// its folder.
+/// hold up: a worker opens it first, as GTK does. Only an open asks a
+/// network folder itself; a look at the file can come from a cache.
 async fn show_in_folder(app: Rc<App>, path: PathBuf) {
     let probe = path.clone();
-    let looking = gio::spawn_blocking(move || std::fs::symlink_metadata(&probe).is_ok());
+    let looking = gio::spawn_blocking(move || std::fs::File::open(&probe).is_ok());
     if looking.await.is_err() {
         return;
     }
@@ -1181,11 +1181,14 @@ async fn show_in_folder(app: Rc<App>, path: PathBuf) {
 }
 
 /// Makes the folder on a worker, as one that does not answer would hold up
-/// the window, and then opens it.
+/// the window, and then opens it. The worker also opens the folder as GTK
+/// will: making a folder that is there can be answered from a cache.
 async fn open_folder(app: Rc<App>) {
     let (folder, _) = folder(&app);
     let made = folder.clone();
-    let making = gio::spawn_blocking(move || std::fs::create_dir_all(&made));
+    let making = gio::spawn_blocking(move || {
+        std::fs::create_dir_all(&made).and_then(|()| std::fs::File::open(&made).map(drop))
+    });
     let Ok(made) = making.await else {
         return;
     };
