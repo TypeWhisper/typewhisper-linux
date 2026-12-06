@@ -1,7 +1,8 @@
 //! The workflow editor, as on macOS: the template's settings, the language
-//! model, the output format, when the workflow runs, a test with a sample
-//! dictation and the system prompt it gets, and what the workflow does in a
-//! sentence. Fields this version does not show stay as they are.
+//! model, the output format and Enter after the text, when the workflow
+//! runs, also by a hotkey of its own, a test with a sample dictation and the
+//! system prompt it gets, and what the workflow does in a sentence. Fields
+//! this version does not show stay as they are.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -10,13 +11,15 @@ use adw::prelude::*;
 use gtk::glib;
 use tw_platform::i18n::{n_, tr, tr_with};
 use tw_workflows::{
-    self as wf, DEFAULT_TEMPERATURE, MAX_TEMPERATURE, PromptContext, TemperatureSetting, Template,
-    Tone, Trigger, TriggerKind, Workflow,
+    self as wf, AutoEnter, DEFAULT_TEMPERATURE, MAX_TEMPERATURE, PromptContext, TemperatureSetting,
+    Template, Tone, Trigger, TriggerKind, Workflow,
 };
 
-use super::App;
 use super::language_model::{self, Provider};
 use super::workflows::{self, app_names, template_description, template_icon, template_name};
+use super::{App, configure_hotkeys, set_up_hotkeys};
+use crate::hotkeys::Row;
+use crate::pages::hotkeys::{keys_box, show_keys};
 use crate::terminals::TerminalApps;
 
 const AUTOMATIC: &str = "automatic";
@@ -139,10 +142,20 @@ pub(super) struct Editor {
     /// this version does not know.
     opened_temperature: TemperatureSetting,
     format: adw::ComboRow,
+    /// "Press Enter after inserting", with the modes it lists in order.
+    auto_enter: adw::ComboRow,
+    auto_enter_modes: Vec<AutoEnter>,
     trigger: adw::ToggleGroup,
     trigger_note: gtk::Label,
     apps_group: adw::PreferencesGroup,
     apps: RefCell<Vec<String>>,
+    /// The workflow's own hotkey, with an Automatic trigger.
+    hotkey_group: adw::PreferencesGroup,
+    hotkey: adw::SwitchRow,
+    hotkey_row: adw::ActionRow,
+    hotkey_keys: gtk::Box,
+    /// "Change…" while the session has the hotkey, else "Set Up".
+    hotkey_button: gtk::Button,
     excluded_group: adw::PreferencesGroup,
     excluded: RefCell<Vec<String>>,
     sample: gtk::TextView,
@@ -308,6 +321,38 @@ fn tone_title(tone: Tone) -> String {
     })
 }
 
+fn auto_enter_title(mode: AutoEnter) -> String {
+    tr(match mode {
+        AutoEnter::Never => n_("Never"),
+        AutoEnter::SpokenCommand => n_("When I say “press enter”"),
+        AutoEnter::Always => n_("Always"),
+        AutoEnter::DuringDictation => n_("When I press Enter during dictation"),
+    })
+}
+
+/// What the mode does, as macOS explains it below the choice.
+fn auto_enter_help(mode: AutoEnter) -> String {
+    tr(match mode {
+        AutoEnter::Never => n_("TypeWhisper only inserts the dictated text."),
+        AutoEnter::SpokenCommand => {
+            n_("Presses Enter when the dictation ends with “press enter” or “press return”.")
+        }
+        AutoEnter::Always => n_("Presses Enter after every inserted dictation."),
+        AutoEnter::DuringDictation => {
+            n_("Not available on Linux yet. Dictations are inserted without pressing Enter.")
+        }
+    })
+}
+
+/// The modes "Press Enter after inserting" lists: those Linux offers, and
+/// the stored one, as macOS lists a mode its edition lacks once chosen.
+fn auto_enter_modes(stored: AutoEnter) -> Vec<AutoEnter> {
+    AutoEnter::ALL
+        .into_iter()
+        .filter(|mode| mode.is_available() || *mode == stored)
+        .collect()
+}
+
 fn format_title(value: &str) -> String {
     match value {
         "auto" => tr("Auto-Detect"),
@@ -399,6 +444,14 @@ pub(super) fn open(app: &Rc<App>, workflow: Workflow, is_new: bool) {
     let editor = Editor::new(app, workflow, is_new);
     *app.workflow_editor.borrow_mut() = Some(Rc::clone(&editor));
     editor.dialog.present(Some(&app.ui.window.window));
+}
+
+/// The hotkeys or their keys changed: the open editor shows its hotkey's.
+pub(super) fn hotkeys_changed(app: &App) {
+    let editor = app.workflow_editor.borrow().clone();
+    if let Some(editor) = editor {
+        editor.show_hotkey(app);
+    }
 }
 
 /// The dictation language in use may have changed: the open editor hides
@@ -531,14 +584,31 @@ impl Editor {
             .map(|f| f.as_deref().map_or_else(|| tr("None"), format_title))
             .collect();
         crate::pages::set_choices(&format, &titles, selected as u32);
-        let output = adw::PreferencesGroup::builder()
-            .title(tr("Output"))
-            .description(tr(
+        format.set_visible(uses_model);
+        let stored_enter = w.output.auto_enter_mode();
+        let auto_enter_modes = auto_enter_modes(stored_enter);
+        let auto_enter = combo(&tr("Press Enter after inserting"), "");
+        crate::pages::show_whole_choices(&auto_enter);
+        let enter_titles: Vec<String> = auto_enter_modes
+            .iter()
+            .map(|mode| auto_enter_title(*mode))
+            .collect();
+        crate::pages::set_choices(
+            &auto_enter,
+            &enter_titles,
+            auto_enter_modes
+                .iter()
+                .position(|mode| *mode == stored_enter)
+                .unwrap_or(0) as u32,
+        );
+        let output = adw::PreferencesGroup::builder().title(tr("Output")).build();
+        if uses_model {
+            output.set_description(Some(&tr(
                 "Auto-Detect asks for code in terminals and code editors, Markdown in Markdown editors, and plain text elsewhere.",
-            ))
-            .visible(uses_model)
-            .build();
+            )));
+        }
         output.add(&format);
+        output.add(&auto_enter);
 
         let trigger = adw::ToggleGroup::builder()
             .homogeneous(true)
@@ -594,6 +664,28 @@ impl Editor {
             .title(tr("Excluded Apps"))
             .description(tr("Runs in every app except these."))
             .build();
+        let hotkey = adw::SwitchRow::builder()
+            .title(tr("Use a Hotkey"))
+            .active(w.trigger.starts_dictation_by_shortcut())
+            // A macOS hotkey for the selected text stays as it is.
+            .sensitive(!w.trigger.processes_selected_text())
+            .build();
+        let hotkey_keys = keys_box();
+        let hotkey_button = gtk::Button::builder()
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        let hotkey_row = adw::ActionRow::builder().title(tr("Keys")).build();
+        hotkey_row.add_suffix(&hotkey_keys);
+        hotkey_row.add_suffix(&hotkey_button);
+        let hotkey_group = adw::PreferencesGroup::builder()
+            .title(tr("Hotkey"))
+            .description(tr(
+                "Starts a dictation through this workflow in any app. A short press toggles, holding records until you let go.",
+            ))
+            .build();
+        hotkey_group.add(&hotkey);
+        hotkey_group.add(&hotkey_row);
 
         let (sample, sample_area) = text_area("", 80);
         let run = gtk::Button::builder()
@@ -719,6 +811,7 @@ impl Editor {
             &output,
             &trigger_group,
             &apps_group,
+            &hotkey_group,
             &excluded_group,
             &test,
             &review_group,
@@ -786,10 +879,17 @@ impl Editor {
             temperature,
             opened_temperature,
             format,
+            auto_enter,
+            auto_enter_modes,
             trigger,
             trigger_note,
             apps_group,
             apps: RefCell::new(apps.clone()),
+            hotkey_group,
+            hotkey,
+            hotkey_row,
+            hotkey_keys,
+            hotkey_button,
             excluded_group,
             excluded: RefCell::new(excluded.clone()),
             sample,
@@ -864,6 +964,7 @@ impl Editor {
             &editor.effort,
             &editor.temperature_mode,
             &editor.format,
+            &editor.auto_enter,
         ] {
             row.connect_selected_notify({
                 let changed = changed(&editor);
@@ -904,6 +1005,25 @@ impl Editor {
             let changed = changed(&editor);
             move |_| changed()
         });
+        editor.hotkey.connect_active_notify({
+            let changed = changed(&editor);
+            move |_| changed()
+        });
+        editor.hotkey_button.connect_clicked(glib::clone!(
+            #[weak]
+            editor,
+            move |_| {
+                let Some(app) = editor.app.upgrade() else {
+                    return;
+                };
+                let bound = app.hotkeys.borrow().has_workflow(&editor.original.id);
+                if bound {
+                    configure_hotkeys(&app);
+                } else {
+                    set_up_hotkeys(&app);
+                }
+            }
+        ));
         editor.show_prompt.connect_toggled({
             let changed = changed(&editor);
             move |_| changed()
@@ -1216,6 +1336,11 @@ impl Editor {
             .cloned()
             .flatten()
             .filter(|_| uses_model);
+        let auto_enter = self.chosen_auto_enter();
+        // A mode the user leaves alone stays as stored, also without one.
+        if auto_enter != self.original.output.auto_enter_mode() {
+            w.output.set_auto_enter_mode(auto_enter);
+        }
 
         let original = &self.original.trigger;
         let kept = original.kind();
@@ -1226,22 +1351,30 @@ impl Editor {
             MANUAL if kept == Some(TriggerKind::Manual) => original.clone(),
             // Another kind starts afresh, as macOS writes it.
             MANUAL => Trigger::manual(),
-            _ => automatic_trigger(original, self.apps.borrow().clone()),
+            _ => automatic_trigger(
+                original,
+                self.apps.borrow().clone(),
+                Some(self.hotkey.is_active())
+                    .filter(|on| *on != original.starts_dictation_by_shortcut()),
+            ),
         };
         trigger.extra = original.extra.clone();
         w.trigger = trigger;
         w
     }
 
+    fn chosen_auto_enter(&self) -> AutoEnter {
+        self.auto_enter_modes
+            .get(self.auto_enter.selected() as usize)
+            .copied()
+            .unwrap_or(AutoEnter::Never)
+    }
+
     /// Why the workflow cannot be saved, as macOS checks it.
     fn problem(&self, draft: &Workflow) -> Option<String> {
         let trigger = &draft.trigger;
-        if self.trigger_mode() == AUTOMATIC
-            && trigger.app_bundle_identifiers.is_empty()
-            && trigger.website_patterns.is_empty()
-            && trigger.hotkeys.is_empty()
-        {
-            return Some(tr("Please select at least one app."));
+        if self.trigger_mode() == AUTOMATIC && !trigger.has_values() {
+            return Some(tr("Please select at least one app or use a hotkey."));
         }
         if self.template == Template::Translation && draft.target_language().is_none() {
             return Some(tr("Translation workflows need a target language."));
@@ -1284,6 +1417,22 @@ impl Editor {
                 "{name} runs as {template} only on websites, which Linux does not support yet.",
                 &[("name", name), ("template", &template)],
             ),
+            _ if trigger.starts_dictation_by_shortcut()
+                && trigger.app_bundle_identifiers.is_empty() =>
+            {
+                tr_with(
+                    "{name} runs as {template} when you dictate with its hotkey.",
+                    &[("name", name), ("template", &template)],
+                )
+            }
+            _ if trigger.starts_dictation_by_shortcut() => tr_with(
+                "{name} runs as {template} in {apps} and when you dictate with its hotkey.",
+                &[
+                    ("name", name),
+                    ("template", &template),
+                    ("apps", &app_names(&trigger.app_bundle_identifiers)),
+                ],
+            ),
             _ if trigger.app_bundle_identifiers.is_empty() => tr_with(
                 "{name} runs as {template} once you select apps.",
                 &[("name", name), ("template", &template)],
@@ -1325,6 +1474,7 @@ impl Editor {
         let draft = self.draft();
         let mode = self.trigger_mode();
         self.apps_group.set_visible(mode == AUTOMATIC);
+        self.hotkey_group.set_visible(mode == AUTOMATIC);
         self.excluded_group.set_visible(mode == ALWAYS);
         let trigger = &draft.trigger;
         let note = match mode.as_str() {
@@ -1333,8 +1483,8 @@ impl Editor {
             _ if !trigger.website_patterns.is_empty() => tr(
                 "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here.",
             ),
-            _ if !trigger.hotkeys.is_empty() => tr(
-                "The hotkeys this workflow has from macOS are kept, but Linux does not use them yet.",
+            _ if trigger.processes_selected_text() => tr(
+                "Its hotkey from macOS runs it on the selected text, which Linux does not support yet. The hotkey is kept.",
             ),
             _ => String::new(),
         };
@@ -1343,6 +1493,9 @@ impl Editor {
         self.temperature.set_visible(
             self.temperature_mode.is_visible() && self.temperature_mode.selected() == 2,
         );
+        self.auto_enter
+            .set_subtitle(&auto_enter_help(self.chosen_auto_enter()));
+        self.show_hotkey(&app);
         self.review.set_label(&self.review_text(&draft));
 
         let sample = text_of(&self.sample);
@@ -1393,6 +1546,46 @@ impl Editor {
                 .set_label(&match self.test_prompt(&draft, language.as_deref()) {
                     Ok(prompt) | Err(prompt) => prompt,
                 });
+        }
+    }
+
+    /// Shows the keys of the workflow's hotkey, or why it has none, and what
+    /// the button next to them does.
+    fn show_hotkey(&self, app: &App) {
+        let on = self.hotkey.is_active();
+        self.hotkey_row.set_visible(on);
+        if !on {
+            return;
+        }
+        let id = &self.original.id;
+        // The desktop asks for the keys once the hotkey is saved.
+        let saved = !self.is_new && self.original.trigger.starts_dictation_by_shortcut();
+        let hotkeys = app.hotkeys.borrow();
+        let (row, button) = if !saved {
+            let row = Row {
+                keys: Vec::new(),
+                missing: tr("Assigned in the desktop's dialog after saving"),
+            };
+            (row, None)
+        } else if hotkeys.has_workflow(id) {
+            let change = hotkeys.configurable().then(|| {
+                (
+                    tr("Change…"),
+                    hotkeys.can_configure() && !app.configuring.get(),
+                )
+            });
+            (hotkeys.workflow_row(id), change)
+        } else {
+            let connected = app.state.borrow().connection.is_some();
+            let free = !app.rebind_would_cut_recording() || hotkeys.is_paused();
+            let set_up = (tr("Set Up"), connected && !hotkeys.is_binding() && free);
+            (hotkeys.workflow_row(id), Some(set_up))
+        };
+        show_keys(&self.hotkey_keys, &row);
+        self.hotkey_button.set_visible(button.is_some());
+        if let Some((label, sensitive)) = button {
+            self.hotkey_button.set_label(&label);
+            self.hotkey_button.set_sensitive(sensitive);
         }
     }
 
@@ -1635,15 +1828,19 @@ fn always_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
 }
 
 /// The trigger an Automatic choice saves with the selected `apps`, from the
-/// workflow's trigger, `original`. What the editor does not show, such as
-/// hotkeys from macOS, stays, except from a Manual trigger, which starts
-/// afresh as macOS writes it.
-fn automatic_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
+/// workflow's trigger, `original`, with its own hotkey turned on or off when
+/// `hotkey` says. What the editor does not show, such as hotkeys from
+/// macOS, stays, except from a Manual trigger, which starts afresh as macOS
+/// writes it.
+fn automatic_trigger(original: &Trigger, apps: Vec<String>, hotkey: Option<bool>) -> Trigger {
     let mut trigger = if original.kind() == Some(TriggerKind::Manual) {
         Trigger::apps(Vec::new())
     } else {
         original.clone()
     };
+    if let Some(on) = hotkey {
+        trigger.set_shortcut(on);
+    }
     trigger.app_bundle_identifiers = apps;
     trigger.excluded_app_bundle_identifiers.clear();
     trigger.excluded_website_patterns.clear();
@@ -1652,7 +1849,7 @@ fn automatic_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
         TriggerKind::App
     } else if !trigger.website_patterns.is_empty() {
         TriggerKind::Website
-    } else if !trigger.hotkeys.is_empty() {
+    } else if !trigger.hotkeys.is_empty() || trigger.linux_shortcut {
         TriggerKind::Hotkey
     } else {
         TriggerKind::App
@@ -1851,17 +2048,17 @@ mod tests {
         assert!(apps.is_empty());
         // Opened as Automatic and saved unchanged: no app or website to run
         // in, which the editor refuses until the user selects an app.
-        let saved = automatic_trigger(&manual, apps);
+        let saved = automatic_trigger(&manual, apps, None);
         assert_eq!(saved.kind(), Some(TriggerKind::App));
         assert!(saved.app_bundle_identifiers.is_empty() && saved.website_patterns.is_empty());
         // The user selects an app.
-        let chosen = automatic_trigger(&manual, vec!["org.gnome.Ptyxis".to_owned()]);
+        let chosen = automatic_trigger(&manual, vec!["org.gnome.Ptyxis".to_owned()], None);
         assert_eq!(chosen.app_bundle_identifiers, ["org.gnome.Ptyxis"]);
         // An App trigger keeps its apps and what the editor does not show.
         let mut app = Trigger::apps(vec!["org.gnome.TextEditor".to_owned()]);
         app.website_patterns = vec!["example.com".to_owned()];
         assert_eq!(initial_apps(&app), ["org.gnome.TextEditor"]);
-        let kept = automatic_trigger(&app, Vec::new());
+        let kept = automatic_trigger(&app, Vec::new(), None);
         assert_eq!(kept.kind(), Some(TriggerKind::Website));
         assert_eq!(kept.website_patterns, ["example.com"]);
     }

@@ -18,9 +18,10 @@ use tw_workflows::{
 };
 
 use super::language_model::{self, Provider};
-use super::{App, support, workflow_editor};
+use super::{App, support, workflow_editor, workflow_hotkeys};
 use crate::diagnostics::error_log::Category;
 use crate::dictionary::{self, Storage};
+use crate::hotkeys::Hotkeys;
 use crate::pages::workflows::{Request, RowView};
 use crate::terminals;
 
@@ -30,8 +31,9 @@ pub(super) struct Destination {
     /// The desktop file ID of the app in front, when the desktop reports it.
     pub app_id: Option<String>,
     pub terminal: bool,
-    /// The ID of the workflow the local API chose for the dictation, which
-    /// runs in place of the one for the app, as on macOS.
+    /// The ID of the workflow the local API or the workflow's own hotkey
+    /// chose for the dictation, which runs in place of the one for the app,
+    /// as on macOS.
     pub workflow: Option<String>,
 }
 
@@ -57,8 +59,9 @@ pub(super) fn find<'a>(workflows: &'a Workflows, id: &str) -> Option<&'a Workflo
 }
 
 /// The workflow for a dictation into `destination`: the one the local API
-/// chose while it is enabled, as macOS forces it whatever its trigger, else
-/// the one [`Workflows::matching`] finds for the app.
+/// or a workflow's hotkey chose while it is enabled, as macOS forces it
+/// whatever its trigger, else the one [`Workflows::matching`] finds for the
+/// app.
 pub(super) fn for_dictation<'a>(
     workflows: &'a Workflows,
     destination: &Destination,
@@ -123,16 +126,23 @@ fn not_saved(error: &str) -> String {
 }
 
 /// Changes the workflows with `edit` and saves them. A change that cannot
-/// be made or saved is taken back, and the error says why.
+/// be made or saved is taken back, and the error says why. The hotkeys
+/// follow a change of the workflows' own.
 fn try_change(
-    app: &App,
+    app: &Rc<App>,
     edit: impl FnOnce(&mut Workflows) -> Result<(), String>,
 ) -> Result<(), String> {
-    let file = app.workflows_file.borrow();
-    app.workflows.borrow_mut().change(edit, |workflows| {
-        file.write(&workflows.to_json())
-            .map_err(|error| not_saved(&error.to_string()))
-    })
+    let changed = {
+        let file = app.workflows_file.borrow();
+        app.workflows.borrow_mut().change(edit, |workflows| {
+            file.write(&workflows.to_json())
+                .map_err(|error| not_saved(&error.to_string()))
+        })
+    };
+    if changed.is_ok() {
+        workflow_hotkeys::sync(app);
+    }
+    changed
 }
 
 /// Changes the workflows with `edit`, saves and shows them. A change that
@@ -213,7 +223,25 @@ pub(super) fn app_names(app_ids: &[String]) -> String {
 }
 
 /// When a workflow runs, for its row.
-fn trigger_summary(workflow: &Workflow) -> String {
+/// What the list says of a workflow's own hotkey, if it has one.
+fn hotkey_summary(hotkeys: &Hotkeys, workflow: &Workflow) -> Option<String> {
+    let trigger = &workflow.trigger;
+    if trigger.processes_selected_text() {
+        return Some(tr("Hotkey for selected text, not supported on Linux yet"));
+    }
+    if !trigger.starts_dictation_by_shortcut() {
+        return None;
+    }
+    let keys = hotkeys.workflow_keys(&workflow.id);
+    Some(if keys.is_empty() {
+        tr("Hotkey without a key yet")
+    } else {
+        // {keys} is a key combination such as Ctrl+Alt+M.
+        tr_with("Hotkey {keys}", &[("keys", &keys.join(" / "))])
+    })
+}
+
+fn trigger_summary(hotkeys: &Hotkeys, workflow: &Workflow) -> String {
     let trigger = &workflow.trigger;
     match trigger.kind() {
         Some(TriggerKind::Global) if trigger.excluded_app_bundle_identifiers.is_empty() => {
@@ -227,12 +255,18 @@ fn trigger_summary(workflow: &Workflow) -> String {
         Some(TriggerKind::App) if !trigger.website_patterns.is_empty() => {
             tr("Websites, not supported on Linux yet")
         }
-        Some(TriggerKind::App) if trigger.app_bundle_identifiers.is_empty() => {
-            tr("No apps selected yet")
-        }
-        Some(TriggerKind::App) => app_names(&trigger.app_bundle_identifiers),
         Some(TriggerKind::Website) => tr("Websites, not supported on Linux yet"),
-        Some(TriggerKind::Hotkey) => tr("Hotkey, not supported on Linux yet"),
+        // As macOS joins the parts of an automatic trigger.
+        Some(TriggerKind::App | TriggerKind::Hotkey) => {
+            let apps = &trigger.app_bundle_identifiers;
+            let apps = (!apps.is_empty()).then(|| app_names(apps));
+            match (apps, hotkey_summary(hotkeys, workflow)) {
+                (Some(apps), Some(hotkey)) => format!("{apps} + {hotkey}"),
+                (Some(apps), None) => apps,
+                (None, Some(hotkey)) => hotkey,
+                (None, None) => tr("No apps selected yet"),
+            }
+        }
         None => trigger.kind.clone(),
     }
 }
@@ -240,6 +274,7 @@ fn trigger_summary(workflow: &Workflow) -> String {
 /// Shows the workflows on Workflows.
 pub(super) fn refresh(app: &App) {
     let workflows = app.workflows.borrow();
+    let hotkeys = app.hotkeys.borrow();
     let all = workflows.all();
     let rows: Vec<RowView> = all
         .iter()
@@ -250,7 +285,7 @@ pub(super) fn refresh(app: &App) {
             subtitle: format!(
                 "{} · {}",
                 template_name(workflow.template()),
-                trigger_summary(workflow)
+                trigger_summary(&hotkeys, workflow)
             ),
             icon: template_icon(workflow.template()),
             enabled: workflow.is_enabled,
@@ -258,6 +293,7 @@ pub(super) fn refresh(app: &App) {
             last: index + 1 == all.len(),
         })
         .collect();
+    drop(hotkeys);
     app.ui.workflows.show(&rows);
 }
 
@@ -265,6 +301,7 @@ pub(super) fn start(app: &Rc<App>) {
     let (file, workflows) = open(dictionary::data_dir());
     *app.workflows_file.borrow_mut() = file;
     *app.workflows.borrow_mut() = workflows;
+    workflow_hotkeys::start(app);
     refresh(app);
     let weak = Rc::downgrade(app);
     app.ui.workflows.connect(move |request| {
