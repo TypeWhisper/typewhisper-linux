@@ -33,7 +33,7 @@ use tw_plugin_protocol::{
 
 mod stream;
 
-pub use stream::StreamEvent;
+pub use stream::{StreamEvent, StreamTicket};
 
 /// Mount point of the `com.typewhisper.TypeWhisper.Plugin` extension point.
 /// flatpak-builder writes its own `manifest.json` at the root of every
@@ -495,6 +495,9 @@ pub struct PluginProcess {
     input: BufWriter<ChildStdin>,
     output: BufReader<ChildStdout>,
     next_id: u64,
+    /// The stream that is open, by the ticket `begin_stream` gave for it.
+    /// Another stream or transcription closes it, as the plugin then drops it.
+    stream: Option<StreamTicket>,
     limits: Limits,
     watchdog: Watchdog,
     /// The `capabilities` the plugin returned from `initialize`.
@@ -581,6 +584,7 @@ impl PluginProcess {
             input,
             output,
             next_id: 0,
+            stream: None,
             limits,
             watchdog,
             capabilities: Vec::new(),
@@ -686,6 +690,8 @@ impl PluginProcess {
         let limit = Limit::Total(self.limits.transcription(samples.len()));
         let mut begin = serde_json::to_value(options).map_err(io::Error::from)?;
         begin["requestId"] = json!("dictation");
+        // The plugin drops an open stream for this request.
+        self.stream = None;
         self.within("transcription", limit, |process| {
             process.request("transcription.begin", begin, limit, &mut |_, _| {})?;
             for chunk in samples.chunks(1600) {
@@ -2204,13 +2210,13 @@ mod tests {
             language: Some("en".into()),
             ..TranscriptionOptions::default()
         };
-        process.begin_stream(&options).unwrap();
-        process.stream_audio(&[0.25; 2000]).unwrap();
+        let ticket = process.begin_stream(&options).unwrap();
+        process.stream_audio(ticket, &[0.25; 2000]).unwrap();
         let mut events = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(5);
         while events.len() < 2 && Instant::now() < deadline {
             process
-                .stream_events(&mut |event| events.push(event))
+                .stream_events(ticket, &mut |event| events.push(event))
                 .unwrap();
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -2224,12 +2230,12 @@ mod tests {
         // Nothing else waits, so the call returns at once.
         let started = Instant::now();
         process
-            .stream_events(&mut |event| events.push(event))
+            .stream_events(ticket, &mut |event| events.push(event))
             .unwrap();
         assert!(started.elapsed() < Duration::from_millis(500));
         assert_eq!(events.len(), 2);
-        process.stream_audio(&[0.5; 400]).unwrap();
-        let result = process.finish_stream(2400, &mut |_| {}).unwrap();
+        process.stream_audio(ticket, &[0.5; 400]).unwrap();
+        let result = process.finish_stream(ticket, 2400, &mut |_| {}).unwrap();
         assert_eq!(result["text"], "Hello there.");
         drop(process);
 
@@ -2278,13 +2284,13 @@ sleep 0.5",
             ],
         );
         let (mut process, _) = start_fake(&plugin, &root, FAST).unwrap();
-        process
+        let ticket = process
             .begin_stream(&TranscriptionOptions::default())
             .unwrap();
         let mut events = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(5);
         let ended = loop {
-            match process.stream_events(&mut |event| events.push(event)) {
+            match process.stream_events(ticket, &mut |event| events.push(event)) {
                 Ok(()) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -2319,14 +2325,100 @@ exec cat > input",
             ],
         );
         let (mut process, _) = start_fake(&plugin, &root, FAST).unwrap();
-        process
+        let ticket = process
             .begin_stream(&TranscriptionOptions::default())
             .unwrap();
-        process.cancel_stream().unwrap();
+        process.cancel_stream(ticket).unwrap();
+        // Once is enough.
+        process.cancel_stream(ticket).unwrap();
         drop(process);
         let cancel = &requests(&plugin)[2];
         assert_eq!(cancel["method"], "transcription.cancel");
         assert_eq!(cancel["params"], json!({"requestId": "dictation"}));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_replaced_stream_no_longer_reaches_the_plugin() {
+        let root = temp_root("stream-replaced");
+        let plugin = fake_plugin(
+            &root,
+            "cat initialize.frame begin.frame begin2.frame
+exec cat > input",
+            &[
+                ("initialize.frame", response(1, json!({}))),
+                ("begin.frame", response(2, json!({}))),
+                ("begin2.frame", response(3, json!({}))),
+            ],
+        );
+        let (mut process, _) = start_fake(&plugin, &root, FAST).unwrap();
+        let options = TranscriptionOptions::default();
+        let old = process.begin_stream(&options).unwrap();
+        // A dictation cancelled and started again: the new stream opens
+        // before the old one got to its last audio and its cancel.
+        let new = process.begin_stream(&options).unwrap();
+        assert_ne!(old, new);
+        assert!(process.stream_audio(old, &[0.25; 1600]).is_err());
+        assert!(process.stream_events(old, &mut |_| {}).is_err());
+        assert!(process.finish_stream(old, 1600, &mut |_| {}).is_err());
+        process.cancel_stream(old).unwrap();
+        process.stream_audio(new, &[0.5; 1600]).unwrap();
+        drop(process);
+
+        let bytes = std::fs::read(plugin.dir.join("input")).unwrap();
+        let mut reader = bytes.as_slice();
+        let mut audio = Vec::new();
+        let mut methods = Vec::new();
+        while let Ok(Some(frame)) = read_frame(&mut reader) {
+            match frame {
+                Frame::Json(message) => methods.push(message["method"].clone()),
+                Frame::Pcm(samples) => audio.extend(samples),
+            }
+        }
+        // Only the new stream's audio, and no cancel.
+        assert_eq!(audio, vec![0.5; 1600]);
+        assert_eq!(
+            methods,
+            [
+                "initialize",
+                "transcription.begin",
+                "transcription.begin",
+                "shutdown"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_transcription_closes_the_open_stream() {
+        let root = temp_root("stream-transcribed");
+        let plugin = fake_plugin(
+            &root,
+            "cat initialize.frame begin.frame begin2.frame end.frame
+exec cat > input",
+            &[
+                ("initialize.frame", response(1, json!({}))),
+                ("begin.frame", response(2, json!({}))),
+                ("begin2.frame", response(3, json!({}))),
+                ("end.frame", response(4, json!({"text": "Hello"}))),
+            ],
+        );
+        let (mut process, _) = start_fake(&plugin, &root, FAST).unwrap();
+        let ticket = process
+            .begin_stream(&TranscriptionOptions::default())
+            .unwrap();
+        process.transcribe(&[0.0; 1600], None).unwrap();
+        assert!(process.stream_audio(ticket, &[0.25; 1600]).is_err());
+        process.cancel_stream(ticket).unwrap();
+        drop(process);
+        let methods: Vec<Value> = requests(&plugin)
+            .iter()
+            .map(|r| r["method"].clone())
+            .collect();
+        assert!(
+            !methods.contains(&json!("transcription.cancel")),
+            "{methods:?}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

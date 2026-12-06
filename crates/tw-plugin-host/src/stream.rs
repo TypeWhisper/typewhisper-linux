@@ -5,6 +5,12 @@
 //! The calls are short, so that the caller can hold the plugin's lock for one
 //! of them at a time and other work on the plugin, such as listing models for
 //! the settings, still gets through during a long dictation.
+//!
+//! Every stream has the same request ID, so a plugin knows only the newest
+//! one. Each call after the start names its stream by the ticket the start
+//! gave, and one whose stream another stream or transcription has replaced
+//! reaches the plugin no more: its audio would go to the newer stream, and its
+//! cancel would drop it.
 
 use std::io;
 use std::os::fd::AsRawFd;
@@ -48,21 +54,40 @@ impl StreamEvent {
     }
 }
 
+/// Names a stream that [`PluginProcess::begin_stream`] opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamTicket(u64);
+
 impl PluginProcess {
-    /// Opens a stream with the loaded model, which must say it streams.
-    pub fn begin_stream(&mut self, options: &TranscriptionOptions) -> Result<(), PluginError> {
+    /// Opens a stream with the loaded model, which must say it streams. It
+    /// replaces any stream that was open.
+    pub fn begin_stream(
+        &mut self,
+        options: &TranscriptionOptions,
+    ) -> Result<StreamTicket, PluginError> {
         let limit = Limit::Total(self.limits.quick);
         let mut begin = serde_json::to_value(options).map_err(io::Error::from)?;
         begin["requestId"] = json!(REQUEST_ID);
+        // The plugin drops the open stream, whether or not the new one opens.
+        self.stream = None;
         self.within("transcription", limit, |process| {
             process
                 .request("transcription.begin", begin, limit, &mut |_, _| {})
                 .map(drop)
-        })
+        })?;
+        // The request's ID is unique for the process.
+        let ticket = StreamTicket(self.next_id);
+        self.stream = Some(ticket);
+        Ok(ticket)
     }
 
     /// Sends audio to the open stream.
-    pub fn stream_audio(&mut self, samples: &[f32]) -> Result<(), PluginError> {
+    pub fn stream_audio(
+        &mut self,
+        ticket: StreamTicket,
+        samples: &[f32],
+    ) -> Result<(), PluginError> {
+        self.still_open(ticket)?;
         // A plugin that stops reading fills the pipe, and the write blocks.
         let limit = Limit::Total(self.limits.quick);
         self.within("transcription", limit, |process| {
@@ -77,8 +102,10 @@ impl PluginProcess {
     /// without waiting for more.
     pub fn stream_events(
         &mut self,
+        ticket: StreamTicket,
         on_event: &mut dyn FnMut(StreamEvent),
     ) -> Result<(), PluginError> {
+        self.still_open(ticket)?;
         let limit = Limit::Total(self.limits.quick);
         self.within("transcription", limit, |process| {
             while process.has_output()? {
@@ -108,9 +135,12 @@ impl PluginProcess {
     /// result, which has the members of `transcription.end`'s answer.
     pub fn finish_stream(
         &mut self,
+        ticket: StreamTicket,
         samples: usize,
         on_event: &mut dyn FnMut(StreamEvent),
     ) -> Result<Value, PluginError> {
+        self.still_open(ticket)?;
+        self.stream = None;
         let limit = Limit::Total(self.limits.transcription(samples));
         self.within("transcription", limit, |process| {
             process.request(
@@ -126,9 +156,14 @@ impl PluginProcess {
         })
     }
 
-    /// Drops the open stream without a result. A plugin that does not know
-    /// the request has nothing open that would need it.
-    pub fn cancel_stream(&mut self) -> Result<(), PluginError> {
+    /// Drops the stream without a result, unless another one has replaced
+    /// it. A plugin that does not know the request has nothing open that
+    /// would need it.
+    pub fn cancel_stream(&mut self, ticket: StreamTicket) -> Result<(), PluginError> {
+        if self.stream != Some(ticket) {
+            return Ok(());
+        }
+        self.stream = None;
         match self.call(
             TRANSCRIPTION_CANCEL,
             json!({"requestId": REQUEST_ID}),
@@ -136,6 +171,17 @@ impl PluginProcess {
         ) {
             Ok(_) | Err(PluginError::Plugin { .. }) => Ok(()),
             Err(e) => Err(e),
+        }
+    }
+
+    /// Refuses a call for a stream that another one has replaced.
+    fn still_open(&self, ticket: StreamTicket) -> Result<(), PluginError> {
+        if self.stream == Some(ticket) {
+            Ok(())
+        } else {
+            Err(PluginError::Protocol(
+                "another transcription replaced the stream".into(),
+            ))
         }
     }
 

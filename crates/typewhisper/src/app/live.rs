@@ -7,10 +7,13 @@
 //!
 //! A worker thread talks to the plugin, holding its lock only for one short
 //! call at a time. It keeps the samples until the model is ready, so that a
-//! model that loads again for the dictation still gets all of them.
+//! model that loads again for the dictation still gets all of them. A
+//! dictation that is cancelled stops its stream at once, and the stream of
+//! the next dictation on the same plugin is safe from its last calls.
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
@@ -18,7 +21,7 @@ use gtk::glib;
 use serde_json::Value;
 use tw_platform::i18n::tr;
 use tw_platform::settings;
-use tw_plugin_host::{PluginError, StreamEvent};
+use tw_plugin_host::{PluginError, PluginProcess, StreamEvent, StreamTicket};
 use tw_plugin_protocol::TranscriptionOptions;
 
 use super::{App, Plugin, dictation_options};
@@ -39,6 +42,9 @@ pub(super) struct Live {
     /// changed by the end goes to the engine again.
     options: TranscriptionOptions,
     events: Option<async_channel::Receiver<StreamEvent>>,
+    /// Set when the dictation was cancelled, so that the stream stops at
+    /// once, before the samples that still wait.
+    stopped: Arc<AtomicBool>,
     finished: bool,
 }
 
@@ -67,10 +73,15 @@ impl Live {
         let options = dictation_options(app, app.transcription_options().options).ok()?;
         let (commands, received) = mpsc::channel();
         let (events, shown) = async_channel::unbounded();
+        let stopped = Arc::new(AtomicBool::new(false));
         let begin = options.clone();
+        let stream = Stream {
+            stopped: Arc::clone(&stopped),
+            ..Stream::default()
+        };
         let spawned = std::thread::Builder::new()
             .name("live-transcription".into())
-            .spawn(move || run(&received, &begin, &events));
+            .spawn(move || run(stream, &received, &begin, &events));
         if let Err(error) = spawned {
             eprintln!("typewhisper: starting the live transcription: {error}");
             return None;
@@ -79,6 +90,7 @@ impl Live {
             commands,
             options,
             events: Some(shown),
+            stopped,
             finished: false,
         })
     }
@@ -185,9 +197,16 @@ impl Live {
 impl Drop for Live {
     fn drop(&mut self) {
         if !self.finished {
-            let _ = self.commands.send(Command::Cancel);
+            stop(&self.stopped, &self.commands);
         }
     }
+}
+
+/// Stops the stream at once: the worker sends nothing more but the cancel,
+/// which a newer stream on the same plugin is safe from.
+fn stop(stopped: &AtomicBool, commands: &mpsc::Sender<Command>) {
+    stopped.store(true, Ordering::SeqCst);
+    let _ = commands.send(Command::Cancel);
 }
 
 /// The recorder's `tap`, which also hands each chunk to `live`.
@@ -207,16 +226,22 @@ pub(super) fn with_feed(
 /// The worker: begins the stream once the plugin comes, sends the samples
 /// and passes the plugin's text on, until the dictation finishes or ends.
 fn run(
+    mut stream: Stream,
     commands: &mpsc::Receiver<Command>,
     options: &TranscriptionOptions,
     events: &async_channel::Sender<StreamEvent>,
 ) {
-    let mut stream = Stream::default();
     let forward = &mut |event: StreamEvent| {
         let _ = events.try_send(event);
     };
     loop {
-        match commands.recv_timeout(POLL) {
+        let command = commands.recv_timeout(POLL);
+        // Samples that still wait for a stopped stream go nowhere.
+        if stream.is_stopped() {
+            stream.cancel();
+            return;
+        }
+        match command {
             Ok(Command::Audio(samples)) => stream.audio(&samples),
             Ok(Command::Plugin(plugin)) => stream.begin(plugin, options),
             Ok(Command::Finish {
@@ -242,7 +267,8 @@ fn run(
 /// The worker's side of the stream.
 #[derive(Default)]
 struct Stream {
-    plugin: Option<Plugin>,
+    /// The plugin, once the stream has begun there, and the stream's ticket.
+    open: Option<(Plugin, StreamTicket)>,
     /// Samples not sent yet: all of them until the plugin comes.
     pending: Vec<f32>,
     /// The samples the recorder gave, and those the plugin got.
@@ -250,9 +276,15 @@ struct Stream {
     sent: usize,
     /// Why the stream cannot give the result.
     failed: Option<String>,
+    /// See [`Live::stopped`].
+    stopped: Arc<AtomicBool>,
 }
 
 impl Stream {
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
     fn audio(&mut self, samples: &[f32]) {
         self.received += samples.len();
         if self.failed.is_none() {
@@ -261,27 +293,41 @@ impl Stream {
     }
 
     fn begin(&mut self, plugin: Plugin, options: &TranscriptionOptions) {
-        if self.failed.is_some() || self.plugin.is_some() {
+        if self.failed.is_some() || self.open.is_some() {
             return;
         }
         let begun = match plugin.lock() {
+            // Asked under the lock: the stream of the next dictation may
+            // already be open, and a new begin would replace it.
+            Ok(_) if self.is_stopped() => return,
             Ok(mut process) => process.begin_stream(options).map_err(|e| e.to_string()),
             Err(_) => Err("the plugin is gone".into()),
         };
         match begun {
-            Ok(()) => self.plugin = Some(plugin),
+            Ok(ticket) => self.open = Some((plugin, ticket)),
             Err(reason) => self.fail(reason),
         }
     }
 
+    /// Runs `call` with the plugin's process and the stream's ticket, unless
+    /// the stream failed or stopped; `None` then.
+    fn with_plugin<T>(
+        &self,
+        call: impl FnOnce(&mut PluginProcess, StreamTicket) -> Result<T, PluginError>,
+    ) -> Option<Result<T, String>> {
+        let (plugin, ticket) = self.open.as_ref()?;
+        if self.failed.is_some() {
+            return None;
+        }
+        Some(match plugin.lock() {
+            Ok(_) if self.is_stopped() => return None,
+            Ok(mut process) => call(&mut process, *ticket).map_err(|e| e.to_string()),
+            Err(_) => Err("the plugin is gone".into()),
+        })
+    }
+
     /// Sends the whole frames that wait, and with `all` the rest too.
     fn send(&mut self, all: bool) {
-        let Some(plugin) = self.plugin.as_ref() else {
-            return;
-        };
-        if self.failed.is_some() {
-            return;
-        }
         let length = if all {
             self.pending.len()
         } else {
@@ -290,41 +336,28 @@ impl Stream {
         if length == 0 {
             return;
         }
-        let sent = match plugin.lock() {
-            Ok(mut process) => process
-                .stream_audio(&self.pending[..length])
-                .map_err(|e| e.to_string()),
-            Err(_) => Err("the plugin is gone".into()),
-        };
-        match sent {
-            Ok(()) => {
+        let pending = &self.pending[..length];
+        match self.with_plugin(|process, ticket| process.stream_audio(ticket, pending)) {
+            Some(Ok(())) => {
                 self.sent += length;
                 self.pending.drain(..length);
             }
-            Err(reason) => self.fail(reason),
+            Some(Err(reason)) => self.fail(reason),
+            None => {}
         }
     }
 
     fn events(&mut self, forward: &mut dyn FnMut(StreamEvent)) {
-        let Some(plugin) = self.plugin.as_ref() else {
-            return;
-        };
-        if self.failed.is_some() {
-            return;
-        }
         let mut interrupted = None;
-        let read = match plugin.lock() {
-            Ok(mut process) => process
-                .stream_events(&mut |event| {
-                    if let StreamEvent::Interrupted(reason) = &event {
-                        interrupted = Some(reason.clone());
-                    }
-                    forward(event);
-                })
-                .map_err(|e| e.to_string()),
-            Err(_) => Err("the plugin is gone".into()),
-        };
-        if let Err(reason) = read {
+        let read = self.with_plugin(|process, ticket| {
+            process.stream_events(ticket, &mut |event| {
+                if let StreamEvent::Interrupted(reason) = &event {
+                    interrupted = Some(reason.clone());
+                }
+                forward(event);
+            })
+        });
+        if let Some(Err(reason)) = read {
             self.fail(reason);
         } else if let Some(reason) = interrupted {
             self.fail(reason);
@@ -341,27 +374,28 @@ impl Stream {
             self.cancel();
             return Err(reason);
         }
-        let Some(plugin) = self.plugin.take() else {
+        if self.open.is_none() {
             return Err("the model was not ready before the recording ended".into());
-        };
+        }
         // The recorder hands the tap the same samples as the recording;
         // a stream that missed some would give a text with a gap.
         if self.sent != samples || self.received != samples {
-            self.plugin = Some(plugin);
             self.cancel();
             return Err(format!("the stream got {} of {samples} samples", self.sent));
         }
-        let mut process = plugin.lock().map_err(|_| "the plugin is gone".to_owned())?;
-        process
-            .finish_stream(samples, forward)
-            .map_err(|e: PluginError| e.to_string())
+        let result = self
+            .with_plugin(|process, ticket| process.finish_stream(ticket, samples, forward))
+            .unwrap_or_else(|| Err("the live transcription stopped".into()));
+        self.open = None;
+        result
     }
 
+    /// Drops the stream in the plugin, unless a newer one replaced it.
     fn cancel(&mut self) {
-        if let Some(plugin) = self.plugin.take()
+        if let Some((plugin, ticket)) = self.open.take()
             && let Ok(mut process) = plugin.lock()
         {
-            let _ = process.cancel_stream();
+            let _ = process.cancel_stream(ticket);
         }
     }
 
@@ -471,5 +505,113 @@ mod tests {
         assert!(stream.pending.is_empty());
         assert_eq!(stream.received, 3200);
         assert_eq!(stream.finish(3200, &mut |_| {}), Err("closed".into()));
+    }
+
+    /// A plugin that answers the first four requests with an empty result,
+    /// and keeps everything it gets in the file it returns.
+    fn fake_plugin(name: &str) -> (Plugin, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        use tw_plugin_host::{Host, Origin, discover};
+        use tw_plugin_protocol::{Frame, write_frame};
+
+        let root = std::env::temp_dir().join(format!("tw-live-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("fake");
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": "com.typewhisper.fake", "name": "Fake", "version": "1.0.0",
+            "protocolVersion": 1, "minHostVersion": "0.1.0", "executable": "plugin",
+            "categories": ["transcription"], "locality": "local",
+            "architectures": ["x64", "arm64"]
+        });
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut answers = Vec::new();
+        for id in 1..=4 {
+            let answer = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}});
+            write_frame(&mut answers, &Frame::Json(answer)).unwrap();
+        }
+        std::fs::write(dir.join("answers"), answers).unwrap();
+        let input = dir.join("input");
+        let script = format!(
+            "#!/bin/sh\ncat '{}'\nexec cat > '{}'\n",
+            dir.join("answers").display(),
+            input.display()
+        );
+        let executable = dir.join("plugin");
+        std::fs::write(&executable, script).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let installed = discover(&[(root.clone(), Origin::Development)], Host::this("0.1.0"))
+            .pop()
+            .unwrap();
+        // Another test's fork may still hold the new script open for writing.
+        for _ in 0..50 {
+            match PluginProcess::start(&installed, &root.join("data"), "0.1.0") {
+                Ok((process, _)) => return (Arc::new(std::sync::Mutex::new(process)), input),
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        panic!("the fake plugin did not start");
+    }
+
+    /// The requests and the samples the plugin got.
+    fn received(input: &std::path::Path) -> (Vec<String>, Vec<f32>) {
+        use tw_plugin_protocol::{Frame, read_frame};
+        let bytes = std::fs::read(input).unwrap();
+        let mut reader = bytes.as_slice();
+        let (mut methods, mut audio) = (Vec::new(), Vec::new());
+        while let Ok(Some(frame)) = read_frame(&mut reader) {
+            match frame {
+                Frame::Json(message) => {
+                    methods.push(message["method"].as_str().unwrap_or_default().to_owned());
+                }
+                Frame::Pcm(samples) => audio.extend(samples),
+            }
+        }
+        (methods, audio)
+    }
+
+    #[test]
+    fn a_cancelled_stream_leaves_the_next_dictations_stream_alone() {
+        let (plugin, input) = fake_plugin("cancelled");
+        let options = TranscriptionOptions::default();
+        // The cancelled dictation's stream has begun, with samples waiting,
+        // when the next dictation's stream begins on the same plugin.
+        let mut old = Stream::default();
+        old.begin(Arc::clone(&plugin), &options);
+        old.audio(&[0.25; 1600]);
+        let mut new = Stream::default();
+        new.begin(Arc::clone(&plugin), &options);
+        assert!(old.open.is_some() && new.open.is_some());
+        // Even before its worker sees the cancel, the old stream's samples
+        // and its cancel no longer reach the plugin.
+        old.send(true);
+        assert!(old.failed.is_some());
+        old.cancel();
+        // A stream stopped before its plugin came does not begin at all.
+        let mut late = Stream::default();
+        late.stopped.store(true, Ordering::SeqCst);
+        late.begin(Arc::clone(&plugin), &options);
+        assert!(late.open.is_none());
+        new.audio(&[0.5; 1600]);
+        new.send(false);
+        // Once stopped, a stream sends nothing more.
+        new.audio(&[0.75; 1600]);
+        new.stopped.store(true, Ordering::SeqCst);
+        new.send(true);
+        new.cancel();
+        drop((old, new, late, plugin));
+        let (methods, audio) = received(&input);
+        assert_eq!(audio, vec![0.5; 1600]);
+        assert_eq!(
+            methods,
+            [
+                "initialize",
+                "transcription.begin",
+                "transcription.begin",
+                "transcription.cancel",
+                "shutdown"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
     }
 }
