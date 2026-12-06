@@ -54,6 +54,8 @@ pub(in crate::app) struct Watch {
     current: Option<Current>,
     /// Why the files that wait cannot be transcribed now.
     blocked: Option<String>,
+    /// Why the folder could not be listed the last time it was looked at.
+    unreadable: Option<String>,
     /// Why watching stopped by itself.
     stopped: Option<String>,
     /// A look at the folder runs, and another was asked for meanwhile.
@@ -226,6 +228,7 @@ fn start_watching(app: &Rc<App>) {
         watch.active = None;
         watch.pending.clear();
         watch.blocked = None;
+        watch.unreadable = None;
         watch.stopped = None;
         watch.generation += 1;
         watch.watcher.restart();
@@ -292,6 +295,7 @@ fn stop_watching(app: &App, why: Option<String>) {
         watch.active = None;
         watch.pending.clear();
         watch.blocked = None;
+        watch.unreadable = None;
         watch.stopped = why;
     }
     super::refresh(app);
@@ -411,6 +415,7 @@ fn look(app: &Rc<App>, generation: u64) {
     let app = Rc::clone(app);
     glib::spawn_future_local(async move {
         let listing = folder.clone();
+        let began = Instant::now();
         // A network folder may be slow to list.
         let listed = gio::spawn_blocking(move || watch_folder::list(&listing))
             .await
@@ -425,7 +430,8 @@ fn look(app: &Rc<App>, generation: u64) {
             let look_again = std::mem::take(&mut watch.look_again);
             match listed {
                 Ok(listed) => {
-                    let look = watch.watcher.look(listed, Instant::now());
+                    watch.unreadable = None;
+                    let look = watch.watcher.look(listed, began, Instant::now());
                     let current = watch.current.as_ref().map(|c| c.path.as_path());
                     watch.pending.update(look.ready, current);
                     (Ok(look.again), look_again)
@@ -447,6 +453,12 @@ fn look(app: &Rc<App>, generation: u64) {
                 if !folder.is_dir() {
                     stop_watching(&app, Some(gone(&folder)));
                     return;
+                }
+                // Watching goes on, as the folder may be readable again,
+                // but the page says that no file is found now.
+                let mut files = app.files.borrow_mut();
+                if files.watch.watching(generation) {
+                    files.watch.unreadable = Some(gone(&folder));
                 }
             }
         }
@@ -877,7 +889,7 @@ pub(in crate::app) fn refresh(app: &App) {
         Activity::Off
     } else if let Some(current) = &watch.current {
         Activity::Transcribing(current.name.clone())
-    } else if let Some(why) = &watch.blocked {
+    } else if let Some(why) = watch.unreadable.as_ref().or(watch.blocked.as_ref()) {
         Activity::Blocked(why.clone())
     } else if !watch.pending.is_empty() && files.batch.is_some() {
         Activity::Waiting

@@ -43,17 +43,19 @@ pub const MOST_HISTORY: usize = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Version {
     pub size: u64,
-    /// Nanoseconds since 1970.
+    /// Nanoseconds since 1970, below zero before.
     pub modified: i128,
 }
 
 impl Version {
     pub fn of(metadata: &fs::Metadata) -> Self {
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |since| since.as_nanos() as i128);
+        let modified =
+            metadata
+                .modified()
+                .map_or(0, |time| match time.duration_since(UNIX_EPOCH) {
+                    Ok(since) => since.as_nanos() as i128,
+                    Err(before) => -(before.duration().as_nanos() as i128),
+                });
         Self {
             size: metadata.len(),
             modified,
@@ -67,14 +69,20 @@ impl Version {
     }
 }
 
-/// Remembers a file at this version.
+/// Remembers a file at this version. A path that is not UTF-8 is written
+/// by its bytes, after a NUL, which no path holds, so that it does not
+/// match another path.
 fn fingerprint(path: &Path, version: Version) -> String {
-    format!(
-        "{}|{}|{}",
-        path.to_string_lossy(),
-        version.size,
-        version.modified
-    )
+    let path = match path.to_str() {
+        Some(path) => path.to_owned(),
+        None => {
+            use std::os::unix::ffi::OsStrExt;
+            let bytes = path.as_os_str().as_bytes();
+            let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            format!("\0{hex}")
+        }
+    };
+    format!("{path}|{}|{}", version.size, version.modified)
 }
 
 /// The files of `folder` that can be transcribed, with their versions: not
@@ -88,9 +96,15 @@ pub fn list(folder: &Path) -> io::Result<Vec<(PathBuf, Version)>> {
         if hidden || !file_queue::is_supported(&path) {
             continue;
         }
-        // Follows a link to its file; a link to a folder is left out.
-        let Ok(metadata) = fs::metadata(&path) else {
-            continue;
+        // Follows a link to its file. A link to a folder or to nothing is
+        // left out, as is a file that went meanwhile; any other failure
+        // fails the listing, so that a folder that cannot be read is not
+        // taken for an empty one.
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) if entry.file_type().is_ok_and(|kind| kind.is_symlink()) => continue,
+            Err(error) => return Err(error),
         };
         if metadata.is_file() {
             files.push((path, Version::of(&metadata)));
@@ -151,15 +165,18 @@ impl Watcher {
         self.writing.remove(path);
     }
 
-    /// Looks at the folder's `files`, as [`list`] gives them, at `now`.
-    /// Forgets the oldest fingerprints beyond [`MOST_PROCESSED`], but not
-    /// those of transcribed files still in the folder, which would be
-    /// transcribed again and again otherwise.
-    pub fn look(&mut self, files: Vec<(PathBuf, Version)>, now: Instant) -> Look {
+    /// Looks at the folder's `files`, as [`list`] gives them from a listing
+    /// that began at `listed`, at `now`. Forgets the oldest fingerprints
+    /// beyond [`MOST_PROCESSED`], but not those of transcribed files still
+    /// in the folder, which would be transcribed again and again otherwise.
+    pub fn look(&mut self, files: Vec<(PathBuf, Version)>, listed: Instant, now: Instant) -> Look {
         let present: HashSet<&PathBuf> = files.iter().map(|(path, _)| path).collect();
         self.seen.retain(|path, _| present.contains(path));
+        // A file the monitor saw written once the listing began may be
+        // missing from it; it goes on waiting for its end.
         self.writing.retain(|path, since| {
-            present.contains(path) && now.duration_since(*since) < WRITING_LIMIT
+            (present.contains(path) || *since >= listed)
+                && now.duration_since(*since) < WRITING_LIMIT
         });
         let mut look = Look::default();
         let mut wait = |left: Duration| {
@@ -422,6 +439,11 @@ mod tests {
             .collect()
     }
 
+    /// A look with a listing that began `at`.
+    fn look_at(watcher: &mut Watcher, files: Vec<(PathBuf, Version)>, at: Instant) -> Look {
+        watcher.look(files, at, at)
+    }
+
     fn names(look: &Look) -> Vec<String> {
         look.ready
             .iter()
@@ -433,7 +455,8 @@ mod tests {
     fn a_file_is_taken_once_it_stayed_the_same_for_the_quiet_time() {
         let start = Instant::now();
         let mut watcher = Watcher::default();
-        let first = watcher.look(
+        let first = look_at(
+            &mut watcher,
             files(&[("b.wav", version(10, 1)), ("a.mp3", version(5, 1))]),
             start,
         );
@@ -442,21 +465,24 @@ mod tests {
 
         // Still being copied: its size grows, so its wait starts again.
         let later = start + Duration::from_secs(1);
-        let look = watcher.look(
+        let look = look_at(
+            &mut watcher,
             files(&[("b.wav", version(20, 2)), ("a.mp3", version(5, 1))]),
             later,
         );
         assert!(look.ready.is_empty());
         assert_eq!(look.again, Some(Duration::from_secs(1)));
 
-        let look = watcher.look(
+        let look = look_at(
+            &mut watcher,
             files(&[("b.wav", version(20, 2)), ("a.mp3", version(5, 1))]),
             start + QUIET,
         );
         assert_eq!(names(&look), ["a.mp3"]);
         assert_eq!(look.again, Some(Duration::from_secs(1)));
 
-        let look = watcher.look(
+        let look = look_at(
+            &mut watcher,
             files(&[("b.wav", version(20, 2)), ("a.mp3", version(5, 1))]),
             later + QUIET,
         );
@@ -472,30 +498,144 @@ mod tests {
         let path = PathBuf::from("/in/talk.m4a");
         watcher.written(&path, start);
         let listing = || files(&[("talk.m4a", version(100, 7))]);
-        watcher.look(listing(), start);
+        look_at(&mut watcher, listing(), start);
         // The copy pauses, but the program has not closed the file.
-        let look = watcher.look(listing(), start + Duration::from_secs(30));
+        let look = look_at(&mut watcher, listing(), start + Duration::from_secs(30));
         assert!(look.ready.is_empty());
         assert_eq!(look.again, Some(WRITING_LIMIT - Duration::from_secs(30)));
 
         watcher.finished(&path);
-        let look = watcher.look(listing(), start + Duration::from_secs(31));
+        let look = look_at(&mut watcher, listing(), start + Duration::from_secs(31));
         assert_eq!(names(&look), ["talk.m4a"]);
 
         // A monitor that missed the end: taken after the limit.
         let mut watcher = Watcher::default();
         watcher.written(&path, start);
-        watcher.look(listing(), start);
-        let look = watcher.look(listing(), start + WRITING_LIMIT);
+        look_at(&mut watcher, listing(), start);
+        let look = look_at(&mut watcher, listing(), start + WRITING_LIMIT);
         assert_eq!(names(&look), ["talk.m4a"]);
+    }
+
+    #[test]
+    fn a_file_written_while_the_folder_is_listed_waits_for_its_end() {
+        let start = Instant::now();
+        let mut watcher = Watcher::default();
+        let path = PathBuf::from("/in/talk.m4a");
+        // The listing begins, then a program creates the file, so the
+        // listing does not have it.
+        let written = start + Duration::from_millis(100);
+        watcher.written(&path, written);
+        watcher.look(Vec::new(), start, written + Duration::from_millis(50));
+        // The program pauses; later listings find the file complete in
+        // size and time, but it is not closed.
+        let listing = || files(&[("talk.m4a", version(100, 7))]);
+        let later = written + Duration::from_secs(1);
+        watcher.look(listing(), later, later);
+        let look = look_at(&mut watcher, listing(), later + QUIET * 3);
+        assert!(look.ready.is_empty());
+        assert!(!watcher.still_complete(&path, version(100, 7), Some(version(100, 7))));
+
+        watcher.finished(&path);
+        let look = look_at(&mut watcher, listing(), later + QUIET * 4);
+        assert_eq!(names(&look), ["talk.m4a"]);
+
+        // A file written before the listing began that it does not have is
+        // gone.
+        let mut watcher = Watcher::default();
+        watcher.written(&path, start);
+        watcher.look(Vec::new(), start + Duration::from_millis(1), later);
+        assert!(watcher.still_complete(&path, version(100, 7), Some(version(100, 7))));
+    }
+
+    #[test]
+    fn times_before_1970_tell_versions_apart() {
+        let folder = std::env::temp_dir().join(format!("tw-watch-1969-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("old.wav");
+        let file = fs::File::create(&path).unwrap();
+        let mut versions = Vec::new();
+        for seconds in [2, 1] {
+            file.set_modified(UNIX_EPOCH - Duration::from_secs(seconds))
+                .unwrap();
+            versions.push(Version::read(&path).unwrap());
+        }
+        assert_eq!(versions[0].modified, -2_000_000_000);
+        assert_eq!(versions[1].modified, -1_000_000_000);
+
+        // Transcribed at the older time, the file is taken again at the
+        // newer one.
+        let start = Instant::now();
+        let mut watcher = Watcher::default();
+        let at = |version| vec![(path.clone(), Version { size: 1, ..version })];
+        watcher.transcribed(
+            &path,
+            Version {
+                size: 1,
+                ..versions[0]
+            },
+        );
+        look_at(&mut watcher, at(versions[0]), start);
+        assert!(
+            look_at(&mut watcher, at(versions[0]), start + QUIET)
+                .ready
+                .is_empty()
+        );
+        look_at(&mut watcher, at(versions[1]), start + QUIET);
+        assert_eq!(
+            look_at(&mut watcher, at(versions[1]), start + QUIET * 2)
+                .ready
+                .len(),
+            1
+        );
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn names_that_are_not_utf8_keep_their_own_fingerprints() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let raw = Path::new("/in").join(OsStr::from_bytes(b"\xff.wav"));
+        let replaced = PathBuf::from("/in/\u{fffd}.wav");
+        assert_eq!(raw.to_string_lossy(), replaced.to_string_lossy());
+        assert_ne!(
+            fingerprint(&raw, version(5, 1)),
+            fingerprint(&replaced, version(5, 1))
+        );
+        assert_eq!(
+            fingerprint(&replaced, version(5, 1)),
+            "/in/\u{fffd}.wav|5|1"
+        );
+
+        // The file transcribed is not taken again, also after a restart; the
+        // other one is.
+        let start = Instant::now();
+        let mut watcher = Watcher::default();
+        watcher.transcribed(&raw, version(5, 1));
+        let saved: Vec<String> =
+            serde_json::from_slice(&serde_json::to_vec(&watcher.processed()).unwrap()).unwrap();
+        let mut watcher = Watcher::new(saved);
+        let listing = || {
+            vec![
+                (raw.clone(), version(5, 1)),
+                (replaced.clone(), version(5, 1)),
+            ]
+        };
+        look_at(&mut watcher, listing(), start);
+        let look = look_at(&mut watcher, listing(), start + QUIET);
+        assert_eq!(look.ready, [(replaced.clone(), version(5, 1))]);
     }
 
     #[test]
     fn empty_files_wait() {
         let start = Instant::now();
         let mut watcher = Watcher::default();
-        watcher.look(files(&[("new.wav", version(0, 1))]), start);
-        let look = watcher.look(files(&[("new.wav", version(0, 1))]), start + QUIET);
+        look_at(&mut watcher, files(&[("new.wav", version(0, 1))]), start);
+        let look = look_at(
+            &mut watcher,
+            files(&[("new.wav", version(0, 1))]),
+            start + QUIET,
+        );
         assert!(look.ready.is_empty());
     }
 
@@ -510,13 +650,25 @@ mod tests {
 
         // After a restart, from the saved fingerprints.
         let mut watcher = Watcher::new(saved);
-        watcher.look(files(&[("a.wav", version(5, 1))]), start);
-        let look = watcher.look(files(&[("a.wav", version(5, 1))]), start + QUIET);
+        look_at(&mut watcher, files(&[("a.wav", version(5, 1))]), start);
+        let look = look_at(
+            &mut watcher,
+            files(&[("a.wav", version(5, 1))]),
+            start + QUIET,
+        );
         assert!(look.ready.is_empty());
         assert_eq!(look.again, None);
 
-        watcher.look(files(&[("a.wav", version(9, 2))]), start + QUIET);
-        let look = watcher.look(files(&[("a.wav", version(9, 2))]), start + QUIET * 2);
+        look_at(
+            &mut watcher,
+            files(&[("a.wav", version(9, 2))]),
+            start + QUIET,
+        );
+        let look = look_at(
+            &mut watcher,
+            files(&[("a.wav", version(9, 2))]),
+            start + QUIET * 2,
+        );
         assert_eq!(names(&look), ["a.wav"]);
     }
 
@@ -525,15 +677,22 @@ mod tests {
         let start = Instant::now();
         let mut watcher = Watcher::default();
         let listing = || files(&[("a.wav", version(5, 1))]);
-        watcher.look(listing(), start);
-        assert_eq!(names(&watcher.look(listing(), start + QUIET)), ["a.wav"]);
+        look_at(&mut watcher, listing(), start);
+        assert_eq!(
+            names(&look_at(&mut watcher, listing(), start + QUIET)),
+            ["a.wav"]
+        );
         watcher.failed(Path::new("/in/a.wav"), version(5, 1));
-        assert!(watcher.look(listing(), start + QUIET * 2).ready.is_empty());
+        assert!(
+            look_at(&mut watcher, listing(), start + QUIET * 2)
+                .ready
+                .is_empty()
+        );
 
         watcher.restart();
-        watcher.look(listing(), start + QUIET * 2);
+        look_at(&mut watcher, listing(), start + QUIET * 2);
         assert_eq!(
-            names(&watcher.look(listing(), start + QUIET * 3)),
+            names(&look_at(&mut watcher, listing(), start + QUIET * 3)),
             ["a.wav"]
         );
     }
@@ -545,7 +704,7 @@ mod tests {
             watcher.transcribed(Path::new(&format!("/in/{number}.wav")), version(1, 1));
         }
         // The files went, as their sources were deleted.
-        watcher.look(Vec::new(), Instant::now());
+        look_at(&mut watcher, Vec::new(), Instant::now());
         let saved = watcher.processed();
         assert_eq!(saved.len(), MOST_PROCESSED);
         assert_eq!(saved[0], "/in/1.wav|1|1");
@@ -566,7 +725,7 @@ mod tests {
         }
         // They all stay, as sources are not deleted: none is taken again.
         for at in [start, start + QUIET, start + QUIET * 2] {
-            assert_eq!(watcher.look(listing.clone(), at), Look::default());
+            assert_eq!(look_at(&mut watcher, listing.clone(), at), Look::default());
         }
         assert_eq!(watcher.processed().len(), MOST_PROCESSED + 2);
 
@@ -574,16 +733,16 @@ mod tests {
         // transcribed again.
         let mut changed = listing.clone();
         changed[0].1 = version(2, 2);
-        watcher.look(changed.clone(), start + QUIET * 3);
+        look_at(&mut watcher, changed.clone(), start + QUIET * 3);
         let saved = watcher.processed();
         assert_eq!(saved.len(), MOST_PROCESSED + 1);
         assert_eq!(saved[0], "/in/1.wav|1|1");
-        let look = watcher.look(changed.clone(), start + QUIET * 4);
+        let look = look_at(&mut watcher, changed.clone(), start + QUIET * 4);
         assert_eq!(names(&look), ["0.wav"]);
         watcher.transcribed(&changed[0].0, changed[0].1);
 
         // Once others are gone, only the newest are kept.
-        watcher.look(changed[3..].to_vec(), start + QUIET * 5);
+        look_at(&mut watcher, changed[3..].to_vec(), start + QUIET * 5);
         let saved = watcher.processed();
         assert_eq!(saved.len(), MOST_PROCESSED);
         assert_eq!(saved[0], "/in/3.wav|1|1");
@@ -598,8 +757,8 @@ mod tests {
         let a = PathBuf::from("/in/a.wav");
         let b = PathBuf::from("/in/b.wav");
         let listing = |b_version| files(&[("a.wav", version(5, 1)), ("b.wav", b_version)]);
-        watcher.look(listing(version(5, 1)), start);
-        let look = watcher.look(listing(version(5, 1)), start + QUIET);
+        look_at(&mut watcher, listing(version(5, 1)), start);
+        let look = look_at(&mut watcher, listing(version(5, 1)), start + QUIET);
         queue.update(look.ready, None);
         // a is transcribed now; b waits.
         assert_eq!(queue.pop(), Some((a.clone(), version(5, 1))));
@@ -615,11 +774,11 @@ mod tests {
         assert!(watcher.still_complete(&b, version(5, 1), Some(version(5, 1))));
 
         // The next look finds it not complete: it leaves the queue.
-        let look = watcher.look(listing(version(8, 3)), later);
+        let look = look_at(&mut watcher, listing(version(8, 3)), later);
         queue.update(look.ready, Some(&a));
         assert!(queue.is_empty());
         // Complete again after its quiet time, at the new version.
-        let look = watcher.look(listing(version(8, 3)), later + QUIET);
+        let look = look_at(&mut watcher, listing(version(8, 3)), later + QUIET);
         queue.update(look.ready, Some(&a));
         assert_eq!(queue.pop(), Some((b, version(8, 3))));
         assert!(queue.is_empty());
@@ -685,6 +844,31 @@ mod tests {
             .collect();
         listed.sort();
         assert_eq!(listed, ["film.mkv", "talk.MP3"]);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_whose_files_cannot_be_looked_at_fails_the_listing() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("tw-watch-closed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("talk.wav"), b"x").unwrap();
+        // A link to nothing is left out.
+        std::os::unix::fs::symlink(folder.join("gone.wav"), folder.join("link.wav")).unwrap();
+        let listed = list(&folder).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].0, folder.join("talk.wav"));
+
+        // Its names can be read, but not the files behind them.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o600)).unwrap();
+        let closed = fs::metadata(folder.join("talk.wav")).is_err();
+        let listed = list(&folder);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        // Root looks at them anyway.
+        if closed {
+            assert_eq!(listed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
         fs::remove_dir_all(&folder).unwrap();
     }
 
