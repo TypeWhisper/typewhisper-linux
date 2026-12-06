@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use tw_platform::recorder::{EchoHandling, Tracks};
 use tw_platform::settings::{self, Settings};
 use tw_workflows::Workflow;
 
@@ -705,13 +706,26 @@ const PREFERENCES: [(&str, Kind, Use); 43] = [
         Use::Applied,
     ),
     ("fileTranscriptionLanguage", Kind::Text, Use::Kept),
-    ("recorderMicEnabled", Kind::Flag, Use::Kept),
-    ("recorderSystemAudioEnabled", Kind::Flag, Use::Kept),
+    (settings::RECORDER_MIC_ENABLED, Kind::Flag, Use::Applied),
+    (
+        settings::RECORDER_SYSTEM_AUDIO_ENABLED,
+        Kind::Flag,
+        Use::Applied,
+    ),
+    // Always WAV here.
     ("recorderOutputFormat", Kind::Text, Use::Kept),
-    ("recorderTranscriptionEnabled", Kind::Flag, Use::Kept),
+    (
+        settings::RECORDER_TRANSCRIPTION_ENABLED,
+        Kind::Flag,
+        Use::Applied,
+    ),
     ("recorderLivePreviewEnabled", Kind::Flag, Use::Kept),
-    ("recorderMicDuckingMode", Kind::Text, Use::Kept),
-    ("recorderTrackMode", Kind::Text, Use::Kept),
+    (
+        settings::RECORDER_MIC_DUCKING_MODE,
+        Kind::Text,
+        Use::Applied,
+    ),
+    (settings::RECORDER_TRACK_MODE, Kind::Text, Use::Applied),
 ];
 
 /// The Mac's older form of the cancellation behavior, read on import only.
@@ -1333,6 +1347,14 @@ pub fn preference_changes(
             settings::NUMBER_NORMALIZATION_MINIMUM => integer(value)
                 .filter(|minimum| [0, 10, 100].contains(minimum))
                 .map(Value::from),
+            settings::RECORDER_TRACK_MODE => value
+                .as_str()
+                .filter(|raw| Tracks::from_raw(raw).is_some())
+                .map(Value::from),
+            settings::RECORDER_MIC_DUCKING_MODE => value
+                .as_str()
+                .filter(|raw| EchoHandling::from_raw(raw).is_some())
+                .map(Value::from),
             HEDGE_THRESHOLD => value
                 .as_f64()
                 .filter(|v| (1.0..=15.0).contains(v))
@@ -1923,11 +1945,13 @@ mod tests {
         assert_eq!(get("updateChannel"), Some("release-candidate".into()));
         // selectedLanguage, selectedTask, audio ducking (2), sound feedback,
         // two sounds, preserveClipboard, terminals, numbers (2), media pause,
-        // quiet clips, gain mode, gain, cancellation, recovery retention.
-        assert_eq!(changes.applied, 17);
-        // showMenuBarIcon, volume, hedge threshold, two recorder settings,
+        // quiet clips, gain mode, gain, cancellation, recovery retention,
+        // the Recorder's tracks.
+        assert_eq!(get("recorderTrackMode"), Some("separate".into()));
+        assert_eq!(changes.applied, 18);
+        // showMenuBarIcon, volume, hedge threshold, the Recorder's format,
         // the update channel.
-        assert_eq!(changes.kept, 6);
+        assert_eq!(changes.kept, 5);
         let _ = std::fs::remove_dir_all(dir);
     }
 
