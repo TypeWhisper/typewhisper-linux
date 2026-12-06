@@ -12,7 +12,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The header this writer puts before the samples.
-const HEADER_BYTES: u64 = 44;
+pub const HEADER_BYTES: u64 = 44;
 /// The most samples a WAV file can hold: its sizes have 32 bits.
 pub const MAX_DATA_BYTES: u64 = u32::MAX as u64 - (HEADER_BYTES - 8);
 
@@ -65,6 +65,7 @@ pub fn location(file: &File) -> Option<PathBuf> {
 
 impl WavWriter {
     /// Creates the file at `path`, which must not exist yet.
+    /// A file whose header cannot be written is removed again.
     pub fn create(path: &Path, rate: u32, channels: u16) -> io::Result<Self> {
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         let mut writer = Self {
@@ -75,8 +76,19 @@ impl WavWriter {
             sealed_bytes: 0,
             failed: None,
         };
-        writer.file.write_all(&header(rate, channels, 0))?;
-        writer.file.flush()?;
+        let written = writer
+            .file
+            .write_all(&header(rate, channels, 0))
+            .and_then(|()| writer.file.flush());
+        if let Err(error) = written {
+            // Only this file goes, not one that took its name since.
+            let ours = writer.id().ok();
+            drop(writer);
+            if ours.is_some() && FileId::at(path) == ours {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(error);
+        }
         writer.sealed = true;
         Ok(writer)
     }
@@ -441,6 +453,43 @@ mod tests {
             );
             assert_eq!(read_info(&path).unwrap().data_bytes, 100_000);
         }
+    }
+
+    #[test]
+    fn a_file_whose_header_cannot_be_written_goes() {
+        if let Some(path) = std::env::var_os("TW_WAV_HEADER_LIMITED") {
+            // In a child, as the limit holds for the whole process: less
+            // than a header fits, as on a full disk.
+            let limit = libc::rlimit {
+                rlim_cur: 10,
+                rlim_max: libc::RLIM_INFINITY,
+            };
+            // SAFETY: plain system calls on the child's own process.
+            unsafe {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+            }
+            let path = Path::new(&path);
+            assert!(WavWriter::create(path, 48_000, 2).is_err());
+            assert!(!path.exists());
+            return;
+        }
+        let path = temp("header-limited");
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "recorder::wav::tests::a_file_whose_header_cannot_be_written_goes",
+                "--test-threads=1",
+            ])
+            .env("TW_WAV_HEADER_LIMITED", &path)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+        assert!(!path.exists());
     }
 
     #[test]
