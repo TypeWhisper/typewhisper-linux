@@ -682,13 +682,14 @@ fn close_then(
     ending: Option<Ending>,
     closed: impl FnOnce(),
 ) -> (Outcome, u64) {
-    // Open until it is known where the file is.
+    // Open until it is known where the file is, should it have moved.
     let handle = file.handle().ok();
+    // Which file it is, also when that second handle could not be had.
+    let ours = file.id().ok();
     // What a player finds in the file, also when closing it failed.
     let (recorded, closing) = file.finish();
     closed();
     let problem = problem(ending, closing.err());
-    let ours = handle.as_ref().and_then(|file| FileId::of(file).ok());
     let at = ours.and_then(|id| {
         let ours_at = |at: &Path| FileId::at(at) == Some(id);
         let at = if ours_at(path) {
