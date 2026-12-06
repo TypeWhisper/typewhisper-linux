@@ -536,12 +536,14 @@ export default class TypeWhisperExtension extends Extension {
     }
 
     // A new layout from the app, shown at once. A new screen setting moves a visible
-    // indicator too.
+    // indicator too, and the cards that show without it.
     _setLayout(layout) {
         const screenChanged = layout.screen !== this._indicatorLayout.screen;
         this._indicatorLayout = layout;
         this._styleLive();
         if (!this._indicator.visible) {
+            if (screenChanged && (this._live.visible || this._notice.visible))
+                this._monitorIndex = this._pickMonitor();
             this._placeNotice();
             return;
         }
@@ -595,10 +597,10 @@ export default class TypeWhisperExtension extends Extension {
     }
 
     // Monitors came or went, and their numbers may have changed: the indicator and the
-    // notice card go to a monitor picked again, as when the indicator appears. Without
+    // cards go to a monitor picked again, as when the indicator appears. Without
     // monitors there is no work area to place them in; the next monitor places them.
     _monitorsChanged() {
-        if (!this._indicator.visible && !this._notice.visible)
+        if (!this._indicator.visible && !this._notice.visible && !this._live.visible)
             return;
         if (!Main.layoutManager.monitors.length)
             return;
