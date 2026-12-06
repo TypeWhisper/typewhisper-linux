@@ -18,14 +18,15 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, glib, pango};
-use tw_platform::i18n::{tr, tr_with};
-use tw_platform::insert::Paste;
+use tw_platform::i18n::{n_, tr, tr_with};
+use tw_platform::insert::{Paste, TextInserter};
 use tw_workflows::{AutoEnter, Workflow};
 
 use super::{
     App, COPIED_FEEDBACK, NOTHING_TO_PASTE_FEEDBACK, Phase, SoundEvent, appearance, feedback,
     paste, paste_target, workflows,
 };
+use crate::announce::Urgency;
 use crate::diagnostics::error_log::Category;
 use crate::shell_bridge::FocusedApp;
 
@@ -141,6 +142,21 @@ fn close() -> bool {
     true
 }
 
+/// The window the palette that shows opened over, and where text for it
+/// goes. A dictation that starts while the palette shows is for that
+/// window, which gets the focus back once the recording closes the palette:
+/// the palette's own window is not the app in front.
+pub(super) fn origin() -> Option<(FocusedApp, workflows::Destination)> {
+    OPEN.with_borrow(|open| {
+        open.as_ref().map(|palette| {
+            (
+                palette.origin.window.clone(),
+                palette.origin.destination.clone(),
+            )
+        })
+    })
+}
+
 fn open(app: &Rc<App>, candidates: Vec<Workflow>) {
     let origin = Origin {
         window: app.focused_window(),
@@ -182,8 +198,6 @@ struct Palette {
     origin: Origin,
     /// The text, once read.
     text: RefCell<Option<(String, Source)>>,
-    /// The workflow chosen before the text was read.
-    chosen: RefCell<Option<Workflow>>,
     reading: Cell<bool>,
     was_active: Cell<bool>,
     /// The palette closes on purpose, so losing the focus is no reason.
@@ -226,6 +240,7 @@ impl Palette {
             .placeholder_text(tr("Search workflows..."))
             .hexpand(true)
             .build();
+        search.update_property(&[gtk::accessible::Property::Label(&tr("Search workflows"))]);
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::Browse)
             .css_classes(["boxed-list"])
@@ -233,6 +248,7 @@ impl Palette {
             // would show a strip below it.
             .valign(gtk::Align::Start)
             .build();
+        list.update_property(&[gtk::accessible::Property::Label(&tr("Workflows"))]);
         for (workflow, subtitle) in workflows.iter().zip(subtitles) {
             let row = adw::ActionRow::builder()
                 .title(&workflow.name)
@@ -295,7 +311,6 @@ impl Palette {
             workflows,
             origin,
             text: RefCell::new(None),
-            chosen: RefCell::new(None),
             reading: Cell::new(false),
             was_active: Cell::new(false),
             closing: Cell::new(false),
@@ -476,10 +491,6 @@ impl Palette {
             };
             palette.show_preview(&text, source);
             palette.text.replace(Some((text, source)));
-            let chosen = palette.chosen.take();
-            if let Some(workflow) = chosen {
-                palette.run(workflow);
-            }
         });
     }
 
@@ -488,46 +499,91 @@ impl Palette {
             Source::Selection => ("edit-select-all-symbolic", tr("Selected text")),
             Source::Clipboard => ("edit-paste-symbolic", tr("Text from the clipboard")),
         };
+        let start = preview(text);
         self.preview_icon.set_icon_name(Some(icon));
         self.preview_title.set_label(&title);
-        self.preview_text.set_label(&preview(text));
+        self.preview_text.set_label(&start);
         self.preview.set_visible(true);
+        // The search has the focus, so a screen reader would not say it.
+        self.app.announce_in(
+            &self.window,
+            &tr_with("{source}: {text}", &[("source", &title), ("text", &start)]),
+            Urgency::Normal,
+        );
     }
 
-    /// The row at `index` was chosen: its workflow runs once the text is
-    /// read.
+    /// The row at `index` was chosen: its workflow runs on the text. Before
+    /// the text is read and shown, Return does nothing, so that no text goes
+    /// to a language model unseen.
     fn choose(self: &Rc<Self>, index: i32) {
-        let Some(workflow) = usize::try_from(index)
+        if self.text.borrow().is_none() {
+            return;
+        }
+        let Some(chosen) = usize::try_from(index)
             .ok()
             .and_then(|i| self.workflows.get(i))
-            .cloned()
         else {
             return;
         };
-        if self.text.borrow().is_some() {
-            self.run(workflow);
-        } else {
-            self.chosen.replace(Some(workflow));
-        }
+        self.run(chosen);
     }
 
-    fn run(self: &Rc<Self>, workflow: Workflow) {
+    fn run(self: &Rc<Self>, chosen: &Workflow) {
         // A dictation or another text may have started since the palette
         // opened.
         if !idle(&self.app) {
             close();
             return;
         }
+        // The workflow as it is now: the local API may have turned it off.
+        let found = self.app.workflows.borrow().get(&chosen.id).cloned();
+        let workflow = match found {
+            Some(workflow) if workflow.is_enabled && workflows::processes_text(&workflow) => {
+                workflow
+            }
+            found => {
+                close();
+                let why = if found.is_some_and(|w| !w.is_enabled) {
+                    n_("The workflow “{name}” is turned off.")
+                } else {
+                    // Deleted, or changed so that it processes no text.
+                    n_("The workflow “{name}” can no longer process text.")
+                };
+                self.app.indicator_feedback(
+                    "error",
+                    &tr_with(why, &[("name", &chosen.name)]),
+                    NOTHING_TO_PASTE_FEEDBACK,
+                );
+                return;
+            }
+        };
+        // Without the portals the result could go nowhere, so the language
+        // model is not asked.
+        let Some(inserter) = self.app.state.borrow().inserter.clone() else {
+            close();
+            self.app.dictation_failed(
+                &tr("No connection to the desktop portals."),
+                Category::Insertion,
+            );
+            return;
+        };
         let Some((text, source)) = self.text.take() else {
             return;
         };
         close();
+        // From now on, in this turn of the main loop already, no dictation
+        // starts and the palette does not open again.
+        RUNNING.set(true);
+        self.app.state.borrow_mut().busy = true;
+        self.app.refresh_picker_sensitivity();
+        self.app.refresh_status_menu();
+        self.app.show_step(&format!("{}…", workflow.name));
         let app = Rc::clone(&self.app);
         let origin = Origin {
             window: self.origin.window.clone(),
             destination: self.origin.destination.clone(),
         };
-        glib::spawn_future_local(run(app, workflow, text, source, origin));
+        glib::spawn_future_local(run(app, workflow, text, source, origin, inserter));
     }
 }
 
@@ -562,13 +618,15 @@ fn preview(text: &str) -> String {
 }
 
 /// Runs `workflow` on `text` and puts the result back where the text was.
-async fn run(app: Rc<App>, workflow: Workflow, text: String, source: Source, origin: Origin) {
-    RUNNING.set(true);
-    // No dictation starts while the text is processed and goes in.
-    app.state.borrow_mut().busy = true;
-    app.refresh_picker_sensitivity();
-    app.refresh_status_menu();
-    app.show_step(&format!("{}…", workflow.name));
+/// [`Palette::run`] has marked the app busy.
+async fn run(
+    app: Rc<App>,
+    workflow: Workflow,
+    text: String,
+    source: Source,
+    origin: Origin,
+    inserter: Rc<TextInserter>,
+) {
     let wanted: super::language_model::Wanted = Rc::new(|| true);
     let result =
         workflows::run_on_selection(&app, &workflow, &text, &origin.destination, wanted).await;
@@ -584,7 +642,7 @@ async fn run(app: Rc<App>, workflow: Workflow, text: String, source: Source, ori
         )),
         Ok(result) => {
             let then_enter = workflow.output.auto_enter_mode() == AutoEnter::Always;
-            deliver(&app, &result, then_enter, &origin).await
+            deliver(&app, &result, then_enter, &origin, &inserter).await
         }
         Err(error) => {
             eprintln!(
@@ -641,29 +699,15 @@ async fn deliver(
     result: &str,
     then_enter: bool,
     origin: &Origin,
+    inserter: &Rc<TextInserter>,
 ) -> Result<Delivered, (String, Category)> {
-    let Some(inserter) = app.state.borrow().inserter.clone() else {
-        return Err((
-            tr("No connection to the desktop portals."),
-            Category::Insertion,
-        ));
-    };
     if back_at_origin(app, &origin.window).await {
         let target = paste_target(app).await;
         // Asked again right before the paste keys, after the desktop's
         // approval, which may have waited for the user.
         let still_there =
             async || at_origin(app, &origin.window) || back_at_origin(app, &origin.window).await;
-        let pasted = paste(
-            app,
-            result,
-            true,
-            then_enter,
-            &inserter,
-            target,
-            still_there,
-        )
-        .await;
+        let pasted = paste(app, result, true, then_enter, inserter, target, still_there).await;
         match pasted.map_err(|error| (error, Category::Insertion))? {
             Paste::Sent => return Ok(Delivered::Inserted),
             Paste::Withheld => {}
@@ -681,7 +725,7 @@ async fn deliver(
 /// desktop reports the window that gets it after the palette closed with a
 /// moment's delay. Without reports, as on X11, the paste goes where the
 /// focus is.
-async fn back_at_origin(app: &App, origin: &FocusedApp) -> bool {
+pub(super) async fn back_at_origin(app: &App, origin: &FocusedApp) -> bool {
     let mut waited = Duration::ZERO;
     while waited < RETURN_TIMEOUT {
         // The palette's window may still have the focus.

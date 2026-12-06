@@ -4555,7 +4555,16 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
         return Err(text);
     }
     // Before the recording, so that the app in front chooses the workflow.
-    let destination = workflows::Destination::now(app, workflow);
+    // The workflow palette is not that app: the dictation is for the window
+    // it opened over, and the recording closes it.
+    let palette = palette::origin();
+    let destination = match &palette {
+        Some((_, destination)) => workflows::Destination {
+            workflow,
+            ..destination.clone()
+        },
+        None => workflows::Destination::now(app, workflow),
+    };
     let mut state = app.state.borrow_mut();
     let setup = app.setup.borrow();
     // The setup may not have taken in the end of the last dictation yet.
@@ -4611,14 +4620,28 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
             // Only a locked paste needs to know where the recording began.
             let target = (output.delivery() == Delivery::Insert { locked: true }).then(|| {
                 let app = Rc::clone(app);
-                glib::spawn_future_local(async move { current_target(&app).await })
+                let palette = palette.as_ref().map(|(window, _)| window.clone());
+                glib::spawn_future_local(async move {
+                    // The palette's window may still have the focus. When the
+                    // window it opened over does not get it back, the paste
+                    // is held to that window.
+                    if let Some(window) = palette
+                        && !palette::back_at_origin(&app, &window).await
+                    {
+                        return Target::new(None, window);
+                    }
+                    current_target(&app).await
+                })
             });
             state.silence_watch = watched.then_some(run);
-            let focused = state
-                .bridge
-                .as_ref()
-                .map(|b| b.focused_app())
-                .unwrap_or_default();
+            let focused = match palette {
+                Some((window, _)) => window,
+                None => state
+                    .bridge
+                    .as_ref()
+                    .map(|b| b.focused_app())
+                    .unwrap_or_default(),
+            };
             state.destination = destination.clone();
             state.recorder = Some(Recording {
                 recorder,

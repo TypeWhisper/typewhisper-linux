@@ -679,8 +679,10 @@ fn target_app(app: &App) -> Option<TargetApp> {
     if layout.shown_left() != Content::App && layout.right != Content::App {
         return None;
     }
-    let focused = app.focused_window();
-    let id = focused.app_id.trim_end_matches(".desktop").to_owned();
+    // The app the dictation is for, which a workflow palette that showed
+    // when it began is not.
+    let destination = app.state.borrow().destination.app_id.clone()?;
+    let id = destination.trim_end_matches(".desktop").to_owned();
     if id.is_empty() {
         return None;
     }
