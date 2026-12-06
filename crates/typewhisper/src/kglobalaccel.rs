@@ -7,10 +7,11 @@
 //! out. So the app asks kglobalacceld itself, in a component of its own that
 //! the portal does not know, and the hotkeys stay in the portal session.
 //! There is no dialog. The shortcut exists only while the app holds Esc: it
-//! is removed when the dictation ends, when the app quits, and at the next
-//! start after a crash. kglobalacceld drops the component with its last
-//! shortcut, so System Settings lists it only while a dictation runs. Enter
-//! has a component of its own, which comes and goes in the same way.
+//! is removed when the dictation ends, when the app quits, by the app's
+//! guard after a crash (see `key_guard`), and at the next start.
+//! kglobalacceld drops the component with its last shortcut, so System
+//! Settings lists it only while a dictation runs. Enter has a component of
+//! its own, which comes and goes in the same way.
 //!
 //! Inside Flatpak the bus name needs `--talk-name=org.kde.kglobalaccel`;
 //! without it the app does not see kglobalacceld and uses the portal.
@@ -261,19 +262,7 @@ impl KGlobalAccel {
 
     /// [`Self::release`] while the app quits, waiting briefly at most.
     pub fn release_now(&self) {
-        for request in [set_inactive(&self.grab), unregister(&self.grab)] {
-            let _ = self.connection.call_sync(
-                Some(SERVICE),
-                PATH,
-                INTERFACE,
-                request.method,
-                Some(&request.parameters),
-                None,
-                FLAGS,
-                QUIT_TIMEOUT_MS,
-                None::<&gio::Cancellable>,
-            );
-        }
+        release_sync(&self.connection, &self.grab);
     }
 
     fn call(
@@ -283,6 +272,24 @@ impl KGlobalAccel {
         done: impl FnOnce(Result<glib::Variant, glib::Error>) + 'static,
     ) {
         call(&self.connection, request, reply, done);
+    }
+}
+
+/// Gives the key of `grab` back and removes its shortcut, waiting briefly at
+/// most, as the app quits or after it has gone.
+pub fn release_sync(connection: &gio::DBusConnection, grab: &Grab) {
+    for request in [set_inactive(grab), unregister(grab)] {
+        let _ = connection.call_sync(
+            Some(SERVICE),
+            PATH,
+            INTERFACE,
+            request.method,
+            Some(&request.parameters),
+            None,
+            FLAGS,
+            QUIT_TIMEOUT_MS,
+            None::<&gio::Cancellable>,
+        );
     }
 }
 

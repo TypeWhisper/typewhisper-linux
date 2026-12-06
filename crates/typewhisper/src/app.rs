@@ -69,6 +69,7 @@ use crate::hotkeys::{
     EscapeMeans, EscapeOutcome, EscapeRoute, GrabStep, Hotkeys, Notice, PasteOnRelease, Runs,
     Stored,
 };
+use crate::key_guard;
 use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task, TextLanguages};
@@ -3488,6 +3489,10 @@ async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
     submit_key::start(&app, bus.as_ref()).await;
     if let Some(bus) = bus {
         find_kglobalaccel(&app, &bus).await;
+        if app.state.borrow().kglobalaccel.is_some() {
+            // Started aside: in a Flatpak it waits for the Flatpak portal.
+            glib::spawn_future_local(key_guard::start(bus.clone()));
+        }
     }
     match tw_platform::portal::connection(APP_ID).await {
         Ok(connection) => {
