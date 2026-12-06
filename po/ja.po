@@ -289,9 +289,19 @@ msgstr "カスタム音のフォルダを利用できません。"
 msgid "The sound could not be added: {error}"
 msgstr "音を追加できませんでした: {error}"
 
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/files/models.rs
+msgid "File Transcription is downloading a {engine} model. Try again when it is done."
+msgstr "「ファイル文字起こし」が {engine} のモデルをダウンロードしています。完了してから再試行してください。"
+
 #: crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "プラグインホストがクラッシュしました。"
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/files/models.rs
+msgid "Dictation is downloading a {engine} model. Download this one when it is done."
+msgstr "「ディクテーション」が {engine} のモデルをダウンロードしています。完了してからこのモデルをダウンロードしてください。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/files/models.rs

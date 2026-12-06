@@ -292,9 +292,19 @@ msgstr "La carpeta de sonidos personalizados no está disponible."
 msgid "The sound could not be added: {error}"
 msgstr "No se pudo agregar el sonido: {error}"
 
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/files/models.rs
+msgid "File Transcription is downloading a {engine} model. Try again when it is done."
+msgstr "Transcripción de archivos está descargando un modelo de {engine}. Vuelve a intentarlo cuando termine."
+
 #: crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "El host de plugins se bloqueó."
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/files/models.rs
+msgid "Dictation is downloading a {engine} model. Download this one when it is done."
+msgstr "Dictado está descargando un modelo de {engine}. Descarga este cuando termine."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/files/models.rs

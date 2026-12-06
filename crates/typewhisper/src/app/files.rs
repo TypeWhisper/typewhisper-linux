@@ -12,6 +12,9 @@
 mod models;
 mod watch;
 
+pub(super) use models::download_refusal;
+
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,6 +59,9 @@ pub(super) struct Files {
     /// The task of files with a spoken language of their own. It lasts for
     /// the session, as on macOS.
     task: Task,
+    /// Counts the changes of each plugin's settings and keys, by plugin ID,
+    /// see [`settings_changed`].
+    revisions: HashMap<String, u64>,
     /// The app, for the steps that [`refresh`] starts.
     app: Weak<App>,
 }
@@ -426,21 +432,43 @@ fn own_model(app: &App) -> Option<(InstalledPlugin, ModelInfo)> {
 struct Spec {
     engine: InstalledPlugin,
     model: ModelInfo,
+    /// The revision of the engine's settings and keys, see
+    /// [`settings_changed`].
+    revision: u64,
 }
 
 impl Spec {
-    /// The same plugin and model, so that a plugin process that runs with
-    /// `other` can go on.
+    /// The same plugin, model and settings, so that a plugin process that
+    /// runs with `other` can go on.
     fn same(&self, other: &Spec) -> bool {
         let (a, b) = (&self.engine, &other.engine);
         a.manifest.id == b.manifest.id
             && a.manifest.version == b.manifest.version
             && a.dir == b.dir
             && self.model.id == other.model.id
+            && self.revision == other.revision
     }
 
     fn source(&self) -> Source {
         Source::new(Some(&self.engine), Some(&self.model))
+    }
+}
+
+/// A plugin's settings or keys changed, such as a server profile of the
+/// OpenAI-compatible engine. A plugin process that Watch Folder runs with
+/// the old ones stops before the next file, and a new one gets the new ones.
+pub(super) fn settings_changed(app: &App, plugin: &str) {
+    *app.files
+        .borrow_mut()
+        .revisions
+        .entry(plugin.to_owned())
+        .or_default() += 1;
+}
+
+impl Files {
+    /// The revision of the settings and keys of the plugin `plugin`.
+    fn revision(&self, plugin: &str) -> u64 {
+        self.revisions.get(plugin).copied().unwrap_or_default()
     }
 }
 
@@ -449,6 +477,7 @@ fn spec(app: &App) -> Result<Spec, Blocked> {
     if discover::restarting(app) {
         return Err(Blocked::Dictation);
     }
+    let revision = |engine: &InstalledPlugin| app.files.borrow().revision(&engine.manifest.id);
     match chosen(app) {
         Chosen::Dictation { .. } => {
             let setup = app.setup.borrow();
@@ -457,6 +486,7 @@ fn spec(app: &App) -> Result<Spec, Blocked> {
                 (Some(engine), Some(model)) => Ok(Spec {
                     engine: engine.clone(),
                     model: model.clone(),
+                    revision: revision(engine),
                 }),
                 _ => Err(Blocked::Dictation),
             }
@@ -469,6 +499,7 @@ fn spec(app: &App) -> Result<Spec, Blocked> {
                     state: ModelState::Ready,
                     ..
                 } => Ok(Spec {
+                    revision: revision(&engine),
                     engine: *engine,
                     model,
                 }),
@@ -1493,6 +1524,52 @@ mod tests {
         let newer = files.begin();
         assert!(files.running(newer).is_some());
         assert!(files.running(generation).is_none());
+    }
+
+    #[test]
+    fn a_process_with_old_settings_does_not_transcribe_the_next_file() {
+        let engine = |version: &str| InstalledPlugin {
+            manifest: serde_json::from_value(json!({
+                "id": tw_openai_compatible::PLUGIN_ID, "name": "OpenAI Compatible",
+                "version": version, "protocolVersion": 1, "minHostVersion": "0.1.0",
+                "executable": "bin/plugin", "categories": ["transcription"],
+                "locality": "cloud", "architectures": ["x64", "arm64"]
+            }))
+            .unwrap(),
+            dir: "openai-compatible".into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        };
+        let model = |id: &str| ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            english_only: false,
+            recommended: false,
+            size_bytes: 0,
+            installed: true,
+            languages: Default::default(),
+        };
+        let mut files = Files::default();
+        let spec = |files: &Files, version: &str, id: &str| Spec {
+            engine: engine(version),
+            model: model(id),
+            revision: files.revision(tw_openai_compatible::PLUGIN_ID),
+        };
+        let running = spec(&files, "1.0.0", "profile-1");
+        assert!(running.same(&spec(&files, "1.0.0", "profile-1")));
+        assert!(!running.same(&spec(&files, "1.0.1", "profile-1")));
+        assert!(!running.same(&spec(&files, "1.0.0", "profile-2")));
+
+        // The profile's server or model changed; its ID did not.
+        *files
+            .revisions
+            .entry(tw_openai_compatible::PLUGIN_ID.to_owned())
+            .or_default() += 1;
+        assert!(!running.same(&spec(&files, "1.0.0", "profile-1")));
+        // Other plugins' settings do not count.
+        let running = spec(&files, "1.0.0", "profile-1");
+        files.revisions.insert("com.typewhisper.groq".to_owned(), 5);
+        assert!(running.same(&spec(&files, "1.0.0", "profile-1")));
     }
 
     #[test]

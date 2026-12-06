@@ -292,9 +292,19 @@ msgstr "Der Ordner für eigene Sounds ist nicht verfügbar."
 msgid "The sound could not be added: {error}"
 msgstr "Der Sound konnte nicht hinzugefügt werden: {error}"
 
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/files/models.rs
+msgid "File Transcription is downloading a {engine} model. Try again when it is done."
+msgstr "„Datei-Transkription“ lädt gerade ein {engine}-Modell herunter. Versuche es erneut, wenn der Download fertig ist."
+
 #: crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs
 msgid "The plugin host crashed."
 msgstr "Der Plugin-Host ist abgestürzt."
+
+#. Leave {engine} as it is.
+#: crates/typewhisper/src/app/files/models.rs
+msgid "Dictation is downloading a {engine} model. Download this one when it is done."
+msgstr "„Diktat“ lädt gerade ein {engine}-Modell herunter. Lade dieses herunter, wenn der Download fertig ist."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/files/models.rs

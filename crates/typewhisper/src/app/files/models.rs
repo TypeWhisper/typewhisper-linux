@@ -6,6 +6,11 @@
 //! stops. Neither touches the engine of Dictation. A list is made again
 //! when the plugin is updated or its settings change, as server profiles
 //! bring the OpenAI-compatible engine's models.
+//!
+//! Only one model of an engine downloads at a time, for files or for
+//! Dictation, as a plugin may remove what another download of its models
+//! left behind: whisper.cpp removes every partial model when a download
+//! starts.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -89,7 +94,8 @@ pub enum Status {
     Model {
         model: ModelInfo,
         state: ModelState,
-        /// Why the managed settings do not let the model download.
+        /// Why the model cannot be downloaded now: the managed settings do
+        /// not let it, or Dictation downloads another model of the engine.
         refused: Option<String>,
         /// Why its last download failed.
         failed: Option<String>,
@@ -111,6 +117,87 @@ impl Models {
             .filter(|d| d.engine == engine && d.model == model)
             .map(|d| d.progress)
     }
+
+    /// Whether a model of the engine `engine` downloads for files now.
+    fn downloads(&self, engine: &str) -> bool {
+        self.download.as_ref().is_some_and(|d| d.engine == engine)
+    }
+}
+
+/// How a download for files of a model of an engine stands beside
+/// Dictation's download.
+#[derive(Clone, Debug, PartialEq)]
+enum Beside {
+    /// Dictation downloads no model of the engine.
+    Free,
+    /// Dictation downloads this model; its state shows instead of a second
+    /// download, which would write the same files.
+    Same(ModelState),
+    /// Dictation downloads another model of the engine; this one waits.
+    Waits,
+}
+
+/// How a download of `model` of `engine` stands beside `dictation`, the
+/// engine and the model Dictation downloads, and its state.
+fn beside(
+    dictation: Option<(&str, Option<&str>, &ModelState)>,
+    engine: &str,
+    model: &str,
+) -> Beside {
+    match dictation {
+        Some((downloading, same, state)) if downloading == engine => {
+            if same == Some(model) {
+                Beside::Same(state.clone())
+            } else {
+                Beside::Waits
+            }
+        }
+        _ => Beside::Free,
+    }
+}
+
+/// The engine whose model Dictation downloads now, the model if it is the
+/// one chosen there, and the download's state.
+fn dictation_download(app: &App) -> Option<(String, Option<String>, ModelState)> {
+    let setup = app.setup.borrow();
+    let state = setup.state();
+    if !matches!(state, ModelState::Downloading(_)) {
+        return None;
+    }
+    // The download runs in the engine's plugin, which goes on running when
+    // another engine is chosen meanwhile.
+    let (engine, _) = setup.running()?;
+    let model = setup
+        .engine()
+        .filter(|chosen| chosen.manifest.id == engine.manifest.id)
+        .and(setup.current_model())
+        .map(|model| model.id.clone());
+    Some((engine.manifest.id.clone(), model, state.clone()))
+}
+
+/// How a download of `model` of `engine` for files stands beside
+/// Dictation's download now.
+fn beside_dictation(app: &App, engine: &str, model: &str) -> Beside {
+    let dictation = dictation_download(app);
+    beside(
+        dictation
+            .as_ref()
+            .map(|(engine, model, state)| (engine.as_str(), model.as_deref(), state)),
+        engine,
+        model,
+    )
+}
+
+/// Why Dictation cannot download a model of `engine` now: a model of it
+/// downloads for files.
+pub(in crate::app) fn download_refusal(app: &App, engine: &InstalledPlugin) -> Option<String> {
+    let downloads = app.files.borrow().models.downloads(&engine.manifest.id);
+    downloads.then(|| {
+        tr_with(
+            "File Transcription is downloading a {engine} model. Try again when it is done.",
+            &[("engine", &engine.manifest.name)],
+        )
+    })
 }
 
 /// Lists the engine's models, unless the list is there and still holds.
@@ -218,15 +305,7 @@ pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<
     let Some(model) = model.and_then(|index| models.get(index)) else {
         return Status::NoModel;
     };
-    // Dictation downloads the same model now; a second download would
-    // write the same files.
-    let dictation = {
-        let setup = app.setup.borrow();
-        let same = setup.engine().is_some_and(|e| e.manifest.id == *id)
-            && setup.current_model().is_some_and(|m| m.id == model.id);
-        same.then(|| setup.state().clone())
-            .filter(|state| matches!(state, ModelState::Downloading(_)))
-    };
+    let beside = beside_dictation(app, id, &model.id);
     // Dictation may have downloaded it since the list was made.
     let installed = model.installed || {
         let setup = app.setup.borrow();
@@ -238,8 +317,8 @@ pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<
     };
     let state = if let Some(progress) = files.models.downloading(id, &model.id) {
         ModelState::Downloading(progress)
-    } else if let Some(state) = dictation {
-        state
+    } else if let Beside::Same(state) = &beside {
+        state.clone()
     } else if installed {
         ModelState::Ready
     } else {
@@ -255,8 +334,16 @@ pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<
     let refused = app
         .restrictions()
         .model_downloads()
-        .filter(|_| not_downloaded)
-        .map(|r| r.text());
+        .map(|r| r.text())
+        .or_else(|| {
+            (beside == Beside::Waits).then(|| {
+                tr_with(
+                    "Dictation is downloading a {engine} model. Download this one when it is done.",
+                    &[("engine", &engine.manifest.name)],
+                )
+            })
+        })
+        .filter(|_| not_downloaded);
     Status::Model {
         model: model.clone(),
         state,
@@ -265,9 +352,12 @@ pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<
     }
 }
 
-/// Downloads `model` of `engine` for files, unless a download runs.
+/// Downloads `model` of `engine` for files, unless a download runs, here
+/// or of the engine's models for Dictation.
 pub(in crate::app) fn download(app: &Rc<App>, engine: &InstalledPlugin, model: &ModelInfo) {
-    if app.restrictions().model_downloads().is_some() {
+    if app.restrictions().model_downloads().is_some()
+        || beside_dictation(app, &engine.manifest.id, &model.id) != Beside::Free
+    {
         return;
     }
     {
@@ -387,4 +477,48 @@ async fn fetch(app: &Rc<App>, engine: &InstalledPlugin, model: &ModelInfo) -> Re
     let done = downloading.await.unwrap_or(Err(CallError::Lost));
     stop(plugin);
     done.map(drop).map_err(error_text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WHISPER: &str = "com.typewhisper.whisper-cpp";
+
+    #[test]
+    fn one_model_of_an_engine_downloads_at_a_time() {
+        let downloading = ModelState::Downloading(Some(0.4));
+        let dictation = Some((WHISPER, Some("base"), &downloading));
+        // Dictation's progress shows for its model.
+        assert_eq!(
+            beside(dictation, WHISPER, "base"),
+            Beside::Same(downloading.clone())
+        );
+        // Another model of the engine waits, also when Dictation chose
+        // another engine meanwhile.
+        assert_eq!(beside(dictation, WHISPER, "small"), Beside::Waits);
+        assert_eq!(
+            beside(Some((WHISPER, None, &downloading)), WHISPER, "base"),
+            Beside::Waits
+        );
+        // Other engines, and no download, do not wait.
+        assert_eq!(
+            beside(dictation, "com.typewhisper.parakeet", "base"),
+            Beside::Free
+        );
+        assert_eq!(beside(None, WHISPER, "base"), Beside::Free);
+
+        // A download for files holds back Dictation's of the same engine.
+        let mut models = Models::default();
+        assert!(!models.downloads(WHISPER));
+        models.download = Some(Download {
+            engine: WHISPER.to_owned(),
+            model: "small".to_owned(),
+            progress: Some(0.1),
+            stopper: None,
+            cancelled: false,
+        });
+        assert!(models.downloads(WHISPER));
+        assert!(!models.downloads("com.typewhisper.parakeet"));
+    }
 }

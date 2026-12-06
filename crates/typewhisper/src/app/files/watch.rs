@@ -9,7 +9,6 @@
 //! Watch Folder finishes its file and waits until the batch ends, so that
 //! the engine does not run twice at once.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,7 +32,7 @@ use super::{
 use crate::pages::file_transcription::Request;
 use crate::pages::watch_folder::{Activity, WatchView};
 use crate::transcript_export::{self, Format, Transcript};
-use crate::watch_folder::{self, Entry, Version, Watcher};
+use crate::watch_folder::{self, Entry, Queue, Saves, Version, Watcher};
 
 /// How often the folder is looked at besides what its monitor says.
 const POLL: Duration = Duration::from_secs(5);
@@ -48,7 +47,7 @@ pub(in crate::app) struct Watch {
     /// started ends with it.
     generation: u64,
     /// The files that are complete, to transcribe in this order.
-    pending: VecDeque<PathBuf>,
+    pending: Queue,
     /// The worker transcribes files.
     working: bool,
     /// The file transcribed now.
@@ -60,6 +59,7 @@ pub(in crate::app) struct Watch {
     /// A look at the folder runs, and another was asked for meanwhile.
     looking: bool,
     look_again: bool,
+    saves: Saves,
 }
 
 struct Active {
@@ -426,12 +426,8 @@ fn look(app: &Rc<App>, generation: u64) {
             match listed {
                 Ok(listed) => {
                     let look = watch.watcher.look(listed, Instant::now());
-                    for path in look.ready {
-                        let current = watch.current.as_ref().is_some_and(|c| c.path == path);
-                        if !current && !watch.pending.contains(&path) {
-                            watch.pending.push_back(path);
-                        }
-                    }
+                    let current = watch.current.as_ref().map(|c| c.path.as_path());
+                    watch.pending.update(look.ready, current);
                     (Ok(look.again), look_again)
                 }
                 Err(error) => (Err(error), look_again),
@@ -476,15 +472,19 @@ pub(in crate::app) fn wake(app: &Rc<App>) {
         }
         watch.generation
     };
-    // Waits without trying while the engine is not ready, so that the
-    // page's refresh does not start a worker that stops at once.
-    if let Err(blocked) = super::spec(app) {
-        let why = match blocked {
-            crate::pages::file_transcription::Blocked::Dictation => {
-                tr("Set up an engine on Dictation to transcribe files.")
-            }
-            crate::pages::file_transcription::Blocked::Own(why) => why,
-        };
+    // Waits without trying while the engine is not ready, or the managed
+    // settings refuse its audio, so that the page's refresh does not start
+    // a worker that stops at once, and again on its refresh.
+    let blocked = match super::spec(app) {
+        Ok(spec) => app
+            .audio_refusal(&spec.engine, Some(&spec.model.id))
+            .map(|refusal| refusal.text()),
+        Err(crate::pages::file_transcription::Blocked::Dictation) => {
+            Some(tr("Set up an engine on Dictation to transcribe files."))
+        }
+        Err(crate::pages::file_transcription::Blocked::Own(why)) => Some(why),
+    };
+    if let Some(why) = blocked {
         app.files.borrow_mut().watch.blocked = Some(why);
         return;
     }
@@ -506,6 +506,8 @@ enum Outcome {
     /// The transcript was written here.
     Done(PathBuf),
     Failed(String),
+    /// The managed settings refuse the audio now; the file waits.
+    Refused(String),
     /// Watching stopped meanwhile.
     Cancelled,
 }
@@ -527,29 +529,39 @@ async fn work(app: Rc<App>, generation: u64) {
             if !watch.watching(generation) || batch {
                 break;
             }
-            watch.pending.pop_front()
+            watch.pending.pop()
         };
-        let Some(path) = path else {
+        let Some((path, found)) = path else {
             break;
         };
         let spec = match super::spec(&app) {
             Ok(spec) => spec,
             Err(_) => {
                 // It waits again until the engine is ready.
-                app.files.borrow_mut().watch.pending.push_front(path);
+                app.files.borrow_mut().watch.pending.push_front(path, found);
                 break;
             }
         };
         if let Some(refusal) = app.audio_refusal(&spec.engine, Some(&spec.model.id)) {
             let mut files = app.files.borrow_mut();
-            files.watch.pending.push_front(path);
+            files.watch.pending.push_front(path, found);
             files.watch.blocked = Some(refusal.text());
             break;
         }
-        // Gone or no longer a file since the look.
-        let Some(version) = Version::read(&path) else {
+        // Gone, no longer a file, or written since a look found it
+        // complete, as it waited: a later look takes it again once it is
+        // complete.
+        let now = Version::read(&path);
+        if !app
+            .files
+            .borrow()
+            .watch
+            .watcher
+            .still_complete(&path, found, now)
+        {
             continue;
-        };
+        }
+        let version = found;
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -569,6 +581,12 @@ async fn work(app: Rc<App>, generation: u64) {
         }
         match outcome {
             Outcome::Cancelled => {}
+            Outcome::Refused(why) => {
+                let mut files = app.files.borrow_mut();
+                files.watch.pending.push_front(path, found);
+                files.watch.blocked = Some(why);
+                break;
+            }
             Outcome::Done(output) => {
                 {
                     let mut files = app.files.borrow_mut();
@@ -667,6 +685,12 @@ async fn transcribe(
         return Outcome::Cancelled;
     }
 
+    // The managed settings may have changed while the file was read or the
+    // model loaded. They apply where audio goes to the engine, as for a
+    // batch, so no file is sent after.
+    if let Some(refusal) = app.audio_refusal(&spec.engine, Some(&spec.model.id)) {
+        return Outcome::Refused(refusal.text());
+    }
     let asked = super::asked(app, spec);
     // Checked with the audio, as for a batch.
     let options = app.sendable_options(&spec.engine, asked.options);
@@ -779,30 +803,46 @@ async fn delete_source(app: &App, path: &Path, version: Version) {
     }
 }
 
-/// Keeps the history and the fingerprints for the next start.
-fn save_history(app: &App) {
-    let (history, processed) = {
-        let files = app.files.borrow();
-        (files.watch.history.clone(), files.watch.watcher.processed())
-    };
-    drop(gio::spawn_blocking(move || {
-        for (name, saved) in [
-            (
-                watch_folder::HISTORY_FILE,
-                data_file(watch_folder::HISTORY_FILE)
-                    .map(|path| watch_folder::save(&path, &history)),
-            ),
-            (
-                watch_folder::PROCESSED_FILE,
-                data_file(watch_folder::PROCESSED_FILE)
-                    .map(|path| watch_folder::save(&path, &processed)),
-            ),
-        ] {
-            if let Some(Err(error)) = saved {
-                eprintln!("typewhisper: {name} could not be saved: {error}");
+/// Keeps the history and the fingerprints for the next start, one save at
+/// a time, see [`Saves`].
+fn save_history(app: &Rc<App>) {
+    if !app.files.borrow_mut().watch.saves.start() {
+        return;
+    }
+    let app = Rc::clone(app);
+    glib::spawn_future_local(async move {
+        loop {
+            let (history, processed) = {
+                let files = app.files.borrow();
+                (files.watch.history.clone(), files.watch.watcher.processed())
+            };
+            let saved = gio::spawn_blocking(move || {
+                for (name, saved) in [
+                    (
+                        watch_folder::HISTORY_FILE,
+                        data_file(watch_folder::HISTORY_FILE)
+                            .map(|path| watch_folder::save(&path, &history)),
+                    ),
+                    (
+                        watch_folder::PROCESSED_FILE,
+                        data_file(watch_folder::PROCESSED_FILE)
+                            .map(|path| watch_folder::save(&path, &processed)),
+                    ),
+                ] {
+                    if let Some(Err(error)) = saved {
+                        eprintln!("typewhisper: {name} could not be saved: {error}");
+                    }
+                }
+            })
+            .await;
+            if saved.is_err() {
+                eprintln!("typewhisper: the Watch Folder history could not be saved");
+            }
+            if !app.files.borrow_mut().watch.saves.next() {
+                break;
             }
         }
-    }));
+    });
 }
 
 /// Opens a transcript with the desktop's app for it.

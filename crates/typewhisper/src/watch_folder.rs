@@ -13,6 +13,10 @@
 //! is not transcribed again after a restart, but it is again when it
 //! changes. A file that failed is tried again once it changes, or when
 //! watching starts again.
+//!
+//! Complete files wait in a [`Queue`] while another one is transcribed. One
+//! that a program writes again meanwhile leaves it until it is complete
+//! again.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -29,7 +33,8 @@ pub const QUIET: Duration = Duration::from_secs(2);
 /// A file the monitor saw written but not closed counts as finished after
 /// this long without a change, in case the monitor missed its end.
 const WRITING_LIMIT: Duration = Duration::from_secs(600);
-/// How many transcribed files are remembered, the oldest going first.
+/// How many transcribed files are remembered, the oldest going first, see
+/// [`Watcher::look`].
 const MOST_PROCESSED: usize = 10_000;
 /// How many entries the history keeps, as on macOS.
 pub const MOST_HISTORY: usize = 100;
@@ -111,8 +116,9 @@ pub struct Watcher {
 /// What a look at the folder found.
 #[derive(Debug, Default, PartialEq)]
 pub struct Look {
-    /// The files to transcribe now, in the order of their names.
-    pub ready: Vec<PathBuf>,
+    /// The files to transcribe now, in the order of their names, with the
+    /// versions found complete.
+    pub ready: Vec<(PathBuf, Version)>,
     /// When to look again for a file that may be complete then.
     pub again: Option<Duration>,
 }
@@ -146,6 +152,9 @@ impl Watcher {
     }
 
     /// Looks at the folder's `files`, as [`list`] gives them, at `now`.
+    /// Forgets the oldest fingerprints beyond [`MOST_PROCESSED`], but not
+    /// those of transcribed files still in the folder, which would be
+    /// transcribed again and again otherwise.
     pub fn look(&mut self, files: Vec<(PathBuf, Version)>, now: Instant) -> Look {
         let present: HashSet<&PathBuf> = files.iter().map(|(path, _)| path).collect();
         self.seen.retain(|path, _| present.contains(path));
@@ -157,9 +166,14 @@ impl Watcher {
             look.again = Some(look.again.map_or(left, |again: Duration| again.min(left)));
         };
         let mut ready = Vec::new();
+        let mut kept = HashSet::new();
         for (path, version) in files {
             let print = fingerprint(&path, version);
-            if self.processed_set.contains(&print) || self.failed.contains(&print) {
+            if self.processed_set.contains(&print) {
+                kept.insert(print);
+                continue;
+            }
+            if self.failed.contains(&print) {
                 continue;
             }
             let since = match self.seen.get(&path) {
@@ -183,11 +197,19 @@ impl Watcher {
                 wait(QUIET - quiet);
                 continue;
             }
-            ready.push(path);
+            ready.push((path, version));
         }
-        ready.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        self.forget(&kept);
+        ready.sort_by(|(a, _), (b, _)| a.file_name().cmp(&b.file_name()));
         look.ready = ready;
         look
+    }
+
+    /// Whether the file at `path`, which a look found complete at `found`,
+    /// still is, so that it can be transcribed now: it is at that version
+    /// `now`, and the monitor did not see it written since.
+    pub fn still_complete(&self, path: &Path, found: Version, now: Option<Version>) -> bool {
+        now == Some(found) && !self.writing.contains_key(path)
     }
 
     /// The file at `path` was transcribed at `version`.
@@ -207,14 +229,106 @@ impl Watcher {
     }
 
     fn remember(&mut self, fingerprint: String) {
-        if !self.processed_set.insert(fingerprint.clone()) {
+        if self.processed_set.insert(fingerprint.clone()) {
+            self.processed.push_back(fingerprint);
+        }
+    }
+
+    /// Forgets the oldest fingerprints beyond [`MOST_PROCESSED`], except
+    /// those in `kept`.
+    fn forget(&mut self, kept: &HashSet<String>) {
+        let mut over = self.processed.len().saturating_sub(MOST_PROCESSED);
+        if over == 0 {
             return;
         }
-        self.processed.push_back(fingerprint);
-        while self.processed.len() > MOST_PROCESSED {
-            if let Some(oldest) = self.processed.pop_front() {
-                self.processed_set.remove(&oldest);
+        let set = &mut self.processed_set;
+        self.processed.retain(|print| {
+            if over == 0 || kept.contains(print) {
+                return true;
             }
+            over -= 1;
+            set.remove(print);
+            false
+        });
+    }
+}
+
+/// The complete files that wait to be transcribed, in order, each with the
+/// version a look found complete.
+#[derive(Debug, Default)]
+pub struct Queue(VecDeque<(PathBuf, Version)>);
+
+impl Queue {
+    /// Takes what a look found complete, `ready`, except `current`, the file
+    /// transcribed now. A file that waits keeps its place while it is
+    /// complete, at the version found now; one that is no longer complete,
+    /// as a program writes it again, leaves until a look finds it complete
+    /// again. New files queue at the end.
+    pub fn update(&mut self, ready: Vec<(PathBuf, Version)>, current: Option<&Path>) {
+        let mut found: HashMap<PathBuf, Version> = ready.iter().cloned().collect();
+        self.0
+            .retain_mut(|(path, version)| match found.remove(path) {
+                Some(now) => {
+                    *version = now;
+                    true
+                }
+                None => false,
+            });
+        for (path, version) in ready {
+            if found.remove(&path).is_some() && current != Some(path.as_path()) {
+                self.0.push_back((path, version));
+            }
+        }
+    }
+
+    /// The file to transcribe next.
+    pub fn pop(&mut self) -> Option<(PathBuf, Version)> {
+        self.0.pop_front()
+    }
+
+    /// A file waits again, first.
+    pub fn push_front(&mut self, path: PathBuf, version: Version) {
+        self.0.push_front((path, version));
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Saves the history and the fingerprints one at a time, so that an older
+/// save cannot end after a newer one, or write the same temporary file at
+/// once.
+#[derive(Debug, Default)]
+pub struct Saves {
+    running: bool,
+    again: bool,
+}
+
+impl Saves {
+    /// A save is asked for. True when it starts now; while one runs, that
+    /// one saves once more when it is done, with what is new by then.
+    pub fn start(&mut self) -> bool {
+        if self.running {
+            self.again = true;
+            false
+        } else {
+            self.running = true;
+            true
+        }
+    }
+
+    /// The running save is done. True when it saves once more.
+    pub fn next(&mut self) -> bool {
+        if std::mem::take(&mut self.again) {
+            true
+        } else {
+            self.running = false;
+            false
         }
     }
 }
@@ -311,7 +425,7 @@ mod tests {
     fn names(look: &Look) -> Vec<String> {
         look.ready
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect()
     }
 
@@ -430,12 +544,127 @@ mod tests {
         for number in 0..=MOST_PROCESSED {
             watcher.transcribed(Path::new(&format!("/in/{number}.wav")), version(1, 1));
         }
+        // The files went, as their sources were deleted.
+        watcher.look(Vec::new(), Instant::now());
         let saved = watcher.processed();
         assert_eq!(saved.len(), MOST_PROCESSED);
         assert_eq!(saved[0], "/in/1.wav|1|1");
         // Remembering one twice keeps it once.
         watcher.transcribed(Path::new("/in/5.wav"), version(1, 1));
         assert_eq!(watcher.processed().len(), MOST_PROCESSED);
+    }
+
+    #[test]
+    fn transcribed_files_still_in_the_folder_are_not_forgotten() {
+        let start = Instant::now();
+        let mut watcher = Watcher::default();
+        let listing: Vec<(PathBuf, Version)> = (0..=MOST_PROCESSED + 1)
+            .map(|number| (PathBuf::from(format!("/in/{number}.wav")), version(1, 1)))
+            .collect();
+        for (path, version) in &listing {
+            watcher.transcribed(path, *version);
+        }
+        // They all stay, as sources are not deleted: none is taken again.
+        for at in [start, start + QUIET, start + QUIET * 2] {
+            assert_eq!(watcher.look(listing.clone(), at), Look::default());
+        }
+        assert_eq!(watcher.processed().len(), MOST_PROCESSED + 2);
+
+        // The oldest one changed: its old fingerprint goes, and it is
+        // transcribed again.
+        let mut changed = listing.clone();
+        changed[0].1 = version(2, 2);
+        watcher.look(changed.clone(), start + QUIET * 3);
+        let saved = watcher.processed();
+        assert_eq!(saved.len(), MOST_PROCESSED + 1);
+        assert_eq!(saved[0], "/in/1.wav|1|1");
+        let look = watcher.look(changed.clone(), start + QUIET * 4);
+        assert_eq!(names(&look), ["0.wav"]);
+        watcher.transcribed(&changed[0].0, changed[0].1);
+
+        // Once others are gone, only the newest are kept.
+        watcher.look(changed[3..].to_vec(), start + QUIET * 5);
+        let saved = watcher.processed();
+        assert_eq!(saved.len(), MOST_PROCESSED);
+        assert_eq!(saved[0], "/in/3.wav|1|1");
+        assert_eq!(saved.last().unwrap(), "/in/0.wav|2|2");
+    }
+
+    #[test]
+    fn a_waiting_file_written_again_leaves_the_queue_until_it_is_complete() {
+        let start = Instant::now();
+        let mut watcher = Watcher::default();
+        let mut queue = Queue::default();
+        let a = PathBuf::from("/in/a.wav");
+        let b = PathBuf::from("/in/b.wav");
+        let listing = |b_version| files(&[("a.wav", version(5, 1)), ("b.wav", b_version)]);
+        watcher.look(listing(version(5, 1)), start);
+        let look = watcher.look(listing(version(5, 1)), start + QUIET);
+        queue.update(look.ready, None);
+        // a is transcribed now; b waits.
+        assert_eq!(queue.pop(), Some((a.clone(), version(5, 1))));
+
+        // A program writes b again: the monitor sees it, and its version
+        // changes.
+        let later = start + QUIET + Duration::from_secs(1);
+        watcher.written(&b, later);
+        assert!(!watcher.still_complete(&b, version(5, 1), Some(version(5, 1))));
+        watcher.finished(&b);
+        assert!(!watcher.still_complete(&b, version(5, 1), Some(version(8, 3))));
+        assert!(!watcher.still_complete(&b, version(5, 1), None));
+        assert!(watcher.still_complete(&b, version(5, 1), Some(version(5, 1))));
+
+        // The next look finds it not complete: it leaves the queue.
+        let look = watcher.look(listing(version(8, 3)), later);
+        queue.update(look.ready, Some(&a));
+        assert!(queue.is_empty());
+        // Complete again after its quiet time, at the new version.
+        let look = watcher.look(listing(version(8, 3)), later + QUIET);
+        queue.update(look.ready, Some(&a));
+        assert_eq!(queue.pop(), Some((b, version(8, 3))));
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn the_queue_keeps_its_order_and_takes_each_file_once() {
+        let at = |name: &str, size| (PathBuf::from(format!("/in/{name}")), version(size, 1));
+        let mut queue = Queue::default();
+        queue.update(vec![at("b.wav", 1), at("c.wav", 1)], None);
+        // Later looks find them again, with a new file before them by name,
+        // and the file transcribed now.
+        queue.update(vec![at("a.wav", 1), at("b.wav", 1), at("c.wav", 1)], None);
+        queue.update(
+            vec![
+                at("a.wav", 1),
+                at("b.wav", 1),
+                at("c.wav", 1),
+                at("d.wav", 1),
+            ],
+            Some(Path::new("/in/d.wav")),
+        );
+        let (first, version) = queue.pop().unwrap();
+        assert_eq!(first, PathBuf::from("/in/b.wav"));
+        // Refused for now, it waits first again.
+        queue.push_front(first, version);
+        let mut order = Vec::new();
+        while let Some((path, _)) = queue.pop() {
+            order.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+        assert_eq!(order, ["b.wav", "c.wav", "a.wav"]);
+    }
+
+    #[test]
+    fn saves_run_one_at_a_time_and_the_last_one_saves_what_is_new() {
+        let mut saves = Saves::default();
+        assert!(saves.start());
+        // Two more are asked for while it runs: it saves once more.
+        assert!(!saves.start());
+        assert!(!saves.start());
+        assert!(saves.next());
+        assert!(!saves.next());
+        // Done: the next one starts at once.
+        assert!(saves.start());
+        assert!(!saves.next());
     }
 
     #[test]
