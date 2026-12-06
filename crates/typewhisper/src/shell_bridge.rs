@@ -25,6 +25,10 @@
 //! indicator that always shows, and shows `Notice` in a card beside it.
 //! An extension with `live-text` shows the text of a dictation while the user
 //! still speaks, from `LiveText`, in a card between the two.
+//! An extension with `submit-key` takes Return and the keypad's Enter
+//! while the app asks with `SubmitKey`, during the recording of a dictation
+//! whose workflow submits with Enter, and reports each press with
+//! `SubmitKeyPressed`.
 //! Each addition keeps protocol version 1: an older extension ignores the new
 //! signals and never calls the new methods.
 
@@ -47,6 +51,8 @@ const CANCEL_KEY: &str = "cancel-key";
 const INDICATOR_LAYOUT: &str = "indicator-layout";
 /// The extension's feature for the text of a dictation while it records.
 const LIVE_TEXT: &str = "live-text";
+/// The extension's feature for taking Enter while a dictation records.
+const SUBMIT_KEY: &str = "submit-key";
 
 const XML: &str = r#"<node>
   <interface name="com.typewhisper.TypeWhisper.Shell">
@@ -121,6 +127,13 @@ const XML: &str = r#"<node>
       <arg type="u" name="version"/>
       <arg type="s" name="text"/>
     </signal>
+    <signal name="SubmitKey">
+      <arg type="u" name="version"/>
+      <arg type="b" name="taken"/>
+    </signal>
+    <method name="SubmitKeyPressed">
+      <arg type="u" name="version" direction="in"/>
+    </method>
   </interface>
 </node>"#;
 
@@ -194,6 +207,10 @@ impl Extension {
         self.has(INDICATOR_LAYOUT)
     }
 
+    fn takes_submit_key(&self) -> bool {
+        self.has(SUBMIT_KEY)
+    }
+
     /// Where the text of a dictation goes: only to the extension, by its
     /// unique bus name, when it names the feature. Other clients on the
     /// session bus do not get what the user says.
@@ -229,6 +246,9 @@ pub struct ShellBridge {
     cancel_pressed: Rc<RefCell<Option<Handler>>>,
     /// The indicator's layout as JSON, for an extension that comes along.
     layout: Rc<RefCell<String>>,
+    /// Enter is wanted now, for an extension that comes along.
+    submit_key: Rc<Cell<bool>>,
+    submit_pressed: Rc<RefCell<Option<Handler>>>,
 }
 
 impl ShellBridge {
@@ -249,6 +269,8 @@ impl ShellBridge {
         let known = Rc::clone(&extension);
         let changed = Rc::clone(&extension_changed);
         let pressed = Rc::clone(&cancel_pressed);
+        let submit_pressed = Rc::new(RefCell::new(None::<Handler>));
+        let submitted = Rc::clone(&submit_pressed);
         let layout = Rc::new(RefCell::new(String::new()));
         let current_layout = Rc::clone(&layout);
         let registration = connection
@@ -280,6 +302,16 @@ impl ShellBridge {
                                 && params.get::<(u32,)>() == Some((PROTOCOL_VERSION,));
                             invocation.return_value(None);
                             if from_extension && let Some(handler) = pressed.borrow().as_ref() {
+                                handler();
+                            }
+                            return;
+                        }
+                        "SubmitKeyPressed" => {
+                            let from_extension = sender.is_some()
+                                && known.borrow().owner.as_deref() == sender
+                                && params.get::<(u32,)>() == Some((PROTOCOL_VERSION,));
+                            invocation.return_value(None);
+                            if from_extension && let Some(handler) = submitted.borrow().as_ref() {
                                 handler();
                             }
                             return;
@@ -335,6 +367,8 @@ impl ShellBridge {
             cancel_key: Rc::default(),
             cancel_pressed,
             layout,
+            submit_key: Rc::default(),
+            submit_pressed,
         })
     }
 
@@ -363,6 +397,7 @@ impl ShellBridge {
         *self.extension_changed.borrow_mut() = Some(Box::new(changed));
         let menu = Rc::clone(&self.menu);
         let cancel_key = Rc::clone(&self.cancel_key);
+        let submit_key = Rc::clone(&self.submit_key);
         let layout = Rc::clone(&self.layout);
         let appeared = Rc::clone(&self.extension);
         let vanished = Rc::clone(&self.extension);
@@ -378,6 +413,9 @@ impl ShellBridge {
                 emit_menu(&connection, &menu.borrow());
                 if cancel_key.get() {
                     emit_cancel_key(&connection, true);
+                }
+                if submit_key.get() {
+                    emit_submit_key(&connection, true);
                 }
                 // It may have named its features before the app saw it own the name.
                 if appeared.borrow().takes_indicator_layout() {
@@ -430,6 +468,25 @@ impl ShellBridge {
     /// Calls `pressed` for each Esc press the extension reports.
     pub fn connect_cancel_key(&self, pressed: impl Fn() + 'static) {
         *self.cancel_pressed.borrow_mut() = Some(Box::new(pressed));
+    }
+
+    /// The extension can take Enter while a dictation records.
+    pub fn takes_submit_key(&self) -> bool {
+        self.extension.borrow().takes_submit_key()
+    }
+
+    /// Asks the extension to take Return and the keypad's Enter from the
+    /// other apps, or to give them back. It reports each press while it
+    /// has the keys.
+    pub fn set_submit_key(&self, taken: bool) {
+        if self.submit_key.replace(taken) != taken {
+            emit_submit_key(&self.connection, taken);
+        }
+    }
+
+    /// Calls `pressed` for each Enter press the extension reports.
+    pub fn connect_submit_key(&self, pressed: impl Fn() + 'static) {
+        *self.submit_pressed.borrow_mut() = Some(Box::new(pressed));
     }
 
     /// The extension draws the indicator as the user set it on Appearance.
@@ -557,6 +614,16 @@ fn emit_cancel_key(connection: &gio::DBusConnection, taken: bool) {
     );
 }
 
+fn emit_submit_key(connection: &gio::DBusConnection, taken: bool) {
+    let _ = connection.emit_signal(
+        None,
+        PATH,
+        INTERFACE,
+        "SubmitKey",
+        Some(&(PROTOCOL_VERSION, taken).to_variant()),
+    );
+}
+
 fn emit_layout(connection: &gio::DBusConnection, layout: &str) {
     if layout.is_empty() {
         return;
@@ -623,6 +690,8 @@ mod tests {
         // An extension from before Appearance draws the indicator as it always did.
         assert!(!extension(&[CANCEL_KEY]).takes_indicator_layout());
         assert!(extension(&[CANCEL_KEY]).takes_cancel_key());
+        assert!(!extension(&[CANCEL_KEY]).takes_submit_key());
+        assert!(extension(&[CANCEL_KEY, SUBMIT_KEY]).takes_submit_key());
         // The text of a dictation goes only to the extension that asked.
         assert_eq!(
             extension(&[INDICATOR_LAYOUT, LIVE_TEXT]).live_text_destination(),

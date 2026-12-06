@@ -15,9 +15,11 @@ mod live;
 mod managed;
 mod microphone;
 mod packages;
+mod palette;
 mod preroll;
 mod recorder;
 mod setup;
+mod submit_key;
 mod support;
 mod text_processing;
 mod usage;
@@ -896,6 +898,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if let Some(kglobalaccel) = app.state.borrow().kglobalaccel.as_ref() {
                 kglobalaccel.release_now();
             }
+            submit_key::quit();
         }
     ));
     if let Some(connection) = application.dbus_connection() {
@@ -2140,6 +2143,7 @@ impl App {
         self.refresh_picker_sensitivity();
         self.refresh_hotkeys();
         self.refresh_cancel_key();
+        submit_key::refresh(self);
         microphone::refresh_test(self);
         preroll::refresh(self);
         // A change of the workflows' shortcuts waits for the recording.
@@ -2600,6 +2604,7 @@ fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
     match action {
         Hotkey::Cancel => cancel_dictation(app),
         Hotkey::CopyLast => copy_last_transcription(app),
+        Hotkey::WorkflowPalette => palette::toggle(app),
         Hotkey::Hybrid | Hotkey::PushToTalk | Hotkey::Toggle | Hotkey::PasteLast => {}
     }
 }
@@ -3484,6 +3489,7 @@ fn is_gnome() -> bool {
 /// as the connection is there.
 async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
     // Known before the hotkeys bind, which asks a portal for Esc elsewhere.
+    submit_key::start(&app, bus.as_ref()).await;
     if let Some(bus) = bus {
         find_kglobalaccel(&app, &bus).await;
     }
@@ -5233,6 +5239,7 @@ async fn transcribe_dictation(
         as_written: false,
         auto_enter,
         enter_requested: false,
+        submitted: workflow.is_some_and(|(_, run)| submit_key::submitted(run)),
     };
     // The stream's text, unless it failed or was stopped.
     let streamed = match live {
@@ -5349,7 +5356,8 @@ fn heard_from(result: &Value, processing: &mut Processing) -> (Heard, String) {
         (String::new(), String::new())
     } else {
         // A spoken "press enter" comes off before the steps, as on macOS.
-        let request = tw_workflows::resolve_auto_enter(text, processing.auto_enter);
+        let request =
+            tw_workflows::resolve_auto_enter(text, processing.auto_enter, processing.submitted);
         processing.enter_requested = request.press_enter;
         (
             processing.rules(&request.text, language),
@@ -5383,6 +5391,8 @@ struct Processing {
     /// The dictation asked for Enter: it ended with a spoken "press enter",
     /// which came off, or the workflow always presses it.
     enter_requested: bool,
+    /// Enter stopped the recording, for a workflow that submits with it.
+    submitted: bool,
 }
 
 impl Processing {
@@ -5874,6 +5884,7 @@ mod tests {
             as_written: false,
             auto_enter: tw_workflows::AutoEnter::Never,
             enter_requested: false,
+            submitted: false,
         };
         let english = processing("en");
         // Numbers, as macOS normalizes them where its engine answers.

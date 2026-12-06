@@ -226,18 +226,20 @@ pub(super) fn app_names(app_ids: &[String]) -> String {
 /// What the list says of a workflow's own hotkey, if it has one.
 fn hotkey_summary(hotkeys: &Hotkeys, workflow: &Workflow) -> Option<String> {
     let trigger = &workflow.trigger;
-    if trigger.processes_selected_text() {
-        return Some(tr("Hotkey for selected text, not supported on Linux yet"));
-    }
-    if !trigger.starts_dictation_by_shortcut() {
+    if !trigger.has_shortcut() {
         return None;
     }
     let keys = hotkeys.workflow_keys(&workflow.id);
-    Some(if keys.is_empty() {
-        tr("Hotkey without a key yet")
-    } else {
+    let selected_text = trigger.processes_selected_text();
+    Some(match (keys.is_empty(), selected_text) {
+        (true, false) => tr("Hotkey without a key yet"),
+        (true, true) => tr("Hotkey for selected text, without a key yet"),
         // {keys} is a key combination such as Ctrl+Alt+M.
-        tr_with("Hotkey {keys}", &[("keys", &keys.join(" / "))])
+        (false, false) => tr_with("Hotkey {keys}", &[("keys", &keys.join(" / "))]),
+        (false, true) => tr_with(
+            "Hotkey {keys} for selected text",
+            &[("keys", &keys.join(" / "))],
+        ),
     })
 }
 
@@ -271,6 +273,16 @@ fn trigger_summary(hotkeys: &Hotkeys, workflow: &Workflow) -> String {
     }
 }
 
+/// A workflow's template and when it runs, for its row on Workflows and in
+/// the workflow palette.
+pub(super) fn subtitle(hotkeys: &Hotkeys, workflow: &Workflow) -> String {
+    format!(
+        "{} · {}",
+        template_name(workflow.template()),
+        trigger_summary(hotkeys, workflow)
+    )
+}
+
 /// Shows the workflows on Workflows.
 pub(super) fn refresh(app: &App) {
     let workflows = app.workflows.borrow();
@@ -282,11 +294,7 @@ pub(super) fn refresh(app: &App) {
         .map(|(index, workflow)| RowView {
             id: workflow.id.clone(),
             name: workflow.name.clone(),
-            subtitle: format!(
-                "{} · {}",
-                template_name(workflow.template()),
-                trigger_summary(&hotkeys, workflow)
-            ),
+            subtitle: subtitle(&hotkeys, workflow),
             icon: template_icon(workflow.template()),
             enabled: workflow.is_enabled,
             first: index == 0,
@@ -920,15 +928,66 @@ pub(super) async fn run_on_text(
     wanted: language_model::Wanted,
 ) -> Result<String, language_model::Failure> {
     let format = wf::resolved_output_format(workflow.output.format.as_deref(), None, false);
+    run(
+        app,
+        workflow,
+        text,
+        language,
+        None,
+        format.as_deref(),
+        wanted,
+    )
+    .await
+}
+
+/// Runs `workflow` from the workflow palette on `text`, whose result goes
+/// back into `destination`'s app, as macOS does: an automatic output
+/// format resolves for that app, and the prompt names the workflow's own
+/// input language. As for the local API, the dictionary does not correct
+/// the text first and short text is not skipped.
+pub(super) async fn run_on_selection(
+    app: &Rc<App>,
+    workflow: &Workflow,
+    text: &str,
+    destination: &Destination,
+    wanted: language_model::Wanted,
+) -> Result<String, language_model::Failure> {
+    let format = wf::resolved_output_format(
+        workflow.output.format.as_deref(),
+        destination.app_id.as_deref(),
+        destination.terminal,
+    );
+    let language = configured_language(workflow, None);
+    run(
+        app,
+        workflow,
+        text,
+        None,
+        language,
+        format.as_deref(),
+        wanted,
+    )
+    .await
+}
+
+async fn run(
+    app: &Rc<App>,
+    workflow: &Workflow,
+    text: &str,
+    detected_language: Option<&str>,
+    configured_language: Option<&str>,
+    output_format: Option<&str>,
+    wanted: language_model::Wanted,
+) -> Result<String, language_model::Failure> {
     let vocabulary = app
         .vocabulary
         .dictionary
         .borrow()
         .prompt_vocabulary(dictionary::PROMPT_VOCABULARY_MAX);
     let context = PromptContext {
-        detected_language: language,
-        configured_language: None,
-        output_format: format.as_deref(),
+        detected_language,
+        configured_language,
+        output_format,
         vocabulary: &vocabulary,
     };
     let Some(prompt) = workflow.system_prompt(&context) else {

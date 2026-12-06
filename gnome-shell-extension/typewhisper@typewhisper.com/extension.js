@@ -13,6 +13,9 @@
 //   with CancelKey, and reports each press with CancelKeyPressed. GNOME stores exactly
 //   the shortcuts a portal session binds, so a second session just for Esc would make
 //   it forget the app's hotkeys.
+// - while a dictation records whose workflow submits with Enter, it takes Return and
+//   the keypad's Enter when the app asks for them with SubmitKey, and reports each
+//   press with SubmitKeyPressed.
 // It only talks to the current owner of com.typewhisper.TypeWhisper.
 
 import Atk from 'gi://Atk';
@@ -38,7 +41,7 @@ const PROTOCOL_VERSION = 1;
 // Owned while the extension shows the status menu, so that the app shows no tray icon.
 const EXTENSION_NAME = 'com.typewhisper.TypeWhisper.ShellExtension';
 // What the app may ask of this extension beyond the first version of the protocol.
-const FEATURES = ['cancel-key', 'indicator-layout', 'live-text'];
+const FEATURES = ['cancel-key', 'indicator-layout', 'live-text', 'submit-key'];
 
 // Distance from the edge of the work area, and the pulse of the recording dot. Minimal
 // sits closer to the edge.
@@ -245,6 +248,7 @@ export default class TypeWhisperExtension extends Extension {
         this._monitorIndex = -1;
         this._noticeId = 0;
         this._cancelAction = Meta.KeyBindingAction.NONE;
+        this._submitActions = [];
         this._announcedTo = null;
 
         // Left: what is happening (dot, spinner or icon) and, while recording, the
@@ -333,6 +337,7 @@ export default class TypeWhisperExtension extends Extension {
                 this._appOwner = null;
                 this._announcedTo = null;
                 this._setCancelKey(false);
+                this._setSubmitKey(false);
                 this._indicatorLayout = {...DEFAULT_LAYOUT};
                 this._setState('idle', '');
                 this._showNotice('', '', 0);
@@ -359,6 +364,14 @@ export default class TypeWhisperExtension extends Extension {
                 const [version, taken] = params.deep_unpack();
                 if (version === PROTOCOL_VERSION)
                     this._setCancelKey(taken);
+            });
+
+        this._submitKeySub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'SubmitKey',
+            APP_PATH, null, Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [version, taken] = params.deep_unpack();
+                if (version === PROTOCOL_VERSION)
+                    this._setSubmitKey(taken);
             });
 
         this._warningSub = Gio.DBus.session.signal_subscribe(APP_NAME, SHELL_IFACE, 'Warning',
@@ -422,13 +435,18 @@ export default class TypeWhisperExtension extends Extension {
         this._focusId = global.display.connect('notify::focus-window', () => this._reportFocus());
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._monitorsChanged());
         this._acceleratorId = global.display.connect('accelerator-activated', (_d, action) => {
-            if (action !== Meta.KeyBindingAction.NONE && action === this._cancelAction)
+            if (action === Meta.KeyBindingAction.NONE)
+                return;
+            if (action === this._cancelAction)
                 this._reportCancelKey();
+            else if (this._submitActions.includes(action))
+                this._reportSubmitKey();
         });
     }
 
     disable() {
         this._setCancelKey(false);
+        this._setSubmitKey(false);
         global.display.disconnect(this._acceleratorId);
         global.display.disconnect(this._focusId);
         Main.layoutManager.disconnect(this._monitorsId);
@@ -436,6 +454,7 @@ export default class TypeWhisperExtension extends Extension {
         Gio.DBus.session.signal_unsubscribe(this._levelSub);
         Gio.DBus.session.signal_unsubscribe(this._menuSub);
         Gio.DBus.session.signal_unsubscribe(this._cancelKeySub);
+        Gio.DBus.session.signal_unsubscribe(this._submitKeySub);
         Gio.DBus.session.signal_unsubscribe(this._warningSub);
         Gio.DBus.session.signal_unsubscribe(this._layoutSub);
         Gio.DBus.session.signal_unsubscribe(this._noticeSub);
@@ -745,6 +764,47 @@ export default class TypeWhisperExtension extends Extension {
         if (!this._appOwner)
             return;
         Gio.DBus.session.call(this._appOwner, APP_PATH, SHELL_IFACE, 'CancelKeyPressed',
+            new GLib.Variant('(u)', [PROTOCOL_VERSION]), null,
+            Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
+            (connection, result) => {
+                try {
+                    connection.call_finish(result);
+                } catch {
+                    // The app may have quit meanwhile.
+                }
+            });
+    }
+
+    // Takes Return and the keypad's Enter from the other apps, or gives them back,
+    // as _setCancelKey does with Esc. With Shift or another modifier, Enter still
+    // reaches the app in front.
+    _setSubmitKey(taken) {
+        const none = Meta.KeyBindingAction.NONE;
+        if (taken && this._submitActions.length === 0) {
+            for (const key of ['Return', 'KP_Enter']) {
+                const action = global.display.grab_accelerator(key,
+                    Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+                if (action === none)
+                    continue;
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
+                    Shell.ActionMode.NORMAL);
+                this._submitActions.push(action);
+            }
+        } else if (!taken && this._submitActions.length > 0) {
+            const actions = this._submitActions;
+            this._submitActions = [];
+            for (const action of actions) {
+                global.display.ungrab_accelerator(action);
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
+                    Shell.ActionMode.NONE);
+            }
+        }
+    }
+
+    _reportSubmitKey() {
+        if (!this._appOwner)
+            return;
+        Gio.DBus.session.call(this._appOwner, APP_PATH, SHELL_IFACE, 'SubmitKeyPressed',
             new GLib.Variant('(u)', [PROTOCOL_VERSION]), null,
             Gio.DBusCallFlags.NO_AUTO_START, 1000, null,
             (connection, result) => {
