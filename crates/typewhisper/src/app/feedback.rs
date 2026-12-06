@@ -17,7 +17,7 @@ use tw_platform::sound::{self, Clip, Playback};
 use tw_platform::zbus;
 
 use super::{App, bind_setting, save_choice};
-use crate::pages::sound::ducking_level;
+use crate::pages::sound::{ducking_level, override_command};
 use crate::sounds::{self, Choice, Event, Library};
 
 /// How long quitting waits for the other apps' volumes to be restored, and
@@ -30,6 +30,10 @@ pub(super) struct Feedback {
     /// The last preview, which a new one ends.
     preview: Option<Playback>,
     ducker: Ducker,
+    /// The audio server lets the app change only its own volume, as PipeWire
+    /// does for a Flatpak without access to all devices, so ducking is not
+    /// tried.
+    own_volume_only: bool,
     /// Pauses and resumes media players, from the first dictation that asks
     /// for it once the session bus is connected.
     media: Option<Media>,
@@ -77,10 +81,39 @@ impl Feedback {
             library: Library::new(),
             preview: None,
             ducker: Ducker::start(journal),
+            own_volume_only: false,
             media: None,
             owner: Owner::default(),
         }
     }
+}
+
+/// Asks the audio server whether ducking may change other apps' volume.
+/// Only the Flatpak asks: PipeWire lets a sandboxed app change only its own
+/// streams unless it may use all devices. The note in "Audio Ducking" says
+/// so, and recordings leave the volumes alone, as trying gets refused.
+fn check_access(app: &Rc<App>) {
+    if !crate::sandbox::in_flatpak() {
+        return;
+    }
+    glib::spawn_future_local(glib::clone!(
+        #[weak]
+        app,
+        async move {
+            let access = gio::spawn_blocking(ducking::access)
+                .await
+                .unwrap_or_else(|_| Err("the check stopped".into()));
+            let own_volume_only = match access {
+                Ok(access) => access == ducking::Access::OwnStreamsOnly,
+                Err(error) => {
+                    eprintln!("typewhisper: audio ducking: {error}");
+                    false
+                }
+            };
+            app.feedback.borrow_mut().own_volume_only = own_volume_only;
+            app.ui.dictation.ducking.show_unavailable(own_volume_only);
+        }
+    ));
 }
 
 /// Shows the settings on Dictation and saves every change.
@@ -113,6 +146,15 @@ pub(super) fn start(app: &Rc<App>) {
     ));
 
     let ducking = &dictation.ducking;
+    check_access(app);
+    ducking.copy_command.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |button| {
+            button.clipboard().set_text(&override_command());
+            app.notice(&tr("Copied to clipboard"));
+        }
+    ));
     {
         let settings = app.settings.borrow();
         ducking.show(
@@ -248,7 +290,7 @@ pub(super) fn recording_began(app: &App, run: u64) {
             settings.bool(settings::MEDIA_PAUSE_ENABLED, false),
         )
     };
-    if duck {
+    if duck && !app.feedback.borrow().own_volume_only {
         app.feedback.borrow().ducker.duck(level);
     }
     if pause {
