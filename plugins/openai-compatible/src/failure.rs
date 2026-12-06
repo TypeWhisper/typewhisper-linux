@@ -41,7 +41,6 @@ pub const INVALID_URL: &str =
     "Enter an HTTP or HTTPS server URL without credentials, a query, or a fragment.";
 pub const NO_TRANSCRIPTION_MODEL: &str = "Select a transcription model.";
 pub const NO_TEXT_MODEL: &str = "No LLM model selected";
-pub const INVALID_KEY: &str = "The API key contains characters that cannot be sent.";
 pub const DEPLOYMENT_NEEDS_DATED_VERSION: &str =
     "Deployment-scoped batch transcription requires a dated API version.";
 

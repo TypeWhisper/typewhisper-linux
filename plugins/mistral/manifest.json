@@ -8,5 +8,18 @@
   "categories": ["transcription", "llm"],
   "locality": "cloud",
   "architectures": ["x64", "arm64"],
-  "dictionaryTerms": {"support": "supported"}
+  "dictionaryTerms": {"support": "supported"},
+  "settings": [
+    {
+      "key": "transcriptionMode",
+      "type": "choice",
+      "default": "live",
+      "title": "Transcription",
+      "description": "Live streams dictations that show a live preview to Voxtral Realtime, so the preview shows Mistral's text while you speak. When you stop, the transcription model writes the final text, which is more accurate. Both are billed: $0.69/h with Mini, $0.72/h with Small. After recording sends only the recording to the transcription model: $0.21/h with Mini, $0.24/h with Small. Recordings, files and dictations without a preview always use only the transcription model. Mistral list prices in November 2026.",
+      "options": [
+        {"value": "live", "title": "Live"},
+        {"value": "batch", "title": "After recording"}
+      ]
+    }
+  ]
 }

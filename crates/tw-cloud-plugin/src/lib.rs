@@ -14,17 +14,27 @@
 //! The transcription keeps nothing on disk. The host gives the plugin the
 //! key, the chosen model and its other settings after `initialize` and
 //! whenever they change.
+//!
+//! With the `live` feature, an engine whose models stream opens a live
+//! session for each stream the host begins, see [`live`]: the text so far
+//! goes to the host while the user speaks, and the final text comes from the
+//! stream or, where it cannot finish the recording, from
+//! [`Engine::transcribe`].
 
 pub mod chunks;
+#[cfg(feature = "live")]
+pub mod live;
 
 use std::io::{self, Write};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 pub use tw_openai_transcription::{Error, ErrorKind, SAMPLE_RATE, Segment, Transcript};
+pub use tw_plugin_protocol::TranscriptionOptions;
 use tw_plugin_protocol::{
     CAPABILITY_LLM, CAPABILITY_SETTINGS, ErrorData, Frame, LLM_PROCESS, PROTOCOL_VERSION,
-    PluginSettings, SETTINGS_UPDATE, TranscriptionOptions, error_kind, read_frame, write_frame,
+    PluginSettings, SETTINGS_UPDATE, error_kind, read_frame, write_frame,
 };
 
 /// The secret that holds the API key, as the macOS plugins name it.
@@ -125,13 +135,28 @@ pub trait Engine {
 
     /// Turns one recording into text, each request within [`Job::time_left`].
     fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error>;
+
+    /// Whether `model` streams with the plugin's `settings`: the host then
+    /// begins a stream for each dictation and shows the text so far.
+    #[cfg(feature = "live")]
+    fn streams(&self, _model: &'static Model, _settings: &Map<String, Value>) -> bool {
+        false
+    }
+
+    /// The live session for a dictation with a streaming model, or `None`
+    /// when it goes to [`Engine::transcribe`] only, as for languages the
+    /// stream cannot take. The job has no samples yet.
+    #[cfg(feature = "live")]
+    fn live(&self, _job: &Job<'_>) -> Option<live::Live> {
+        None
+    }
 }
 
 /// One recording to transcribe.
 pub struct Job<'a> {
     pub api_key: &'a str,
     pub model: &'static Model,
-    /// 16 kHz mono samples, never empty.
+    /// 16 kHz mono samples, never empty, except for [`Engine::live`].
     pub samples: &'a [f32],
     pub options: &'a TranscriptionOptions,
     /// The plugin's other settings, by name.
@@ -230,6 +255,10 @@ pub fn audio_length(samples: usize) -> Duration {
 type RpcError = (i64, String, Option<&'static str>, Option<String>);
 type RpcResult = Result<Value, RpcError>;
 
+/// The plugin's output, shared with the threads of live sessions, which send
+/// notifications.
+pub type Output = Arc<Mutex<Box<dyn Write + Send>>>;
+
 /// The plugin process: the engine and what the host told it.
 pub struct Plugin<E> {
     engine: E,
@@ -240,12 +269,19 @@ pub struct Plugin<E> {
     pending: Option<Pending>,
     /// The service's language models, with the same key.
     language_models: Option<Box<dyn tw_cloud_llm::Part>>,
+    /// Where live sessions send their notifications.
+    #[cfg_attr(not(feature = "live"), allow(dead_code))]
+    output: Option<Output>,
 }
 
 struct Pending {
     request_id: Value,
     options: TranscriptionOptions,
+    /// All of the audio, also of a live session, so that the batch API can
+    /// take over at the end.
     samples: Vec<f32>,
+    #[cfg(feature = "live")]
+    live: Option<live::LiveSession>,
 }
 
 impl<E: Engine> Plugin<E> {
@@ -258,6 +294,7 @@ impl<E: Engine> Plugin<E> {
             settings: Map::new(),
             pending: None,
             language_models: None,
+            output: None,
         }
     }
 
@@ -319,6 +356,10 @@ impl<E: Engine> Plugin<E> {
                     answer["llmProviders"] = json!([models.provider()]);
                 }
                 self.settings = settings.values;
+                // Whether a model streams can depend on the settings.
+                if self.lists_models_on_update() {
+                    answer["models"] = self.listed_models();
+                }
                 Ok(answer)
             }
             // Cloud models are always there.
@@ -338,11 +379,23 @@ impl<E: Engine> Plugin<E> {
             "transcription.begin" => {
                 let options = serde_json::from_value(params.clone())
                     .map_err(|e| rpc_error(-32602, &format!("invalid request: {e}")))?;
+                // A new request drops the open one, with its live session.
+                self.pending = None;
+                let request_id = params["requestId"].clone();
+                #[cfg(feature = "live")]
+                let live = self.open_live(&options, &request_id);
                 self.pending = Some(Pending {
-                    request_id: params["requestId"].clone(),
+                    request_id,
                     options,
                     samples: Vec::new(),
+                    #[cfg(feature = "live")]
+                    live,
                 });
+                Ok(json!({}))
+            }
+            tw_plugin_protocol::TRANSCRIPTION_CANCEL => {
+                // Dropping a live session closes its connection.
+                self.pending = None;
                 Ok(json!({}))
             }
             "transcription.end" => {
@@ -357,11 +410,12 @@ impl<E: Engine> Plugin<E> {
         }
     }
 
-    /// The answer to `initialize`: the models, and what each does with the
-    /// spoken languages.
-    fn info(&self) -> Value {
-        let models = self.engine.models();
-        let listed: Vec<Value> = models
+    /// The models as `initialize` lists them, with what each does with the
+    /// spoken languages and whether it streams now.
+    fn listed_models(&self) -> Value {
+        let listed: Vec<Value> = self
+            .engine
+            .models()
             .iter()
             .enumerate()
             .map(|(i, m)| {
@@ -377,16 +431,53 @@ impl<E: Engine> Plugin<E> {
                 if let Some(languages) = m.languages {
                     model["supportedLanguages"] = json!(languages);
                 }
+                if self.streams(m) {
+                    model["streaming"] = json!(true);
+                }
                 model
             })
             .collect();
+        Value::Array(listed)
+    }
+
+    #[cfg(feature = "live")]
+    fn streams(&self, model: &'static Model) -> bool {
+        self.engine.streams(model, &self.settings)
+    }
+
+    #[cfg(not(feature = "live"))]
+    fn streams(&self, _model: &'static Model) -> bool {
+        false
+    }
+
+    /// Whether the answer to `settings.update` lists the models again: for
+    /// an engine with streaming models, whose settings can switch streaming
+    /// on or off. Other engines keep the list of `initialize`.
+    #[cfg(feature = "live")]
+    fn lists_models_on_update(&self) -> bool {
+        let defaults = Map::new();
+        self.engine
+            .models()
+            .into_iter()
+            .any(|m| self.engine.streams(m, &defaults) || self.engine.streams(m, &self.settings))
+    }
+
+    #[cfg(not(feature = "live"))]
+    fn lists_models_on_update(&self) -> bool {
+        false
+    }
+
+    /// The answer to `initialize`: the models, and what each does with the
+    /// spoken languages.
+    fn info(&self) -> Value {
+        let models = self.engine.models();
         let mut info = json!({
             "protocolVersion": PROTOCOL_VERSION,
             "pluginId": self.engine.plugin_id(),
             "capabilities": ["transcription", CAPABILITY_SETTINGS],
             "supportedLanguages": self.engine.languages(),
             "supportsTranslation": models.iter().any(|m| m.translates),
-            "models": listed
+            "models": self.listed_models()
         });
         if let Some(language_models) = &self.language_models {
             info["capabilities"] = json!(["transcription", CAPABILITY_LLM, CAPABILITY_SETTINGS]);
@@ -400,7 +491,8 @@ impl<E: Engine> Plugin<E> {
         info
     }
 
-    fn transcribe(&self, pending: Pending) -> RpcResult {
+    #[cfg_attr(not(feature = "live"), allow(unused_mut))]
+    fn transcribe(&self, mut pending: Pending) -> RpcResult {
         let started = Instant::now();
         let api_key = self.api_key.as_deref().ok_or_else(not_configured)?;
         let audio = audio_length(pending.samples.len());
@@ -423,7 +515,14 @@ impl<E: Engine> Plugin<E> {
             settings: &self.settings,
             deadline: started + self.engine.request_time() + audio,
         };
-        let transcript = self.engine.transcribe(&job).map_err(|e| self.failure(e))?;
+        #[cfg(feature = "live")]
+        let transcript = match pending.live.take() {
+            Some(session) => self.finish_live(session, &job),
+            None => self.engine.transcribe(&job),
+        };
+        #[cfg(not(feature = "live"))]
+        let transcript = self.engine.transcribe(&job);
+        let transcript = transcript.map_err(|e| self.failure(e))?;
         Ok(json!({
             "requestId": pending.request_id,
             "text": transcript.text,
@@ -455,9 +554,127 @@ impl<E: Engine> Plugin<E> {
     /// Takes the audio of the open request.
     fn audio(&mut self, samples: Vec<f32>) {
         if let Some(pending) = self.pending.as_mut() {
+            #[cfg(feature = "live")]
+            if let Some(session) = pending.live.as_mut() {
+                session.send_audio(samples.clone());
+            }
             pending.samples.extend(samples);
         }
     }
+
+    /// The open request has a live session whose server took its settings.
+    #[cfg(feature = "live")]
+    fn live_ready(&self) -> bool {
+        self.pending
+            .as_ref()
+            .and_then(|p| p.live.as_ref())
+            .is_some_and(live::LiveSession::is_ready)
+    }
+
+    /// Starts the live session of a stream the host begins with a
+    /// streaming model, unless the engine leaves the dictation to the batch
+    /// API.
+    #[cfg(feature = "live")]
+    fn open_live(
+        &self,
+        options: &TranscriptionOptions,
+        request_id: &Value,
+    ) -> Option<live::LiveSession> {
+        let api_key = self.api_key.as_deref()?;
+        let model = self.engine.model(self.model.id).unwrap_or(self.model);
+        // The streams transcribe; a translation goes to the batch API.
+        if options.translate || !self.engine.streams(model, &self.settings) {
+            return None;
+        }
+        let job = Job {
+            api_key,
+            model,
+            samples: &[],
+            options,
+            settings: &self.settings,
+            deadline: Instant::now() + live::session::OPEN_TIME,
+        };
+        let session = self.engine.live(&job)?;
+        let output = self
+            .output
+            .clone()
+            .unwrap_or_else(|| Arc::new(Mutex::new(Box::new(io::sink()))));
+        let partial_output = Arc::clone(&output);
+        let partial_id = request_id.clone();
+        let on_partial = Box::new(move |text: &str| {
+            let params = json!({"requestId": partial_id, "text": text});
+            notify(
+                &partial_output,
+                tw_plugin_protocol::TRANSCRIPTION_PARTIAL,
+                params,
+            );
+        });
+        let interrupted_id = request_id.clone();
+        let name = self.engine.name();
+        let on_interrupted = Box::new(move |error: &live::LiveError| {
+            let message = error.message();
+            eprintln!("{name}: the live session broke off: {message}");
+            let params = json!({"requestId": interrupted_id, "message": message});
+            notify(
+                &output,
+                tw_plugin_protocol::TRANSCRIPTION_INTERRUPTED,
+                params,
+            );
+        });
+        Some(live::LiveSession::start(
+            session,
+            on_partial,
+            on_interrupted,
+        ))
+    }
+
+    /// The final text of a dictation with a live session: from the stream,
+    /// or from the batch API where the stream cannot give it, as when it
+    /// never opened, broke off or has much of the audio still to send.
+    #[cfg(feature = "live")]
+    fn finish_live(
+        &self,
+        mut session: live::LiveSession,
+        job: &Job<'_>,
+    ) -> Result<Transcript, Error> {
+        let name = self.engine.name();
+        if !session.can_finish() {
+            drop(session);
+            return self.engine.transcribe(job);
+        }
+        let due = session.commit();
+        match session.final_from() {
+            live::Final::Stream => match session.transcript(due) {
+                Ok(transcript) => Ok(transcript),
+                Err(error) => {
+                    eprintln!(
+                        "{name}: the live session did not finish: {}",
+                        error.message()
+                    );
+                    drop(session);
+                    self.engine.transcribe(job)
+                }
+            },
+            live::Final::Batch => match self.engine.transcribe(job) {
+                Ok(transcript) => Ok(transcript),
+                Err(error) => match session.transcript(due) {
+                    Ok(transcript) if !transcript.text.is_empty() => {
+                        eprintln!("{name}: {error}; the text comes from the live session");
+                        Ok(transcript)
+                    }
+                    _ => Err(error),
+                },
+            },
+        }
+    }
+}
+
+/// Sends a notification to the host.
+#[cfg(feature = "live")]
+fn notify(output: &Output, method: &str, params: Value) {
+    let notification = json!({"jsonrpc": "2.0", "method": method, "params": params});
+    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = write_frame(&mut *output, &Frame::Json(notification));
 }
 
 /// The service's own words in an answer with an error status, which the
@@ -511,9 +728,10 @@ fn reply(id: Value, result: Result<Value, Value>) -> Value {
 /// `shutdown`.
 pub fn serve<E: Engine>(
     input: &mut impl io::Read,
-    output: &mut impl Write,
+    output: Output,
     plugin: &mut Plugin<E>,
 ) -> io::Result<()> {
+    plugin.output = Some(Arc::clone(&output));
     while let Some(frame) = read_frame(input)? {
         let message = match frame {
             Frame::Pcm(samples) => {
@@ -526,7 +744,9 @@ pub fn serve<E: Engine>(
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
         let result = plugin.answer(&method, &params);
-        write_frame(output, &Frame::Json(reply(id, result)))?;
+        let mut out = output.lock().unwrap_or_else(PoisonError::into_inner);
+        write_frame(&mut *out, &Frame::Json(reply(id, result)))?;
+        drop(out);
         if method == "shutdown" {
             break;
         }
@@ -541,11 +761,8 @@ pub fn run(engine: impl Engine) -> io::Result<()> {
 
 /// The `main` of a plugin built with [`Plugin::with_language_models`].
 pub fn run_plugin<E: Engine>(mut plugin: Plugin<E>) -> io::Result<()> {
-    serve(
-        &mut io::stdin().lock(),
-        &mut io::stdout().lock(),
-        &mut plugin,
-    )
+    let output: Output = Arc::new(Mutex::new(Box::new(io::stdout())));
+    serve(&mut io::stdin().lock(), output, &mut plugin)
 }
 
 /// Helpers for the plugins' tests: a local stand-in for the service and a
@@ -553,12 +770,51 @@ pub fn run_plugin<E: Engine>(mut plugin: Plugin<E>) -> io::Result<()> {
 pub mod testing {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex, mpsc};
 
     use serde_json::{Value, json};
     use tw_plugin_protocol::{Frame, PROTOCOL_VERSION, SETTINGS_UPDATE, read_frame, write_frame};
 
-    use super::{Engine, Plugin, serve};
+    use super::{Engine, Output, Plugin, serve};
+
+    /// What the plugin's loop and its live sessions write.
+    #[derive(Clone, Default)]
+    pub struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Written {
+        pub fn output(&self) -> Output {
+            Arc::new(Mutex::new(Box::new(self.clone())))
+        }
+
+        /// The messages written so far: replies and notifications.
+        pub fn messages(&self) -> Vec<Value> {
+            let written = self.0.lock().unwrap().clone();
+            let mut reader = written.as_slice();
+            let mut messages = Vec::new();
+            while let Some(Frame::Json(message)) = read_frame(&mut reader).unwrap() {
+                messages.push(message);
+            }
+            messages
+        }
+
+        /// The replies written so far, without the notifications.
+        pub fn replies(&self) -> Vec<Value> {
+            let mut messages = self.messages();
+            messages.retain(|m| m.get("id").is_some());
+            messages
+        }
+    }
 
     /// What the stand-in received: the request line and headers, and the body.
     pub struct Received {
@@ -653,14 +909,9 @@ pub mod testing {
             let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
             write_frame(&mut input, &Frame::Json(message)).unwrap();
         }
-        let mut output = Vec::new();
-        serve(&mut input.as_slice(), &mut output, plugin).unwrap();
-        let mut reader = output.as_slice();
-        let mut replies = Vec::new();
-        while let Some(Frame::Json(reply)) = read_frame(&mut reader).unwrap() {
-            replies.push(reply);
-        }
-        replies
+        let written = Written::default();
+        serve(&mut input.as_slice(), written.output(), plugin).unwrap();
+        written.replies()
     }
 
     /// Runs one dictation of `samples` with the params of
@@ -677,13 +928,172 @@ pub mod testing {
         }
         let end = request(2, "transcription.end", json!({"requestId": "dictation"}));
         write_frame(&mut input, &end).unwrap();
-        let mut output = Vec::new();
-        serve(&mut input.as_slice(), &mut output, plugin).unwrap();
-        let mut reader = output.as_slice();
-        read_frame(&mut reader).unwrap();
-        match read_frame(&mut reader).unwrap() {
-            Some(Frame::Json(reply)) => reply,
-            other => panic!("no reply: {other:?}"),
+        let written = Written::default();
+        serve(&mut input.as_slice(), written.output(), plugin).unwrap();
+        let replies = written.replies();
+        match replies.into_iter().find(|r| r["id"] == 2) {
+            Some(reply) => reply,
+            None => panic!("no reply to transcription.end"),
+        }
+    }
+
+    #[cfg(feature = "live")]
+    pub use live::*;
+
+    /// Helpers for live sessions: a local stand-in for a service's
+    /// WebSocket and a dictation that streams.
+    #[cfg(feature = "live")]
+    mod live {
+        use std::net::{TcpListener, TcpStream};
+        use std::thread::JoinHandle;
+        use std::time::{Duration, Instant};
+
+        use serde_json::{Value, json};
+        use tungstenite::handshake::server::{Request, Response};
+
+        use super::Written;
+        use crate::{Engine, Plugin};
+
+        /// The server's side of a live connection.
+        pub type ServerSocket = tungstenite::WebSocket<TcpStream>;
+
+        /// The upgrade request a stand-in got: its path with the query, and
+        /// its headers.
+        pub struct Upgrade {
+            pub uri: String,
+            pub headers: Vec<(String, String)>,
+        }
+
+        impl Upgrade {
+            /// A header's value; names compare without case.
+            pub fn header(&self, name: &str) -> Option<&str> {
+                self.headers
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value.as_str())
+            }
+
+            /// The values of a query parameter, decoded, in their order.
+            pub fn query(&self, name: &str) -> Vec<String> {
+                let query = self.uri.split_once('?').map_or("", |(_, q)| q);
+                query
+                    .split('&')
+                    .filter_map(|pair| pair.split_once('='))
+                    .filter(|(key, _)| *key == name)
+                    .map(|(_, value)| percent_decoded(value))
+                    .collect()
+            }
+        }
+
+        fn percent_decoded(value: &str) -> String {
+            let bytes = value.as_bytes();
+            let mut decoded = Vec::with_capacity(bytes.len());
+            let mut i = 0;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'%' if i + 2 < bytes.len() => {
+                        let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                        match u8::from_str_radix(hex, 16) {
+                            Ok(byte) => {
+                                decoded.push(byte);
+                                i += 3;
+                                continue;
+                            }
+                            Err(_) => decoded.push(b'%'),
+                        }
+                    }
+                    b'+' => decoded.push(b' '),
+                    byte => decoded.push(byte),
+                }
+                i += 1;
+            }
+            String::from_utf8_lossy(&decoded).into_owned()
+        }
+
+        /// A local WebSocket server for one connection, which `serve`
+        /// answers. Returns its address, such as `ws://127.0.0.1:4711`, and
+        /// the thread with what `serve` returns.
+        // tungstenite's handshake callback returns its error response.
+        #[allow(clippy::result_large_err)]
+        pub fn fake_live_service<T: Send + 'static>(
+            serve: impl FnOnce(Upgrade, &mut ServerSocket) -> T + Send + 'static,
+        ) -> (String, JoinHandle<T>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("ws://{}", listener.local_addr().unwrap());
+            let thread = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut upgrade = None;
+                let mut socket =
+                    tungstenite::accept_hdr(stream, |request: &Request, response: Response| {
+                        upgrade = Some(Upgrade {
+                            uri: request.uri().to_string(),
+                            headers: request
+                                .headers()
+                                .iter()
+                                .map(|(k, v)| {
+                                    (k.to_string(), v.to_str().unwrap_or_default().to_owned())
+                                })
+                                .collect(),
+                        });
+                        Ok(response)
+                    })
+                    .unwrap();
+                serve(upgrade.unwrap(), &mut socket)
+            });
+            (url, thread)
+        }
+
+        /// Begins a stream with the params of `transcription.begin` and
+        /// waits until its live session is ready, for five seconds at most.
+        /// Returns what the plugin writes from then on.
+        pub fn begin_stream<E: Engine>(plugin: &mut Plugin<E>, begin: &Value) -> Written {
+            let written = Written::default();
+            plugin.output = Some(written.output());
+            let begun = plugin.answer("transcription.begin", begin);
+            assert!(begun.is_ok(), "{begun:?}");
+            let waited = Instant::now();
+            while !plugin.live_ready() && waited.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            written
+        }
+
+        /// Answers one request, as the plugin's loop does.
+        pub fn request<E: Engine>(
+            plugin: &mut Plugin<E>,
+            method: &str,
+            params: &Value,
+        ) -> Result<Value, Value> {
+            plugin.answer(method, params)
+        }
+
+        /// A dictation that streams: begins it, waits until its live session
+        /// is ready, hands over `samples` in pieces of 100 ms with `between`
+        /// after each, and ends it. Returns the reply to `transcription.end`
+        /// and the notifications on the way.
+        pub fn stream<E: Engine>(
+            plugin: &mut Plugin<E>,
+            begin: Value,
+            samples: &[f32],
+            between: Duration,
+        ) -> (Value, Vec<Value>) {
+            let written = begin_stream(plugin, &begin);
+            for piece in samples.chunks(1600) {
+                plugin.audio(piece.to_vec());
+                std::thread::sleep(between);
+            }
+            let request_id = &begin["requestId"];
+            let ended = plugin.answer("transcription.end", &json!({"requestId": request_id}));
+            let reply = match ended {
+                Ok(result) => json!({"result": result}),
+                Err(error) => json!({"error": error}),
+            };
+            let notifications = written
+                .messages()
+                .into_iter()
+                .filter(|m| m.get("id").is_none())
+                .collect();
+            (reply, notifications)
         }
     }
 }
@@ -1148,5 +1558,200 @@ mod tests {
             dictionary_terms(Some("Ärger, ärger, Groq ,ÄRGER,Llama 4")),
             ["Ärger", "Groq", "Llama 4"]
         );
+    }
+}
+
+/// How the plugin uses an engine's live sessions, with a stand-in service.
+#[cfg(all(test, feature = "live"))]
+mod live_tests {
+    use super::live::{Final, Live, Message, Protocol, pcm16_bytes};
+    use super::testing::{begin_stream, configure, fake_live_service, initialize, stream};
+    use super::*;
+    use std::sync::Mutex;
+
+    static STREAMING: Model = Model::new("streaming", "Streaming");
+    static UPLOAD: Model = Model::new("upload", "Upload");
+
+    /// An engine whose first model streams unless the `mode` setting says
+    /// `batch`, and whose batch requests answer from the upload.
+    struct Streamer {
+        url: String,
+        final_from: Final,
+        /// The samples of each batch request.
+        uploads: Mutex<Vec<usize>>,
+    }
+
+    impl Streamer {
+        fn at(url: String, final_from: Final) -> Self {
+            Self {
+                url,
+                final_from,
+                uploads: Mutex::default(),
+            }
+        }
+    }
+
+    impl Engine for Streamer {
+        fn plugin_id(&self) -> &'static str {
+            "com.typewhisper.streamer"
+        }
+        fn name(&self) -> &'static str {
+            "Streamer"
+        }
+        fn models(&self) -> Vec<&'static Model> {
+            vec![&STREAMING, &UPLOAD]
+        }
+        fn languages(&self) -> &'static [&'static str] {
+            &["de"]
+        }
+        fn transcribe(&self, job: &Job<'_>) -> Result<Transcript, Error> {
+            self.uploads.lock().unwrap().push(job.samples.len());
+            Ok(Transcript {
+                text: "Aus dem Upload.".into(),
+                ..Transcript::default()
+            })
+        }
+        fn streams(&self, model: &'static Model, settings: &Map<String, Value>) -> bool {
+            model.id == STREAMING.id
+                && settings.get("mode").and_then(Value::as_str) != Some("batch")
+        }
+        fn live(&self, _job: &Job<'_>) -> Option<Live> {
+            Some(Live {
+                url: self.url.clone(),
+                headers: Vec::new(),
+                protocol: Box::new(Lines::default()),
+                final_from: self.final_from,
+            })
+        }
+    }
+
+    /// A service that says `ready`, sends text lines and ends with `done`.
+    #[derive(Default)]
+    struct Lines {
+        ready: bool,
+        text: String,
+        done: bool,
+    }
+
+    impl Protocol for Lines {
+        fn ready(&self) -> bool {
+            self.ready
+        }
+        fn chunk(&self) -> usize {
+            1600
+        }
+        fn audio(&mut self, samples: &[f32]) -> Message {
+            Message::Binary(pcm16_bytes(samples).into())
+        }
+        fn rest(&mut self, samples: &[f32]) -> Option<Message> {
+            (!samples.is_empty()).then(|| self.audio(samples))
+        }
+        fn end(&mut self) -> Vec<Message> {
+            vec![Message::Text("end".into())]
+        }
+        fn heard(&mut self, event: &str) {
+            match event {
+                "ready" => self.ready = true,
+                "done" => self.done = true,
+                text => text.clone_into(&mut self.text),
+            }
+        }
+        fn error(&mut self) -> Option<String> {
+            None
+        }
+        fn text(&self) -> String {
+            self.text.clone()
+        }
+        fn is_final(&self) -> bool {
+            self.done
+        }
+    }
+
+    /// A stand-in that answers the end with `text`. Returns the bytes of
+    /// audio it got.
+    fn service(text: &'static str) -> (String, std::thread::JoinHandle<usize>) {
+        fake_live_service(move |_, socket| {
+            socket.send(Message::Text("ready".into())).unwrap();
+            let mut audio = 0;
+            loop {
+                match socket.read() {
+                    Ok(Message::Binary(bytes)) => audio += bytes.len(),
+                    Ok(Message::Text(end)) if end.as_str() == "end" => break,
+                    Ok(_) => {}
+                    Err(_) => return audio,
+                }
+            }
+            for line in [text, "done"] {
+                let _ = socket.send(Message::Text(line.into()));
+            }
+            while socket.read().is_ok() {}
+            audio
+        })
+    }
+
+    fn configured(engine: Streamer, values: Value) -> Plugin<Streamer> {
+        let mut plugin = Plugin::new(engine);
+        configure(
+            &mut plugin,
+            json!({"values": values, "secrets": {"api-key": "test"}}),
+        );
+        plugin
+    }
+
+    #[test]
+    fn lists_the_models_again_when_the_settings_switch_streaming() {
+        let engine = Streamer::at("ws://127.0.0.1:9".into(), Final::Stream);
+        let mut plugin = Plugin::new(engine);
+        let info = initialize(&mut plugin);
+        assert_eq!(info["models"][0]["streaming"], true);
+        assert!(info["models"][1].get("streaming").is_none());
+        let batch = configure(&mut plugin, json!({"values": {"mode": "batch"}}));
+        assert!(batch["models"][0].get("streaming").is_none(), "{batch}");
+        let live = configure(&mut plugin, json!({"values": {}}));
+        assert_eq!(live["models"][0]["streaming"], true, "{live}");
+    }
+
+    #[test]
+    fn the_stream_gives_the_text_once_it_had_all_the_audio() {
+        let (url, server) = service("Aus dem Stream.");
+        let mut plugin = configured(Streamer::at(url, Final::Stream), json!({}));
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        let (reply, _) = stream(&mut plugin, begin, &[0.1; 8000], Duration::from_millis(10));
+        assert_eq!(reply["result"]["text"], "Aus dem Stream.", "{reply}");
+        assert_eq!(server.join().unwrap(), 16000);
+        assert!(plugin.engine().uploads.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_recording_handed_over_at_once_goes_to_the_batch_api() {
+        let (url, _server) = service("Aus dem Stream.");
+        let mut plugin = configured(Streamer::at(url, Final::Stream), json!({}));
+        let begin = json!({"requestId": "dictation-2", "language": "de"});
+        let _written = begin_stream(&mut plugin, &begin);
+        assert!(plugin.live_ready());
+        // Eight seconds at once leave more than five to send at three times
+        // real time.
+        plugin.audio(vec![0.1; 8 * 16_000]);
+        let ended = plugin.answer("transcription.end", &json!({"requestId": "dictation-2"}));
+        assert_eq!(ended.unwrap()["text"], "Aus dem Upload.");
+        assert_eq!(*plugin.engine().uploads.lock().unwrap(), [8 * 16_000]);
+    }
+
+    #[test]
+    fn the_batch_api_writes_the_final_text_of_a_live_dictation_where_the_engine_says_so() {
+        let (url, server) = service("Aus dem Stream.");
+        let mut plugin = configured(Streamer::at(url, Final::Batch), json!({}));
+        let begin = json!({"requestId": "dictation-3", "language": "de"});
+        let (reply, notifications) =
+            stream(&mut plugin, begin, &[0.1; 8000], Duration::from_millis(10));
+        assert_eq!(reply["result"]["text"], "Aus dem Upload.", "{reply}");
+        assert_eq!(*plugin.engine().uploads.lock().unwrap(), [8000]);
+        assert!(
+            notifications
+                .iter()
+                .all(|n| n["method"] != "transcription.interrupted")
+        );
+        // The session ends with the commit.
+        let _ = server.join();
     }
 }
