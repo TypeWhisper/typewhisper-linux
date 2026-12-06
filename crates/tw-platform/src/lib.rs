@@ -20,6 +20,7 @@ pub mod packagekit;
 pub mod playback;
 pub mod policy;
 pub mod portal;
+mod pulse;
 pub mod recorder;
 pub mod secrets;
 pub mod settings;

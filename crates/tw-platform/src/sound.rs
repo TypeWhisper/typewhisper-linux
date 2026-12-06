@@ -231,6 +231,10 @@ fn play_now(
     timeout: Duration,
 ) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
+    // The other connections in the app take turns with this one.
+    let waiting = || Instant::now() <= deadline && !stopped.load(Ordering::Acquire);
+    let turn =
+        crate::pulse::connecting(&waiting).ok_or("no turn to connect to the audio server")?;
     let mut mainloop = Mainloop::new().ok_or("no main loop")?;
     let mut client = Proplist::new().ok_or("no property list")?;
     let _ = client.set_str(properties::APPLICATION_NAME, "TypeWhisper");
@@ -252,6 +256,7 @@ fn play_now(
         }
         step(&mut mainloop, deadline)?;
     }
+    drop(turn);
 
     let spec = Spec {
         format: Format::F32le,

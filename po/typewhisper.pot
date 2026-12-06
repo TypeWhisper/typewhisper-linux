@@ -84,6 +84,10 @@ msgstr ""
 msgid "The recording reached 6 hours and stopped."
 msgstr ""
 
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording stopped because its file could not be written for a minute."
+msgstr ""
+
 #: crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
 msgid "Nothing was recorded."
 msgstr ""

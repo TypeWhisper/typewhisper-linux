@@ -79,6 +79,10 @@ impl Input {
                 &[("error", &error)],
             )
         };
+        // The other connections in the app take turns with this one.
+        let Some(turn) = crate::pulse::connecting(wanted) else {
+            return Ok(None);
+        };
         let mut mainloop = Mainloop::new().ok_or_else(|| failed("no main loop".into()))?;
         let mut context =
             Context::new(&mainloop, "TypeWhisper").ok_or_else(|| failed("no context".into()))?;
@@ -99,6 +103,7 @@ impl Input {
             }
             wait(&mut mainloop).map_err(failed)?;
         }
+        drop(turn);
         let spec = Spec {
             format: Format::F32le,
             channels: 1,

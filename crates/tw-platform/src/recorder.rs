@@ -4,11 +4,12 @@
 //! offer as a source like a microphone.
 //!
 //! Each source has a thread that reads its stream; a writer thread mixes
-//! what both delivered and writes it as it comes, sealing the file every
-//! second. A pause ends the streams, as on Windows, so the microphone is
-//! free meanwhile; resuming opens them again and the file goes on without a
-//! gap. A source that fails leaves its channel silent while the other goes
-//! on; once all have failed, the recording ends by itself.
+//! what both delivered, each frame in its place by when it came, and writes
+//! it as it comes, sealing the file every second. A pause ends the streams,
+//! as on Windows, so the microphone is free meanwhile; resuming opens them
+//! again and the file goes on without a gap. A source that fails leaves its
+//! channel silent while the other goes on; once all have failed, the
+//! recording ends by itself.
 //!
 //! TypeWhisper's own cues, such as those of a dictation meanwhile, are kept
 //! out of the system audio, as on macOS (see `cues`).
@@ -18,6 +19,7 @@ mod mix;
 mod stream;
 pub mod wav;
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
@@ -27,9 +29,9 @@ use std::time::{Duration, Instant};
 use crate::audio::LevelMeter;
 use crate::i18n::{tr, tr_with};
 use cues::Cues;
-use mix::Mixer;
+use mix::{Mixer, Placement};
 use stream::{DEFAULT_MONITOR, Input};
-use wav::WavWriter;
+use wav::{FileId, WavWriter};
 
 /// The rate of the Recorder's files, as on macOS.
 pub const RATE: u32 = 48_000;
@@ -145,6 +147,8 @@ struct Shared {
     paused: AtomicBool,
     /// The recording ended by itself; [`Session::stop`] returns why.
     ended: AtomicBool,
+    /// The file was not written for so long that the sources stopped.
+    stalled: AtomicBool,
     /// The sources whose stream failed in this segment, and why.
     lost: Mutex<Vec<(Source, String)>>,
 }
@@ -212,6 +216,7 @@ impl Session {
             frames: AtomicU64::new(0),
             paused: AtomicBool::new(false),
             ended: AtomicBool::new(false),
+            stalled: AtomicBool::new(false),
             lost: Mutex::default(),
         });
         let (commands, inbox) = mpsc::channel();
@@ -263,9 +268,10 @@ impl Session {
     }
 
     /// The recording ended by itself, as when every source failed or it
-    /// reached [`LONGEST`]. [`Session::stop`] says why.
+    /// reached [`LONGEST`], or its file was not written for so long that the
+    /// sources stopped. [`Session::stop`] says why.
     pub fn ended(&self) -> bool {
-        self.shared.ended.load(Ordering::Acquire)
+        self.shared.ended.load(Ordering::Acquire) || self.shared.stalled.load(Ordering::Acquire)
     }
 
     /// Stops the recording and closes its file. Waits for the threads, a
@@ -304,6 +310,8 @@ struct Segment {
 
 impl Segment {
     fn start(shared: &Arc<Shared>, options: &Options) -> Self {
+        // The segment's timeline begins here, for every source.
+        let started = Instant::now();
         let running = Arc::new(AtomicBool::new(true));
         let mut threads = Vec::new();
         let sources = [
@@ -320,7 +328,7 @@ impl Segment {
             let flag = Arc::clone(&running);
             let spawned = std::thread::Builder::new()
                 .name("tw-rec-source".into())
-                .spawn(move || read(&reader, source, name.as_deref(), &flag));
+                .spawn(move || read(&reader, source, name.as_deref(), started, &flag));
             match spawned {
                 Ok(thread) => threads.push(thread),
                 Err(error) => shared.lose(source, error.to_string()),
@@ -340,19 +348,49 @@ impl Segment {
 }
 
 /// Reads `source` into the mixer until the segment ends or its stream fails.
-/// The system audio passes through [`Cues`] on its way.
-fn read(shared: &Shared, source: Source, name: Option<&str>, running: &AtomicBool) {
-    let wanted = || running.load(Ordering::Acquire);
+/// Each frame goes to its place on the timeline of the segment, which began
+/// at `started`. The system audio passes through [`Cues`] on its way.
+fn read(
+    shared: &Shared,
+    source: Source,
+    name: Option<&str>,
+    started: Instant,
+    running: &AtomicBool,
+) {
+    let wanted = || running.load(Ordering::Acquire) && !shared.stalled.load(Ordering::Acquire);
     let stream_name = match source {
         Source::Microphone => "Recorder Microphone",
         Source::SystemAudio => "Recorder System Audio",
     };
     let channels = mix::channels(source);
-    let deliver = |samples: &[f32]| {
+    let width = usize::from(channels);
+    let mut placement = Placement::new(started);
+    // The frames given to the mixer so far, and those after them that wait
+    // until their place is known.
+    let mut delivered = 0u64;
+    let mut held = Vec::new();
+    let mut deliver = |samples: &[f32], placement: &mut Placement| {
         if !samples.is_empty() {
             shared.level(source).set(crate::audio::level_of(samples));
-            shared.mixer().push(source, samples);
+            held.extend_from_slice(samples);
         }
+        let known = placement.known().saturating_sub(delivered);
+        let frames = (held.len() / width).min(usize::try_from(known).unwrap_or(usize::MAX));
+        if frames == 0 {
+            return;
+        }
+        let mut mixer = shared.mixer();
+        for run in placement.runs(delivered, frames as u64) {
+            let part = &held[run.skip * width..(run.skip + run.frames) * width];
+            if !mixer.push(source, run.place, part) {
+                // The file has not been written for a minute: the sources
+                // stop rather than fill the memory.
+                shared.stalled.store(true, Ordering::Release);
+            }
+        }
+        drop(mixer);
+        held.drain(..frames * width);
+        delivered += frames as u64;
     };
     let mut cues = None;
     let result = (|| {
@@ -361,7 +399,7 @@ fn read(shared: &Shared, source: Source, name: Option<&str>, running: &AtomicBoo
         };
         if source == Source::SystemAudio {
             match input.watch_cues(&wanted) {
-                Ok(true) => cues = Some(Cues::new(channels.into())),
+                Ok(true) => cues = Some(Cues::new(width)),
                 Ok(false) => return Ok(()),
                 // Better the cues in the recording than no system audio.
                 Err(error) => eprintln!("typewhisper: recorder: the cues stay in: {error}"),
@@ -372,6 +410,7 @@ fn read(shared: &Shared, source: Source, name: Option<&str>, running: &AtomicBoo
         while wanted() {
             samples.clear();
             input.read(&mut samples)?;
+            placement.read((samples.len() / width) as u64, Instant::now());
             match cues.as_mut() {
                 Some(cues) => {
                     for heard in input.heard() {
@@ -380,19 +419,20 @@ fn read(shared: &Shared, source: Source, name: Option<&str>, running: &AtomicBoo
                     cues.push(&samples);
                     released.clear();
                     cues.release(&mut released);
-                    deliver(&released);
+                    deliver(&released, &mut placement);
                 }
-                None => deliver(&samples),
+                None => deliver(&samples, &mut placement),
             }
         }
         Ok::<(), String>(())
     })();
     // What was held back comes before the end of the stream, or its failure.
+    placement.finish();
+    let mut rest = Vec::new();
     if let Some(mut cues) = cues {
-        let mut rest = Vec::new();
         cues.flush(&mut rest);
-        deliver(&rest);
     }
+    deliver(&rest, &mut placement);
     shared.level(source).set(0.0);
     if let Err(error) = result {
         shared.lose(source, error);
@@ -414,6 +454,8 @@ enum Ending {
     TooLong,
     /// The file could not be written.
     Unwritable(String),
+    /// The file was not written for so long that the sources stopped.
+    Stalled,
 }
 
 impl Ending {
@@ -429,7 +471,24 @@ impl Ending {
                 "The recording could not be saved: {error}",
                 &[("error", error)],
             ),
+            Ending::Stalled => {
+                tr("The recording stopped because its file could not be written for a minute.")
+            }
         }
+    }
+}
+
+/// What a recording that ended says: why it ended before it was stopped,
+/// and why its file could not be closed, if it could not.
+fn problem(ending: Option<Ending>, closing: Option<io::Error>) -> Option<String> {
+    let unwritable = closing.map(|error| Ending::Unwritable(error.to_string()));
+    match (ending, unwritable) {
+        // The file failed before; closing it says no more.
+        (Some(ending @ Ending::Unwritable(_)), _) => Some(ending.text()),
+        (Some(ending), Some(unwritable)) => {
+            Some(format!("{} {}", ending.text(), unwritable.text()))
+        }
+        (ending, unwritable) => ending.or(unwritable).map(|ending| ending.text()),
     }
 }
 
@@ -485,8 +544,12 @@ fn write(
         }
         if segment.is_some() {
             let all_failed = shared.mixer().all_failed();
-            if let Err(ending) = drain(&mut file, all_failed) {
+            let stalled = shared.stalled.load(Ordering::Acquire);
+            if let Err(ending) = drain(&mut file, all_failed || stalled) {
                 break Some(ending);
+            }
+            if stalled {
+                break Some(Ending::Stalled);
             }
             if all_failed {
                 break Some(Ending::Lost(shared.lost().clone()));
@@ -505,16 +568,26 @@ fn write(
     if let Some(running) = segment.take() {
         running.end();
     }
-    let recorded = file.frames();
-    let closed = file.finish();
+    // A stop that came after the sources stalled does not change why it
+    // ended.
+    let ending = ending.or_else(|| {
+        shared
+            .stalled
+            .load(Ordering::Acquire)
+            .then_some(Ending::Stalled)
+    });
+    let ours = file.id().ok();
+    // What a player finds in the file, also when closing it failed.
+    let (recorded, closing) = file.finish();
+    shared.frames.store(recorded, Ordering::Relaxed);
     shared.ended.store(true, Ordering::Release);
-    let problem = match (ending, closed) {
-        (Some(ending), _) => Some(ending.text()),
-        (None, Err(error)) => Some(Ending::Unwritable(error.to_string()).text()),
-        (None, Ok(())) => None,
-    };
+    let problem = problem(ending, closing.err());
     if recorded == 0 {
-        let _ = std::fs::remove_file(path);
+        // Only the recording's own file goes; another one that took its
+        // name meanwhile stays.
+        if ours.is_some() && FileId::at(path) == ours {
+            let _ = std::fs::remove_file(path);
+        }
         return Outcome {
             saved: None,
             problem: problem.or_else(|| Some(tr("Nothing was recorded."))),
@@ -526,5 +599,30 @@ fn write(
             seconds: recorded as f64 / f64::from(RATE),
         }),
         problem,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_says_why_it_ended_and_why_its_file_failed() {
+        let full = || Some(io::Error::from(io::ErrorKind::StorageFull));
+        let too_long = tr("The recording reached 6 hours and stopped.");
+        let unwritable =
+            Ending::Unwritable(io::Error::from(io::ErrorKind::StorageFull).to_string());
+        assert_eq!(problem(Some(Ending::TooLong), None), Some(too_long.clone()));
+        assert_eq!(
+            problem(Some(Ending::TooLong), full()),
+            Some(format!("{too_long} {}", unwritable.text()))
+        );
+        assert_eq!(problem(None, full()), Some(unwritable.text()));
+        // A file that failed before is not reported twice.
+        assert_eq!(
+            problem(Some(Ending::Unwritable("broken".into())), full()),
+            Some(Ending::Unwritable("broken".into()).text())
+        );
+        assert_eq!(problem(None, None), None);
     }
 }

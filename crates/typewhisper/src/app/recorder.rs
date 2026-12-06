@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -31,12 +32,16 @@ const TICK: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(300);
 /// The sessions kept for `GET /v1/recorder/session`.
 const KEPT_SESSIONS: usize = 32;
+/// How long the quit waits for a recording that is being closed.
+const QUIT_SAVE_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Recorder {
     running: Option<Running>,
     /// The file of the recording that is being closed, and its length.
     saving: Option<(PathBuf, f64)>,
+    /// Ends once that recording is closed.
+    closing: Option<mpsc::Receiver<()>>,
     /// Why the last recording ended or could not start.
     message: Option<String>,
     player: Option<Loaded>,
@@ -152,11 +157,20 @@ pub(super) fn start(app: &Rc<App>) {
     refresh_live(app);
 }
 
-/// Stops a recording that runs, so that its file is complete, at the quit.
+/// Stops a recording that runs, so that its file is complete, at the quit,
+/// and waits a while for one that was stopped and is being closed.
 pub(super) fn quit(app: &App) {
-    let running = app.recorder.borrow_mut().running.take();
+    let (running, closing) = {
+        let mut recorder = app.recorder.borrow_mut();
+        (recorder.running.take(), recorder.closing.take())
+    };
     if let Some(running) = running {
         let _ = running.session.stop();
+    }
+    if let Some(closing) = closing
+        && closing.recv_timeout(QUIT_SAVE_WAIT) == Err(mpsc::RecvTimeoutError::Timeout)
+    {
+        eprintln!("typewhisper: recorder: the recording was not closed in time; quitting anyway");
     }
     app.recorder.borrow_mut().player = None;
 }
@@ -310,7 +324,9 @@ fn start_recording(
     let date = glib::DateTime::now_local()
         .and_then(|now| now.format("%Y%m%d"))
         .map_err(|e| failed(e.to_string()))?;
-    let path = recorder::new_recording_path(&folder, &date);
+    // A name that File Transcription still has, also for a recording that
+    // was moved to the Trash, would add nothing there.
+    let path = recorder::new_recording_path(&folder, &date, &files::paths(app));
     let options = Options {
         microphone: microphone.then(|| microphone::source(app)),
         system_audio,
@@ -354,9 +370,11 @@ fn stop_recording(app: &Rc<App>) {
     let Running {
         session, path, id, ..
     } = running;
+    let (closed, closing) = mpsc::channel::<()>();
     {
         let mut recorder = app.recorder.borrow_mut();
         recorder.saving = Some((path, session.seconds()));
+        recorder.closing = Some(closing);
         set_status(&mut recorder, &id, ApiStatus::Finalizing, None);
     }
     refresh_live(app);
@@ -364,12 +382,16 @@ fn stop_recording(app: &Rc<App>) {
         #[strong]
         app,
         async move {
-            let outcome = gio::spawn_blocking(move || session.stop())
-                .await
-                .unwrap_or_else(|_| Outcome {
-                    saved: None,
-                    problem: Some(tr("The recorder stopped unexpectedly.")),
-                });
+            let outcome = gio::spawn_blocking(move || {
+                let outcome = session.stop();
+                drop(closed);
+                outcome
+            })
+            .await
+            .unwrap_or_else(|_| Outcome {
+                saved: None,
+                problem: Some(tr("The recorder stopped unexpectedly.")),
+            });
             saved(&app, &id, outcome);
         }
     ));
@@ -379,6 +401,7 @@ fn saved(app: &Rc<App>, id: &str, outcome: Outcome) {
     {
         let mut recorder = app.recorder.borrow_mut();
         recorder.saving = None;
+        recorder.closing = None;
         recorder.message = outcome.problem.clone();
         let (status, error) = match &outcome.saved {
             Some(_) => (ApiStatus::Completed, outcome.problem.clone()),
@@ -689,11 +712,15 @@ fn play(app: &Rc<App>, path: PathBuf) {
 fn rename(app: &App, path: &Path, name: &str) {
     match recorder::rename(path, name) {
         Ok(renamed) => {
-            // The player reads the same file under its new name.
+            // The player reads the same file under its new name, and File
+            // Transcription has it under that name too.
             if let Some(loaded) = app.recorder.borrow_mut().player.as_mut()
                 && loaded.path == path
             {
-                loaded.path = renamed;
+                loaded.path = renamed.clone();
+            }
+            if renamed != path {
+                files::renamed(app, path, &renamed);
             }
         }
         Err(error) => app.notice(&tr_with(

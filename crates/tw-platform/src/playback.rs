@@ -45,9 +45,7 @@ impl Player {
         let bus = playbin
             .bus()
             .ok_or_else(|| failed("playbin has no bus".into()))?;
-        playbin
-            .set_state(gst::State::Paused)
-            .map_err(|e| failed(e.to_string()))?;
+        pause_or_stop(&playbin).map_err(failed)?;
         Ok(Self { playbin, bus })
     }
 
@@ -112,8 +110,40 @@ impl Drop for Player {
     }
 }
 
+/// Pauses `playbin` at its start. When that fails, it would stay as far as
+/// it got, with the file open; it is stopped then.
+fn pause_or_stop(playbin: &gst::Element) -> Result<(), String> {
+    playbin
+        .set_state(gst::State::Paused)
+        .map(drop)
+        .map_err(|error| {
+            let _ = playbin.set_state(gst::State::Null);
+            error.to_string()
+        })
+}
+
 fn init() -> Result<(), String> {
     static INIT: OnceLock<Result<(), String>> = OnceLock::new();
     INIT.get_or_init(|| gst::init().map_err(|e| e.to_string()))
         .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_played_is_let_go() {
+        init().unwrap();
+        // A folder: the file source refuses it as it starts.
+        let folder = std::env::temp_dir();
+        let uri = gst::glib::filename_to_uri(&folder, None).unwrap();
+        let playbin = gst::ElementFactory::make("playbin")
+            .property("uri", uri.as_str())
+            .build()
+            .unwrap();
+        assert!(pause_or_stop(&playbin).is_err());
+        assert_eq!(playbin.current_state(), gst::State::Null);
+        assert!(Player::open(&folder).is_err());
+    }
 }

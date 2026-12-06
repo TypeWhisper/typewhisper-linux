@@ -1,6 +1,10 @@
 //! The Recorder's folder and its recordings: the names of new recordings,
 //! as on macOS, the list of what the folder holds, and renaming.
 
+use std::ffi::CString;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -78,16 +82,26 @@ fn stem(path: &Path) -> String {
 /// `20261206 - Recording.wav`, then `20261206 - Recording 2.wav` and so on.
 /// `date` is today's date as `yyyyMMdd`. A name counts as taken while any
 /// file starts with it, as the macOS app keeps a recording's transcript and
-/// other files under its name.
-pub fn new_recording_path(folder: &Path, date: &str) -> PathBuf {
-    let names: Vec<String> = std::fs::read_dir(folder)
+/// other files under its name, and while a file of `taken` in the folder
+/// has it, as File Transcription's files have theirs after they are gone.
+pub fn new_recording_path(folder: &Path, date: &str, taken: &[PathBuf]) -> PathBuf {
+    let listed = std::fs::read_dir(folder)
         .map(|reading| {
             reading
                 .filter_map(Result::ok)
-                .map(|f| f.file_name().to_string_lossy().to_lowercase())
-                .collect()
+                .map(|f| f.file_name())
+                .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let held = taken
+        .iter()
+        .filter(|path| path.parent() == Some(folder))
+        .filter_map(|path| path.file_name().map(ToOwned::to_owned));
+    let names: Vec<String> = listed
+        .into_iter()
+        .chain(held)
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .collect();
     let base = format!("{date} - Recording");
     (1..)
         .map(|n| match n {
@@ -151,16 +165,24 @@ pub fn renamed_path(path: &Path, name: &str) -> Result<Option<PathBuf>, NameProb
     if target == path {
         return Ok(None);
     }
-    // Another file of that name, unless only the case changes, which a file
-    // system that ignores case takes for the same file.
-    if target.exists() && !same_but_case(path, &target) {
+    // Another file of that name. A file system that ignores case finds the
+    // recording itself there when only the case changes.
+    if std::fs::symlink_metadata(&target).is_ok() && !same_file(path, &target) {
         return Err(NameProblem::Taken);
     }
     Ok(Some(target))
 }
 
-fn same_but_case(path: &Path, other: &Path) -> bool {
-    path.to_string_lossy().to_lowercase() == other.to_string_lossy().to_lowercase()
+/// Whether both names are one file: the device and inode of each, without
+/// following a link.
+fn same_file(path: &Path, other: &Path) -> bool {
+    match (
+        std::fs::symlink_metadata(path),
+        std::fs::symlink_metadata(other),
+    ) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
 }
 
 /// Renames the recording at `path` to `name`, never over another file.
@@ -170,27 +192,81 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
         Ok(None) => return Ok(path.to_owned()),
         Err(problem) => return Err(problem.text()),
     };
-    if same_but_case(path, &target) {
-        return std::fs::rename(path, &target)
-            .map(|()| target)
-            .map_err(|e| e.to_string());
+    let text = |error: io::Error| match error.kind() {
+        io::ErrorKind::AlreadyExists => NameProblem::Taken.text(),
+        _ => error.to_string(),
+    };
+    if !same_file(path, &target) {
+        return move_new(path, &target).map(|()| target).map_err(text);
     }
-    // A hard link fails when the name was taken meanwhile; a rename would
-    // replace that file.
-    match std::fs::hard_link(path, &target) {
-        Ok(()) => {
-            std::fs::remove_file(path).map_err(|e| e.to_string())?;
-            Ok(target)
+    // Only the case changes, on a file system that ignores it. A rename to
+    // a name that it takes for the file itself leaves the file as it is, so
+    // the recording goes through a name of its own first.
+    let step = path.with_file_name(format!(
+        ".{}.renaming",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    move_new(path, &step).map_err(text)?;
+    match move_new(&step, &target) {
+        Ok(()) => Ok(target),
+        Err(error) => {
+            let _ = move_new(&step, path);
+            Err(text(error))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(NameProblem::Taken.text())
-        }
-        // File systems without hard links, such as some network shares.
-        Err(_) if !target.exists() => std::fs::rename(path, &target)
-            .map(|()| target)
-            .map_err(|e| e.to_string()),
-        Err(error) => Err(error.to_string()),
     }
+}
+
+/// Moves the file at `from` to `to`, unless something is there: at once
+/// where the file system can, otherwise by taking the name with an empty
+/// file first, which the move then replaces. `AlreadyExists` when the name
+/// is taken.
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_no_replace(from, to) {
+        Err(error) if unsupported(&error) => move_by_taking_the_name(from, to),
+        done => done,
+    }
+}
+
+fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both names are C strings that live through the call.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// A rename that cannot leave out another file here: a kernel without
+/// it, or a file system without it, such as a network share.
+fn unsupported(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP | libc::EPERM)
+    )
+}
+
+/// Takes the name `to` with an empty file, which nobody else can then
+/// take, and moves `from` over it.
+fn move_by_taking_the_name(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 /// A length as `1:05` or `1:02:05`.
@@ -218,22 +294,32 @@ mod tests {
     #[test]
     fn new_recordings_are_named_as_on_macos() {
         let dir = folder("names");
-        let first = new_recording_path(&dir, "20261206");
+        let first = new_recording_path(&dir, "20261206", &[]);
         assert_eq!(first, dir.join("20261206 - Recording.wav"));
         std::fs::write(&first, b"").unwrap();
         assert_eq!(
-            new_recording_path(&dir, "20261206"),
+            new_recording_path(&dir, "20261206", &[]),
             dir.join("20261206 - Recording 2.wav")
         );
         // A transcript left under a name takes it too, as on macOS.
         std::fs::write(dir.join("20261206 - recording 2.txt"), b"").unwrap();
         assert_eq!(
-            new_recording_path(&dir, "20261206"),
+            new_recording_path(&dir, "20261206", &[]),
             dir.join("20261206 - Recording 3.wav")
+        );
+        // So does a file that File Transcription has, also when it is gone;
+        // one in another folder does not.
+        let queued = [
+            dir.join("20261206 - Recording 3.wav"),
+            dir.join("elsewhere").join("20261206 - Recording 4.wav"),
+        ];
+        assert_eq!(
+            new_recording_path(&dir, "20261206", &queued),
+            dir.join("20261206 - Recording 4.wav")
         );
         // A missing folder has every name free.
         assert_eq!(
-            new_recording_path(&dir.join("missing"), "20261207"),
+            new_recording_path(&dir.join("missing"), "20261207", &[]),
             dir.join("missing").join("20261207 - Recording.wav")
         );
     }
@@ -244,7 +330,7 @@ mod tests {
         let old = dir.join("a.wav");
         let mut writer = wav::WavWriter::create(&old, 48_000, 2).unwrap();
         writer.write(&vec![0; 96_000 * 3]).unwrap();
-        writer.finish().unwrap();
+        writer.finish().1.unwrap();
         let earlier = SystemTime::now() - std::time::Duration::from_secs(60);
         std::fs::File::options()
             .write(true)
@@ -289,6 +375,57 @@ mod tests {
         let recased = rename(&renamed, "team call").unwrap();
         assert_eq!(recased, dir.join("team call.wav"));
         assert!(recased.exists());
+    }
+
+    #[test]
+    fn a_name_that_differs_in_case_from_another_recording_is_taken() {
+        // Two recordings, as a file system that heeds case keeps them.
+        let dir = folder("case");
+        let call = dir.join("Call.wav");
+        std::fs::write(&call, b"one").unwrap();
+        std::fs::write(dir.join("call.wav"), b"two").unwrap();
+        assert_eq!(renamed_path(&call, "call"), Err(NameProblem::Taken));
+        assert_eq!(rename(&call, "call"), Err(NameProblem::Taken.text()));
+        assert_eq!(std::fs::read(&call).unwrap(), b"one");
+        assert_eq!(std::fs::read(dir.join("call.wav")).unwrap(), b"two");
+        // A link of that name is another file too.
+        std::os::unix::fs::symlink("missing.wav", dir.join("Link.wav")).unwrap();
+        assert_eq!(renamed_path(&call, "Link"), Err(NameProblem::Taken));
+    }
+
+    #[test]
+    fn a_name_that_finds_the_recording_itself_is_not_taken() {
+        // A second name of the same file stands in for a file system that
+        // ignores case. A rename through it loses nothing, whatever the
+        // file system makes of it.
+        let dir = folder("same");
+        let path = dir.join("take.wav");
+        std::fs::write(&path, b"take").unwrap();
+        std::fs::hard_link(&path, dir.join("Take.wav")).unwrap();
+        assert_eq!(renamed_path(&path, "Take"), Ok(Some(dir.join("Take.wav"))));
+        let _ = rename(&path, "Take");
+        assert_eq!(std::fs::read(dir.join("Take.wav")).unwrap(), b"take");
+        assert!(!dir.join(".take.wav.renaming").exists());
+    }
+
+    #[test]
+    fn a_move_never_replaces_a_file() {
+        let dir = folder("move");
+        let (from, to) = (dir.join("a.wav"), dir.join("b.wav"));
+        std::fs::write(&from, b"a").unwrap();
+        std::fs::write(&to, b"b").unwrap();
+        for mover in [move_new, move_by_taking_the_name] {
+            let error = mover(&from, &to).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(&from).unwrap(), b"a");
+            assert_eq!(std::fs::read(&to).unwrap(), b"b");
+        }
+        let free = dir.join("c.wav");
+        move_by_taking_the_name(&from, &free).unwrap();
+        assert_eq!(std::fs::read(&free).unwrap(), b"a");
+        move_new(&free, &from).unwrap();
+        assert_eq!(std::fs::read(&from).unwrap(), b"a");
+        assert!(!free.exists());
     }
 
     #[test]

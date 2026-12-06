@@ -7,6 +7,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// The header this writer puts before the samples.
@@ -21,6 +22,24 @@ pub struct WavWriter {
     data_bytes: u64,
     /// The sizes in the header are those of `data_bytes`.
     sealed: bool,
+    /// The samples the header counts.
+    sealed_bytes: u64,
+}
+
+/// A file as the file system knows it, whatever its name: its device and
+/// its inode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileId(u64, u64);
+
+impl FileId {
+    fn of(metadata: &std::fs::Metadata) -> Self {
+        Self(metadata.dev(), metadata.ino())
+    }
+
+    /// What is at `path` now, without following a link.
+    pub fn at(path: &Path) -> Option<Self> {
+        std::fs::symlink_metadata(path).ok().map(|m| Self::of(&m))
+    }
 }
 
 impl WavWriter {
@@ -32,6 +51,7 @@ impl WavWriter {
             channels,
             data_bytes: 0,
             sealed: false,
+            sealed_bytes: 0,
         };
         writer.file.write_all(&header(rate, channels, 0))?;
         writer.file.flush()?;
@@ -63,7 +83,17 @@ impl WavWriter {
 
     /// How many frames the file holds.
     pub fn frames(&self) -> u64 {
-        self.data_bytes / (2 * u64::from(self.channels))
+        self.data_bytes / self.block()
+    }
+
+    /// The bytes of a frame.
+    fn block(&self) -> u64 {
+        2 * u64::from(self.channels)
+    }
+
+    /// The file that is written, also once it was moved or renamed.
+    pub fn id(&self) -> io::Result<FileId> {
+        self.file.get_ref().metadata().map(|m| FileId::of(&m))
     }
 
     /// Writes out what is buffered and puts its sizes in the header.
@@ -73,21 +103,58 @@ impl WavWriter {
         }
         self.file.flush()?;
         let file = self.file.get_mut();
-        let data = self.data_bytes as u32;
-        file.seek(SeekFrom::Start(4))?;
-        file.write_all(&(data + (HEADER_BYTES as u32 - 8)).to_le_bytes())?;
-        file.seek(SeekFrom::Start(HEADER_BYTES - 4))?;
-        file.write_all(&data.to_le_bytes())?;
+        write_sizes(file, self.data_bytes)?;
         file.seek(SeekFrom::End(0))?;
         self.sealed = true;
+        self.sealed_bytes = self.data_bytes;
         Ok(())
     }
 
-    /// Seals the file and waits until it is on the disk.
-    pub fn finish(mut self) -> io::Result<()> {
-        self.seal()?;
-        self.file.get_ref().sync_all()
+    /// Seals the file and waits until it is on the disk. Returns the frames
+    /// that a player finds in the file, also when that failed: then the
+    /// header counts the whole frames that reached the file, if it can still
+    /// be written. Writing it takes no room on the disk, so it usually can.
+    pub fn finish(mut self) -> (u64, io::Result<()>) {
+        match self.seal().and_then(|()| self.file.get_ref().sync_all()) {
+            Ok(()) => (self.frames(), Ok(())),
+            Err(error) => (self.salvage(), Err(error)),
+        }
     }
+
+    /// After a write failed: what reached the file. The samples that could
+    /// not be written out are dropped.
+    fn salvage(self) -> u64 {
+        let block = self.block();
+        let sealed = self.sealed_bytes;
+        let (mut file, _unwritten) = self.file.into_parts();
+        let Ok(length) = file.metadata().map(|m| m.len()) else {
+            return sealed / block;
+        };
+        let reached = length.saturating_sub(HEADER_BYTES).min(MAX_DATA_BYTES);
+        let whole = reached / block * block;
+        if write_sizes(&mut file, whole)
+            .and_then(|()| file.sync_all())
+            .is_ok()
+        {
+            return whole / block;
+        }
+        // The header stays as it was; players count as `read_info` does.
+        let counted = if sealed == 0 || sealed > reached {
+            reached
+        } else {
+            sealed
+        };
+        counted / block
+    }
+}
+
+/// Puts the sizes of `data_bytes` of samples in the header.
+fn write_sizes(file: &mut File, data_bytes: u64) -> io::Result<()> {
+    let data = data_bytes.min(MAX_DATA_BYTES) as u32;
+    file.seek(SeekFrom::Start(4))?;
+    file.write_all(&(data + (HEADER_BYTES as u32 - 8)).to_le_bytes())?;
+    file.seek(SeekFrom::Start(HEADER_BYTES - 4))?;
+    file.write_all(&data.to_le_bytes())
 }
 
 /// The header of a PCM file with `data_bytes` of samples.
@@ -204,7 +271,9 @@ mod tests {
         writer.write(&[1, -1, 2, -2]).unwrap();
         assert_eq!(writer.frames(), 2);
         writer.write(&[i16::MAX, i16::MIN]).unwrap();
-        writer.finish().unwrap();
+        let (frames, finished) = writer.finish();
+        finished.unwrap();
+        assert_eq!(frames, 3);
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.len(), 44 + 12);
         assert_eq!(&bytes[0..4], b"RIFF");
@@ -248,6 +317,77 @@ mod tests {
         let info = read_info(&path).unwrap();
         assert_eq!(info.data_bytes, 192_000);
         assert!((info.seconds() - 1.0).abs() < 1e-9);
+    }
+
+    /// Runs in a child of the tests, see the test below: writes more than
+    /// the file size limit lets through, as onto a full disk.
+    fn write_past_the_limit(path: &Path) {
+        // The limit holds for the whole process, so it is set in a child of
+        // its own; the signal for a write past it would end the child.
+        let limit = libc::rlimit {
+            rlim_cur: HEADER_BYTES + 100_002,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        // SAFETY: plain system calls on the child's own process.
+        unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+        }
+        let mut writer = WavWriter::create(path, 48_000, 2).unwrap();
+        writer.write(&[7; 96_000]).unwrap();
+        let (frames, finished) = writer.finish();
+        assert!(finished.is_err());
+        // 100,002 bytes reached the file: 25,000 frames and half of one.
+        assert_eq!(frames, 25_000);
+    }
+
+    #[test]
+    fn a_failed_write_keeps_what_reached_the_file() {
+        if let Some(path) = std::env::var_os("TW_WAV_LIMITED") {
+            write_past_the_limit(Path::new(&path));
+            return;
+        }
+        let path = temp("limited");
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "recorder::wav::tests::a_failed_write_keeps_what_reached_the_file",
+                "--test-threads=1",
+            ])
+            .env("TW_WAV_LIMITED", &path)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes.len() as u64, HEADER_BYTES + 100_002);
+        // The header counts the whole frames.
+        assert_eq!(
+            u32::from_le_bytes(bytes[40..44].try_into().unwrap()),
+            100_000
+        );
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+            100_000 + 36
+        );
+        assert_eq!(read_info(&path).unwrap().data_bytes, 100_000);
+    }
+
+    #[test]
+    fn a_file_is_known_by_its_id_under_any_name() {
+        let path = temp("id");
+        let writer = WavWriter::create(&path, 48_000, 2).unwrap();
+        let id = writer.id().unwrap();
+        assert_eq!(FileId::at(&path), Some(id));
+        let moved = path.with_file_name("moved.wav");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, b"another").unwrap();
+        assert_eq!(FileId::at(&moved), Some(id));
+        assert_ne!(FileId::at(&path), Some(id));
+        drop(writer);
     }
 
     #[test]

@@ -868,12 +868,15 @@ impl Drop for Server {
 
 impl Server {
     fn connect() -> Result<Self, String> {
+        let deadline = Instant::now() + ANSWER_TIMEOUT;
+        // The other connections in the app take turns with this one.
+        let turn = crate::pulse::connecting(&|| Instant::now() <= deadline)
+            .ok_or("no turn to connect to the audio server")?;
         let mut mainloop = Mainloop::new().ok_or("no main loop")?;
         let mut context = Context::new(&mainloop, "TypeWhisper").ok_or("no context")?;
         context
             .connect(None, FlagSet::NOAUTOSPAWN, None)
             .map_err(|e| format!("{e}"))?;
-        let deadline = Instant::now() + ANSWER_TIMEOUT;
         loop {
             match context.get_state() {
                 State::Ready => break,
@@ -887,6 +890,7 @@ impl Server {
             }
             run(&mut mainloop, SESSION_STEP)?;
         }
+        drop(turn);
         let events = Rc::new(RefCell::new(Vec::new()));
         let heard = Rc::clone(&events);
         context.set_subscribe_callback(Some(Box::new(move |facility, operation, index| {

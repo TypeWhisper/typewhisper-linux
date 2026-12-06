@@ -84,6 +84,10 @@ msgstr "Das Systemaudio ist ausgefallen: {error}"
 msgid "The recording reached 6 hours and stopped."
 msgstr "Die Aufnahme hat 6 Stunden erreicht und wurde beendet."
 
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording stopped because its file could not be written for a minute."
+msgstr "Die Aufnahme wurde beendet, weil ihre Datei eine Minute lang nicht geschrieben werden konnte."
+
 #: crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
 msgid "Nothing was recorded."
 msgstr "Es wurde nichts aufgenommen."

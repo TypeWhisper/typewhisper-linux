@@ -19,19 +19,11 @@ use libpulse_binding::time::MicroSeconds;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::cues::Heard;
 use super::{POLL, RATE};
 use crate::sound::CUE_MARKER;
-
-/// Held while a connection to the audio server is made. libpulse sets the
-/// process's umask for a moment while it connects and sets it back after;
-/// two threads that connect at once can leave it at 077, and every file the
-/// app creates after that is the user's alone. The microphone and the system
-/// audio open on threads of their own, so they take turns here.
-static CONNECTING: Mutex<()> = Mutex::new(());
 
 /// The monitor of the default output. The server follows the default as it
 /// changes, as when headphones are plugged in.
@@ -79,7 +71,10 @@ impl Input {
         channels: u8,
         wanted: &dyn Fn() -> bool,
     ) -> Result<Option<Self>, String> {
-        let connecting = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
+        // The other connections in the app take turns with this one.
+        let Some(turn) = crate::pulse::connecting(wanted) else {
+            return Ok(None);
+        };
         let mut mainloop = Mainloop::new().ok_or("no main loop")?;
         let mut context = Context::new(&mainloop, "TypeWhisper").ok_or("no context")?;
         context
@@ -99,7 +94,7 @@ impl Input {
             }
             wait(&mut mainloop)?;
         }
-        drop(connecting);
+        drop(turn);
         let spec = Spec {
             format: Format::F32le,
             channels,

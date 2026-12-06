@@ -84,6 +84,10 @@ msgstr "システムオーディオが停止しました: {error}"
 msgid "The recording reached 6 hours and stopped."
 msgstr "録音が 6 時間に達したため停止しました。"
 
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording stopped because its file could not be written for a minute."
+msgstr "録音ファイルに 1 分間書き込めなかったため、録音を停止しました。"
+
 #: crates/tw-platform/src/recorder.rs crates/typewhisper/src/app/recorder.rs
 msgid "Nothing was recorded."
 msgstr "何も録音されませんでした。"
