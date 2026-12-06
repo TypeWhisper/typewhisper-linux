@@ -2,7 +2,14 @@
 //! `audio`, at the Recorder's rate and with its channels. The dictation's
 //! stream stays as it is: it delivers 16 kHz mono in fixed chunks to a
 //! recording that may take over the pre-roll, which the Recorder never does.
+//!
+//! The stream of the system audio also hears from the server when playback
+//! streams appear and go, so that the Recorder can keep TypeWhisper's own
+//! cues out (see `cues`).
 
+use libpulse_binding::callbacks::ListResult;
+use libpulse_binding::context::introspect::SinkInputInfo;
+use libpulse_binding::context::subscribe::{Facility, InterestMaskSet, Operation};
 use libpulse_binding::context::{Context, FlagSet as ContextFlags, State as ContextState};
 use libpulse_binding::def::BufferAttr;
 use libpulse_binding::mainloop::standard::Mainloop;
@@ -10,9 +17,14 @@ use libpulse_binding::sample::{Format, Spec};
 use libpulse_binding::stream::{FlagSet as StreamFlags, PeekResult, State as StreamState, Stream};
 use libpulse_binding::time::MicroSeconds;
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
+use super::cues::Heard;
 use super::{POLL, RATE};
+use crate::sound::CUE_MARKER;
 
 /// Held while a connection to the audio server is made. libpulse sets the
 /// process's umask for a moment while it connects and sets it back after;
@@ -25,6 +37,9 @@ static CONNECTING: Mutex<()> = Mutex::new(());
 /// changes, as when headphones are plugged in.
 pub const DEFAULT_MONITOR: &str = "@DEFAULT_MONITOR@";
 
+/// How long the server may take to answer when the cues are first watched.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// An open record stream, read in the thread that opened it. Dropping it
 /// ends the stream and the connection.
 pub struct Input {
@@ -35,6 +50,22 @@ pub struct Input {
     mainloop: Mainloop,
     /// The start of a sample that a fragment cut off.
     partial: Vec<u8>,
+    /// The bytes of a frame.
+    frame: u64,
+    /// The bytes taken from the stream so far, holes included.
+    taken: Rc<Cell<u64>>,
+    /// The bytes that arrived and wait to be taken. With `taken`, the place
+    /// the recording has reached when the server reports something, since
+    /// its messages and the audio come in the order it sent them.
+    waiting: Rc<Cell<u64>>,
+    watch: Option<Watch>,
+}
+
+/// What the stream hears about playback streams, once it watches the cues.
+struct Watch {
+    heard: Rc<RefCell<Vec<Heard>>>,
+    /// Streams that appeared and are still to be looked up.
+    appeared: Rc<RefCell<Vec<u32>>>,
 }
 
 impl Input {
@@ -88,11 +119,18 @@ impl Input {
         stream
             .connect_record(source, Some(&attr), StreamFlags::ADJUST_LATENCY)
             .map_err(|e| format!("{e}"))?;
+        let waiting = Rc::new(Cell::new(0));
+        let arrived = Rc::clone(&waiting);
+        stream.set_read_callback(Some(Box::new(move |bytes| arrived.set(bytes as u64))));
         let mut input = Self {
             stream,
             context,
             mainloop,
             partial: Vec::with_capacity(4),
+            frame: u64::from(channels) * 4,
+            taken: Rc::new(Cell::new(0)),
+            waiting,
+            watch: None,
         };
         loop {
             match input.stream.get_state() {
@@ -134,14 +172,131 @@ impl Input {
 
     fn take_fragments(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
         loop {
-            match self.stream.peek().map_err(|e| format!("{e}"))? {
-                PeekResult::Empty => return Ok(()),
-                PeekResult::Hole(bytes) => push(&mut self.partial, &vec![0; bytes], out),
-                PeekResult::Data(bytes) => push(&mut self.partial, bytes, out),
-            }
+            let taken = match self.stream.peek().map_err(|e| format!("{e}"))? {
+                PeekResult::Empty => {
+                    self.waiting.set(0);
+                    return Ok(());
+                }
+                PeekResult::Hole(bytes) => {
+                    push(&mut self.partial, &vec![0; bytes], out);
+                    bytes
+                }
+                PeekResult::Data(bytes) => {
+                    push(&mut self.partial, bytes, out);
+                    bytes.len()
+                }
+            };
             self.stream.discard().map_err(|e| format!("{e}"))?;
+            self.taken.set(self.taken.get() + taken as u64);
         }
     }
+
+    /// From now on hears when playback streams appear and go, and which of
+    /// them are TypeWhisper's cues; [`Input::heard`] tells. The cues that
+    /// play already count from the start. `false` once `wanted` says while
+    /// it waits for the server that nobody wants the stream any more.
+    pub fn watch_cues(&mut self, wanted: &dyn Fn() -> bool) -> Result<bool, String> {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let appeared = Rc::new(RefCell::new(Vec::new()));
+        let (events, lookups) = (Rc::clone(&heard), Rc::clone(&appeared));
+        let (taken, waiting, frame) =
+            (Rc::clone(&self.taken), Rc::clone(&self.waiting), self.frame);
+        self.context
+            .set_subscribe_callback(Some(Box::new(move |facility, operation, index| {
+                if facility != Some(Facility::SinkInput) {
+                    return;
+                }
+                let at = (taken.get() + waiting.get()) / frame;
+                match operation {
+                    Some(Operation::New) => {
+                        events.borrow_mut().push(Heard::Appeared { index, at });
+                        lookups.borrow_mut().push(index);
+                    }
+                    Some(Operation::Removed) => events.borrow_mut().push(Heard::Gone { index, at }),
+                    _ => {}
+                }
+            })));
+        let subscribed = Rc::new(Cell::new(None));
+        let answer = Rc::clone(&subscribed);
+        self.context
+            .subscribe(InterestMaskSet::SINK_INPUT, move |ok| answer.set(Some(ok)));
+        let listed = Rc::new(Cell::new(None));
+        let (done, found) = (Rc::clone(&listed), Rc::clone(&heard));
+        self.context
+            .introspect()
+            .get_sink_input_info_list(move |result| match result {
+                ListResult::Item(info) if is_cue(info) => {
+                    let index = info.index;
+                    found.borrow_mut().extend([
+                        Heard::Appeared { index, at: 0 },
+                        Heard::Identified { index, cue: true },
+                    ]);
+                }
+                ListResult::Item(_) => {}
+                ListResult::End => done.set(Some(true)),
+                ListResult::Error => done.set(Some(false)),
+            });
+        let deadline = Instant::now() + ANSWER_TIMEOUT;
+        loop {
+            match (subscribed.get(), listed.get()) {
+                (Some(true), Some(true)) => break,
+                (Some(false), _) | (_, Some(false)) => {
+                    return Err("the playback streams could not be watched".into());
+                }
+                _ => {}
+            }
+            if !wanted() {
+                return Ok(false);
+            }
+            if Instant::now() > deadline
+                || matches!(
+                    self.context.get_state(),
+                    ContextState::Failed | ContextState::Terminated
+                )
+            {
+                return Err("the audio server did not answer in time".into());
+            }
+            wait(&mut self.mainloop)?;
+        }
+        self.watch = Some(Watch { heard, appeared });
+        Ok(true)
+    }
+
+    /// What was heard about playback streams since the last look, after
+    /// [`Input::watch_cues`]. Asks the server about the streams that
+    /// appeared; its answers come with a later look.
+    pub fn heard(&mut self) -> Vec<Heard> {
+        let Some(watch) = &self.watch else {
+            return Vec::new();
+        };
+        for index in watch.appeared.take() {
+            let heard = Rc::clone(&watch.heard);
+            let mut found = false;
+            self.context
+                .introspect()
+                .get_sink_input_info(index, move |result| match result {
+                    ListResult::Item(info) => {
+                        found = true;
+                        let cue = is_cue(info);
+                        heard.borrow_mut().push(Heard::Identified { index, cue });
+                    }
+                    // A stream that went before the answer played next to
+                    // nothing.
+                    ListResult::End | ListResult::Error if !found => {
+                        heard
+                            .borrow_mut()
+                            .push(Heard::Identified { index, cue: false });
+                    }
+                    ListResult::End | ListResult::Error => {}
+                });
+        }
+        watch.heard.take()
+    }
+}
+
+/// Whether a playback stream is one of TypeWhisper's cues.
+fn is_cue(info: &SinkInputInfo) -> bool {
+    info.proplist.get_str(CUE_MARKER).is_some()
 }
 
 impl Drop for Input {

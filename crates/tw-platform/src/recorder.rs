@@ -9,7 +9,11 @@
 //! free meanwhile; resuming opens them again and the file goes on without a
 //! gap. A source that fails leaves its channel silent while the other goes
 //! on; once all have failed, the recording ends by itself.
+//!
+//! TypeWhisper's own cues, such as those of a dictation meanwhile, are kept
+//! out of the system audio, as on macOS (see `cues`).
 
+mod cues;
 mod mix;
 mod stream;
 pub mod wav;
@@ -22,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use crate::audio::LevelMeter;
 use crate::i18n::{tr, tr_with};
+use cues::Cues;
 use mix::Mixer;
 use stream::{DEFAULT_MONITOR, Input};
 use wav::WavWriter;
@@ -335,28 +340,59 @@ impl Segment {
 }
 
 /// Reads `source` into the mixer until the segment ends or its stream fails.
+/// The system audio passes through [`Cues`] on its way.
 fn read(shared: &Shared, source: Source, name: Option<&str>, running: &AtomicBool) {
     let wanted = || running.load(Ordering::Acquire);
     let stream_name = match source {
         Source::Microphone => "Recorder Microphone",
         Source::SystemAudio => "Recorder System Audio",
     };
+    let channels = mix::channels(source);
+    let deliver = |samples: &[f32]| {
+        if !samples.is_empty() {
+            shared.level(source).set(crate::audio::level_of(samples));
+            shared.mixer().push(source, samples);
+        }
+    };
+    let mut cues = None;
     let result = (|| {
-        let Some(mut input) = Input::open(name, stream_name, mix::channels(source), &wanted)?
-        else {
+        let Some(mut input) = Input::open(name, stream_name, channels, &wanted)? else {
             return Ok(());
         };
+        if source == Source::SystemAudio {
+            match input.watch_cues(&wanted) {
+                Ok(true) => cues = Some(Cues::new(channels.into())),
+                Ok(false) => return Ok(()),
+                // Better the cues in the recording than no system audio.
+                Err(error) => eprintln!("typewhisper: recorder: the cues stay in: {error}"),
+            }
+        }
         let mut samples = Vec::with_capacity(4096);
+        let mut released = Vec::with_capacity(4096);
         while wanted() {
             samples.clear();
             input.read(&mut samples)?;
-            if !samples.is_empty() {
-                shared.level(source).set(crate::audio::level_of(&samples));
-                shared.mixer().push(source, &samples);
+            match cues.as_mut() {
+                Some(cues) => {
+                    for heard in input.heard() {
+                        cues.hear(heard);
+                    }
+                    cues.push(&samples);
+                    released.clear();
+                    cues.release(&mut released);
+                    deliver(&released);
+                }
+                None => deliver(&samples),
             }
         }
         Ok::<(), String>(())
     })();
+    // What was held back comes before the end of the stream, or its failure.
+    if let Some(mut cues) = cues {
+        let mut rest = Vec::new();
+        cues.flush(&mut rest);
+        deliver(&rest);
+    }
     shared.level(source).set(0.0);
     if let Err(error) = result {
         shared.lose(source, error);
