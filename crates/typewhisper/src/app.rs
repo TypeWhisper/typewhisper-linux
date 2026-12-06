@@ -2144,6 +2144,7 @@ impl App {
         self.refresh_hotkeys();
         self.refresh_cancel_key();
         submit_key::refresh(self);
+        palette::refresh(self);
         microphone::refresh_test(self);
         preroll::refresh(self);
         // A change of the workflows' shortcuts waits for the recording.

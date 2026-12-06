@@ -116,7 +116,19 @@ pub(super) fn open_for_workflow(app: &Rc<App>, id: &str) {
 /// runs.
 fn idle(app: &App) -> bool {
     let state = app.state.borrow();
-    state.phase == Phase::Idle && !state.busy && !RUNNING.get()
+    may_run(state.phase, state.busy, RUNNING.get())
+}
+
+fn may_run(phase: Phase, busy: bool, running: bool) -> bool {
+    phase == Phase::Idle && !busy && !running
+}
+
+/// The dictation's phase changed. A recording that begins closes the
+/// palette, so that no workflow from it runs alongside the dictation.
+pub(super) fn refresh(app: &App) {
+    if app.state.borrow().phase != Phase::Idle {
+        close();
+    }
 }
 
 /// Closes the palette that shows. False when none shows.
@@ -500,6 +512,12 @@ impl Palette {
     }
 
     fn run(self: &Rc<Self>, workflow: Workflow) {
+        // A dictation or another text may have started since the palette
+        // opened.
+        if !idle(&self.app) {
+            close();
+            return;
+        }
         let Some((text, source)) = self.text.take() else {
             return;
         };
@@ -734,6 +752,17 @@ mod tests {
         ));
         // No reports at all, as on X11.
         assert!(same_window(&FocusedApp::default(), &FocusedApp::default()));
+    }
+
+    #[test]
+    fn a_workflow_from_the_palette_runs_only_while_the_app_is_idle() {
+        assert!(may_run(Phase::Idle, false, false));
+        // A dictation began while the palette showed.
+        assert!(!may_run(Phase::Recording, false, false));
+        assert!(!may_run(Phase::Transcribing, false, false));
+        // Other text goes in, or another workflow from the palette runs.
+        assert!(!may_run(Phase::Idle, true, false));
+        assert!(!may_run(Phase::Idle, false, true));
     }
 
     #[test]
