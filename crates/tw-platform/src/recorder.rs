@@ -154,6 +154,24 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(options: &Options) -> Self {
+        Self {
+            mixer: Mutex::new(Mixer::new(
+                options.microphone.is_some(),
+                options.system_audio,
+                options.tracks,
+                options.echo,
+            )),
+            microphone_level: LevelMeter::default(),
+            system_level: LevelMeter::default(),
+            frames: AtomicU64::new(0),
+            paused: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            stalled: AtomicBool::new(false),
+            lost: Mutex::default(),
+        }
+    }
+
     fn mixer(&self) -> MutexGuard<'_, Mixer> {
         self.mixer.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -188,6 +206,8 @@ pub struct Session {
     shared: Arc<Shared>,
     commands: mpsc::Sender<Command>,
     writer: Option<JoinHandle<Outcome>>,
+    /// Ends once the writer is done.
+    done: mpsc::Receiver<()>,
 }
 
 impl Session {
@@ -204,38 +224,40 @@ impl Session {
                 &[("error", &e.to_string())],
             )
         })?;
-        let shared = Arc::new(Shared {
-            mixer: Mutex::new(Mixer::new(
-                options.microphone.is_some(),
-                options.system_audio,
-                options.tracks,
-                options.echo,
-            )),
-            microphone_level: LevelMeter::default(),
-            system_level: LevelMeter::default(),
-            frames: AtomicU64::new(0),
-            paused: AtomicBool::new(false),
-            ended: AtomicBool::new(false),
-            stalled: AtomicBool::new(false),
-            lost: Mutex::default(),
-        });
-        let (commands, inbox) = mpsc::channel();
+        let shared = Arc::new(Shared::new(&options));
         let path = path.to_owned();
         let engine = Arc::clone(&shared);
-        let started = std::thread::Builder::new()
-            .name("tw-rec-writer".into())
-            .spawn(move || write(&engine, &inbox, writer, &path, &options));
-        match started {
-            Ok(writer) => Ok(Self {
-                shared,
-                commands,
-                writer: Some(writer),
-            }),
-            Err(error) => Err(tr_with(
+        Self::spawn(shared, move |inbox| {
+            write(&engine, inbox, writer, &path, &options)
+        })
+        .map_err(|error| {
+            tr_with(
                 "Could not start the recorder: {error}",
                 &[("error", &error.to_string())],
-            )),
-        }
+            )
+        })
+    }
+
+    /// Runs `writer` on a thread of its own, with the commands for it.
+    fn spawn(
+        shared: Arc<Shared>,
+        writer: impl FnOnce(&mpsc::Receiver<Command>) -> Outcome + Send + 'static,
+    ) -> io::Result<Self> {
+        let (commands, inbox) = mpsc::channel();
+        let (finished, done) = mpsc::channel::<()>();
+        let writer = std::thread::Builder::new()
+            .name("tw-rec-writer".into())
+            .spawn(move || {
+                // Ends `done` once the writer returns, or fails.
+                let _finished = finished;
+                writer(&inbox)
+            })?;
+        Ok(Self {
+            shared,
+            commands,
+            writer: Some(writer),
+            done,
+        })
     }
 
     /// Ends the streams; the microphone is free until [`Session::resume`].
@@ -279,6 +301,20 @@ impl Session {
     /// thread.
     pub fn stop(mut self) -> Outcome {
         self.finish()
+    }
+
+    /// Stops the recording as [`Session::stop`] does, but waits at most
+    /// `limit`: `None` when its file was not closed by then, as when its
+    /// disk stopped answering. The writer then closes it on its own, once
+    /// the disk lets it.
+    pub fn stop_within(mut self, limit: Duration) -> Option<Outcome> {
+        let _ = self.commands.send(Command::Stop);
+        if self.done.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout) {
+            // Nobody waits for it any more, also not when this is dropped.
+            self.writer = None;
+            return None;
+        }
+        Some(self.finish())
     }
 
     fn finish(&mut self) -> Outcome {
@@ -605,6 +641,42 @@ fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session whose writer waits for the stop, then for `release` to
+    /// end, as on a disk that stopped answering until then.
+    fn hanging(release: mpsc::Receiver<()>) -> Session {
+        let options = Options {
+            microphone: Some(None),
+            ..Options::default()
+        };
+        Session::spawn(Arc::new(Shared::new(&options)), move |inbox| {
+            let _ = inbox.recv();
+            let _ = release.recv();
+            Outcome::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_stop_waits_only_so_long_for_a_file_that_cannot_be_closed() {
+        let (release, hold) = mpsc::channel();
+        let session = hanging(hold);
+        let asked = Instant::now();
+        assert!(session.stop_within(Duration::from_millis(200)).is_none());
+        let waited = asked.elapsed();
+        assert!(waited >= Duration::from_millis(200), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+        drop(release);
+        // A file that is closed in time is waited for.
+        let (release, hold) = mpsc::channel();
+        let session = hanging(hold);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(release);
+        });
+        let outcome = session.stop_within(Duration::from_secs(30));
+        assert!(outcome.is_some_and(|o| o.saved.is_none() && o.problem.is_none()));
+    }
 
     #[test]
     fn a_recording_says_why_it_ended_and_why_its_file_failed() {

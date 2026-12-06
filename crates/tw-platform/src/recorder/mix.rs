@@ -98,7 +98,10 @@ impl Lane {
 /// stream that stalled and came back, or that delivered its first frames
 /// late, moves it by more than [`STRAY`] at once, and its frames from where
 /// that showed on take the new place, once it stayed so for [`CONFIRM`].
-/// Until then the frames from there on wait (see [`Placement::known`]).
+/// Frames that came that late wait from the first of them on until it is
+/// clear whether they keep their place or take the new one (see
+/// [`Placement::known`]): a stream that was only held up delivers on time
+/// again within [`SETTLE`].
 pub struct Placement {
     started: Instant,
     /// The frames read from the stream.
@@ -131,17 +134,59 @@ impl Placement {
     }
 
     /// The frames whose place is known: those before where the stream
-    /// seems to have come apart, else all that were read.
+    /// seems to have come apart or came late, else all that were read.
     pub fn known(&self) -> u64 {
-        self.apart.map_or(self.read, |(from, _)| from)
+        let apart = self.apart.map(|(from, _)| from);
+        apart
+            .into_iter()
+            .chain(self.late())
+            .min()
+            .unwrap_or(self.read)
+    }
+
+    /// The first frame of the deliveries since the last one on time, if
+    /// those came later than the settled offset allows. Once no delivery on
+    /// time is left of the last [`SETTLE`], the stream counts as apart from
+    /// there on.
+    fn late(&self) -> Option<u64> {
+        let mut late = None;
+        for &(_, first, offset) in &self.seen {
+            if offset as f64 - self.settled > STRAY as f64 {
+                late.get_or_insert(first);
+            } else {
+                late = None;
+            }
+        }
+        late
+    }
+
+    /// The deliveries from frame `from` on: the lowest offset they showed,
+    /// and for how long they came.
+    fn since(&self, from: u64) -> Option<(i64, Duration)> {
+        let mut deliveries = self.seen.iter().filter(|&&(_, first, _)| first >= from);
+        let &(first_at, _, offset) = deliveries.next()?;
+        let (last_at, lowest) = deliveries
+            .fold((first_at, offset), |(_, lowest), &(at, _, seen)| {
+                (at, lowest.min(seen))
+            });
+        Some((lowest, last_at.saturating_duration_since(first_at)))
     }
 
     /// The stream ended: frames that wait take the place the stream showed
-    /// last.
+    /// last, if it showed that for [`CONFIRM`] or showed an earlier one.
+    /// Frames that came late only for a moment keep the place it had, as
+    /// from a thread that was held up and stopped before it took all the
+    /// server kept meanwhile.
     pub fn finish(&mut self) {
-        if let Some((from, _)) = self.apart.take() {
-            self.part(from);
+        let apart = self.apart.take().map(|(from, _)| from);
+        let waiting = apart.into_iter().chain(self.late()).min();
+        if let Some(from) = waiting
+            && let Some((lowest, kept)) = self.since(from)
+            && (kept >= CONFIRM || (lowest as f64) < self.settled)
+        {
+            self.part(from, lowest);
         }
+        self.seen.clear();
     }
 
     /// `frames` more were read from the stream, delivered at `arrived`.
@@ -183,7 +228,7 @@ impl Placement {
                     return;
                 }
                 self.apart = None;
-                self.part(from);
+                self.part(from, lowest);
             }
             None if moved.abs() <= STRAY as f64 => {
                 let creep = gone.as_secs_f64() * f64::from(RATE) * DRIFT;
@@ -203,18 +248,13 @@ impl Placement {
         }
     }
 
-    /// The frames from `from` on take the lowest offset the stream shows,
-    /// unless that is back where it was: then the stream was only held up.
-    fn part(&mut self, from: u64) {
+    /// The frames from `from` on take the offset `lowest`, the lowest the
+    /// stream shows, unless that is back where it was: then the stream was
+    /// only held up.
+    fn part(&mut self, from: u64, lowest: i64) {
         let Some(&(start, held)) = self.offsets.back() else {
             return;
         };
-        let lowest = self
-            .seen
-            .iter()
-            .map(|&(_, _, seen)| seen)
-            .min()
-            .unwrap_or(0);
         let moved = lowest - self.settled.round() as i64;
         if moved.abs() <= STRAY {
             return;
@@ -736,6 +776,53 @@ mod tests {
     /// The frames of a 33 ms fragment.
     const FRAGMENT: u64 = 33 * MS;
 
+    /// Delivers as the Recorder's reader does: after every read, the frames
+    /// whose place is known go out, and those keep the place they went to.
+    struct Reader {
+        placement: Placement,
+        delivered: u64,
+        /// The offsets of the places the frames went to: from which frame of
+        /// the stream on, which offset.
+        offsets: Vec<(u64, i64)>,
+    }
+
+    impl Reader {
+        fn new() -> Self {
+            Self {
+                placement: Placement::new(Instant::now()),
+                delivered: 0,
+                offsets: Vec::new(),
+            }
+        }
+
+        fn at(&self, ms: u64) -> Instant {
+            at(&self.placement, ms)
+        }
+
+        fn read(&mut self, frames: u64, arrived: Instant) {
+            self.placement.read(frames, arrived);
+            self.deliver();
+        }
+
+        fn finish(&mut self) {
+            self.placement.finish();
+            self.deliver();
+        }
+
+        fn deliver(&mut self) {
+            let known = self.placement.known();
+            assert!(known >= self.delivered, "frames that went out moved");
+            for run in self.placement.runs(self.delivered, known - self.delivered) {
+                let frame = self.delivered + run.skip as u64;
+                let offset = run.place as i64 - frame as i64;
+                if self.offsets.last().is_none_or(|&(_, last)| last != offset) {
+                    self.offsets.push((frame, offset));
+                }
+            }
+            self.delivered = known;
+        }
+    }
+
     #[test]
     fn a_stream_that_delivers_late_at_times_keeps_its_place() {
         let mut placement = Placement::new(Instant::now());
@@ -768,89 +855,105 @@ mod tests {
 
     #[test]
     fn a_stream_that_stalled_goes_on_where_it_was_captured() {
-        let mut placement = Placement::new(Instant::now());
+        let mut reader = Reader::new();
         for i in 1..=10u64 {
-            placement.read(FRAGMENT, at(&placement, i * 33));
+            reader.read(FRAGMENT, reader.at(i * 33));
         }
         // Nothing for a second, then the stream goes on; its first fragment
         // after comes 5 ms late.
-        placement.read(FRAGMENT, at(&placement, 1_363 + 5));
+        reader.read(FRAGMENT, reader.at(1_363 + 5));
         // Its frames wait until the stream stayed apart for a while.
-        assert_eq!(placement.known(), 10 * FRAGMENT);
+        assert_eq!(reader.delivered, 10 * FRAGMENT);
         for i in 12..=15u64 {
-            placement.read(FRAGMENT, at(&placement, i * 33 + 1_000));
+            reader.read(FRAGMENT, reader.at(i * 33 + 1_000));
         }
-        assert_eq!(placement.known(), 15 * FRAGMENT);
-        let runs = placement.runs(0, 15 * FRAGMENT);
-        assert_eq!(runs.len(), 2);
-        assert_eq!(
-            (runs[0].place, runs[0].skip, runs[0].frames),
-            (0, 0, 10 * FRAGMENT as usize)
-        );
-        // Where the fragments on time after it say.
-        assert_eq!(runs[1].place, 1_330 * MS);
-        assert_eq!(
-            (runs[1].skip, runs[1].frames),
-            (10 * FRAGMENT as usize, 5 * FRAGMENT as usize)
-        );
+        assert_eq!(reader.delivered, 15 * FRAGMENT);
+        // From the stall on, where the fragments on time after it say.
+        assert_eq!(reader.offsets, [(0, 0), (10 * FRAGMENT, 1_000 * MS as i64)]);
         // Later frames keep the new place; the old one is not needed.
-        let later = placement.runs(15 * FRAGMENT, FRAGMENT);
-        assert_eq!(later[0].place, 1_495 * MS);
-        assert_eq!(placement.offsets.len(), 1);
+        reader.read(FRAGMENT, reader.at(16 * 33 + 1_000));
+        assert_eq!(reader.offsets.len(), 2);
+        assert_eq!(reader.placement.offsets.len(), 1);
     }
 
     #[test]
     fn frames_the_server_kept_while_the_thread_was_held_up_keep_their_place() {
-        let mut placement = Placement::new(Instant::now());
+        let mut reader = Reader::new();
         for i in 1..=10u64 {
-            placement.read(FRAGMENT, at(&placement, i * 33));
+            reader.read(FRAGMENT, reader.at(i * 33));
         }
         // The thread is held up until 4.3 s; then the server hands over what
         // it kept, in pieces half a millisecond apart.
         let piece = 233 * MS;
         for k in 0..17u64 {
-            let arrived = placement.started + Duration::from_micros(4_300_000 + k * 500);
-            placement.read(piece, arrived);
+            let arrived = reader.placement.started + Duration::from_micros(4_300_000 + k * 500);
+            reader.read(piece, arrived);
         }
-        assert_eq!(placement.known(), 10 * FRAGMENT);
+        assert_eq!(reader.delivered, 10 * FRAGMENT);
         // Then the stream goes on as before.
         let kept = 10 * FRAGMENT + 17 * piece;
         for j in 2..=8u64 {
-            let arrived = at(&placement, (kept + j * FRAGMENT) / MS);
-            placement.read(FRAGMENT, arrived);
+            reader.read(FRAGMENT, reader.at((kept + j * FRAGMENT) / MS));
         }
-        let read = kept + 7 * FRAGMENT;
-        assert_eq!(placement.known(), read);
-        let runs = placement.runs(0, read);
-        assert_eq!(runs.len(), 1);
-        assert_eq!((runs[0].place, runs[0].frames), (0, read as usize));
+        assert_eq!(reader.delivered, kept + 7 * FRAGMENT);
+        assert_eq!(reader.offsets, [(0, 0)]);
     }
 
     #[test]
     fn a_short_stall_shows_once_the_times_before_it_are_settled() {
-        let mut placement = Placement::new(Instant::now());
+        let mut reader = Reader::new();
         for i in 1..=10u64 {
-            placement.read(FRAGMENT, at(&placement, i * 33));
+            reader.read(FRAGMENT, reader.at(i * 33));
         }
         // 300 ms without frames: the fragments after it come late until no
-        // time before the stall is left to compare with.
-        let mut moved_at = None;
+        // time before the stall is left to compare with. They wait
+        // meanwhile, so that none goes out in the place before the stall.
         for i in 11..=30u64 {
-            placement.read(FRAGMENT, at(&placement, i * 33 + 300));
-            if i == 18 {
-                assert_eq!(placement.known(), 10 * FRAGMENT);
-            }
-            if moved_at.is_none() && placement.offsets.len() > 1 {
-                moved_at = Some(i);
-            }
+            reader.read(FRAGMENT, reader.at(i * 33 + 300));
+            // Apart once the last fragment before it is more than 500 ms
+            // ago; moved 100 ms after.
+            let delivered = if i < 21 { 10 } else { i };
+            assert_eq!(reader.delivered, delivered * FRAGMENT, "{i}");
         }
-        // Apart once the last fragment before it is more than 500 ms ago;
-        // moved 100 ms after, from the first fragment after the stall on.
-        assert_eq!(moved_at, Some(21));
-        let runs = placement.runs(0, 30 * FRAGMENT);
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[1].skip, 10 * FRAGMENT as usize);
-        assert_eq!(runs[1].place, (10 * 33 + 300) * MS);
+        // From the first fragment after the stall on.
+        assert_eq!(reader.offsets, [(0, 0), (10 * FRAGMENT, 300 * MS as i64)]);
+    }
+
+    #[test]
+    fn a_stall_right_before_the_end_shows_there_too() {
+        let mut reader = Reader::new();
+        for i in 1..=10u64 {
+            reader.read(FRAGMENT, reader.at(i * 33));
+        }
+        // The stream ends 200 ms after a stall of 300 ms, before it could
+        // count as apart; it came late for longer than a held-up thread.
+        for i in 11..=16u64 {
+            reader.read(FRAGMENT, reader.at(i * 33 + 300));
+        }
+        assert_eq!(reader.delivered, 10 * FRAGMENT);
+        reader.finish();
+        assert_eq!(reader.delivered, 16 * FRAGMENT);
+        assert_eq!(reader.offsets, [(0, 0), (10 * FRAGMENT, 300 * MS as i64)]);
+    }
+
+    #[test]
+    fn a_thread_held_up_until_the_end_keeps_its_place() {
+        // Held up for 4 s, the stream ends with what it got first after it:
+        // what the server kept and the stream did not take is lost.
+        for pieces in [1, 3] {
+            let mut reader = Reader::new();
+            for i in 1..=10u64 {
+                reader.read(FRAGMENT, reader.at(i * 33));
+            }
+            for k in 0..pieces {
+                let arrived = reader.placement.started + Duration::from_micros(4_300_000 + k * 500);
+                reader.read(233 * MS, arrived);
+            }
+            assert_eq!(reader.delivered, 10 * FRAGMENT);
+            reader.finish();
+            assert_eq!(reader.delivered, 10 * FRAGMENT + pieces * 233 * MS);
+            assert_eq!(reader.offsets, [(0, 0)], "{pieces}");
+        }
     }
 
     #[test]
@@ -871,19 +974,18 @@ mod tests {
 
     #[test]
     fn a_stream_whose_first_frames_came_late_moves_back_once() {
-        let mut placement = Placement::new(Instant::now());
+        let mut reader = Reader::new();
         // The first fragment comes 300 ms late, the nine after it at once
         // right after; then they come on time.
-        placement.read(FRAGMENT, at(&placement, 333));
-        placement.read(9 * FRAGMENT, at(&placement, 336));
+        reader.read(FRAGMENT, reader.at(333));
+        reader.read(9 * FRAGMENT, reader.at(336));
         for i in 11..=20u64 {
-            placement.read(FRAGMENT, at(&placement, i * 33));
+            reader.read(FRAGMENT, reader.at(i * 33));
         }
-        let runs = placement.runs(0, 20 * FRAGMENT);
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].place, 300 * MS);
-        // From the second read on, where the fragments on time say.
-        assert_eq!((runs[1].place, runs[1].skip), (FRAGMENT, FRAGMENT as usize));
+        assert_eq!(reader.delivered, 20 * FRAGMENT);
+        // The first fragment where it came; from the second read on, where
+        // the fragments on time say.
+        assert_eq!(reader.offsets, [(0, 300 * MS as i64), (FRAGMENT, 0)]);
     }
 
     #[test]

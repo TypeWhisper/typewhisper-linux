@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -32,7 +32,7 @@ const TICK: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(300);
 /// The sessions kept for `GET /v1/recorder/session`.
 const KEPT_SESSIONS: usize = 32;
-/// How long the quit waits for a recording that is being closed.
+/// How long the quit waits for the Recorder's file to be closed.
 const QUIT_SAVE_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
@@ -158,18 +158,22 @@ pub(super) fn start(app: &Rc<App>) {
 }
 
 /// Stops a recording that runs, so that its file is complete, at the quit,
-/// and waits a while for one that was stopped and is being closed.
+/// and waits a while for it, or for one that was stopped and is being
+/// closed. A file whose disk stopped answering, as a network folder can,
+/// gets only so long.
 pub(super) fn quit(app: &App) {
     let (running, closing) = {
         let mut recorder = app.recorder.borrow_mut();
         (recorder.running.take(), recorder.closing.take())
     };
-    if let Some(running) = running {
-        let _ = running.session.stop();
-    }
-    if let Some(closing) = closing
-        && closing.recv_timeout(QUIT_SAVE_WAIT) == Err(mpsc::RecvTimeoutError::Timeout)
-    {
+    let deadline = Instant::now() + QUIT_SAVE_WAIT;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let stopped = running.is_none_or(|running| running.session.stop_within(left()).is_some());
+    let closed = stopped
+        && closing.is_none_or(|closing| {
+            closing.recv_timeout(left()) != Err(mpsc::RecvTimeoutError::Timeout)
+        });
+    if !closed {
         eprintln!("typewhisper: recorder: the recording was not closed in time; quitting anyway");
     }
     app.recorder.borrow_mut().player = None;

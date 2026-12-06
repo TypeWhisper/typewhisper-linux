@@ -24,6 +24,9 @@ pub struct WavWriter {
     sealed: bool,
     /// The samples the header counts.
     sealed_bytes: u64,
+    /// A write failed: some of its samples may have reached the file, which
+    /// may now end inside a frame. The writer takes no more then.
+    failed: Option<io::ErrorKind>,
 }
 
 /// A file as the file system knows it, whatever its name: its device and
@@ -52,6 +55,7 @@ impl WavWriter {
             data_bytes: 0,
             sealed: false,
             sealed_bytes: 0,
+            failed: None,
         };
         writer.file.write_all(&header(rate, channels, 0))?;
         writer.file.flush()?;
@@ -59,8 +63,12 @@ impl WavWriter {
         Ok(writer)
     }
 
-    /// Appends interleaved samples, whole frames only.
+    /// Appends interleaved samples, whole frames only. Once a write failed,
+    /// later ones fail too.
     pub fn write(&mut self, samples: &[i16]) -> io::Result<()> {
+        if let Some(kind) = self.failed {
+            return Err(kind.into());
+        }
         if samples.is_empty() {
             return Ok(());
         }
@@ -75,7 +83,12 @@ impl WavWriter {
         for sample in samples {
             buffer.extend_from_slice(&sample.to_le_bytes());
         }
-        self.file.write_all(&buffer)?;
+        if let Err(error) = self.file.write_all(&buffer) {
+            // More than the buffer holds goes to the file at once, so part
+            // of it may be there although it is not counted.
+            self.failed = Some(error.kind());
+            return Err(error);
+        }
         self.data_bytes += bytes;
         self.sealed = false;
         Ok(())
@@ -98,6 +111,9 @@ impl WavWriter {
 
     /// Writes out what is buffered and puts its sizes in the header.
     pub fn seal(&mut self) -> io::Result<()> {
+        if let Some(kind) = self.failed {
+            return Err(kind.into());
+        }
         if self.sealed {
             return Ok(());
         }
@@ -111,10 +127,16 @@ impl WavWriter {
     }
 
     /// Seals the file and waits until it is on the disk. Returns the frames
-    /// that a player finds in the file, also when that failed: then the
-    /// header counts the whole frames that reached the file, if it can still
-    /// be written. Writing it takes no room on the disk, so it usually can.
+    /// that a player finds in the file, also when that failed or a write
+    /// failed before: then the header counts the whole frames that reached
+    /// the file, if it can still be written. Writing it takes no room on the
+    /// disk, so it usually can.
     pub fn finish(mut self) -> (u64, io::Result<()>) {
+        if let Some(kind) = self.failed {
+            // What is still buffered continues what reached the file.
+            let _ = self.file.flush();
+            return (self.salvage(), Err(kind.into()));
+        }
         match self.seal().and_then(|()| self.file.get_ref().sync_all()) {
             Ok(()) => (self.frames(), Ok(())),
             Err(error) => (self.salvage(), Err(error)),
@@ -319,9 +341,10 @@ mod tests {
         assert!((info.seconds() - 1.0).abs() < 1e-9);
     }
 
-    /// Runs in a child of the tests, see the test below: writes more than
-    /// the file size limit lets through, as onto a full disk.
-    fn write_past_the_limit(path: &Path) {
+    /// Runs in a child of the tests, see the test below: writes `samples`
+    /// samples at once when the file size limit lets through less, as onto
+    /// a full disk.
+    fn write_past_the_limit(path: &Path, samples: usize) {
         // The limit holds for the whole process, so it is set in a child of
         // its own; the signal for a write past it would end the child.
         let limit = libc::rlimit {
@@ -334,7 +357,16 @@ mod tests {
             assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
         }
         let mut writer = WavWriter::create(path, 48_000, 2).unwrap();
-        writer.write(&[7; 96_000]).unwrap();
+        let wrote = writer.write(&vec![7; samples]);
+        // What fits in the buffer fails only once it is written out; more
+        // goes to the file at once and fails there, after part of it.
+        let buffered = samples * 2 <= 256 * 1024;
+        assert_eq!(wrote.is_ok(), buffered);
+        if !buffered {
+            // The writer takes no more after that.
+            assert!(writer.write(&[1, 1]).is_err());
+            assert!(writer.seal().is_err());
+        }
         let (frames, finished) = writer.finish();
         assert!(finished.is_err());
         // 100,002 bytes reached the file: 25,000 frames and half of one.
@@ -344,36 +376,42 @@ mod tests {
     #[test]
     fn a_failed_write_keeps_what_reached_the_file() {
         if let Some(path) = std::env::var_os("TW_WAV_LIMITED") {
-            write_past_the_limit(Path::new(&path));
+            let samples = std::env::var("TW_WAV_SAMPLES").unwrap().parse().unwrap();
+            write_past_the_limit(Path::new(&path), samples);
             return;
         }
-        let path = temp("limited");
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "recorder::wav::tests::a_failed_write_keeps_what_reached_the_file",
-                "--test-threads=1",
-            ])
-            .env("TW_WAV_LIMITED", &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{}",
-            String::from_utf8_lossy(&child.stdout)
-        );
-        let bytes = std::fs::read(&path).unwrap();
-        assert_eq!(bytes.len() as u64, HEADER_BYTES + 100_002);
-        // The header counts the whole frames.
-        assert_eq!(
-            u32::from_le_bytes(bytes[40..44].try_into().unwrap()),
-            100_000
-        );
-        assert_eq!(
-            u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
-            100_000 + 36
-        );
-        assert_eq!(read_info(&path).unwrap().data_bytes, 100_000);
+        // Within the buffer, as a tick's frames are, and more than it
+        // holds, as what came while the file could not be written.
+        for samples in [96_000, 192_000] {
+            let path = temp(&format!("limited-{samples}"));
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "recorder::wav::tests::a_failed_write_keeps_what_reached_the_file",
+                    "--test-threads=1",
+                ])
+                .env("TW_WAV_LIMITED", &path)
+                .env("TW_WAV_SAMPLES", samples.to_string())
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "{samples}: {}",
+                String::from_utf8_lossy(&child.stdout)
+            );
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(bytes.len() as u64, HEADER_BYTES + 100_002);
+            // The header counts the whole frames.
+            assert_eq!(
+                u32::from_le_bytes(bytes[40..44].try_into().unwrap()),
+                100_000
+            );
+            assert_eq!(
+                u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+                100_000 + 36
+            );
+            assert_eq!(read_info(&path).unwrap().data_bytes, 100_000);
+        }
     }
 
     #[test]
