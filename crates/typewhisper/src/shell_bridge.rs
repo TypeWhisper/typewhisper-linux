@@ -194,8 +194,11 @@ impl Extension {
         self.has(INDICATOR_LAYOUT)
     }
 
-    fn shows_live_text(&self) -> bool {
-        self.has(LIVE_TEXT)
+    /// Where the text of a dictation goes: only to the extension, by its
+    /// unique bus name, when it names the feature. Other clients on the
+    /// session bus do not get what the user says.
+    fn live_text_destination(&self) -> Option<&str> {
+        self.owner.as_deref().filter(|_| self.has(LIVE_TEXT))
     }
 
     /// The owner named `feature` among its features.
@@ -462,11 +465,16 @@ impl ShellBridge {
     /// Shows the text of the running dictation so far beside the indicator;
     /// empty text hides it. Only an extension that names the feature gets it.
     pub fn set_live_text(&self, text: &str) {
-        if !self.extension.borrow().shows_live_text() {
+        let Some(destination) = self
+            .extension
+            .borrow()
+            .live_text_destination()
+            .map(str::to_owned)
+        else {
             return;
-        }
+        };
         let _ = self.connection.emit_signal(
-            None,
+            Some(&destination),
             PATH,
             INTERFACE,
             "LiveText",
@@ -615,8 +623,20 @@ mod tests {
         // An extension from before Appearance draws the indicator as it always did.
         assert!(!extension(&[CANCEL_KEY]).takes_indicator_layout());
         assert!(extension(&[CANCEL_KEY]).takes_cancel_key());
-        assert!(extension(&[INDICATOR_LAYOUT, LIVE_TEXT]).shows_live_text());
-        assert!(!extension(&[CANCEL_KEY, INDICATOR_LAYOUT]).shows_live_text());
+        // The text of a dictation goes only to the extension that asked.
+        assert_eq!(
+            extension(&[INDICATOR_LAYOUT, LIVE_TEXT]).live_text_destination(),
+            Some(":1.5")
+        );
+        assert_eq!(
+            extension(&[CANCEL_KEY, INDICATOR_LAYOUT]).live_text_destination(),
+            None
+        );
+        let former = Extension {
+            owner: Some(":1.7".to_owned()),
+            features: Some((":1.5".to_owned(), vec![LIVE_TEXT.to_owned()])),
+        };
+        assert_eq!(former.live_text_destination(), None);
     }
 
     #[test]
