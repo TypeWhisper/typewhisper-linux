@@ -400,6 +400,19 @@ fn map_window(
     window.set_visible(true);
 }
 
+/// Whether a surface maps in [`Overlay::map_on_screen`]: one that shows maps
+/// again when it is not on the screen the layout names, as the compositor
+/// keeps it there otherwise, and one that is hidden when `show` asks for it.
+fn maps_on_screen(visible: bool, show: bool, elsewhere: bool) -> bool {
+    if visible { elsewhere } else { show }
+}
+
+/// Whether the card with the text so far shows: with the indicator, while
+/// the running dictation has text.
+fn live_card_shows(indicator: bool, text: &str) -> bool {
+    indicator && !text.is_empty()
+}
+
 /// One side of the pill: a widget for each content, of which it shows one.
 struct Slot {
     container: gtk::Box,
@@ -814,20 +827,19 @@ impl Overlay {
     }
 
     /// Shows the text of the running dictation so far beside the indicator,
-    /// on its screen; empty text hides it.
+    /// on its screen; empty text hides it. The card keeps the text while the
+    /// indicator is away, and comes back with it.
     pub fn set_live_text(&self, text: &str) {
         let live = &self.live;
-        if text.is_empty() || !self.window.is_visible() || !has_screens() {
-            live.window.set_visible(false);
-            self.place_notice();
-            return;
-        }
         live.text.set_label(text);
-        self.place_notice();
-        if !live.window.is_visible() {
+        if !live_card_shows(self.window.is_visible(), text) || !has_screens() {
+            live.window.set_visible(false);
+        } else if !live.window.is_visible() {
             let monitor = self.indicator_monitor().or_else(|| self.layout_monitor());
             map_window(&live.window, &live.screen, monitor.as_ref());
         }
+        // Once the card shows, so that the notice card goes below it.
+        self.place_notice();
     }
 
     /// The output the compositor counts as primary, by its connector name.
@@ -870,33 +882,32 @@ impl Overlay {
         }
     }
 
-    /// Maps the indicator, when it shows or `show` asks for it, and a visible
-    /// notice card on the screen the layout names. The compositor places a
-    /// layer surface only when it maps, so a surface on another screen, or on
-    /// the compositor's active screen, maps again. Both map together, so
-    /// that they share the active screen. Without a screen nothing maps;
+    /// Maps the indicator, when it shows or `show` asks for it, a visible
+    /// notice card, and the card with the text so far while it has text, on
+    /// the screen the layout names. The compositor places a layer surface
+    /// only when it maps, so a surface on another screen, or on the
+    /// compositor's active screen, maps again. They map together, so that
+    /// they share the active screen. Without a screen nothing maps;
     /// [`Self::screens_changed`] does it once one is there.
     fn map_on_screen(&self, show: bool) {
         if !has_screens() {
             return;
         }
         let monitor = self.layout_monitor();
+        // The card comes back with the indicator, as after the compositor
+        // closed both on a screen that went away.
+        let live = live_card_shows(show || self.window.is_visible(), &self.live.text.label());
         for (window, screen, show) in [
             (&self.window, &self.screen, show),
             (&self.notice.window, &self.notice.screen, false),
-            (&self.live.window, &self.live.screen, false),
+            (&self.live.window, &self.live.screen, live),
         ] {
-            let maps = if window.is_visible() {
-                // Already on the screen the layout names; the compositor
-                // keeps it.
-                monitor.is_none() || window.monitor() != monitor
-            } else {
-                show
-            };
-            if maps {
+            let elsewhere = monitor.is_none() || window.monitor() != monitor;
+            if maps_on_screen(window.is_visible(), show, elsewhere) {
                 map_window(window, screen, monitor.as_ref());
             }
         }
+        self.place_notice();
     }
 
     /// The screen the layout names: the primary one, or none for the
@@ -939,11 +950,17 @@ impl Overlay {
         self.wanted.set(state != "idle");
         if state == "idle" {
             self.window.set_visible(false);
+            self.live.text.set_label("");
             self.live.window.set_visible(false);
             self.place_notice();
             return;
         }
         let began = begins_dictation(&self.shown.borrow().0, state);
+        if began {
+            // No text of the last dictation comes back with the indicator.
+            self.live.text.set_label("");
+            self.live.window.set_visible(false);
+        }
         *self.shown.borrow_mut() = (state.to_owned(), text.to_owned());
         for slot in [&self.left, &self.right] {
             slot.timer.set_label(&elapsed_label(Duration::ZERO));
@@ -1263,6 +1280,25 @@ mod tests {
         assert!(!begins_dictation("recording", "recording"));
         assert!(!begins_dictation("recording", "processing"));
         assert!(!begins_dictation("ready", "copied"));
+    }
+
+    #[test]
+    fn the_card_with_the_text_so_far_comes_back_with_the_indicator() {
+        // The compositor closed the indicator and the card; the indicator
+        // maps again, and the card with it while it has text.
+        let shows = live_card_shows(true, "Hello there");
+        assert!(maps_on_screen(false, shows, true));
+        assert!(!maps_on_screen(false, live_card_shows(true, ""), true));
+        // Not without the indicator.
+        assert!(!maps_on_screen(
+            false,
+            live_card_shows(false, "Hello"),
+            true
+        ));
+        // A card that shows stays where the compositor put it, unless the
+        // layout names another screen.
+        assert!(!maps_on_screen(true, shows, false));
+        assert!(maps_on_screen(true, shows, true));
     }
 
     #[test]
