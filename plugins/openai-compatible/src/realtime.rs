@@ -1,7 +1,8 @@
 //! Realtime transcription over the `/v1/realtime` WebSocket, as in the Windows
 //! app: one transcription session per dictation, audio as 24 kHz PCM16, no
 //! server-side turn detection, and a commit at the end whose transcript is the
-//! result.
+//! result. Audio that waits, as a whole recording does, goes out at three times
+//! real time, so that the server keeps up with it.
 //!
 //! The session opens with `transcription.begin` and takes audio as it arrives,
 //! so it also works while a recording is still running. Interim text goes out
@@ -43,6 +44,15 @@ const POLL: Duration = Duration::from_millis(20);
 const MAX_MESSAGE: usize = 1 << 20;
 /// 200 ms of source audio per `input_audio_buffer.append`, as on Windows.
 const CHUNK_SAMPLES: usize = SOURCE_RATE as usize / 5;
+/// How much faster than real time the audio goes out. OpenAI's sessions send
+/// the final transcript about six seconds after the commit with what they
+/// have transcribed by then, and they transcribe at about four times real
+/// time: a 52-second recording sent at once came back with only its first
+/// 28 seconds.
+const PACE: u32 = 3;
+/// How much audio may go out at once, as after a stall, before the pace
+/// holds it back.
+const HEAD_START: Duration = Duration::from_secs(2);
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -275,9 +285,10 @@ fn rejected(message: &str) -> Failure {
     Failure::RealtimeRejected(message.to_owned())
 }
 
-/// The session thread: sends audio as it comes, reads events in between, and
-/// ends with the committed item's transcript. A failure before the commit
-/// goes to `on_interrupted` as well, unless the session was dropped.
+/// The session thread: sends audio as it comes, at most at [`PACE`], reads
+/// events in between, and ends with the committed item's transcript. A
+/// failure before the host asks for the commit goes to `on_interrupted` as
+/// well, unless the session was dropped.
 fn run(
     socket: Socket,
     collector: Collector,
@@ -314,31 +325,17 @@ fn exchange(
 ) -> Result<String, Failure> {
     set_read_timeout(&socket, POLL);
     let mut upsampler = Upsampler::default();
+    let mut pacer = Pacer::default();
     let mut pending: Vec<f32> = Vec::new();
+    let mut commit_sent = false;
     let mut last_partial = String::new();
     loop {
         loop {
             match commands.try_recv() {
-                Ok(Command::Audio(samples)) if !*committed => {
-                    pending.extend(samples);
-                    while pending.len() >= CHUNK_SAMPLES {
-                        let chunk: Vec<f32> = pending.drain(..CHUNK_SAMPLES).collect();
-                        send_audio(&mut socket, &upsampler.push(&chunk))?;
-                    }
-                }
+                Ok(Command::Audio(samples)) if !*committed => pending.extend(samples),
                 Ok(Command::Audio(_)) => {}
-                Ok(Command::Commit) if !*committed => {
-                    let mut rest = upsampler.push(&pending);
-                    pending.clear();
-                    rest.extend(upsampler.finish());
-                    send_audio(&mut socket, &rest)?;
-                    send(
-                        &mut socket,
-                        json!({"type": "input_audio_buffer.commit"}).to_string(),
-                    )?;
-                    *committed = true;
-                }
-                Ok(Command::Commit) => {}
+                // The commit goes out after the audio before it.
+                Ok(Command::Commit) => *committed = true,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     *dropped = true;
@@ -346,6 +343,26 @@ fn exchange(
                     return Err(interrupted());
                 }
             }
+        }
+        let now = Instant::now();
+        while pending.len() >= CHUNK_SAMPLES && pacer.take(CHUNK_SAMPLES, now) {
+            let chunk: Vec<f32> = pending.drain(..CHUNK_SAMPLES).collect();
+            send_audio(&mut socket, &upsampler.push(&chunk))?;
+        }
+        if *committed
+            && !commit_sent
+            && pending.len() < CHUNK_SAMPLES
+            && pacer.take(pending.len(), now)
+        {
+            let mut rest = upsampler.push(&pending);
+            pending.clear();
+            rest.extend(upsampler.finish());
+            send_audio(&mut socket, &rest)?;
+            send(
+                &mut socket,
+                json!({"type": "input_audio_buffer.commit"}).to_string(),
+            )?;
+            commit_sent = true;
         }
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -382,6 +399,41 @@ fn send_audio(socket: &mut Socket, pcm: &[i16]) -> Result<(), Failure> {
         return Ok(());
     }
     send(socket, audio_append(pcm).to_string())
+}
+
+/// Holds the audio back to [`PACE`] times real time, with up to
+/// [`HEAD_START`] at once.
+pub struct Pacer {
+    /// The audio that may go out now.
+    budget: Duration,
+    last: Option<Instant>,
+}
+
+impl Default for Pacer {
+    fn default() -> Self {
+        Self {
+            budget: HEAD_START,
+            last: None,
+        }
+    }
+}
+
+impl Pacer {
+    /// True, and taken from the budget, when `samples` source samples may go
+    /// out at `now`.
+    pub fn take(&mut self, samples: usize, now: Instant) -> bool {
+        if let Some(last) = self.last {
+            let earned = now.saturating_duration_since(last) * PACE;
+            self.budget = (self.budget + earned).min(HEAD_START);
+        }
+        self.last = Some(now);
+        let cost = batch::audio_length(samples);
+        if cost > self.budget {
+            return false;
+        }
+        self.budget -= cost;
+        true
+    }
 }
 
 /// `input_audio_buffer.append` with 24 kHz PCM16 in base64.
@@ -632,6 +684,53 @@ mod tests {
         }
         let mut empty = Upsampler::default();
         assert!(empty.push(&[]).is_empty() && empty.finish().is_empty());
+    }
+
+    #[test]
+    fn paces_the_audio_to_three_times_real_time_after_a_head_start() {
+        let second = SOURCE_RATE as usize;
+        let start = Instant::now();
+        let mut pacer = Pacer::default();
+        // Two seconds go out at once, then nothing more.
+        assert!(pacer.take(2 * second, start));
+        assert!(!pacer.take(CHUNK_SAMPLES, start));
+        // Half a second later, one and a half more.
+        let later = start + Duration::from_millis(500);
+        assert!(pacer.take(3 * second / 2, later));
+        assert!(!pacer.take(CHUNK_SAMPLES, later));
+        // A long stall earns no more than the head start.
+        let stalled = later + Duration::from_secs(60);
+        assert!(pacer.take(2 * second, stalled));
+        assert!(!pacer.take(CHUNK_SAMPLES, stalled));
+        // Audio that comes in real time is never held back.
+        let mut live = Pacer::default();
+        for step in 0..600 {
+            let now = start + Duration::from_millis(200 * step);
+            assert!(live.take(CHUNK_SAMPLES, now), "chunk {step}");
+        }
+    }
+
+    #[test]
+    fn a_whole_recording_takes_a_third_of_its_length() {
+        // 52 seconds at once, as after the recording, sent whenever the
+        // session thread looks.
+        let start = Instant::now();
+        let mut pacer = Pacer::default();
+        let mut left = 52 * SOURCE_RATE as usize;
+        let mut now = start;
+        while left > 0 {
+            while left >= CHUNK_SAMPLES && pacer.take(CHUNK_SAMPLES, now) {
+                left -= CHUNK_SAMPLES;
+            }
+            if left > 0 {
+                now += POLL;
+            }
+        }
+        let took = now - start;
+        assert!(
+            took >= Duration::from_millis(16_600) && took <= Duration::from_millis(16_800),
+            "{took:?}"
+        );
     }
 
     #[test]
