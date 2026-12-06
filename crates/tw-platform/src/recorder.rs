@@ -542,16 +542,21 @@ fn write(
     let mut segment = Some(Segment::start(shared, options));
     let mut frames = Vec::new();
     let mut sealed = Instant::now();
-    // Mixes and writes; `flush` takes what only some sources delivered.
+    // Mixes and writes, a second at a time; `flush` takes what only some
+    // sources delivered.
     let mut drain = |file: &mut WavWriter, flush: bool| -> Result<(), Ending> {
-        frames.clear();
-        shared.mixer().take(&mut frames, flush);
-        let room = (longest - file.frames().min(longest)) as usize * usize::from(CHANNELS);
-        frames.truncate(room);
-        file.write(&frames)
-            .map_err(|e| Ending::Unwritable(e.to_string()))?;
-        shared.frames.store(file.frames(), Ordering::Relaxed);
-        Ok(())
+        loop {
+            frames.clear();
+            let taken = shared.mixer().take(&mut frames, flush);
+            let room = (longest - file.frames().min(longest)) as usize * usize::from(CHANNELS);
+            frames.truncate(room);
+            file.write(&frames)
+                .map_err(|e| Ending::Unwritable(e.to_string()))?;
+            shared.frames.store(file.frames(), Ordering::Relaxed);
+            if taken < mix::TAKE_AT_MOST || file.frames() >= longest {
+                return Ok(());
+            }
+        }
     };
     let ending = loop {
         let command = match commands.recv_timeout(TICK) {

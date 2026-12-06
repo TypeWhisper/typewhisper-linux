@@ -22,10 +22,15 @@ use super::{EchoHandling, RATE, Source, Tracks};
 const MAX_LAG: usize = 2 * RATE as usize;
 /// What stays queued of the source ahead once a lag is filled.
 const LAG_KEPT: usize = RATE as usize / 2;
-/// The most a source may have queued: a minute. Only a file that cannot be
-/// written for that long, as on a network folder that stopped answering,
-/// leaves this much; then the recording stops, rather than fill the memory.
+/// The most a source may have queued: a minute of what it captured. Only a
+/// file that cannot be written for that long, as on a network folder that
+/// stopped answering, leaves this much; then the recording stops, rather
+/// than fill the memory. The silence before a source that comes back after
+/// a stall does not count: it takes no memory.
 const MAX_QUEUED: usize = 60 * RATE as usize;
+/// The most frames [`Mixer::take`] mixes at once, so that a long silence
+/// goes to the file a second at a time.
+pub const TAKE_AT_MOST: usize = RATE as usize;
 /// How far a stream's count of frames may come apart from the time it
 /// delivers them in before its frames are put back in place. A stream
 /// delivers every 33 ms, a little late at times, and on a busy system the
@@ -45,10 +50,21 @@ const DRIFT: f64 = 0.001;
 /// back.
 const CONFIRM: Duration = Duration::from_millis(100);
 
-/// The samples a source has delivered and not yet been mixed.
+/// The samples a source has delivered and not yet been mixed, and the
+/// silence between them where it delivered nothing. The silence is only
+/// counted, so that a source that comes back after a long stall neither
+/// fills the memory nor seems to wait for the file.
 struct Lane {
     channels: usize,
     queue: VecDeque<f32>,
+    /// Silence among the samples of `queue`: after how many of the
+    /// segment's frames that came from samples, and how many frames, in
+    /// order.
+    gaps: VecDeque<(u64, u64)>,
+    /// The frames of `gaps`.
+    silent: u64,
+    /// The frames mixed in this segment that came from samples.
+    used: u64,
     /// The place of its first frame in this segment, once it delivered.
     start: Option<u64>,
     /// The stream failed: the lane is silent until the next segment.
@@ -60,21 +76,54 @@ impl Lane {
         Self {
             channels,
             queue: VecDeque::new(),
+            gaps: VecDeque::new(),
+            silent: 0,
+            used: 0,
             start: None,
             failed: false,
         }
     }
 
+    /// The frames queued, silence included.
     fn frames(&self) -> usize {
+        self.captured() + self.silent as usize
+    }
+
+    /// The frames queued that the source captured.
+    fn captured(&self) -> usize {
         self.queue.len() / self.channels
+    }
+
+    /// `frames` of silence after what is queued.
+    fn silence(&mut self, frames: u64) {
+        if frames == 0 {
+            return;
+        }
+        let at = self.used + self.captured() as u64;
+        match self.gaps.back_mut() {
+            Some((last, length)) if *last == at => *length += frames,
+            _ => self.gaps.push_back((at, frames)),
+        }
+        self.silent += frames;
     }
 
     /// The next frame as its mono and its left and right sample, or silence.
     fn next(&mut self) -> (f32, f32, f32) {
+        if let Some((at, length)) = self.gaps.front_mut()
+            && *at == self.used
+        {
+            *length -= 1;
+            self.silent -= 1;
+            if *length == 0 {
+                self.gaps.pop_front();
+            }
+            return (0.0, 0.0, 0.0);
+        }
         if self.queue.len() < self.channels {
             self.queue.clear();
             return (0.0, 0.0, 0.0);
         }
+        self.used += 1;
         if self.channels == 1 {
             let sample = self.queue.pop_front().unwrap_or(0.0);
             return (sample, sample, sample);
@@ -86,6 +135,20 @@ impl Lane {
         }
         ((left + right) * 0.5, left, right)
     }
+
+    /// Leaves out the next `frames`, or all it has.
+    fn skip(&mut self, frames: usize) {
+        for _ in 0..frames.min(self.frames()) {
+            self.next();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.queue.clear();
+        self.gaps.clear();
+        self.silent = 0;
+        self.used = 0;
+    }
 }
 
 /// Where a stream's frames go on the timeline of a segment, which begins
@@ -95,17 +158,24 @@ impl Lane {
 /// lowest offset of the last [`SETTLE`] is the one that tells. A device's
 /// clock that runs a little ahead or behind moves it slowly, as it does for
 /// the other source of the same server; the offset stays as it is then. A
-/// stream that stalled and came back, or that delivered its first frames
-/// late, moves it by more than [`STRAY`] at once, and its frames from where
-/// that showed on take the new place, once it stayed so for [`CONFIRM`].
-/// Frames that came that late wait from the first of them on until it is
-/// clear whether they keep their place or take the new one (see
-/// [`Placement::known`]): a stream that was only held up delivers on time
-/// again within [`SETTLE`].
+/// stream that stalled and came back moves it by more than [`STRAY`] at
+/// once, and its frames from where that showed on take the new place, once
+/// it stayed so for [`CONFIRM`]. Frames that came that late wait from the
+/// first of them on until it is clear whether they keep their place or take
+/// the new one (see [`Placement::known`]): a stream that was only held up
+/// delivers on time again within [`SETTLE`]. The first frames of a stream
+/// wait for [`SETTLE`] too, as they may have come late themselves; they go
+/// where the lowest offset of that time says. Frames whose place was known
+/// keep it, as they may have gone to the mixer.
 pub struct Placement {
     started: Instant,
     /// The frames read from the stream.
     read: u64,
+    /// When the first frames came, until the stream has delivered for
+    /// [`SETTLE`].
+    opened: Option<Instant>,
+    /// The frames whose place is known; it only grows.
+    known: u64,
     /// The deliveries of the last [`SETTLE`]: when, the first frame, and
     /// the offset it showed.
     seen: VecDeque<(Instant, u64, i64)>,
@@ -125,6 +195,8 @@ impl Placement {
         Self {
             started,
             read: 0,
+            opened: None,
+            known: 0,
             seen: VecDeque::new(),
             settled: 0.0,
             settled_at: started,
@@ -133,9 +205,18 @@ impl Placement {
         }
     }
 
-    /// The frames whose place is known: those before where the stream
-    /// seems to have come apart or came late, else all that were read.
+    /// The frames whose place is known: none while the stream opens, else
+    /// those before where it seems to have come apart or came late, else all
+    /// that were read. Never fewer than it said before.
     pub fn known(&self) -> u64 {
+        self.known
+    }
+
+    /// The frames whose place is known as the deliveries now show it.
+    fn knowable(&self) -> u64 {
+        if self.opened.is_some() {
+            return 0;
+        }
         let apart = self.apart.map(|(from, _)| from);
         apart
             .into_iter()
@@ -178,6 +259,7 @@ impl Placement {
     /// from a thread that was held up and stopped before it took all the
     /// server kept meanwhile.
     pub fn finish(&mut self) {
+        self.opened = None;
         let apart = self.apart.take().map(|(from, _)| from);
         let waiting = apart.into_iter().chain(self.late()).min();
         if let Some(from) = waiting
@@ -187,6 +269,7 @@ impl Placement {
             self.part(from, lowest);
         }
         self.seen.clear();
+        self.known = self.read;
     }
 
     /// `frames` more were read from the stream, delivered at `arrived`.
@@ -194,6 +277,11 @@ impl Placement {
         if frames == 0 {
             return;
         }
+        self.observe(frames, arrived);
+        self.known = self.known.max(self.knowable());
+    }
+
+    fn observe(&mut self, frames: u64, arrived: Instant) {
         let first = self.read;
         self.read += frames;
         let since = arrived.saturating_duration_since(self.started);
@@ -219,8 +307,23 @@ impl Placement {
         let Some(&(start, _)) = self.offsets.back() else {
             self.offsets.push_back((first, offset));
             self.settled = lowest as f64;
+            self.opened = Some(arrived);
             return;
         };
+        if let Some(opened) = self.opened {
+            if arrived.saturating_duration_since(opened) >= SETTLE {
+                self.opened = None;
+            } else if self.apart.is_none()
+                && self.offsets.len() == 1
+                && (lowest as f64) < self.settled
+            {
+                // The first frames came late: the stream begins where the
+                // lowest offset says.
+                self.offsets[0].1 = lowest;
+                self.settled = lowest as f64;
+                return;
+            }
+        }
         let moved = lowest as f64 - self.settled;
         match self.apart {
             Some((from, since)) => {
@@ -243,7 +346,7 @@ impl Placement {
                         (seen as f64 - self.settled) * moved.signum() > STRAY as f64
                     })
                     .map_or(first, |&(_, from, _)| from);
-                self.apart = Some((from.max(start), arrived));
+                self.apart = Some((from.max(start).max(self.known), arrived));
             }
         }
     }
@@ -260,7 +363,7 @@ impl Placement {
             return;
         }
         self.settled = lowest as f64;
-        let from = from.max(start);
+        let from = from.max(start).max(self.known);
         if from == start {
             self.offsets.pop_back();
         }
@@ -327,6 +430,9 @@ pub struct Mixer {
     /// The frames of the segment's timeline mixed so far: each lane holds
     /// the frames from this place on.
     mixed: u64,
+    /// Frames a [`Mixer::take`] was to mix and left to the next one, as it
+    /// mixes at most [`TAKE_AT_MOST`] at once.
+    owed: usize,
     /// The first frames of the segment went out.
     begun: bool,
 }
@@ -343,6 +449,7 @@ impl Mixer {
                 .then(|| Ducking::new(echo))
                 .flatten(),
             mixed: 0,
+            owed: 0,
             begun: false,
         }
     }
@@ -364,9 +471,9 @@ impl Mixer {
 
     /// Puts frames of `source` on the timeline from `place` on: a place it
     /// has not reached yet is silent until there, and frames for places it
-    /// already filled are left out. `false` when the source has a minute
-    /// queued already, as when the file has not been written for that long;
-    /// the frames are dropped then.
+    /// already filled are left out. `false` when the source has a minute of
+    /// what it captured queued already, as when the file has not been
+    /// written for that long; the frames are dropped then.
     pub fn push(&mut self, source: Source, place: u64, samples: &[f32]) -> bool {
         let mixed = self.mixed;
         let Some(lane) = self.lane(source) else {
@@ -375,16 +482,14 @@ impl Mixer {
         if lane.failed {
             return true;
         }
-        if lane.frames() >= MAX_QUEUED {
+        if lane.captured() >= MAX_QUEUED {
             return false;
         }
         let frames = samples.len() / lane.channels;
         let end = mixed + lane.frames() as u64;
         lane.start.get_or_insert(place);
-        let gap = place.saturating_sub(end).min(MAX_QUEUED as u64) as usize;
         let filled = end.saturating_sub(place).min(frames as u64) as usize;
-        lane.queue
-            .extend(std::iter::repeat_n(0.0, gap * lane.channels));
+        lane.silence(place.saturating_sub(end));
         lane.queue
             .extend(&samples[filled * lane.channels..frames * lane.channels]);
         true
@@ -409,16 +514,18 @@ impl Mixer {
         for lane in self.lanes_mut() {
             lane.failed = false;
             lane.start = None;
-            lane.queue.clear();
+            lane.clear();
         }
         self.mixed = 0;
+        self.owed = 0;
         self.begun = false;
     }
 
     /// Mixes the frames that every source has delivered into `out`, as
     /// interleaved stereo. With `flush`, as when the sources have stopped,
     /// it mixes everything, and the sources with less are silent at the end.
-    /// Returns the frames mixed.
+    /// Returns the frames mixed, at most [`TAKE_AT_MOST`]: as many again
+    /// may be waiting then.
     pub fn take(&mut self, out: &mut Vec<i16>, flush: bool) -> usize {
         if !self.begun {
             let started = self.lanes().all(|lane| lane.failed || lane.start.is_some());
@@ -434,7 +541,7 @@ impl Mixer {
             .filter(|lane| !lane.failed)
             .map(Lane::frames)
             .min();
-        let frames = if flush {
+        let wanted = if flush {
             longest
         } else {
             match waiting {
@@ -442,7 +549,10 @@ impl Mixer {
                 Some(shortest) if longest > MAX_LAG => shortest.max(longest - LAG_KEPT),
                 Some(shortest) => shortest,
             }
-        };
+        }
+        .max(self.owed);
+        let frames = wanted.min(TAKE_AT_MOST);
+        self.owed = wanted - frames;
         out.reserve(frames * 2);
         for _ in 0..frames {
             let microphone = self.microphone.as_mut().map(Lane::next);
@@ -477,8 +587,7 @@ impl Mixer {
         for lane in self.lanes_mut() {
             // Silence before its own first frame, for every lane that has
             // one; the others have nothing queued.
-            let silent = (first as usize * lane.channels).min(lane.queue.len());
-            lane.queue.drain(..silent);
+            lane.skip(first as usize);
         }
         self.mixed = first;
     }
@@ -574,9 +683,10 @@ mod tests {
         Mixer::new(microphone, system, tracks, EchoHandling::Off)
     }
 
+    /// What the mixer has for the file now, as the writer takes it.
     fn take(mixer: &mut Mixer, flush: bool) -> Vec<i16> {
         let mut out = Vec::new();
-        mixer.take(&mut out, flush);
+        while mixer.take(&mut out, flush) == TAKE_AT_MOST {}
         out
     }
 
@@ -776,14 +886,23 @@ mod tests {
     /// The frames of a 33 ms fragment.
     const FRAGMENT: u64 = 33 * MS;
 
+    /// A sample that carries the number of its frame, as the mix gives it
+    /// back: one more than the number, so that silence stays apart.
+    fn numbered(frame: u64) -> f32 {
+        ((frame % 30_000) as f32 + 1.5) / f32::from(i16::MAX)
+    }
+
     /// Delivers as the Recorder's reader does: after every read, the frames
-    /// whose place is known go out, and those keep the place they went to.
+    /// whose place is known go to the mixer, and those keep the place they
+    /// went to. Each frame carries its number, see [`numbered`].
     struct Reader {
         placement: Placement,
         delivered: u64,
         /// The offsets of the places the frames went to: from which frame of
         /// the stream on, which offset.
         offsets: Vec<(u64, i64)>,
+        mixer: Mixer,
+        out: Vec<i16>,
     }
 
     impl Reader {
@@ -792,6 +911,8 @@ mod tests {
                 placement: Placement::new(Instant::now()),
                 delivered: 0,
                 offsets: Vec::new(),
+                mixer: mixer(true, false, Tracks::Mixed),
+                out: Vec::new(),
             }
         }
 
@@ -801,15 +922,24 @@ mod tests {
 
         fn read(&mut self, frames: u64, arrived: Instant) {
             self.placement.read(frames, arrived);
-            self.deliver();
+            self.deliver(false);
+        }
+
+        /// Reads `frames` that come `offset` frames after the time their
+        /// count says.
+        fn read_with(&mut self, frames: u64, offset: i64) {
+            let place = (self.placement.read + frames) as i64 + offset;
+            let nanos = place as u64 * 1_000_000_000 / u64::from(RATE);
+            let arrived = self.placement.started + Duration::from_nanos(nanos);
+            self.read(frames, arrived);
         }
 
         fn finish(&mut self) {
             self.placement.finish();
-            self.deliver();
+            self.deliver(true);
         }
 
-        fn deliver(&mut self) {
+        fn deliver(&mut self, flush: bool) {
             let known = self.placement.known();
             assert!(known >= self.delivered, "frames that went out moved");
             for run in self.placement.runs(self.delivered, known - self.delivered) {
@@ -818,8 +948,20 @@ mod tests {
                 if self.offsets.last().is_none_or(|&(_, last)| last != offset) {
                     self.offsets.push((frame, offset));
                 }
+                let samples: Vec<f32> = (frame..frame + run.frames as u64).map(numbered).collect();
+                assert!(self.mixer.push(Source::Microphone, run.place, &samples));
             }
             self.delivered = known;
+            while self.mixer.take(&mut self.out, flush) == TAKE_AT_MOST {}
+        }
+
+        /// The number of each frame in the mix, `None` where it is silent.
+        fn mix(&self) -> Vec<Option<u64>> {
+            channels(&self.out)
+                .0
+                .iter()
+                .map(|&sample| (sample > 0).then(|| sample as u64 - 1))
+                .collect()
         }
     }
 
@@ -834,8 +976,8 @@ mod tests {
         }
         let runs = placement.runs(0, 60 * FRAGMENT);
         assert_eq!(runs.len(), 1);
-        // The first fragment came 7 ms late.
-        assert_eq!(runs[0].place, 87 * MS);
+        // The fragments of the first half second came at least 1 ms late.
+        assert_eq!(runs[0].place, 81 * MS);
         assert_eq!((runs[0].skip, runs[0].frames), (0, 60 * FRAGMENT as usize));
     }
 
@@ -973,19 +1115,107 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_whose_first_frames_came_late_moves_back_once() {
+    fn a_stream_whose_first_frames_came_late_begins_where_the_frames_on_time_say() {
         let mut reader = Reader::new();
         // The first fragment comes 300 ms late, the nine after it at once
         // right after; then they come on time.
         reader.read(FRAGMENT, reader.at(333));
         reader.read(9 * FRAGMENT, reader.at(336));
-        for i in 11..=20u64 {
+        // Nothing goes out while the stream opens.
+        assert_eq!(reader.delivered, 0);
+        for i in 11..=30u64 {
             reader.read(FRAGMENT, reader.at(i * 33));
         }
-        assert_eq!(reader.delivered, 20 * FRAGMENT);
-        // The first fragment where it came; from the second read on, where
-        // the fragments on time say.
-        assert_eq!(reader.offsets, [(0, 300 * MS as i64), (FRAGMENT, 0)]);
+        assert_eq!(reader.delivered, 30 * FRAGMENT);
+        assert_eq!(reader.offsets, [(0, 0)]);
+        // The mix has every frame, in order, from the first on.
+        reader.finish();
+        let every: Vec<Option<u64>> = (0..30 * FRAGMENT).map(|n| Some(n % 30_000)).collect();
+        assert_eq!(reader.mix(), every);
+    }
+
+    #[test]
+    fn a_stream_that_opens_on_time_keeps_its_place() {
+        // The first frame was captured 40 ms in. Its frames wait while the
+        // stream opens, then go out in order.
+        let mut reader = Reader::new();
+        for i in 1..=16u64 {
+            reader.read(FRAGMENT, reader.at(40 + i * 33));
+        }
+        assert_eq!(reader.delivered, 0);
+        reader.read(FRAGMENT, reader.at(40 + 17 * 33));
+        assert_eq!(reader.delivered, 17 * FRAGMENT);
+        assert_eq!(reader.offsets, [(0, 40 * MS as i64)]);
+        reader.finish();
+        // The timeline begins with the stream's first frame.
+        let every: Vec<Option<u64>> = (0..17 * FRAGMENT).map(Some).collect();
+        assert_eq!(reader.mix(), every);
+    }
+
+    #[test]
+    fn a_stream_that_ends_while_it_opens_gives_all_it_read() {
+        let mut reader = Reader::new();
+        reader.read(FRAGMENT, reader.at(333));
+        reader.read(2 * FRAGMENT, reader.at(336));
+        assert_eq!(reader.delivered, 0);
+        reader.finish();
+        assert_eq!(reader.delivered, 3 * FRAGMENT);
+        // Where the second read says: its frames were captured from 237 ms on.
+        assert_eq!(reader.offsets, [(0, 237 * MS as i64)]);
+    }
+
+    #[test]
+    fn frames_that_went_out_keep_their_place_while_the_offset_creeps() {
+        // One fragment comes 1 ms early, which moves the offset the others
+        // are measured by lower, a little with every fragment. The fragments
+        // after it come about STRAY late: the first of them may still count
+        // as on time and go out, the next as late. Frames that went out keep
+        // the place they went to, and the mix has every frame once, in order.
+        for behind in 9_560..=9_640i64 {
+            let mut reader = Reader::new();
+            for _ in 0..30 {
+                reader.read_with(FRAGMENT, 0);
+            }
+            reader.read_with(FRAGMENT, -48);
+            for _ in 0..45 {
+                reader.read_with(FRAGMENT, behind);
+            }
+            reader.finish();
+            let mix: Vec<u64> = reader.mix().into_iter().flatten().collect();
+            let every: Vec<u64> = (0..76 * FRAGMENT).map(|n| n % 30_000).collect();
+            assert!(mix == every, "{behind}");
+        }
+    }
+
+    #[test]
+    fn a_source_back_after_a_long_stall_goes_to_its_place() {
+        // Only the microphone, which delivers nothing for 90 s and then goes
+        // on where it was captured, before the file took what came first.
+        let mut mixer = mixer(true, false, Tracks::Mixed);
+        let rate = RATE as usize;
+        let fragment = FRAGMENT as usize;
+        mixer.push(Source::Microphone, 0, &vec![0.25; rate]);
+        let back = 91 * rate;
+        let mut marked = vec![0.25; fragment];
+        marked[0] = 1.0;
+        assert!(mixer.push(Source::Microphone, back as u64, &marked));
+        // The silence before it is no minute of audio that waits for the
+        // file: the next fragment is taken too.
+        assert!(mixer.push(Source::Microphone, (back + fragment) as u64, &marked));
+        let mut out = Vec::new();
+        loop {
+            let taken = mixer.take(&mut out, false);
+            assert!(taken <= TAKE_AT_MOST);
+            if taken < TAKE_AT_MOST {
+                break;
+            }
+        }
+        let (left, _) = channels(&out);
+        assert_eq!(left.len(), back + 2 * fragment);
+        let markers: Vec<usize> = (0..left.len()).filter(|&i| left[i] == i16::MAX).collect();
+        assert_eq!(markers, [back, back + fragment]);
+        assert!(left[..rate].iter().all(|&s| s == HALF / 2));
+        assert!(left[rate..back].iter().all(|&s| s == 0));
     }
 
     #[test]
