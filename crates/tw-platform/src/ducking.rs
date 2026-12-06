@@ -9,6 +9,9 @@
 //! recording, restore what a run that ended while ducked left lowered. A
 //! volume that no longer matches the lowered one was changed by the user and
 //! is kept.
+//!
+//! PipeWire lets a Flatpak app change only its own streams unless it may use
+//! all devices; [`access`] asks the audio server which applies.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -521,6 +524,36 @@ impl Ducker {
     }
 }
 
+/// Whether the audio server lets the app change other apps' volumes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Allowed,
+    /// PipeWire lets a Flatpak app change only its own streams, unless the
+    /// app may use all devices (`--device=all`). Other apps' volumes, and
+    /// the output's, then answer "Access denied", so ducking can do nothing.
+    OwnStreamsOnly,
+}
+
+/// Asks the audio server how it treats the app's connection. It waits for
+/// the answer, so it does not belong on the GTK thread.
+pub fn access() -> Result<Access, String> {
+    let (access, category) = Server::connect()?.own_client()?;
+    Ok(access_of(access.as_deref(), category.as_deref()))
+}
+
+/// PipeWire's PulseAudio server marks the connection of a Flatpak app with
+/// `pipewire.access=flatpak`, and with `media.category=Manager` when the
+/// app may use all devices. WirePlumber lets the first read other apps'
+/// streams but not change them, and the second do everything. PulseAudio
+/// itself marks nothing and refuses nothing.
+fn access_of(access: Option<&str>, category: Option<&str>) -> Access {
+    if access == Some("flatpak") && category != Some("Manager") {
+        Access::OwnStreamsOnly
+    } else {
+        Access::Allowed
+    }
+}
+
 /// What a session asks of the audio server, so that tests can stand in for
 /// it.
 trait Audio {
@@ -925,6 +958,36 @@ impl Server {
             self.step(SESSION_STEP)?;
         }
         Ok(())
+    }
+
+    /// How PipeWire marks this connection: its `pipewire.access` and
+    /// `media.category`, which PulseAudio does not have.
+    fn own_client(&mut self) -> Result<(Option<String>, Option<String>), String> {
+        let index = self
+            .context
+            .get_index()
+            .ok_or("the audio server gave the connection no index")?;
+        let found = Rc::new(RefCell::new((None, false)));
+        let collect = Rc::clone(&found);
+        let operation = self
+            .context
+            .introspect()
+            .get_client_info(index, move |result| {
+                let mut found = collect.borrow_mut();
+                match result {
+                    ListResult::Item(info) => {
+                        let property = |key: &str| info.proplist.get_str(key);
+                        found.0 = Some((property("pipewire.access"), property("media.category")));
+                    }
+                    ListResult::End | ListResult::Error => found.1 = true,
+                }
+            });
+        self.wait(|| operation.get_state() != OperationState::Running || found.borrow().1)?;
+        found
+            .borrow_mut()
+            .0
+            .take()
+            .ok_or_else(|| "the audio server did not describe the connection".into())
     }
 }
 
@@ -1804,6 +1867,17 @@ mod tests {
             some("sink-input-by-application-name:Firefox")
         );
         assert_eq!(restore_key(None, None, None, None, None), None);
+    }
+
+    #[test]
+    fn a_flatpak_without_all_devices_may_change_only_its_own_streams() {
+        // What PipeWire 1.6 reports for `flatpak run` without and with
+        // `--device=all`.
+        assert_eq!(access_of(Some("flatpak"), None), Access::OwnStreamsOnly);
+        assert_eq!(access_of(Some("flatpak"), Some("Manager")), Access::Allowed);
+        // The native app on PipeWire, and any app on PulseAudio.
+        assert_eq!(access_of(Some("unrestricted"), None), Access::Allowed);
+        assert_eq!(access_of(None, None), Access::Allowed);
     }
 
     #[test]

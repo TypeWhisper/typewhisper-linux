@@ -204,6 +204,9 @@ pub struct DuckingGroup {
     pub enabled: adw::SwitchRow,
     pub level: gtk::Scale,
     level_row: adw::ActionRow,
+    unavailable: adw::ActionRow,
+    /// Copies [`override_command`].
+    pub copy_command: gtk::Button,
 }
 
 impl DuckingGroup {
@@ -259,11 +262,38 @@ impl DuckingGroup {
             .build();
         level_row.add_prefix(&gtk::Image::from_icon_name("audio-volume-medium-symbolic"));
         level_row.add_suffix(&slider);
+        let unavailable = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(tr("Other apps keep their volume in the Flatpak"))
+            .subtitle(tr_with(
+                "PipeWire lets a Flatpak app change other apps' volume only with access to all \
+                 devices. To allow that, run {command} and restart TypeWhisper. Media Pause \
+                 works without it.",
+                &[("command", &override_command())],
+            ))
+            .title_lines(0)
+            .subtitle_lines(0)
+            .css_classes(["warning"])
+            .visible(false)
+            .build();
+        unavailable.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+        let copy_command = gtk::Button::builder()
+            .icon_name("edit-copy-symbolic")
+            .valign(gtk::Align::Center)
+            .tooltip_text(tr("Copy"))
+            .build();
+        copy_command.add_css_class("flat");
+        copy_command.update_property(&[gtk::accessible::Property::Label(&tr_with(
+            "Copy {name} command",
+            &[("name", "flatpak override")],
+        ))]);
+        unavailable.add_suffix(&copy_command);
         let group = adw::PreferencesGroup::builder()
             .title(tr("Audio Ducking"))
             .build();
         group.add(&enabled);
         group.add(&level_row);
+        group.add(&unavailable);
         let row = level_row.clone();
         enabled.connect_active_notify(move |switch| row.set_visible(switch.is_active()));
         level_row.set_visible(false);
@@ -272,7 +302,16 @@ impl DuckingGroup {
             enabled,
             level,
             level_row,
+            unavailable,
+            copy_command,
         }
+    }
+
+    /// Says below the switch that ducking does nothing, while the audio
+    /// server lets the app change only its own volume, also while it is
+    /// off, so that this is clear before turning it on.
+    pub fn show_unavailable(&self, unavailable: bool) {
+        self.unavailable.set_visible(unavailable);
     }
 
     /// Shows the setting; `level` is what [`ducking_level`] gives.
@@ -286,6 +325,13 @@ impl DuckingGroup {
     pub fn level(&self) -> f64 {
         self.level.value() / 100.0
     }
+}
+
+/// The command that lets this Flatpak use all devices, and with them other
+/// apps' volume.
+pub fn override_command() -> String {
+    let app = std::env::var("FLATPAK_ID").unwrap_or_else(|_| crate::APP_ID.to_owned());
+    format!("flatpak override --user --device=all {app}")
 }
 
 /// "Media Pause".
