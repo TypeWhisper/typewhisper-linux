@@ -12,7 +12,7 @@
 //! without a word is noticed within [`SILENCE_LIMIT`].
 
 use std::collections::{HashMap, HashSet};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::thread::JoinHandle;
@@ -41,6 +41,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// final transcript after the commit.
 const FINAL_TIME: Duration = Duration::from_secs(10);
 /// How often the session thread looks for new audio while it waits for events.
+/// A write waits no longer for room in the send buffer.
 const POLL: Duration = Duration::from_millis(20);
 /// Windows refuses larger messages.
 const MAX_MESSAGE: usize = 1 << 20;
@@ -238,11 +239,7 @@ fn from_socket_error(error: tungstenite::Error) -> Failure {
                 .unwrap_or_default();
             failure::from_status(response.status().as_u16(), &body)
         }
-        tungstenite::Error::Io(e)
-            if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-        {
-            failure::timeout()
-        }
+        tungstenite::Error::Io(e) if waits(&e) => failure::timeout(),
         tungstenite::Error::Io(e) => failure::network(e),
         tungstenite::Error::Tls(e) => failure::network(e),
         _ => interrupted(),
@@ -255,13 +252,33 @@ fn send(socket: &mut Socket, text: String) -> Result<(), Failure> {
         .map_err(from_socket_error)
 }
 
+/// Sends `message` during the exchange. While the connection takes nothing,
+/// the message stays queued for the next write or flush, and the heartbeat
+/// decides when the connection is gone.
+fn queue<S: Read + Write>(socket: &mut WebSocket<S>, message: Message) -> Result<(), Failure> {
+    match socket.send(message) {
+        Err(tungstenite::Error::Io(e)) if waits(&e) => Ok(()),
+        outcome => outcome.map_err(from_socket_error),
+    }
+}
+
+/// The connection took or had nothing within its timeout.
+fn waits(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
+fn tcp(socket: &Socket) -> Option<&TcpStream> {
+    match socket.get_ref() {
+        MaybeTlsStream::Plain(stream) => Some(stream),
+        MaybeTlsStream::Rustls(stream) => Some(stream.get_ref()),
+        _ => None,
+    }
+}
+
 fn set_read_timeout(socket: &Socket, timeout: Duration) {
-    let stream = match socket.get_ref() {
-        MaybeTlsStream::Plain(stream) => stream,
-        MaybeTlsStream::Rustls(stream) => stream.get_ref(),
-        _ => return,
-    };
-    let _ = stream.set_read_timeout(Some(timeout));
+    if let Some(stream) = tcp(socket) {
+        let _ = stream.set_read_timeout(Some(timeout));
+    }
 }
 
 fn wait_until_ready(socket: &mut Socket, collector: &mut Collector) -> Result<(), Failure> {
@@ -283,8 +300,7 @@ fn wait_until_ready(socket: &mut Socket, collector: &mut Collector) -> Result<()
             }
             Ok(Message::Close(_)) => return Err(interrupted()),
             Ok(_) => {}
-            Err(tungstenite::Error::Io(e))
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(tungstenite::Error::Io(e)) if waits(&e) => {}
             Err(error) => return Err(from_socket_error(error)),
         }
     }
@@ -333,7 +349,14 @@ fn exchange(
     committed: &mut bool,
     dropped: &mut bool,
 ) -> Result<String, Failure> {
-    set_read_timeout(&socket, POLL);
+    // Over TLS every read first writes what is still queued. A write that
+    // waited longer for room in a full send buffer would hold up the
+    // heartbeat: with ten seconds, the session noticed a silent connection
+    // only after half a minute.
+    if let Some(stream) = tcp(&socket) {
+        let _ = stream.set_read_timeout(Some(POLL));
+        let _ = stream.set_write_timeout(Some(POLL));
+    }
     let mut upsampler = Upsampler::default();
     let mut pacer = Pacer::default();
     let mut heartbeat = Heartbeat::new(Instant::now());
@@ -369,13 +392,12 @@ fn exchange(
             pending.clear();
             rest.extend(upsampler.finish());
             send_audio(&mut socket, &rest)?;
-            send(
-                &mut socket,
-                json!({"type": "input_audio_buffer.commit"}).to_string(),
-            )?;
+            let commit = json!({"type": "input_audio_buffer.commit"}).to_string();
+            queue(&mut socket, Message::Text(commit.into()))?;
             commit_sent = true;
         }
         if !commit_sent {
+            let now = Instant::now();
             if heartbeat.lost(now) {
                 // Closing would wait on a connection that takes nothing.
                 return Err(Failure::Realtime(
@@ -383,9 +405,7 @@ fn exchange(
                 ));
             }
             if heartbeat.ping_due(now) {
-                socket
-                    .send(Message::Ping(Vec::new().into()))
-                    .map_err(from_socket_error)?;
+                queue(&mut socket, Message::Ping(Vec::new().into()))?;
             }
         }
         let read = socket.read();
@@ -411,10 +431,9 @@ fn exchange(
             }
             Ok(Message::Close(_)) => return Err(interrupted()),
             Ok(_) => {}
-            Err(tungstenite::Error::Io(e))
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-            {
-                // Sends any pong that a ping queued.
+            Err(tungstenite::Error::Io(e)) if waits(&e) => {
+                // Sends what is still queued: audio the connection did not
+                // take yet, or a pong to the server's ping.
                 let _ = socket.flush();
             }
             Err(error) => return Err(from_socket_error(error)),
@@ -426,7 +445,7 @@ fn send_audio(socket: &mut Socket, pcm: &[i16]) -> Result<(), Failure> {
     if pcm.is_empty() {
         return Ok(());
     }
-    send(socket, audio_append(pcm).to_string())
+    queue(socket, Message::Text(audio_append(pcm).to_string().into()))
 }
 
 /// Holds the audio back to [`PACE`] times real time, with up to
@@ -858,6 +877,77 @@ mod tests {
             bare["session"]["audio"]["input"]["transcription"],
             json!({"model": "m"})
         );
+    }
+
+    /// A connection with `room` bytes of space left in its send buffer and
+    /// nothing to read.
+    struct Clogged {
+        room: usize,
+        sent: Vec<u8>,
+    }
+
+    impl Read for Clogged {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(ErrorKind::WouldBlock.into())
+        }
+    }
+
+    impl Write for Clogged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.room == 0 {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            let taken = bytes.len().min(self.room);
+            self.room -= taken;
+            self.sent.extend_from_slice(&bytes[..taken]);
+            Ok(taken)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn audio_waits_while_the_connection_takes_nothing() {
+        use tungstenite::protocol::Role;
+
+        let clogged = Clogged {
+            room: 10,
+            sent: Vec::new(),
+        };
+        let mut socket = WebSocket::from_raw_socket(clogged, Role::Client, None);
+        let audio = audio_append(&[1, -2, 3]).to_string();
+        // A full send buffer is no failure: the heartbeat decides.
+        assert!(queue(&mut socket, Message::Text(audio.clone().into())).is_ok());
+        assert!(queue(&mut socket, Message::Ping(Vec::new().into())).is_ok());
+        assert_eq!(socket.get_ref().sent.len(), 10);
+
+        // Once the connection takes data again, all of it goes out in order.
+        socket.get_mut().room = usize::MAX;
+        socket.flush().unwrap();
+        let sent = std::mem::take(&mut socket.get_mut().sent);
+        let mut server = WebSocket::from_raw_socket(std::io::Cursor::new(sent), Role::Server, None);
+        assert_eq!(server.read().unwrap(), Message::Text(audio.into()));
+        assert_eq!(server.read().unwrap(), Message::Ping(Vec::new().into()));
+
+        // A connection that fails for good still ends the session.
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(ErrorKind::BrokenPipe.into())
+            }
+        }
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut broken = WebSocket::from_raw_socket(Broken, Role::Client, None);
+        assert!(queue(&mut broken, Message::Ping(Vec::new().into())).is_err());
     }
 
     #[test]
