@@ -605,6 +605,7 @@ mod tests {
                 size_bytes: 0,
                 installed,
                 languages: Default::default(),
+                streams: false,
             }],
             needs_key: false,
         }

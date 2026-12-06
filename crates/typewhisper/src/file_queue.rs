@@ -291,6 +291,7 @@ mod tests {
             size_bytes: 1,
             installed,
             languages: SpokenLanguages::default(),
+            streams: false,
         }
     }
 
