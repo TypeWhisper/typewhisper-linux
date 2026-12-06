@@ -3953,10 +3953,15 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
                 .model_downloads()
                 .map(|refusal| refusal.text())
                 .or_else(|| files::download_refusal(&app, &engine));
-            Outcome::Downloaded(match refusal {
+            let id = model.id.clone();
+            let downloaded = match refusal {
                 Some(text) => Err(CallError::Failed(text)),
                 None => download_model(&app, generation, &engine, plugin, model).await,
-            })
+            };
+            if downloaded.is_ok() {
+                files::model_downloaded(&app, &engine, &id);
+            }
+            Outcome::Downloaded(downloaded)
         }
         Step::SaveKey { engine, key } => {
             Outcome::KeySaved(store_api_key(&app, &engine, key.as_deref()).await)

@@ -370,6 +370,10 @@ msgstr "{engine} hat noch kein Modell, das sich nutzen lässt."
 msgid "Downloading {model}…"
 msgstr "{model} wird heruntergeladen …"
 
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
+msgid "An API key is required for transcription."
+msgstr "Für die Transkription ist ein API-Schlüssel erforderlich."
+
 #. Leave {engine} and {model} as it is.
 #: crates/typewhisper/src/app/files.rs
 msgid "Download the {engine} model {model} below to transcribe files."
@@ -416,10 +420,6 @@ msgstr "Dateien auswählen"
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "In Zwischenablage kopiert"
-
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
-msgid "An API key is required for transcription."
-msgstr "Für die Transkription ist ein API-Schlüssel erforderlich."
 
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app.rs
 msgid "The speech model stopped unexpectedly."
@@ -1398,7 +1398,7 @@ msgstr "Wird nach dem Speichern im Dialog des Desktops festgelegt"
 msgid "Change…"
 msgstr "Ändern …"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/file_engine.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/mod.rs
 msgid "Set Up"
 msgstr "Einrichten"
 

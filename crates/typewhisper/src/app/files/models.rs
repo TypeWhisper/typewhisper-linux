@@ -4,8 +4,10 @@
 //! models are not known from Dictation. A plugin process of its own lists
 //! them in the background and stops; another one downloads a model and
 //! stops. Neither touches the engine of Dictation. A list is made again
-//! when the plugin is updated or its settings change, as server profiles
-//! bring the OpenAI-compatible engine's models.
+//! when the plugin is updated or its settings or keys change, as server
+//! profiles bring the OpenAI-compatible engine's models. A cloud engine
+//! says then whether it has its API key, which it needs before files can go
+//! to it, as for Dictation.
 //!
 //! Only one model of an engine downloads at a time, for files or for
 //! Dictation, as a plugin may remove what another download of its models
@@ -23,43 +25,58 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_plugin_host::{InstalledPlugin, PluginProcess, Stopper};
 
 use super::super::{
-    App, CallError, Plugin, Source, configure_plugin, is_server_engine, managed_models, models,
+    App, CallError, Plugin, Source, configure_plugin, is_cloud, is_server_engine, managed_models,
+    models,
 };
 use crate::engine_setup::{ModelInfo, ModelState};
 
 /// What a list of models was made with: the plugin, which an update
-/// replaces, and its settings.
+/// replaces, its settings, and the revision of its settings and keys, see
+/// [`super::settings_changed`].
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
     version: String,
     dir: PathBuf,
     values: String,
+    revision: u64,
 }
 
 impl Key {
     fn of(app: &App, engine: &InstalledPlugin) -> Self {
         let values = app.settings.borrow().plugin_values(&engine.manifest.id);
+        let revision = app.files.borrow().revision(&engine.manifest.id);
         Self {
             version: engine.manifest.version.clone(),
             dir: engine.dir.clone(),
             values: Value::Object(values).to_string(),
+            revision,
         }
     }
 }
 
 enum ModelList {
-    /// The plugin lists them now.
-    Listing(Key),
-    Listed(Key, Vec<ModelInfo>),
+    /// The plugin lists them now, in this attempt; another one may begin
+    /// meanwhile, see [`Models::begin_listing`].
+    Listing(Key, u64),
+    Listed(Key, Listed),
     Failed(Key, String),
 }
 
 impl ModelList {
     fn key(&self) -> &Key {
         match self {
-            ModelList::Listing(key) | ModelList::Listed(key, _) | ModelList::Failed(key, _) => key,
+            ModelList::Listing(key, _) | ModelList::Listed(key, _) | ModelList::Failed(key, _) => {
+                key
+            }
         }
     }
+}
+
+/// An engine's models, as its plugin listed them.
+struct Listed {
+    models: Vec<ModelInfo>,
+    /// A cloud engine without its API key.
+    needs_key: bool,
 }
 
 /// A model that is downloaded for files.
@@ -76,6 +93,8 @@ struct Download {
 #[derive(Default)]
 pub(in crate::app) struct Models {
     lists: HashMap<String, ModelList>,
+    /// Counts the lists begun, so that only the newest one counts.
+    attempts: u64,
     download: Option<Download>,
     /// Why the last download failed: engine, model and the reason.
     failed: Option<(String, String, String)>,
@@ -108,8 +127,53 @@ impl Models {
     /// The engine's models as listed last.
     pub(in crate::app) fn of(&self, engine: &str) -> Option<&[ModelInfo]> {
         match self.lists.get(engine) {
-            Some(ModelList::Listed(_, models)) => Some(models),
+            Some(ModelList::Listed(_, listed)) => Some(&listed.models),
             _ => None,
+        }
+    }
+
+    /// A list of the models of `engine` begins with `key`, in place of
+    /// any other. Returns the attempt, for [`Models::finish_listing`].
+    fn begin_listing(&mut self, engine: &str, key: Key) -> u64 {
+        self.attempts += 1;
+        self.lists
+            .insert(engine.to_owned(), ModelList::Listing(key, self.attempts));
+        self.attempts
+    }
+
+    /// The list of `attempt` is done. It counts only if no other one began
+    /// since, which may see what this one missed, such as a model that was
+    /// downloaded meanwhile. True when it counts.
+    fn finish_listing(
+        &mut self,
+        engine: &str,
+        attempt: u64,
+        listed: Result<Listed, String>,
+    ) -> bool {
+        let key = match self.lists.get(engine) {
+            Some(ModelList::Listing(key, current)) if *current == attempt => key.clone(),
+            _ => return false,
+        };
+        let list = match listed {
+            Ok(listed) => ModelList::Listed(key, listed),
+            Err(error) => ModelList::Failed(key, error),
+        };
+        self.lists.insert(engine.to_owned(), list);
+        true
+    }
+
+    /// `model` of `engine` was downloaded elsewhere. True when the list
+    /// that runs must begin again, as it may have looked before.
+    fn downloaded(&mut self, engine: &str, model: &str) -> bool {
+        match self.lists.get_mut(engine) {
+            Some(ModelList::Listed(_, listed)) => {
+                for listed in listed.models.iter_mut().filter(|m| m.id == model) {
+                    listed.installed = true;
+                }
+                false
+            }
+            Some(ModelList::Listing(..)) => true,
+            _ => false,
         }
     }
 
@@ -216,12 +280,8 @@ pub(in crate::app) fn ensure_listed(app: &Rc<App>, engine: &InstalledPlugin) {
     {
         return;
     }
-    app.files
-        .borrow_mut()
-        .models
-        .lists
-        .insert(id.clone(), ModelList::Listing(key.clone()));
-    glib::spawn_future_local(list(Rc::clone(app), engine.clone(), key));
+    let attempt = app.files.borrow_mut().models.begin_listing(id, key);
+    glib::spawn_future_local(list(Rc::clone(app), engine.clone(), attempt));
 }
 
 /// Lists the models again, as after a failure.
@@ -234,40 +294,69 @@ pub(in crate::app) fn list_again(app: &Rc<App>, engine: &InstalledPlugin) {
     ensure_listed(app, engine);
 }
 
-async fn list(app: Rc<App>, engine: InstalledPlugin, key: Key) {
+async fn list(app: Rc<App>, engine: InstalledPlugin, attempt: u64) {
     let listed = list_models(&app, &engine).await;
-    {
-        let mut files = app.files.borrow_mut();
-        let lists = &mut files.models.lists;
-        // A newer list was asked for meanwhile.
-        if lists.get(&engine.manifest.id).map(ModelList::key) != Some(&key) {
-            return;
-        }
-        let listing = match listed {
-            Ok(models) => ModelList::Listed(key, models),
-            Err(error) => ModelList::Failed(key, error),
-        };
-        lists.insert(engine.manifest.id.clone(), listing);
+    let counts = app
+        .files
+        .borrow_mut()
+        .models
+        .finish_listing(&engine.manifest.id, attempt, listed);
+    if counts {
+        super::refresh(&app);
     }
-    super::refresh(&app);
 }
 
-async fn list_models(app: &App, engine: &InstalledPlugin) -> Result<Vec<ModelInfo>, String> {
-    let (process, mut listed) = start(engine).await?;
-    // Only the server profiles need the settings for the list; cloud
-    // engines list their models without the key, which spares the keyring.
-    if process.takes_settings() && is_server_engine(engine) {
+async fn list_models(app: &App, engine: &InstalledPlugin) -> Result<Listed, String> {
+    let (process, mut models) = start(engine).await?;
+    // The server profiles bring the models with the settings. A cloud
+    // engine says whether it has its key, which only it reads from the
+    // keyring, as when Dictation starts it.
+    let mut needs_key = false;
+    if process.takes_settings() && (is_server_engine(engine) || is_cloud(engine)) {
         let plugin: Plugin = Arc::new(Mutex::new(process));
         let configured = configure_plugin(app, engine, Arc::clone(&plugin), None).await;
         stop(plugin);
-        if let Some(models) = configured.map_err(error_text)?.models {
-            listed = models;
+        let configured = configured.map_err(error_text)?;
+        needs_key = is_cloud(engine) && !configured.configured;
+        if let Some(listed) = configured.models {
+            models = listed;
         }
     } else {
         stop(Arc::new(Mutex::new(process)));
     }
-    managed_models(app, engine, &mut listed)?;
-    Ok(listed)
+    managed_models(app, engine, &mut models)?;
+    Ok(Listed { models, needs_key })
+}
+
+/// The cloud engine `engine` said it has no API key, as it was removed
+/// after its models were listed: the page asks for it until the key or the
+/// engine's settings change.
+pub(in crate::app) fn needs_key(app: &App, engine: &InstalledPlugin) {
+    if !is_cloud(engine) {
+        return;
+    }
+    let mut files = app.files.borrow_mut();
+    if let Some(ModelList::Listed(_, listed)) = files.models.lists.get_mut(&engine.manifest.id) {
+        listed.needs_key = true;
+    }
+}
+
+/// Dictation downloaded `model` of `engine`: the files' list has it, also
+/// once Dictation uses another engine, so that the page does not offer to
+/// download it again.
+pub(in crate::app) fn downloaded_for_dictation(
+    app: &Rc<App>,
+    engine: &InstalledPlugin,
+    model: &str,
+) {
+    let again = app
+        .files
+        .borrow_mut()
+        .models
+        .downloaded(&engine.manifest.id, model);
+    if again {
+        list_again(app, engine);
+    }
 }
 
 /// Starts the engine's plugin in the background, with the models it lists.
@@ -299,10 +388,10 @@ fn error_text(error: CallError) -> String {
 pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<usize>) -> Status {
     let files = app.files.borrow();
     let id = &engine.manifest.id;
-    let models = match files.models.lists.get(id) {
-        None | Some(ModelList::Listing(_)) => return Status::Listing,
+    let (models, needs_key) = match files.models.lists.get(id) {
+        None | Some(ModelList::Listing(..)) => return Status::Listing,
         Some(ModelList::Failed(_, error)) => return Status::Unlisted(error.clone()),
-        Some(ModelList::Listed(_, models)) => models,
+        Some(ModelList::Listed(_, listed)) => (&listed.models, listed.needs_key),
     };
     let Some(model) = model.and_then(|index| models.get(index)) else {
         return Status::NoModel;
@@ -317,7 +406,9 @@ pub(in crate::app) fn status(app: &App, engine: &InstalledPlugin, model: Option<
                 .iter()
                 .any(|m| m.id == model.id && m.installed)
     };
-    let (state, dictation) = if let Some(progress) = files.models.downloading(id, &model.id) {
+    let (state, dictation) = if needs_key {
+        (ModelState::NeedsKey, false)
+    } else if let Some(progress) = files.models.downloading(id, &model.id) {
         (ModelState::Downloading(progress), false)
     } else if let Beside::Same(state) = &beside {
         (state.clone(), true)
@@ -409,9 +500,10 @@ async fn run_download(app: Rc<App>, engine: InstalledPlugin, model: ModelInfo) {
         }
         cancelled
     };
+    // The plugin says which models are on the disk now, also after a Cancel
+    // that came as the download ended.
+    list_again(&app, &engine);
     if outcome.is_ok() && !cancelled {
-        // The plugin says which models are on the disk now.
-        list_again(&app, &engine);
         // Dictation's list of the engine's models has it too, so it does
         // not download the model again.
         app.request(crate::engine_setup::Request::ModelDownloaded {
@@ -493,6 +585,74 @@ mod tests {
     use super::*;
 
     const WHISPER: &str = "com.typewhisper.whisper-cpp";
+
+    fn key() -> Key {
+        Key {
+            version: "1.0.0".into(),
+            dir: "whisper-cpp".into(),
+            values: "{}".into(),
+            revision: 0,
+        }
+    }
+
+    fn listed(installed: bool) -> Listed {
+        Listed {
+            models: vec![ModelInfo {
+                id: "base".into(),
+                name: "Base".into(),
+                english_only: false,
+                recommended: false,
+                size_bytes: 0,
+                installed,
+                languages: Default::default(),
+            }],
+            needs_key: false,
+        }
+    }
+
+    fn installed(models: &Models) -> Option<bool> {
+        models.of(WHISPER).map(|models| models[0].installed)
+    }
+
+    #[test]
+    fn only_the_newest_list_counts() {
+        let mut models = Models::default();
+        // A list begins while a download runs, and another once it is
+        // done, with the same settings.
+        let older = models.begin_listing(WHISPER, key());
+        let newer = models.begin_listing(WHISPER, key());
+        assert!(models.finish_listing(WHISPER, newer, Ok(listed(true))));
+        // The older one ends last and does not take the newer one's place.
+        assert!(!models.finish_listing(WHISPER, older, Ok(listed(false))));
+        assert_eq!(installed(&models), Some(true));
+
+        // Also not while a third one runs.
+        let older = models.begin_listing(WHISPER, key());
+        let newer = models.begin_listing(WHISPER, key());
+        assert!(!models.finish_listing(WHISPER, older, Err("gone".into())));
+        assert_eq!(installed(&models), None);
+        assert!(models.finish_listing(WHISPER, newer, Ok(listed(false))));
+        assert_eq!(installed(&models), Some(false));
+    }
+
+    #[test]
+    fn a_model_dictation_downloaded_is_installed_for_files() {
+        let mut models = Models::default();
+        let attempt = models.begin_listing(WHISPER, key());
+        models.finish_listing(WHISPER, attempt, Ok(listed(false)));
+        assert!(!models.downloaded(WHISPER, "small"));
+        assert_eq!(installed(&models), Some(false));
+        assert!(!models.downloaded(WHISPER, "base"));
+        assert_eq!(installed(&models), Some(true));
+        // Another engine's list stays.
+        assert!(!models.downloaded("com.typewhisper.parakeet", "base"));
+
+        // A list that runs may have looked before the download: it begins
+        // again.
+        let mut models = Models::default();
+        models.begin_listing(WHISPER, key());
+        assert!(models.downloaded(WHISPER, "base"));
+    }
 
     #[test]
     fn one_model_of_an_engine_downloads_at_a_time() {

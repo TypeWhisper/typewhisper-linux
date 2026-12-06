@@ -367,6 +367,10 @@ msgstr "{engine} にはまだ使用できるモデルがありません。"
 msgid "Downloading {model}…"
 msgstr "{model} をダウンロードしています…"
 
+#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
+msgid "An API key is required for transcription."
+msgstr "文字起こしにはAPIキーが必要です。"
+
 #. Leave {engine} and {model} as it is.
 #: crates/typewhisper/src/app/files.rs
 msgid "Download the {engine} model {model} below to transcribe files."
@@ -413,10 +417,6 @@ msgstr "ファイルを選択"
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "クリップボードにコピーしました"
-
-#: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/cloud.rs
-msgid "An API key is required for transcription."
-msgstr "文字起こしにはAPIキーが必要です。"
 
 #: crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/support.rs crates/typewhisper/src/app.rs
 msgid "The speech model stopped unexpectedly."
@@ -1395,7 +1395,7 @@ msgstr "保存後にデスクトップのダイアログで割り当てます"
 msgid "Change…"
 msgstr "変更…"
 
-#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/mod.rs
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/file_engine.rs crates/typewhisper/src/pages/file_transcription.rs crates/typewhisper/src/pages/mod.rs
 msgid "Set Up"
 msgstr "設定する"
 

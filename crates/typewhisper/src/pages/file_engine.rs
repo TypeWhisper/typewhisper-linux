@@ -29,6 +29,9 @@ pub enum Control {
     Download,
     /// Lists the models again after a failure.
     ListAgain,
+    /// Opens the engine's page, where its API key is set up, as Dictation's
+    /// model row does.
+    SetUp,
     Ready,
 }
 
@@ -76,6 +79,7 @@ pub struct FileEngineGroup {
     model_row: adw::ActionRow,
     download: gtk::Button,
     list_again: gtk::Button,
+    set_up: gtk::Button,
     progress: gtk::Box,
     progress_bar: gtk::ProgressBar,
     progress_label: gtk::Label,
@@ -112,6 +116,7 @@ impl FileEngineGroup {
         model_row.set_visible(false);
         let download = button(&tr("Download"));
         let list_again = button(&tr("Try Again"));
+        let set_up = button(&tr("Set Up"));
         let progress_bar = gtk::ProgressBar::builder()
             .valign(gtk::Align::Center)
             .width_request(96)
@@ -137,6 +142,7 @@ impl FileEngineGroup {
         let ready = granted(&tr("Ready"));
         model_row.add_suffix(&download);
         model_row.add_suffix(&list_again);
+        model_row.add_suffix(&set_up);
         model_row.add_suffix(&progress);
         model_row.add_suffix(&spinner);
         model_row.add_suffix(&ready);
@@ -212,6 +218,7 @@ impl FileEngineGroup {
         connect(&download, || Request::DownloadModel);
         connect(&cancel, || Request::CancelDownload);
         connect(&list_again, || Request::ListModels);
+        connect(&set_up, || Request::SetUpEngine);
         {
             let requests = Rc::clone(requests);
             spoken_language.connect_selection(move |selection| {
@@ -234,6 +241,7 @@ impl FileEngineGroup {
             model_row,
             download,
             list_again,
+            set_up,
             progress,
             progress_bar,
             progress_label,
@@ -286,6 +294,7 @@ impl FileEngineGroup {
             let control = &status.control;
             self.download.set_visible(*control == Control::Download);
             self.list_again.set_visible(*control == Control::ListAgain);
+            self.set_up.set_visible(*control == Control::SetUp);
             self.spinner.set_visible(*control == Control::Busy);
             self.ready.set_visible(*control == Control::Ready);
             self.progress

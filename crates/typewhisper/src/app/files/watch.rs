@@ -494,7 +494,10 @@ pub(in crate::app) fn wake(app: &Rc<App>) {
         Err(crate::pages::file_transcription::Blocked::Dictation) => {
             Some(tr("Set up an engine on Dictation to transcribe files."))
         }
-        Err(crate::pages::file_transcription::Blocked::Own(why)) => Some(why),
+        Err(
+            crate::pages::file_transcription::Blocked::Own(why)
+            | crate::pages::file_transcription::Blocked::SetUp(why),
+        ) => Some(why),
     };
     if let Some(why) = blocked {
         app.files.borrow_mut().watch.blocked = Some(why);
@@ -518,8 +521,12 @@ enum Outcome {
     /// The transcript was written here.
     Done(PathBuf),
     Failed(String),
-    /// The managed settings refuse the audio now; the file waits.
-    Refused(String),
+    /// The managed settings refuse the audio now, or the engine lacks its
+    /// API key: why. The file waits.
+    Waits(String),
+    /// The engine, its model or its settings changed while the file was
+    /// read or the engine started; it is taken again with the new ones.
+    Again,
     /// Watching stopped meanwhile.
     Cancelled,
 }
@@ -586,14 +593,15 @@ async fn work(app: Rc<App>, generation: u64) {
             stopper: running.as_ref().map(|r| r.stopper.clone()),
         });
         super::refresh(&app);
-        let outcome = transcribe(&app, &mut running, &spec, &path, &name, &cancelled).await;
+        let outcome = transcribe(&app, &mut running, &path, &name, &cancelled).await;
         app.files.borrow_mut().watch.current = None;
         if !app.files.borrow().watch.watching(generation) {
             break;
         }
         match outcome {
             Outcome::Cancelled => {}
-            Outcome::Refused(why) => {
+            Outcome::Again => app.files.borrow_mut().watch.pending.push_front(path, found),
+            Outcome::Waits(why) => {
                 let mut files = app.files.borrow_mut();
                 files.watch.pending.push_front(path, found);
                 files.watch.blocked = Some(why);
@@ -634,11 +642,11 @@ async fn work(app: Rc<App>, generation: u64) {
     super::refresh(&app);
 }
 
-/// Transcribes the file at `path` and writes its transcript.
+/// Transcribes the file at `path` and writes its transcript, with what
+/// files are transcribed with once it is read.
 async fn transcribe(
     app: &Rc<App>,
     running: &mut Option<Running>,
-    spec: &Spec,
     path: &Path,
     name: &str,
     cancelled: &Arc<AtomicBool>,
@@ -656,8 +664,14 @@ async fn transcribe(
     if cancelled.load(Ordering::SeqCst) {
         return Outcome::Cancelled;
     }
+    // The engine, its model or its settings, such as a server profile, may
+    // have changed while the file was read.
+    let Ok(spec) = super::spec(app) else {
+        return Outcome::Again;
+    };
+    let spec = &spec;
 
-    // The engine or the model changed since the last file.
+    // They changed since the last file.
     if let Some(old) = running.take_if(|r| !r.spec.same(spec)) {
         stop_plugin(old.plugin);
     }
@@ -687,6 +701,17 @@ async fn transcribe(
                 return Outcome::Cancelled;
             }
             (Err(_), _) if cancelled.load(Ordering::SeqCst) => return Outcome::Cancelled,
+            (Err(CallError::NeedsKey), _) => {
+                // The key went after the engine's models were listed. The
+                // file waits until the engine is set up again, unless files
+                // could still go to it.
+                super::models::needs_key(app, &spec.engine);
+                let why = error_text(CallError::NeedsKey);
+                return match super::spec(app) {
+                    Ok(_) => Outcome::Failed(why),
+                    Err(_) => Outcome::Waits(why),
+                };
+            }
             (Err(error), _) => return Outcome::Failed(error_text(error)),
         }
     }
@@ -697,11 +722,16 @@ async fn transcribe(
         return Outcome::Cancelled;
     }
 
+    // What files are transcribed with may change while the engine starts
+    // too: no file goes to an engine that runs with old settings.
+    if !super::spec(app).is_ok_and(|now| now.same(spec)) {
+        return Outcome::Again;
+    }
     // The managed settings may have changed while the file was read or the
     // model loaded. They apply where audio goes to the engine, as for a
     // batch, so no file is sent after.
     if let Some(refusal) = app.audio_refusal(&spec.engine, Some(&spec.model.id)) {
-        return Outcome::Refused(refusal.text());
+        return Outcome::Waits(refusal.text());
     }
     let asked = super::asked(app, spec);
     // Checked with the audio, as for a batch.

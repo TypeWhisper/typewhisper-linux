@@ -32,6 +32,8 @@ pub enum Request {
     ChooseFolder,
     ResetFolder,
     OpenDictation,
+    /// Opens the page of the files' own engine, where its API key is set up.
+    SetUpEngine,
     /// The engine for files, by ID; `None` for Dictation's.
     ChooseEngine(Option<String>),
     /// The model for files, by ID.
@@ -60,6 +62,9 @@ pub enum Blocked {
     Dictation,
     /// The files' own engine or model is not ready, for this reason.
     Own(String),
+    /// The files' own engine is not set up, as a cloud engine without its
+    /// API key, for this reason. Its page sets it up.
+    SetUp(String),
 }
 
 /// What the page shows besides the files.
@@ -104,6 +109,7 @@ pub struct FileTranscriptionPage {
     not_ready: gtk::ListBox,
     not_ready_row: adw::ActionRow,
     open_dictation: gtk::Button,
+    set_up: gtk::Button,
     drop_zone: gtk::Box,
     list: gtk::ListBox,
     controls: gtk::Box,
@@ -149,6 +155,9 @@ impl FileTranscriptionPage {
         not_ready_row.add_prefix(&gtk::Image::from_icon_name("dialog-information-symbolic"));
         let open_dictation = super::button(&tr("Open Dictation"));
         not_ready_row.add_suffix(&open_dictation);
+        let set_up = super::button(&tr("Set Up"));
+        set_up.set_visible(false);
+        not_ready_row.add_suffix(&set_up);
         let not_ready = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
@@ -378,6 +387,7 @@ impl FileTranscriptionPage {
         connect(&choose_folder, || Request::ChooseFolder);
         connect(&reset_folder, || Request::ResetFolder);
         connect(&open_dictation, || Request::OpenDictation);
+        connect(&set_up, || Request::SetUpEngine);
 
         Self {
             page,
@@ -390,6 +400,7 @@ impl FileTranscriptionPage {
             not_ready,
             not_ready_row,
             open_dictation,
+            set_up,
             drop_zone,
             list,
             controls,
@@ -453,11 +464,18 @@ impl FileTranscriptionPage {
             Some(Blocked::Own(why)) => {
                 self.not_ready_row.set_title(why);
                 self.open_dictation.set_visible(false);
+                self.set_up.set_visible(false);
+            }
+            Some(Blocked::SetUp(why)) => {
+                self.not_ready_row.set_title(why);
+                self.open_dictation.set_visible(false);
+                self.set_up.set_visible(true);
             }
             _ => {
                 self.not_ready_row
                     .set_title(&tr("Set up an engine on Dictation to transcribe files."));
                 self.open_dictation.set_visible(true);
+                self.set_up.set_visible(false);
             }
         }
         self.drop_zone.set_visible(!has_files);

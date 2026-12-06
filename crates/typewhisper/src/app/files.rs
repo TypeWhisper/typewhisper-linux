@@ -249,6 +249,13 @@ fn handle(app: &Rc<App>, request: Request) {
             }
         }
         Request::OpenDictation => app.present(Some(window::DICTATION), None),
+        Request::SetUpEngine => {
+            if let Chosen::Own(engine) = chosen(app) {
+                app.ui
+                    .window
+                    .show(&window::plugin_page(&engine.manifest.id));
+            }
+        }
         Request::ChooseEngine(engine) => {
             // A model of the engine before means nothing to the new one.
             let engine = engine.map_or(Value::Null, Value::String);
@@ -454,6 +461,12 @@ impl Spec {
     }
 }
 
+/// Dictation downloaded `model` of `engine`: files that use the engine have
+/// it too, also once Dictation uses another engine.
+pub(super) fn model_downloaded(app: &Rc<App>, engine: &InstalledPlugin, model: &str) {
+    models::downloaded_for_dictation(app, engine, model);
+}
+
 /// A plugin's settings or keys changed, such as a server profile of the
 /// OpenAI-compatible engine. A plugin process that Watch Folder runs with
 /// the old ones stops before the next file, and a new one gets the new ones.
@@ -503,6 +516,10 @@ fn spec(app: &App) -> Result<Spec, Blocked> {
                     engine: *engine,
                     model,
                 }),
+                status @ models::Status::Model {
+                    state: ModelState::NeedsKey,
+                    ..
+                } => Err(Blocked::SetUp(not_ready_text(&engine, &status))),
                 status => Err(Blocked::Own(not_ready_text(&engine, &status))),
             }
         }
@@ -524,6 +541,8 @@ fn not_ready_text(engine: &InstalledPlugin, status: &models::Status) -> String {
             ModelState::Downloading(_) => {
                 tr_with("Downloading {model}…", &[("model", &model.label())])
             }
+            // As Dictation says it, with "Set Up" to the engine's page.
+            ModelState::NeedsKey => tr("An API key is required for transcription."),
             _ => tr_with(
                 "Download the {engine} model {model} below to transcribe files.",
                 &[("engine", name), ("model", &model.label())],
@@ -646,6 +665,7 @@ fn model_view(engine: &InstalledPlugin, status: &models::Status) -> ModelView {
                     },
                 ),
                 ModelState::Downloading(None) => (tr("Unpacking…"), Control::Busy),
+                ModelState::NeedsKey => (not_ready_text(engine, status), Control::SetUp),
                 ModelState::Ready => (summary, Control::Ready),
                 _ => match (refused, failed) {
                     (Some(refused), _) => (format!("{summary} {refused}"), Control::Nothing),
@@ -858,6 +878,11 @@ async fn run_batch(app: Rc<App>, run: Run) {
             Ok(started) => started,
             Err(_) if !run.goes_on(&app) => break,
             Err(error) => {
+                // The key went after the engine's models were listed; the
+                // page asks for it again.
+                if matches!(error, CallError::NeedsKey) {
+                    models::needs_key(&app, &run.spec.engine);
+                }
                 // The engine does not start, so no file that waits can be
                 // transcribed either.
                 let text = error_text(error);
@@ -1631,6 +1656,45 @@ mod tests {
                 fraction: 0.5,
                 cancel: false
             }
+        );
+    }
+
+    #[test]
+    fn a_cloud_engine_without_its_key_is_set_up_on_its_page() {
+        let engine = InstalledPlugin {
+            manifest: serde_json::from_value(json!({
+                "id": "com.typewhisper.groq", "name": "Groq",
+                "version": "1.0.0", "protocolVersion": 1, "minHostVersion": "0.1.0",
+                "executable": "bin/plugin", "categories": ["transcription"],
+                "locality": "cloud", "architectures": ["x64", "arm64"]
+            }))
+            .unwrap(),
+            dir: "groq".into(),
+            origin: tw_plugin_host::Origin::Catalog,
+            incompatible: None,
+        };
+        let status = models::Status::Model {
+            model: ModelInfo {
+                id: "whisper-large-v3-turbo".into(),
+                name: "Whisper Large V3 Turbo".into(),
+                english_only: false,
+                recommended: false,
+                size_bytes: 0,
+                installed: true,
+                languages: Default::default(),
+            },
+            state: ModelState::NeedsKey,
+            refused: None,
+            failed: None,
+            dictation: false,
+        };
+        // As Dictation says it.
+        let view = model_view(&engine, &status);
+        assert_eq!(view.subtitle, "An API key is required for transcription.");
+        assert_eq!(view.control, Control::SetUp);
+        assert_eq!(
+            not_ready_text(&engine, &status),
+            "An API key is required for transcription."
         );
     }
 
