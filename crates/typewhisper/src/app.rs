@@ -250,6 +250,9 @@ struct State {
     /// The dictation that runs, by number, until its text is back.
     runs: Runs,
     recorder: Option<Recording>,
+    /// The stream of the dictation that runs, while it may still send audio
+    /// or wait for its text, also once the recording has stopped.
+    live: Option<live::Control>,
     /// The desktop's keyring, opened when an engine first needs it.
     secrets: Option<Rc<SecretStore>>,
     /// Every installed plugin, by name, as the sidebar lists them.
@@ -2642,6 +2645,8 @@ fn discard_dictation(app: &Rc<App>) -> bool {
         state.silence_watch = None;
         // A hotkey still held from this recording must not end the next one.
         state.interpreter.reset();
+        // Its stream, also after the recording, sends and finishes nothing.
+        live::cancelled(state.live.take());
         state.recorder.take()
     };
     // A workflow's request that waits for its plugin sends no text.
@@ -4561,6 +4566,7 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
             if let Some(live) = live.as_mut() {
                 live.follow(app, run);
             }
+            state.live = live.as_ref().map(|live| live.control(run));
             let output = Preferences::load(&app.settings.borrow());
             // Only a locked paste needs to know where the recording began.
             let target = (output.delivery() == Delivery::Insert { locked: true }).then(|| {
@@ -4821,6 +4827,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                 (Err(error), None, None)
             }
         };
+        live::ended(&app, run);
         // A cancel already ended the dictation, also for the setup, but a
         // plugin that died in the dropped transcription is still replaced.
         if !app.state.borrow_mut().runs.finish(run) {
@@ -5164,11 +5171,11 @@ async fn transcribe_dictation(
         Err(error) => return (Err(error), None, None),
     };
     let Asked {
-        options,
+        options: asked,
         text_languages,
     } = asked;
     // The managed settings may have changed while the user spoke.
-    let options = match dictation_options(app, options) {
+    let mut options = match dictation_options(app, asked.clone()) {
         Ok(options) => options,
         Err(refusal) => return (Err(CallError::Failed(refusal.text())), Some(id), None),
     };
@@ -5194,19 +5201,43 @@ async fn transcribe_dictation(
         auto_enter,
         enter_requested: false,
     };
+    // The stream's text, unless it failed or was stopped.
+    let streamed = match live {
+        Some(live) => {
+            let (plugin, options, length) = (Arc::clone(&plugin), options.clone(), samples.len());
+            let finished =
+                gio::spawn_blocking(move || live.finish(length, &options, &plugin)).await;
+            Some(finished.unwrap_or_else(|_| Err("the live transcription ended".into())))
+        }
+        None => None,
+    };
+    let streamed = match streamed {
+        Some(Ok(result)) => Some(result),
+        Some(Err(reason)) => {
+            // A cancel stops the stream; nothing more goes to the engine.
+            if let Some((run, _)) = shown_for
+                && !app.state.borrow().runs.is_current(run)
+            {
+                return (Err(CallError::Failed(tr("Cancelled"))), Some(id), None);
+            }
+            // The managed settings stop the stream when they change, and
+            // they decide again for the whole recording.
+            options = match dictation_options(app, asked) {
+                Ok(options) => options,
+                Err(refusal) => return (Err(CallError::Failed(refusal.text())), Some(id), None),
+            };
+            eprintln!(
+                "typewhisper: transcribing the whole recording, as the live transcription could not: {reason}"
+            );
+            None
+        }
+        None => None,
+    };
     let transcribed = gio::spawn_blocking(move || {
         let mut processing = processing;
-        let streamed = live.map(|live| live.finish(samples.len(), &options, &plugin));
         let heard = match streamed {
-            Some(Ok(result)) => Ok(heard_from(&result, &mut processing)),
-            streamed => {
-                if let Some(Err(reason)) = streamed {
-                    eprintln!(
-                        "typewhisper: transcribing the whole recording, as the live transcription could not: {reason}"
-                    );
-                }
-                heard_with_rules(&plugin, &samples, &options, &source, &mut processing)
-            }
+            Some(result) => Ok(heard_from(&result, &mut processing)),
+            None => heard_with_rules(&plugin, &samples, &options, &source, &mut processing),
         };
         (heard, processing)
     })

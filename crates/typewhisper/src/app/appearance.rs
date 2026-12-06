@@ -283,8 +283,12 @@ fn connect_page(app: &Rc<App>) {
                     enabled.into(),
                 )],
             );
-            // The preview shows it at once; a dictation that runs keeps its
-            // stream.
+            // The preview shows it at once. Off, the dictation that runs
+            // sends no more audio while the user speaks, and the whole
+            // recording goes to the engine after it.
+            if !enabled {
+                super::live::preview_off(&app);
+            }
             send_live(&app);
         }
     ));

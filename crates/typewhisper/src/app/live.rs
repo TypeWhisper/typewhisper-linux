@@ -8,9 +8,11 @@
 //! A worker thread talks to the plugin, holding its lock only for one short
 //! call at a time. It keeps the samples until the model is ready, so that a
 //! model that loads again for the dictation still gets all of them. A
-//! dictation that is cancelled, or whose audio the managed settings no
-//! longer allow to go out, stops its stream at once, and the stream of the
-//! next dictation on the same plugin is safe from its last calls.
+//! dictation that is cancelled, whose audio the managed settings no longer
+//! allow to go out, or whose preview the user turned off stops its stream at
+//! once, also while the recorder hands over its last samples or the stream
+//! waits for its text, and the stream of the next dictation on the same
+//! plugin is safe from its last calls.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,7 +30,8 @@ use tw_plugin_protocol::TranscriptionOptions;
 use super::{App, Plugin, dictation_options};
 use crate::engine_setup::ForDictation;
 
-/// How often the worker looks for the plugin's text between samples.
+/// How often the worker looks for the plugin's text between samples, and
+/// the dictation for a stop while it waits for the stream's text.
 const POLL: Duration = Duration::from_millis(50);
 /// Samples go to the plugin in frames of 100 ms.
 const FRAME: usize = 1600;
@@ -45,11 +48,43 @@ pub(super) struct Live {
     /// changed by the end goes to the engine again.
     options: TranscriptionOptions,
     events: Option<async_channel::Receiver<StreamEvent>>,
-    /// Set when the stream must stop at once, before the samples that still
-    /// wait: the dictation was cancelled, or the managed settings no longer
-    /// let its audio go out.
-    stopped: Arc<AtomicBool>,
+    flags: Arc<Flags>,
     finished: bool,
+}
+
+/// What the app and the worker both know of a stream.
+#[derive(Default)]
+struct Flags {
+    /// Set when the stream must stop at once, before the samples that still
+    /// wait: the dictation was cancelled, the managed settings no longer let
+    /// its audio go out, or the user turned the preview off.
+    stopped: AtomicBool,
+    /// Set once the recording has stopped and the stream got all of it:
+    /// what is left to send then goes out at once, and the preview no
+    /// longer stops it.
+    finishing: AtomicBool,
+}
+
+/// What the app keeps of the stream of dictation `run` until the dictation
+/// ends, to stop it: after the recording, the recorder still hands over its
+/// last samples, and the stream then waits for its text.
+#[derive(Clone)]
+pub(super) struct Control {
+    run: u64,
+    commands: mpsc::Sender<Command>,
+    asked: TranscriptionOptions,
+    options: TranscriptionOptions,
+    flags: Arc<Flags>,
+}
+
+impl Control {
+    fn is_stopped(&self) -> bool {
+        self.flags.stopped.load(Ordering::SeqCst)
+    }
+
+    fn stop(&self) {
+        stop(&self.flags, &self.commands);
+    }
 }
 
 enum Command {
@@ -78,10 +113,10 @@ impl Live {
         let options = dictation_options(app, asked.clone()).ok()?;
         let (commands, received) = mpsc::channel();
         let (events, shown) = async_channel::unbounded();
-        let stopped = Arc::new(AtomicBool::new(false));
+        let flags = Arc::new(Flags::default());
         let begin = options.clone();
         let stream = Stream {
-            stopped: Arc::clone(&stopped),
+            flags: Arc::clone(&flags),
             ..Stream::default()
         };
         let spawned = std::thread::Builder::new()
@@ -96,9 +131,21 @@ impl Live {
             asked,
             options,
             events: Some(shown),
-            stopped,
+            flags,
             finished: false,
         })
+    }
+
+    /// What the app keeps to stop the stream of dictation `run`, see
+    /// [`Control`].
+    pub(super) fn control(&self, run: u64) -> Control {
+        Control {
+            run,
+            commands: self.commands.clone(),
+            asked: self.asked.clone(),
+            options: self.options.clone(),
+            flags: Arc::clone(&self.flags),
+        }
     }
 
     /// What the recorder's tap calls with each chunk, besides the tap.
@@ -114,7 +161,7 @@ impl Live {
     /// decide again once the model is known.
     pub(super) fn follow(&mut self, app: &Rc<App>, run: u64) {
         let commands = self.commands.clone();
-        let stopped = Arc::clone(&self.stopped);
+        let flags = Arc::clone(&self.flags);
         let (asked, options) = (self.asked.clone(), self.options.clone());
         let weak = Rc::downgrade(app);
         glib::spawn_future_local(async move {
@@ -135,7 +182,7 @@ impl Live {
                             eprintln!(
                                 "typewhisper: the managed settings stopped the live transcription"
                             );
-                            stop(&stopped, &commands);
+                            stop(&flags, &commands);
                         }
                         return;
                     }
@@ -182,9 +229,10 @@ impl Live {
 
     /// The stream's result for a recording of `samples` samples, which the
     /// dictation asked of `plugin` with `options`; `Err` when the recording
-    /// has to go to the engine again. Blocks until the plugin has answered.
-    /// A model that loaded during the recording may come here first; the
-    /// stream then gets all samples now.
+    /// has to go to the engine again, or when the stream was stopped. Blocks
+    /// until the plugin has answered, or the stream is stopped meanwhile;
+    /// its answer then goes nowhere. A model that loaded during the
+    /// recording may come here first; the stream then gets all samples now.
     pub(super) fn finish(
         mut self,
         samples: usize,
@@ -194,8 +242,9 @@ impl Live {
         if *options != self.options {
             return Err("the dictation's options changed".into());
         }
-        if self.stopped.load(Ordering::SeqCst) {
-            return Err("the managed settings stopped the live transcription".into());
+        self.flags.finishing.store(true, Ordering::SeqCst);
+        if self.is_stopped() {
+            return Err(STOPPED.into());
         }
         self.finished = true;
         let (reply, result) = mpsc::channel();
@@ -207,24 +256,38 @@ impl Live {
         self.commands
             .send(finish)
             .map_err(|_| "the live transcription ended".to_owned())?;
-        result
-            .recv()
-            .unwrap_or_else(|_| Err("the live transcription ended".into()))
+        loop {
+            match result.recv_timeout(POLL) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Timeout) if self.is_stopped() => return Err(STOPPED.into()),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("the live transcription ended".into());
+                }
+            }
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.flags.stopped.load(Ordering::SeqCst)
     }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
         if !self.finished {
-            stop(&self.stopped, &self.commands);
+            stop(&self.flags, &self.commands);
         }
     }
 }
 
+/// Why a stream that was stopped gives no result.
+const STOPPED: &str = "the live transcription was stopped";
+
 /// Stops the stream at once: the worker sends nothing more but the cancel,
 /// which a newer stream on the same plugin is safe from.
-fn stop(stopped: &AtomicBool, commands: &mpsc::Sender<Command>) {
-    stopped.store(true, Ordering::SeqCst);
+fn stop(flags: &Flags, commands: &mpsc::Sender<Command>) {
+    flags.stopped.store(true, Ordering::SeqCst);
     let _ = commands.send(Command::Cancel);
 }
 
@@ -234,25 +297,61 @@ fn allowed(app: &App, asked: &TranscriptionOptions, options: &TranscriptionOptio
     dictation_options(app, asked.clone()).is_ok_and(|now| now == *options)
 }
 
-/// Stops the stream of the dictation that records when the managed settings
-/// changed so that its audio may no longer go out as it began. They apply to
-/// a dictation that already runs: its own transcription refuses it at the
-/// end, as one without a stream.
+/// Stops the stream of the dictation that runs when the managed settings
+/// changed so that its audio may no longer go out as it began, also after
+/// its recording stopped. They apply to a dictation that already runs: its
+/// own transcription refuses it at the end, as one without a stream.
 pub(super) fn recheck(app: &App) {
     let refused = {
         let state = app.state.borrow();
-        let Some(live) = state.recorder.as_ref().and_then(|r| r.live.as_ref()) else {
+        let Some(control) = state.live.as_ref() else {
             return;
         };
-        if live.stopped.load(Ordering::SeqCst) || allowed(app, &live.asked, &live.options) {
+        if control.is_stopped() || allowed(app, &control.asked, &control.options) {
             return;
         }
-        stop(&live.stopped, &live.commands);
+        control.stop();
         true
     };
     if refused {
         eprintln!("typewhisper: the managed settings stopped the live transcription");
         app.live_text("");
+    }
+}
+
+/// Stops the stream of the dictation that runs when the user turns the
+/// preview off, unless the stream already has the whole recording: no more
+/// audio goes out while the user speaks, and the whole recording goes to the
+/// engine after the recording.
+pub(super) fn preview_off(app: &App) {
+    let state = app.state.borrow();
+    let Some(control) = state.live.as_ref() else {
+        return;
+    };
+    if control.is_stopped() || control.flags.finishing.load(Ordering::SeqCst) {
+        return;
+    }
+    eprintln!("typewhisper: the live transcription stopped, as the preview was turned off");
+    control.stop();
+}
+
+/// Stops the stream of the dictation that is cancelled, also once its
+/// recording has stopped; nothing of it goes to the engine any more.
+pub(super) fn cancelled(control: Option<Control>) {
+    if let Some(control) = control {
+        control.stop();
+    }
+}
+
+/// Dictation `run` has ended, so its stream needs no stopping any more.
+pub(super) fn ended(app: &App, run: u64) {
+    let mut state = app.state.borrow_mut();
+    if state
+        .live
+        .as_ref()
+        .is_some_and(|control| control.run == run)
+    {
+        state.live = None;
     }
 }
 
@@ -308,6 +407,7 @@ fn run(
         }
         stream.send(false);
         stream.events(forward);
+        stream.tell(forward);
     }
 }
 
@@ -323,13 +423,15 @@ struct Stream {
     sent: usize,
     /// Why the stream cannot give the result.
     failed: Option<String>,
-    /// See [`Live::stopped`].
-    stopped: Arc<AtomicBool>,
+    /// The indicator heard that the stream broke off.
+    told: bool,
+    /// See [`Flags`].
+    flags: Arc<Flags>,
 }
 
 impl Stream {
     fn is_stopped(&self) -> bool {
-        self.stopped.load(Ordering::SeqCst)
+        self.flags.stopped.load(Ordering::SeqCst)
     }
 
     fn audio(&mut self, samples: &[f32]) {
@@ -404,11 +506,29 @@ impl Stream {
                 forward(event);
             })
         });
+        if interrupted.is_some() {
+            self.told = true;
+        }
         if let Some(Err(reason)) = read {
             self.fail(reason);
         } else if let Some(reason) = interrupted {
             self.fail(reason);
         }
+    }
+
+    /// Tells the indicator once that a stream that had begun broke off
+    /// without a word from the plugin, as when the plugin exited, so that it
+    /// no longer shows the text so far. A stream stopped on purpose says
+    /// nothing.
+    fn tell(&mut self, forward: &mut dyn FnMut(StreamEvent)) {
+        let Some(reason) = self.failed.as_ref() else {
+            return;
+        };
+        if self.told || self.open.is_none() || self.is_stopped() {
+            return;
+        }
+        self.told = true;
+        forward(StreamEvent::Interrupted(reason.clone()));
     }
 
     fn finish(
@@ -430,9 +550,13 @@ impl Stream {
             self.cancel();
             return Err(format!("the stream got {} of {samples} samples", self.sent));
         }
-        let result = self
-            .with_plugin(|process, ticket| process.finish_stream(ticket, samples, forward))
-            .unwrap_or_else(|| Err("the live transcription stopped".into()));
+        let Some(result) =
+            self.with_plugin(|process, ticket| process.finish_stream(ticket, samples, forward))
+        else {
+            // Stopped meanwhile: the plugin drops the stream.
+            self.cancel();
+            return Err(STOPPED.into());
+        };
         self.open = None;
         result
     }
@@ -618,6 +742,98 @@ mod tests {
     }
 
     #[test]
+    fn tells_the_indicator_once_when_the_plugin_goes_away() {
+        // The fake plugin closes its output once it has answered, as a
+        // plugin that exited.
+        let (plugin, input) = fake_plugin("gone");
+        let mut stream = Stream::default();
+        stream.begin(Arc::clone(&plugin), &TranscriptionOptions::default());
+        assert!(stream.open.is_some());
+        let mut events = Vec::new();
+        let forward = &mut |event| events.push(event);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while stream.failed.is_none() && std::time::Instant::now() < deadline {
+            stream.events(forward);
+            stream.tell(forward);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        stream.tell(forward);
+        assert!(
+            matches!(events.as_slice(), [StreamEvent::Interrupted(_)]),
+            "{events:?}"
+        );
+        drop((stream, plugin));
+        let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
+
+        // A stream that was stopped on purpose says nothing.
+        let (plugin, input) = fake_plugin("stopped");
+        let mut stream = Stream::default();
+        stream.begin(Arc::clone(&plugin), &TranscriptionOptions::default());
+        stream.flags.stopped.store(true, Ordering::SeqCst);
+        stream.fail("closed".into());
+        let mut events = Vec::new();
+        stream.tell(&mut |event| events.push(event));
+        assert!(events.is_empty());
+        drop((stream, plugin));
+        let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_stop_ends_the_wait_for_the_streams_text() {
+        let (plugin, input) = fake_plugin("wait");
+        let (commands, worker) = mpsc::channel();
+        let live = Live {
+            commands,
+            asked: TranscriptionOptions::default(),
+            options: TranscriptionOptions::default(),
+            events: None,
+            flags: Arc::default(),
+            finished: false,
+        };
+        let control = live.control(7);
+        let waiting = std::thread::spawn(move || {
+            live.finish(1600, &TranscriptionOptions::default(), &plugin)
+        });
+        // The worker has the request, and its plugin takes its time.
+        let Ok(Command::Finish { reply, .. }) = worker.recv() else {
+            panic!("no finish");
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiting.is_finished());
+        // A cancel after the recording stopped, or the managed settings.
+        control.stop();
+        assert_eq!(waiting.join().unwrap(), Err(STOPPED.to_owned()));
+        assert!(matches!(worker.recv(), Ok(Command::Cancel)));
+        drop(reply);
+        let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_stream_stopped_at_its_end_is_dropped_in_the_plugin() {
+        let (plugin, input) = fake_plugin("stopped-end");
+        let mut stream = Stream::default();
+        stream.begin(Arc::clone(&plugin), &TranscriptionOptions::default());
+        stream.audio(&[0.25; 1600]);
+        stream.send(false);
+        // Stopped after the recorder handed over all samples.
+        stream.flags.stopped.store(true, Ordering::SeqCst);
+        assert_eq!(stream.finish(1600, &mut |_| {}), Err(STOPPED.to_owned()));
+        drop((stream, plugin));
+        let (methods, audio) = received(&input);
+        assert_eq!(audio, vec![0.25; 1600]);
+        assert_eq!(
+            methods,
+            [
+                "initialize",
+                "transcription.begin",
+                "transcription.cancel",
+                "shutdown"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
     fn a_cancelled_stream_leaves_the_next_dictations_stream_alone() {
         let (plugin, input) = fake_plugin("cancelled");
         let options = TranscriptionOptions::default();
@@ -636,7 +852,7 @@ mod tests {
         old.cancel();
         // A stream stopped before its plugin came does not begin at all.
         let mut late = Stream::default();
-        late.stopped.store(true, Ordering::SeqCst);
+        late.flags.stopped.store(true, Ordering::SeqCst);
         late.begin(Arc::clone(&plugin), &options);
         assert!(late.open.is_none());
         new.audio(&[0.5; 1600]);
@@ -644,7 +860,7 @@ mod tests {
         // Once stopped, as when the managed settings refuse the engine, a
         // stream sends nothing more.
         new.audio(&[0.75; 1600]);
-        new.stopped.store(true, Ordering::SeqCst);
+        new.flags.stopped.store(true, Ordering::SeqCst);
         new.send(true);
         new.cancel();
         drop((old, new, late, plugin));
