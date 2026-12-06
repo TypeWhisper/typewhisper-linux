@@ -141,8 +141,14 @@ impl NameProblem {
 }
 
 /// Where the recording at `path` goes when it is renamed to `name`, which
-/// keeps its extension. `None` when the name stays the same.
-pub fn renamed_path(path: &Path, name: &str) -> Result<Option<PathBuf>, NameProblem> {
+/// keeps its extension. `None` when the name stays the same. The names in
+/// `held` are taken even when no file has them, as File Transcription keeps
+/// a file and its transcript under its name after the file went away.
+pub fn renamed_path(
+    path: &Path,
+    name: &str,
+    held: &[PathBuf],
+) -> Result<Option<PathBuf>, NameProblem> {
     let name = name.trim();
     if name.is_empty() {
         return Err(NameProblem::Empty);
@@ -167,7 +173,8 @@ pub fn renamed_path(path: &Path, name: &str) -> Result<Option<PathBuf>, NameProb
     }
     // Another file of that name. A file system that ignores case finds the
     // recording itself there when only the case changes.
-    if std::fs::symlink_metadata(&target).is_ok() && !same_file(path, &target) {
+    let taken = std::fs::symlink_metadata(&target).is_ok() || held.contains(&target);
+    if taken && !same_file(path, &target) {
         return Err(NameProblem::Taken);
     }
     Ok(Some(target))
@@ -185,9 +192,10 @@ fn same_file(path: &Path, other: &Path) -> bool {
     }
 }
 
-/// Renames the recording at `path` to `name`, never over another file.
-pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
-    let target = match renamed_path(path, name) {
+/// Renames the recording at `path` to `name`, never over another file nor
+/// to a name in `held`, see [`renamed_path`].
+pub fn rename(path: &Path, name: &str, held: &[PathBuf]) -> Result<PathBuf, String> {
+    let target = match renamed_path(path, name, held) {
         Ok(Some(target)) => target,
         Ok(None) => return Ok(path.to_owned()),
         Err(problem) => return Err(problem.text()),
@@ -357,22 +365,22 @@ mod tests {
         let path = dir.join("20261206 - Recording.wav");
         std::fs::write(&path, b"take").unwrap();
         std::fs::write(dir.join("Taken.wav"), b"other").unwrap();
-        assert_eq!(renamed_path(&path, "  "), Err(NameProblem::Empty));
-        assert_eq!(renamed_path(&path, "a/b"), Err(NameProblem::Slash));
-        assert_eq!(renamed_path(&path, ".hidden"), Err(NameProblem::Dot));
+        assert_eq!(renamed_path(&path, "  ", &[]), Err(NameProblem::Empty));
+        assert_eq!(renamed_path(&path, "a/b", &[]), Err(NameProblem::Slash));
+        assert_eq!(renamed_path(&path, ".hidden", &[]), Err(NameProblem::Dot));
         assert_eq!(
-            renamed_path(&path, &"x".repeat(252)),
+            renamed_path(&path, &"x".repeat(252), &[]),
             Err(NameProblem::TooLong)
         );
-        assert_eq!(renamed_path(&path, "Taken"), Err(NameProblem::Taken));
-        assert_eq!(renamed_path(&path, "20261206 - Recording"), Ok(None));
-        let renamed = rename(&path, " Team call ").unwrap();
+        assert_eq!(renamed_path(&path, "Taken", &[]), Err(NameProblem::Taken));
+        assert_eq!(renamed_path(&path, "20261206 - Recording", &[]), Ok(None));
+        let renamed = rename(&path, " Team call ", &[]).unwrap();
         assert_eq!(renamed, dir.join("Team call.wav"));
         assert_eq!(std::fs::read(&renamed).unwrap(), b"take");
         assert!(!path.exists());
         assert_eq!(std::fs::read(dir.join("Taken.wav")).unwrap(), b"other");
         // Only the case changes.
-        let recased = rename(&renamed, "team call").unwrap();
+        let recased = rename(&renamed, "team call", &[]).unwrap();
         assert_eq!(recased, dir.join("team call.wav"));
         assert!(recased.exists());
     }
@@ -384,13 +392,28 @@ mod tests {
         let call = dir.join("Call.wav");
         std::fs::write(&call, b"one").unwrap();
         std::fs::write(dir.join("call.wav"), b"two").unwrap();
-        assert_eq!(renamed_path(&call, "call"), Err(NameProblem::Taken));
-        assert_eq!(rename(&call, "call"), Err(NameProblem::Taken.text()));
+        assert_eq!(renamed_path(&call, "call", &[]), Err(NameProblem::Taken));
+        assert_eq!(rename(&call, "call", &[]), Err(NameProblem::Taken.text()));
         assert_eq!(std::fs::read(&call).unwrap(), b"one");
         assert_eq!(std::fs::read(dir.join("call.wav")).unwrap(), b"two");
         // A link of that name is another file too.
         std::os::unix::fs::symlink("missing.wav", dir.join("Link.wav")).unwrap();
-        assert_eq!(renamed_path(&call, "Link"), Err(NameProblem::Taken));
+        assert_eq!(renamed_path(&call, "Link", &[]), Err(NameProblem::Taken));
+    }
+
+    #[test]
+    fn a_name_that_file_transcription_holds_is_taken() {
+        // File Transcription still lists a recording that went to the Trash.
+        let dir = folder("held");
+        let path = dir.join("b.wav");
+        std::fs::write(&path, b"b").unwrap();
+        let held = [dir.join("a.wav"), path.clone()];
+        assert_eq!(renamed_path(&path, "a", &held), Err(NameProblem::Taken));
+        assert_eq!(rename(&path, "a", &held), Err(NameProblem::Taken.text()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"b");
+        // Its own name stays free.
+        assert_eq!(renamed_path(&path, "b", &held), Ok(None));
+        assert_eq!(renamed_path(&path, "c", &held), Ok(Some(dir.join("c.wav"))));
     }
 
     #[test]
@@ -402,8 +425,11 @@ mod tests {
         let path = dir.join("take.wav");
         std::fs::write(&path, b"take").unwrap();
         std::fs::hard_link(&path, dir.join("Take.wav")).unwrap();
-        assert_eq!(renamed_path(&path, "Take"), Ok(Some(dir.join("Take.wav"))));
-        let _ = rename(&path, "Take");
+        assert_eq!(
+            renamed_path(&path, "Take", &[]),
+            Ok(Some(dir.join("Take.wav")))
+        );
+        let _ = rename(&path, "Take", &[]);
         assert_eq!(std::fs::read(dir.join("Take.wav")).unwrap(), b"take");
         assert!(!dir.join(".take.wav.renaming").exists());
     }

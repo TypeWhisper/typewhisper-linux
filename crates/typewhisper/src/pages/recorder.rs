@@ -84,6 +84,10 @@ pub struct Library<'a> {
 
 type Requests = Rc<RefCell<Option<Box<dyn Fn(Request)>>>>;
 
+/// Gives the files File Transcription holds, whose names a recording cannot
+/// take.
+type Held = Rc<RefCell<Option<Box<dyn Fn() -> Vec<PathBuf>>>>>;
+
 fn send(requests: &Requests, request: Request) {
     if let Some(requests) = requests.borrow().as_ref() {
         requests(request);
@@ -124,6 +128,7 @@ pub struct RecorderPage {
     empty: adw::ActionRow,
     rows: RefCell<Vec<Row>>,
     requests: Requests,
+    held: Held,
 }
 
 /// A wrapped caption below the rows of a group.
@@ -472,12 +477,19 @@ impl RecorderPage {
             empty,
             rows: RefCell::default(),
             requests,
+            held: Held::default(),
         }
     }
 
     /// Calls `requests` with what the user asks.
     pub fn connect_requests(&self, requests: impl Fn(Request) + 'static) {
         *self.requests.borrow_mut() = Some(Box::new(requests));
+    }
+
+    /// Asks `held` for the files File Transcription holds when the user
+    /// names a recording.
+    pub fn connect_held(&self, held: impl Fn() -> Vec<PathBuf> + 'static) {
+        *self.held.borrow_mut() = Some(Box::new(held));
     }
 
     pub fn show_tracks(&self, tracks: Tracks) {
@@ -737,9 +749,11 @@ impl RecorderPage {
             path,
             #[strong]
             requests,
+            #[strong(rename_to = held)]
+            self.held,
             #[weak]
             row,
-            move |_, _| ask_rename(&row, &path, &requests)
+            move |_, _| ask_rename(&row, &path, &requests, &held)
         ));
         let show = gio::SimpleAction::new("show", None);
         show.connect_activate(glib::clone!(
@@ -806,7 +820,7 @@ fn subtitle(entry: &Entry) -> String {
 }
 
 /// Asks for the recording's new name, and checks it while it is typed.
-fn ask_rename(parent: &adw::ActionRow, path: &Path, requests: &Requests) {
+fn ask_rename(parent: &adw::ActionRow, path: &Path, requests: &Requests, held: &Held) {
     let current = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -843,8 +857,15 @@ fn ask_rename(parent: &adw::ActionRow, path: &Path, requests: &Requests) {
         problem,
         #[strong(rename_to = path)]
         path.to_owned(),
+        #[strong]
+        held,
         move |entry: &gtk::Entry| {
-            let result = renamed_path(&path, &entry.text());
+            let held = held
+                .borrow()
+                .as_ref()
+                .map(|held| held())
+                .unwrap_or_default();
+            let result = renamed_path(&path, &entry.text(), &held);
             let error = result.as_ref().err().map(|p| p.text());
             problem.set_visible(error.is_some());
             problem.set_label(error.as_deref().unwrap_or_default());

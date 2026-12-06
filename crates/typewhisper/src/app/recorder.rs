@@ -152,6 +152,12 @@ pub(super) fn start(app: &Rc<App>) {
         app,
         move |request| handle(&app, request)
     ));
+    page.connect_held(glib::clone!(
+        #[weak]
+        app,
+        #[upgrade_or_default]
+        move || files::paths(&app)
+    ));
     watch_folder(app);
     refresh_library(app);
     refresh_live(app);
@@ -714,7 +720,7 @@ fn play(app: &Rc<App>, path: PathBuf) {
 }
 
 fn rename(app: &App, path: &Path, name: &str) {
-    match recorder::rename(path, name) {
+    match recorder::rename(path, name, &files::paths(app)) {
         Ok(renamed) => {
             // The player reads the same file under its new name, and File
             // Transcription has it under that name too.
