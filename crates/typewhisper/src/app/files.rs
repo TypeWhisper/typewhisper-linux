@@ -1594,6 +1594,7 @@ mod tests {
             size_bytes: 0,
             installed: true,
             languages: Default::default(),
+            streams: false,
         };
         let mut files = Files::default();
         let spec = |files: &Files, version: &str, id: &str| Spec {
@@ -1641,6 +1642,7 @@ mod tests {
                 size_bytes: 0,
                 installed: false,
                 languages: Default::default(),
+                streams: false,
             },
             state: ModelState::Downloading(Some(0.5)),
             refused: None,
@@ -1690,6 +1692,7 @@ mod tests {
                 size_bytes: 0,
                 installed: true,
                 languages: Default::default(),
+                streams: false,
             },
             state: ModelState::NeedsKey,
             refused: None,
