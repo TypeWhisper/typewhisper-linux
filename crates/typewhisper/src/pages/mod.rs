@@ -7,6 +7,7 @@ pub mod dictation;
 pub mod dictionary;
 pub mod discover;
 pub mod engine;
+pub mod file_engine;
 pub mod file_transcription;
 pub mod general;
 pub mod history;
@@ -22,6 +23,7 @@ pub mod snippets;
 pub mod sound;
 pub mod spoken_language;
 pub mod statistics;
+pub mod watch_folder;
 pub mod workflows;
 
 use std::path::Path;

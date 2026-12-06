@@ -1,7 +1,7 @@
-//! File Transcription, as on macOS: audio and video files to transcribe with
-//! the engine of Dictation, each to copy or export, and Auto-Save. Files
-//! come from the file dialog, from dropping them on the page, or from the
-//! file manager's Open With.
+//! File Transcription, as on macOS: audio and video files to transcribe,
+//! each to copy or export, Auto-Save, the engine and the spoken language
+//! for files, and Watch Folder. Files come from the file dialog, from
+//! dropping them on the page, or from the file manager's Open With.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,10 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 
+use super::file_engine::FileEngineGroup;
+use super::watch_folder::WatchFolderGroup;
 use crate::file_queue::{Item, Queue, State};
+use crate::languages::{LanguageSelection, Task};
 use crate::transcript_export::Format;
 
 /// What the user asks of the page.
@@ -29,12 +32,40 @@ pub enum Request {
     ChooseFolder,
     ResetFolder,
     OpenDictation,
+    /// The engine for files, by ID; `None` for Dictation's.
+    ChooseEngine(Option<String>),
+    /// The model for files, by ID.
+    ChooseModel(String),
+    DownloadModel,
+    CancelDownload,
+    /// Lists the models of the files' engine again.
+    ListModels,
+    /// Files get a spoken language of their own, or follow Dictation's.
+    OwnLanguage(bool),
+    Language(LanguageSelection),
+    Task(Task),
+    ChooseWatchFolder,
+    ChooseOutputFolder,
+    ResetOutputFolder,
+    StartWatching,
+    StopWatching,
+    ClearHistory,
+    OpenTranscript(PathBuf),
+}
+
+/// Why Transcribe All cannot start.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Blocked {
+    /// Dictation's engine is not set up.
+    Dictation,
+    /// The files' own engine or model is not ready, for this reason.
+    Own(String),
 }
 
 /// What the page shows besides the files.
 pub struct View<'a> {
-    /// The engine of Dictation is set up, so a batch can start.
-    pub ready: bool,
+    /// Why a batch cannot start now; `None` when it can.
+    pub blocked: Option<Blocked>,
     /// A batch runs.
     pub running: bool,
     /// The folder Auto-Save writes to, when one is chosen.
@@ -43,9 +74,9 @@ pub struct View<'a> {
     pub flatpak: bool,
 }
 
-type Requests = Rc<RefCell<Option<Box<dyn Fn(Request)>>>>;
+pub(super) type Requests = Rc<RefCell<Option<Box<dyn Fn(Request)>>>>;
 
-fn send(requests: &Requests, request: Request) {
+pub(super) fn send(requests: &Requests, request: Request) {
     if let Some(requests) = requests.borrow().as_ref() {
         requests(request);
     }
@@ -68,7 +99,11 @@ pub struct FileTranscriptionPage {
     pub format: adw::ComboRow,
     folder: adw::ActionRow,
     reset_folder: gtk::Button,
+    pub engine: FileEngineGroup,
+    pub watch: WatchFolderGroup,
     not_ready: gtk::ListBox,
+    not_ready_row: adw::ActionRow,
+    open_dictation: gtk::Button,
     drop_zone: gtk::Box,
     list: gtk::ListBox,
     controls: gtk::Box,
@@ -242,11 +277,7 @@ impl FileTranscriptionPage {
         controls.append(&stop);
         controls.append(&clear);
 
-        let files = adw::PreferencesGroup::builder()
-            .description(tr(
-                "Transcribe All uses the engine, the model and the spoken language set on Dictation.",
-            ))
-            .build();
+        let files = adw::PreferencesGroup::new();
         files.add(&not_ready);
         files.add(&drop_zone);
         files.add(&list);
@@ -284,9 +315,15 @@ impl FileTranscriptionPage {
         saving.add(&format);
         saving.add(&folder);
 
+        let engine = FileEngineGroup::new(&requests);
+        let watch = WatchFolderGroup::new(&requests);
         let page = adw::PreferencesPage::new();
         page.add(&files);
+        page.add(&engine.group);
+        page.add(&engine.spoken_language.group);
         page.add(&saving);
+        page.add(&watch.group);
+        page.add(&watch.history_group);
 
         // The whole page takes dropped files.
         let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
@@ -348,7 +385,11 @@ impl FileTranscriptionPage {
             format,
             folder,
             reset_folder,
+            engine,
+            watch,
             not_ready,
+            not_ready_row,
+            open_dictation,
             drop_zone,
             list,
             controls,
@@ -406,7 +447,19 @@ impl FileTranscriptionPage {
         *self.rows.borrow_mut() = rows;
 
         let has_files = !items.is_empty();
-        self.not_ready.set_visible(!view.ready && !view.running);
+        self.not_ready
+            .set_visible(view.blocked.is_some() && !view.running);
+        match &view.blocked {
+            Some(Blocked::Own(why)) => {
+                self.not_ready_row.set_title(why);
+                self.open_dictation.set_visible(false);
+            }
+            _ => {
+                self.not_ready_row
+                    .set_title(&tr("Set up an engine on Dictation to transcribe files."));
+                self.open_dictation.set_visible(true);
+            }
+        }
         self.drop_zone.set_visible(!has_files);
         self.list.set_visible(has_files);
         self.controls.set_visible(has_files);
@@ -422,7 +475,7 @@ impl FileTranscriptionPage {
             .set_visible(queue.with_text().next().is_some());
         self.transcribe.set_visible(!view.running);
         self.transcribe
-            .set_sensitive(view.ready && queue.can_transcribe());
+            .set_sensitive(view.blocked.is_none() && queue.can_transcribe());
         self.stop.set_visible(view.running);
         self.clear.set_sensitive(!view.running);
 

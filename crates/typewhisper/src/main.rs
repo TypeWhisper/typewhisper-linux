@@ -47,6 +47,7 @@ mod status_menu;
 mod terminals;
 mod transcript_export;
 mod tray;
+mod watch_folder;
 mod waveform;
 mod window;
 

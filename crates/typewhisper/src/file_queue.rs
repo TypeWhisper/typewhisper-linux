@@ -1,10 +1,61 @@
 //! The files on File Transcription, as on macOS: each waits until Transcribe
 //! All, then loads, is transcribed and ends done, failed or cancelled.
+//!
+//! Files have an engine, a model and a spoken language of their own, as on
+//! macOS; where the user chose none, those of Dictation apply.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use tw_plugin_host::InstalledPlugin;
 use tw_plugin_protocol::Segment;
+
+use crate::engine_setup::{self, ModelInfo};
+
+/// The engine files use: the one chosen for them while it is offered, else
+/// Dictation's. A chosen engine that is not offered for now, as while its
+/// plugin is switched off or the managed settings refuse it, stays saved,
+/// as on macOS; so does every choice while the managed settings enforce
+/// Dictation's engine, which then applies to files too.
+#[derive(Debug)]
+pub enum EngineChoice<'a> {
+    /// Dictation's engine and model. `unavailable` names the chosen engine
+    /// that is not offered now.
+    Dictation { unavailable: Option<&'a str> },
+    /// An engine of the files' own, with a model of their own.
+    Own(&'a InstalledPlugin),
+}
+
+pub fn engine_choice<'a>(
+    offered: &'a [InstalledPlugin],
+    saved: Option<&'a str>,
+    enforced: bool,
+) -> EngineChoice<'a> {
+    let Some(saved) = saved.filter(|_| !enforced) else {
+        return EngineChoice::Dictation { unavailable: None };
+    };
+    match offered.iter().find(|e| e.manifest.id == saved) {
+        Some(engine) => EngineChoice::Own(engine),
+        None => EngineChoice::Dictation {
+            unavailable: Some(saved),
+        },
+    }
+}
+
+/// The model of `models` that files use with an engine of their own: the
+/// one saved for them, else the engine's `default` (Dictation's model when
+/// it is Dictation's engine, or a cloud engine's own), else the one
+/// Dictation would pick.
+pub fn model_choice(
+    models: &[ModelInfo],
+    saved: Option<&str>,
+    default: Option<&str>,
+) -> Option<usize> {
+    models
+        .iter()
+        .position(|m| Some(m.id.as_str()) == saved)
+        .or_else(|| engine_setup::pick_model(models, default))
+}
 
 /// The extensions the page takes: those of the macOS app, and the WebM,
 /// Matroska audio, Ogg audio and AIFF files that Linux desktops also have.
@@ -210,7 +261,79 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use tw_plugin_host::Origin;
+    use tw_plugin_protocol::SpokenLanguages;
+
     use super::*;
+
+    fn engine(id: &str) -> InstalledPlugin {
+        let manifest = json!({
+            "id": id, "name": id, "version": "0.1.0", "protocolVersion": 1,
+            "minHostVersion": "0.1.0", "executable": "bin/plugin",
+            "categories": ["transcription"], "locality": "local",
+            "architectures": ["x64", "arm64"]
+        });
+        InstalledPlugin {
+            manifest: serde_json::from_value(manifest).unwrap(),
+            dir: id.into(),
+            origin: Origin::Catalog,
+            incompatible: None,
+        }
+    }
+
+    fn model(id: &str, recommended: bool, installed: bool) -> ModelInfo {
+        ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            english_only: false,
+            recommended,
+            size_bytes: 1,
+            installed,
+            languages: SpokenLanguages::default(),
+        }
+    }
+
+    #[test]
+    fn files_use_their_own_engine_only_while_it_is_offered_and_not_enforced() {
+        let offered = [engine("parakeet"), engine("whisper")];
+        assert!(matches!(
+            engine_choice(&offered, None, false),
+            EngineChoice::Dictation { unavailable: None }
+        ));
+        match engine_choice(&offered, Some("whisper"), false) {
+            EngineChoice::Own(chosen) => assert_eq!(chosen.manifest.id, "whisper"),
+            other => panic!("not the own engine: {other:?}"),
+        }
+        // Switched off or refused: Dictation's, and the choice is named.
+        assert!(matches!(
+            engine_choice(&offered, Some("groq"), false),
+            EngineChoice::Dictation {
+                unavailable: Some("groq")
+            }
+        ));
+        // The managed settings set Dictation's engine for files too.
+        assert!(matches!(
+            engine_choice(&offered, Some("whisper"), true),
+            EngineChoice::Dictation { unavailable: None }
+        ));
+    }
+
+    #[test]
+    fn files_use_the_saved_model_else_the_engines_default() {
+        let models = [
+            model("tiny", false, true),
+            model("small", true, false),
+            model("base", false, true),
+        ];
+        assert_eq!(model_choice(&models, Some("base"), Some("tiny")), Some(2));
+        // A saved model the engine does not list: its default.
+        assert_eq!(model_choice(&models, Some("gone"), Some("tiny")), Some(0));
+        // Without either, the one Dictation would pick: an installed one
+        // before a recommended one to download.
+        assert_eq!(model_choice(&models, None, None), Some(0));
+        assert_eq!(model_choice(&[], Some("base"), None), None);
+    }
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
         names
