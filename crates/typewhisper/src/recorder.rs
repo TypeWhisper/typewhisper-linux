@@ -423,10 +423,17 @@ pub fn unfinished(marks: &Path) -> Vec<(String, PathBuf)> {
 /// samples: nothing or no more than the start of a header, as a recording's
 /// file has between its creation and its first samples. One with samples
 /// stays, as what it has can be played. Says whether the file was removed.
+/// Fails when the file's folder is not there: a network folder mounted
+/// after the app starts may still bring the file, so its mark should stay.
 pub fn remove_if_empty(path: &Path) -> io::Result<bool> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return match path.parent().map(std::fs::symlink_metadata) {
+                Some(Err(error)) => Err(error),
+                _ => Ok(false),
+            };
+        }
         Err(error) => return Err(error),
     };
     if !metadata.is_file() || metadata.len() > wav::HEADER_BYTES {
@@ -766,6 +773,11 @@ mod tests {
         assert!(unfinished(&marks).is_empty());
         // Nothing half-written is left among the marks.
         assert_eq!(std::fs::read_dir(&marks).unwrap().count(), 0);
+        // A file in a folder that is not there yet, as a network folder
+        // mounted later, fails, so that its mark stays for the next run.
+        let unmounted = dir.join("not-mounted").join("20261206 - Recording.wav");
+        let error = remove_if_empty(&unmounted).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]
