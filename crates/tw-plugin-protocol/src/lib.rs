@@ -85,13 +85,14 @@
 //!
 //! A model in `models` with `"streaming": true` takes audio while the user
 //! still speaks. The host then sends `transcription.begin` when the recording
-//! starts and the PCM frames as they come, and `transcription.end` after the
-//! last one, whose answer is the result as above. Until then the plugin may
-//! send the text it has so far:
+//! starts, with a `requestId` of the stream's own, and the PCM frames as they
+//! come, and `transcription.end` after the last one, whose answer is the
+//! result as above. Until then the plugin may send the text it has so far,
+//! with the stream's `requestId`:
 //!
 //! ```json
 //! {"jsonrpc": "2.0", "method": "transcription.partial",
-//!  "params": {"requestId": "dictation", "text": "Hello there, how"}}
+//!  "params": {"requestId": "dictation-7", "text": "Hello there, how"}}
 //! ```
 //!
 //! Each carries the whole text so far, so a host may skip some. A plugin

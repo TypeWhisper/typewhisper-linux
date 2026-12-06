@@ -497,7 +497,7 @@ pub struct PluginProcess {
     next_id: u64,
     /// The stream that is open, by the ticket `begin_stream` gave for it.
     /// Another stream or transcription closes it, as the plugin then drops it.
-    stream: Option<StreamTicket>,
+    stream: Option<stream::OpenStream>,
     limits: Limits,
     watchdog: Watchdog,
     /// The `capabilities` the plugin returned from `initialize`.
@@ -2185,7 +2185,7 @@ mod tests {
                     [
                         notification(
                             "transcription.partial",
-                            json!({"requestId": "dictation", "text": "Hello"}),
+                            json!({"requestId": "dictation-2", "text": "Hello"}),
                         ),
                         notification(
                             "transcription.partial",
@@ -2193,7 +2193,7 @@ mod tests {
                         ),
                         notification(
                             "transcription.partial",
-                            json!({"requestId": "dictation", "text": "Hello there"}),
+                            json!({"requestId": "dictation-2", "text": "Hello there"}),
                         ),
                     ]
                     .concat(),
@@ -2278,7 +2278,7 @@ sleep 0.5",
                     "interrupted.frame",
                     notification(
                         "transcription.interrupted",
-                        json!({"requestId": "dictation", "message": "Connection reset"}),
+                        json!({"requestId": "dictation-2", "message": "Connection reset"}),
                     ),
                 ),
             ],
@@ -2334,7 +2334,7 @@ exec cat > input",
         drop(process);
         let cancel = &requests(&plugin)[2];
         assert_eq!(cancel["method"], "transcription.cancel");
-        assert_eq!(cancel["params"], json!({"requestId": "dictation"}));
+        assert_eq!(cancel["params"], json!({"requestId": "dictation-2"}));
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -2386,6 +2386,61 @@ exec cat > input",
                 "shutdown"
             ]
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn keeps_what_a_new_stream_reports_before_it_opened() {
+        let root = temp_root("stream-early");
+        let interrupted = |id: &str, message: &str| {
+            notification(
+                "transcription.interrupted",
+                json!({"requestId": id, "message": message}),
+            )
+        };
+        let plugin = fake_plugin(
+            &root,
+            "cat initialize.frame begin.frame begin2.frame
+sleep 5",
+            &[
+                ("initialize.frame", response(1, json!({}))),
+                ("begin.frame", response(2, json!({}))),
+                // The replaced stream's last words, and the new stream, whose
+                // service dropped it as soon as it opened, before the answer.
+                (
+                    "begin2.frame",
+                    [
+                        interrupted("dictation-2", "Old stream"),
+                        notification(
+                            "transcription.partial",
+                            json!({"requestId": "dictation-2", "text": "Old text"}),
+                        ),
+                        interrupted("dictation-3", "Connection closed"),
+                        response(3, json!({})),
+                    ]
+                    .concat(),
+                ),
+            ],
+        );
+        let (mut process, _) = start_fake(&plugin, &root, FAST).unwrap();
+        let options = TranscriptionOptions::default();
+        let old = process.begin_stream(&options).unwrap();
+        let new = process.begin_stream(&options).unwrap();
+        assert!(process.stream_events(old, &mut |_| {}).is_err());
+        let mut events = Vec::new();
+        process
+            .stream_events(new, &mut |event| events.push(event))
+            .unwrap();
+        assert_eq!(
+            events,
+            [StreamEvent::Interrupted("Connection closed".into())]
+        );
+        // Once.
+        process
+            .stream_events(new, &mut |event| events.push(event))
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        drop(process);
         let _ = std::fs::remove_dir_all(root);
     }
 

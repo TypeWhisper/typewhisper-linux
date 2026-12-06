@@ -6,11 +6,12 @@
 //! of them at a time and other work on the plugin, such as listing models for
 //! the settings, still gets through during a long dictation.
 //!
-//! Every stream has the same request ID, so a plugin knows only the newest
-//! one. Each call after the start names its stream by the ticket the start
-//! gave, and one whose stream another stream or transcription has replaced
-//! reaches the plugin no more: its audio would go to the newer stream, and its
-//! cancel would drop it.
+//! A plugin keeps only the newest stream. Each call after the start names its
+//! stream by the ticket the start gave, and one whose stream another stream or
+//! transcription has replaced reaches the plugin no more: its audio would go
+//! to the newer stream, and its cancel would drop it. Each stream has a
+//! request ID of its own, so that what a replaced stream still reports is no
+//! news for the stream that replaced it.
 
 use std::io;
 use std::os::fd::AsRawFd;
@@ -23,8 +24,6 @@ use tw_plugin_protocol::{
 
 use super::{Limit, PluginError, PluginProcess};
 
-/// The request ID of the stream, as of every dictation.
-const REQUEST_ID: &str = "dictation";
 /// Audio goes out in frames of 100 ms, as in a transcription after the fact.
 const FRAME_SAMPLES: usize = 1600;
 
@@ -38,9 +37,10 @@ pub enum StreamEvent {
 }
 
 impl StreamEvent {
-    /// The event a notification of the stream carries, if any.
-    fn from_notification(method: &str, params: &Value) -> Option<Self> {
-        if params["requestId"].as_str() != Some(REQUEST_ID) {
+    /// The event a notification of the stream with `request_id` carries, if
+    /// any.
+    fn from_notification(method: &str, params: &Value, request_id: &str) -> Option<Self> {
+        if params["requestId"].as_str() != Some(request_id) {
             return None;
         }
         let text = params["text"].as_str();
@@ -58,6 +58,23 @@ impl StreamEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamTicket(u64);
 
+impl StreamTicket {
+    /// The stream's request ID in the plugin.
+    fn request_id(self) -> String {
+        format!("dictation-{}", self.0)
+    }
+}
+
+/// The stream that is open in a plugin.
+#[derive(Debug)]
+pub(super) struct OpenStream {
+    ticket: StreamTicket,
+    /// What the plugin reported for the stream before it answered
+    /// `transcription.begin`, as for a service that dropped the stream as
+    /// soon as it opened.
+    early: Vec<StreamEvent>,
+}
+
 impl PluginProcess {
     /// Opens a stream with the loaded model, which must say it streams. It
     /// replaces any stream that was open.
@@ -66,18 +83,29 @@ impl PluginProcess {
         options: &TranscriptionOptions,
     ) -> Result<StreamTicket, PluginError> {
         let limit = Limit::Total(self.limits.quick);
+        // The ID of the request that opens the stream, which is unique for
+        // the process.
+        let ticket = StreamTicket(self.next_id + 1);
+        let request_id = ticket.request_id();
         let mut begin = serde_json::to_value(options).map_err(io::Error::from)?;
-        begin["requestId"] = json!(REQUEST_ID);
+        begin["requestId"] = json!(request_id);
         // The plugin drops the open stream, whether or not the new one opens.
         self.stream = None;
+        let mut early = Vec::new();
         self.within("transcription", limit, |process| {
             process
-                .request("transcription.begin", begin, limit, &mut |_, _| {})
+                .request(
+                    "transcription.begin",
+                    begin,
+                    limit,
+                    &mut |method, params| {
+                        early.extend(StreamEvent::from_notification(method, params, &request_id));
+                    },
+                )
                 .map(drop)
         })?;
-        // The request's ID is unique for the process.
-        let ticket = StreamTicket(self.next_id);
-        self.stream = Some(ticket);
+        debug_assert_eq!(self.next_id, ticket.0);
+        self.stream = Some(OpenStream { ticket, early });
         Ok(ticket)
     }
 
@@ -87,7 +115,7 @@ impl PluginProcess {
         ticket: StreamTicket,
         samples: &[f32],
     ) -> Result<(), PluginError> {
-        self.still_open(ticket)?;
+        self.open_stream(ticket)?;
         // A plugin that stops reading fills the pipe, and the write blocks.
         let limit = Limit::Total(self.limits.quick);
         self.within("transcription", limit, |process| {
@@ -105,7 +133,10 @@ impl PluginProcess {
         ticket: StreamTicket,
         on_event: &mut dyn FnMut(StreamEvent),
     ) -> Result<(), PluginError> {
-        self.still_open(ticket)?;
+        std::mem::take(&mut self.open_stream(ticket)?.early)
+            .into_iter()
+            .for_each(&mut *on_event);
+        let request_id = ticket.request_id();
         let limit = Limit::Total(self.limits.quick);
         self.within("transcription", limit, |process| {
             while process.has_output()? {
@@ -121,7 +152,9 @@ impl PluginProcess {
                     Some(Frame::Json(message)) => {
                         let method = message["method"].as_str().unwrap_or_default();
                         let params = message.get("params").unwrap_or(&Value::Null);
-                        if let Some(event) = StreamEvent::from_notification(method, params) {
+                        if let Some(event) =
+                            StreamEvent::from_notification(method, params, &request_id)
+                        {
                             on_event(event);
                         }
                     }
@@ -139,16 +172,20 @@ impl PluginProcess {
         samples: usize,
         on_event: &mut dyn FnMut(StreamEvent),
     ) -> Result<Value, PluginError> {
-        self.still_open(ticket)?;
+        std::mem::take(&mut self.open_stream(ticket)?.early)
+            .into_iter()
+            .for_each(&mut *on_event);
         self.stream = None;
+        let request_id = ticket.request_id();
         let limit = Limit::Total(self.limits.transcription(samples));
         self.within("transcription", limit, |process| {
             process.request(
                 "transcription.end",
-                json!({"requestId": REQUEST_ID}),
+                json!({"requestId": request_id}),
                 limit,
                 &mut |method, params| {
-                    if let Some(event) = StreamEvent::from_notification(method, params) {
+                    if let Some(event) = StreamEvent::from_notification(method, params, &request_id)
+                    {
                         on_event(event);
                     }
                 },
@@ -160,13 +197,13 @@ impl PluginProcess {
     /// it. A plugin that does not know the request has nothing open that
     /// would need it.
     pub fn cancel_stream(&mut self, ticket: StreamTicket) -> Result<(), PluginError> {
-        if self.stream != Some(ticket) {
+        if self.open_stream(ticket).is_err() {
             return Ok(());
         }
         self.stream = None;
         match self.call(
             TRANSCRIPTION_CANCEL,
-            json!({"requestId": REQUEST_ID}),
+            json!({"requestId": ticket.request_id()}),
             &mut |_, _| {},
         ) {
             Ok(_) | Err(PluginError::Plugin { .. }) => Ok(()),
@@ -174,14 +211,14 @@ impl PluginProcess {
         }
     }
 
-    /// Refuses a call for a stream that another one has replaced.
-    fn still_open(&self, ticket: StreamTicket) -> Result<(), PluginError> {
-        if self.stream == Some(ticket) {
-            Ok(())
-        } else {
-            Err(PluginError::Protocol(
+    /// The stream `ticket` names; an error for one that another stream or
+    /// transcription has replaced.
+    fn open_stream(&mut self, ticket: StreamTicket) -> Result<&mut OpenStream, PluginError> {
+        match self.stream.as_mut() {
+            Some(open) if open.ticket == ticket => Ok(open),
+            _ => Err(PluginError::Protocol(
                 "another transcription replaced the stream".into(),
-            ))
+            )),
         }
     }
 
@@ -218,23 +255,26 @@ mod tests {
 
     #[test]
     fn takes_only_the_events_of_the_stream() {
-        let partial = json!({"requestId": "dictation", "text": "Hello"});
+        let ours = StreamTicket(7).request_id();
+        let partial = json!({"requestId": ours, "text": "Hello"});
         assert_eq!(
-            StreamEvent::from_notification(TRANSCRIPTION_PARTIAL, &partial),
+            StreamEvent::from_notification(TRANSCRIPTION_PARTIAL, &partial, &ours),
             Some(StreamEvent::Partial("Hello".into()))
         );
-        let other = json!({"requestId": "file", "text": "Hello"});
+        for other in ["file", "dictation", "dictation-6"] {
+            let other = json!({"requestId": other, "text": "Hello"});
+            assert_eq!(
+                StreamEvent::from_notification(TRANSCRIPTION_PARTIAL, &other, &ours),
+                None
+            );
+        }
+        let interrupted = json!({"requestId": ours, "message": "closed"});
         assert_eq!(
-            StreamEvent::from_notification(TRANSCRIPTION_PARTIAL, &other),
-            None
-        );
-        let interrupted = json!({"requestId": "dictation", "message": "closed"});
-        assert_eq!(
-            StreamEvent::from_notification(TRANSCRIPTION_INTERRUPTED, &interrupted),
+            StreamEvent::from_notification(TRANSCRIPTION_INTERRUPTED, &interrupted, &ours),
             Some(StreamEvent::Interrupted("closed".into()))
         );
         assert_eq!(
-            StreamEvent::from_notification("download.progress", &partial),
+            StreamEvent::from_notification("download.progress", &partial, &ours),
             None
         );
     }
