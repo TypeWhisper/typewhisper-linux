@@ -128,13 +128,26 @@ impl Tracker {
     /// them, as the local preview transcribes them, and returns the text to
     /// show, or `None` when there is nothing new to show. The text so far
     /// stays up to the window's first words, and after them the window's
-    /// text takes over: it is the newer transcription of what follows.
+    /// text takes over: it is the newer transcription of what follows. The
+    /// window never covers the start of the recording, so it never replaces
+    /// the text so far as a whole.
     pub(super) fn window_text(&mut self, text: &str) -> Option<String> {
         let text = text.trim();
         if text.is_empty() {
             return None;
         }
-        let joined = join_window(&self.shown, text).unwrap_or_else(|| stabilize(&self.shown, text));
+        let joined = join_window(&self.shown, text)
+            .or_else(|| realign_window(&self.shown, text))
+            .unwrap_or_else(|| {
+                let stable = stabilize(&self.shown, text);
+                // Taken for a correction of the whole text: the text so far
+                // stays until a later window finds its place.
+                if stable.starts_with(self.shown.trim()) {
+                    stable
+                } else {
+                    self.shown.clone()
+                }
+            });
         self.show(text, joined)
     }
 
@@ -177,13 +190,51 @@ impl Tracker {
     }
 }
 
-/// Whether `stable` only adds words to `shown`.
+/// Whether `stable` only adds words to `shown`. In a script written without
+/// spaces, as Chinese, each character counts as a word, so that text added
+/// there counts too.
 fn only_adds_words(shown: &str, stable: &str) -> bool {
     let (shown, stable) = (shown.trim(), stable.trim());
-    if stable.is_empty() || words(stable).len() <= words(shown).len() {
+    if stable.is_empty() || word_count(stable) <= word_count(shown) {
         return false;
     }
     shown.is_empty() || stable.starts_with(shown)
+}
+
+/// The words of `text`, see [`words`], with each character of a script
+/// written without spaces as a word of its own.
+fn word_count(text: &str) -> usize {
+    let (mut count, mut in_word) = (0, false);
+    for character in text.chars() {
+        if unspaced(character) {
+            count += 1;
+            in_word = false;
+        } else if character.is_alphanumeric() || character == '\'' {
+            if !in_word {
+                count += 1;
+            }
+            in_word = true;
+        } else {
+            in_word = false;
+        }
+    }
+    count
+}
+
+/// A letter of a script written without spaces between its words: Chinese,
+/// Japanese, Thai, Lao, Khmer and Burmese.
+fn unspaced(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0e00}'..='\u{0eff}'
+            | '\u{1000}'..='\u{109f}'
+            | '\u{1780}'..='\u{17ff}'
+            | '\u{3040}'..='\u{30ff}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{3134f}'
+    )
 }
 
 /// Keeps `confirmed` and adds only what is new in `new`, as the macOS app's
@@ -511,6 +562,67 @@ fn join_window(shown: &str, window: &str) -> Option<String> {
         return Some(append(kept, taken));
     }
     None
+}
+
+/// As [`join_window`], for a window whose first words the engine heard
+/// differently this time, as "a" for "the": the window's words and the end
+/// of the text so far are lined up by the words both have in the same
+/// order. Most of the window's words must be there, from one of its first
+/// words on, so that the place is sure. The text so far stays up to the
+/// first word they share, as it has it, and the window takes over after it.
+fn realign_window(shown: &str, window: &str) -> Option<String> {
+    let (old, new) = (words(shown), words(window));
+    // No further back than join_window lets a window replace.
+    let reach = old.len().min(new.len() * 3 / 2 + 2);
+    let from = old.len() - reach;
+    let pairs = aligned(&new, &old[from..]);
+    let (first, second) = (pairs.first()?, pairs.get(1)?);
+    let enough = pairs.len() >= WINDOW_ANCHOR && pairs.len() * 5 >= new.len() * 3;
+    // The first shared words follow each other closely on both sides,
+    // rather than a common word far back.
+    let close =
+        second.0 - first.0 <= WINDOW_SKIPPED + 1 && second.1 - first.1 <= WINDOW_SKIPPED + 1;
+    if !enough || !close || first.0 > WINDOW_SKIPPED {
+        return None;
+    }
+    let (kept, taken) = (
+        &shown[..old[from + first.1].end],
+        &window[new[first.0].end..],
+    );
+    Some(append(kept, taken))
+}
+
+/// The words `a` and `b` share in the same order, as many as possible, by
+/// their places in each; where several places in `b` would do, the later
+/// ones.
+fn aligned(a: &[Word], b: &[Word]) -> Vec<(usize, usize)> {
+    let same = |i: usize, j: usize| words_match(&a[i].folded, &b[j].folded);
+    // longest[i][j]: how many words a[i..] and b[j..] share.
+    let mut longest = vec![vec![0_usize; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            let skipped = longest[i + 1][j].max(longest[i][j + 1]);
+            longest[i][j] = if same(i, j) {
+                skipped.max(longest[i + 1][j + 1] + 1)
+            } else {
+                skipped
+            };
+        }
+    }
+    let (mut pairs, mut i, mut j) = (Vec::new(), 0, 0);
+    while i < a.len() && j < b.len() {
+        if longest[i][j + 1] == longest[i][j] {
+            // A later place in `b` does as well.
+            j += 1;
+        } else if same(i, j) && longest[i][j] == longest[i + 1][j + 1] + 1 {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else {
+            i += 1;
+        }
+    }
+    pairs
 }
 
 /// `confirmed` with `tail` after it, without repeating a punctuation mark
@@ -847,6 +959,70 @@ mod tests {
             join_window(shown, "ten eleven twelve thirteen").as_deref(),
             Some("one two three four five six seven eight nine ten eleven twelve thirteen")
         );
+    }
+
+    #[test]
+    fn a_window_heard_differently_at_its_start_keeps_the_text_before_it() {
+        let mut tracker = Tracker::default();
+        let first = "Please remember to send the final report to Alice before lunch today.";
+        tracker.text(first, false);
+        // "a" for "the": none of its first words in a row are in the text.
+        let window = "to send a final report to Alice before lunch today.";
+        assert_eq!(join_window(first, window), None);
+        assert_eq!(
+            tracker.window_text(window).as_deref(),
+            Some("Please remember to send a final report to Alice before lunch today.")
+        );
+    }
+
+    #[test]
+    fn a_window_that_looks_like_a_correction_keeps_the_start() {
+        let mut tracker = Tracker::default();
+        let first = "Alpha beta one two three four five six seven eight nine ten.";
+        tracker.text(first, false);
+        // Its first three words are new, and the rest is all the text after
+        // the first two words: a correction of the whole text for
+        // stabilize, which would drop "Alpha beta".
+        let window = "Lorem ipsum dolor one two three four five six seven eight nine ten.";
+        assert_eq!(stabilize(first, window), window);
+        assert_eq!(tracker.window_text(window), None);
+        assert_eq!(tracker.shown(), first);
+        // A later window that joins it goes on from there.
+        assert_eq!(
+            tracker
+                .window_text("eight nine ten eleven twelve.")
+                .as_deref(),
+            Some("Alpha beta one two three four five six seven eight nine ten eleven twelve.")
+        );
+    }
+
+    #[test]
+    fn a_common_word_far_back_does_not_place_a_window() {
+        // The window shares only "the" and "and" with the text so far.
+        let shown = "I bought the paint and then we went home after dinner yesterday.";
+        assert_eq!(
+            realign_window(shown, "the sky turned dark and it rained."),
+            None
+        );
+    }
+
+    #[test]
+    fn silence_holds_back_text_added_without_spaces() {
+        // Chinese has no spaces: each character counts as a word.
+        let tracker = stream(&[speech(1.0), quiet(2.0)], &["你好", "你好世界"]);
+        assert_eq!(tracker.shown(), "你好");
+        // A punctuation mark still shows.
+        let tracker = stream(&[speech(1.0), quiet(2.0)], &["你好", "你好。"]);
+        assert_eq!(tracker.shown(), "你好。");
+        // While the user speaks, the text grows.
+        let tracker = stream(&[speech(1.0), speech(2.0)], &["你好", "你好世界"]);
+        assert_eq!(tracker.shown(), "你好世界");
+        // With spaces, as before: a word that grows still shows.
+        let tracker = stream(&[speech(1.0), quiet(2.0)], &["hello wor", "hello world"]);
+        assert_eq!(tracker.shown(), "hello world");
+        let tracker = stream(&[speech(1.0), quiet(2.0)], &["hello", "hello world"]);
+        assert_eq!(tracker.shown(), "hello");
+        assert_eq!(word_count("Hello 你好 world's"), 4);
     }
 
     #[test]
