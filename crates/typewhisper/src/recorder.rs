@@ -192,36 +192,89 @@ fn same_file(path: &Path, other: &Path) -> bool {
     }
 }
 
+/// A rename that failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameFailed {
+    pub error: String,
+    /// Where the recording went when it could neither take the new name nor
+    /// get its own back.
+    pub moved_to: Option<PathBuf>,
+}
+
+impl RenameFailed {
+    fn new(error: String) -> Self {
+        Self {
+            error,
+            moved_to: None,
+        }
+    }
+}
+
 /// Renames the recording at `path` to `name`, never over another file nor
 /// to a name in `held`, see [`renamed_path`].
-pub fn rename(path: &Path, name: &str, held: &[PathBuf]) -> Result<PathBuf, String> {
+pub fn rename(path: &Path, name: &str, held: &[PathBuf]) -> Result<PathBuf, RenameFailed> {
     let target = match renamed_path(path, name, held) {
         Ok(Some(target)) => target,
         Ok(None) => return Ok(path.to_owned()),
-        Err(problem) => return Err(problem.text()),
-    };
-    let text = |error: io::Error| match error.kind() {
-        io::ErrorKind::AlreadyExists => NameProblem::Taken.text(),
-        _ => error.to_string(),
+        Err(problem) => return Err(RenameFailed::new(problem.text())),
     };
     if !same_file(path, &target) {
-        return move_new(path, &target).map(|()| target).map_err(text);
+        return move_new(path, &target)
+            .map(|()| target)
+            .map_err(|error| RenameFailed::new(text(&error)));
     }
-    // Only the case changes, on a file system that ignores it. A rename to
-    // a name that it takes for the file itself leaves the file as it is, so
-    // the recording goes through a name of its own first.
+    recase(path, &target, held, || {})
+}
+
+/// What a failed move says.
+fn text(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => NameProblem::Taken.text(),
+        _ => error.to_string(),
+    }
+}
+
+/// Renames the recording at `path` to `target`, which differs only in case,
+/// on a file system that ignores it. A rename to a name that it takes for
+/// the file itself leaves the file as it is, so the recording goes through
+/// a name of its own first. Should another file take both names meanwhile,
+/// the recording goes to a free name next to them, see [`keep_visible`].
+/// `meanwhile` runs between the moves, for the tests.
+fn recase(
+    path: &Path,
+    target: &Path,
+    held: &[PathBuf],
+    meanwhile: impl FnOnce(),
+) -> Result<PathBuf, RenameFailed> {
     let step = path.with_file_name(format!(
         ".{}.renaming",
         path.file_name().unwrap_or_default().to_string_lossy()
     ));
-    move_new(path, &step).map_err(text)?;
-    match move_new(&step, &target) {
-        Ok(()) => Ok(target),
-        Err(error) => {
-            let _ = move_new(&step, path);
-            Err(text(error))
-        }
+    move_new(path, &step).map_err(|error| RenameFailed::new(text(&error)))?;
+    meanwhile();
+    let Err(error) = move_new(&step, target) else {
+        return Ok(target.to_owned());
+    };
+    let mut failed = RenameFailed::new(text(&error));
+    if move_new(&step, path).is_err() {
+        failed.moved_to = Some(keep_visible(&step, path, held).unwrap_or(step));
     }
+    Err(failed)
+}
+
+/// Moves the recording at `from`, whose name `path` was taken, to the first
+/// free name of `path` with a number, as `Call 2.wav`, so that the list
+/// shows it. `None` when no such name could be taken.
+fn keep_visible(from: &Path, path: &Path, held: &[PathBuf]) -> Option<PathBuf> {
+    let stem = stem(path);
+    let extension = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..1000)
+        .map(|n| path.with_file_name(format!("{stem} {n}{extension}")))
+        .filter(|candidate| !held.contains(candidate))
+        .find(|candidate| move_new(from, candidate).is_ok())
 }
 
 /// Moves the file at `from` to `to`, unless something is there: at once
@@ -393,7 +446,10 @@ mod tests {
         std::fs::write(&call, b"one").unwrap();
         std::fs::write(dir.join("call.wav"), b"two").unwrap();
         assert_eq!(renamed_path(&call, "call", &[]), Err(NameProblem::Taken));
-        assert_eq!(rename(&call, "call", &[]), Err(NameProblem::Taken.text()));
+        assert_eq!(
+            rename(&call, "call", &[]),
+            Err(RenameFailed::new(NameProblem::Taken.text()))
+        );
         assert_eq!(std::fs::read(&call).unwrap(), b"one");
         assert_eq!(std::fs::read(dir.join("call.wav")).unwrap(), b"two");
         // A link of that name is another file too.
@@ -409,7 +465,10 @@ mod tests {
         std::fs::write(&path, b"b").unwrap();
         let held = [dir.join("a.wav"), path.clone()];
         assert_eq!(renamed_path(&path, "a", &held), Err(NameProblem::Taken));
-        assert_eq!(rename(&path, "a", &held), Err(NameProblem::Taken.text()));
+        assert_eq!(
+            rename(&path, "a", &held),
+            Err(RenameFailed::new(NameProblem::Taken.text()))
+        );
         assert_eq!(std::fs::read(&path).unwrap(), b"b");
         // Its own name stays free.
         assert_eq!(renamed_path(&path, "b", &held), Ok(None));
@@ -432,6 +491,47 @@ mod tests {
         let _ = rename(&path, "Take", &[]);
         assert_eq!(std::fs::read(dir.join("Take.wav")).unwrap(), b"take");
         assert!(!dir.join(".take.wav.renaming").exists());
+    }
+
+    #[test]
+    fn a_recording_whose_names_were_both_taken_stays_visible() {
+        // Only the case changes; between the moves another file takes the
+        // new name and the old one. A second name of the same file stands
+        // in for a file system that ignores case, as above.
+        let dir = folder("both");
+        let path = dir.join("call.wav");
+        std::fs::write(&path, b"take").unwrap();
+        let target = dir.join("Call.wav");
+        std::fs::hard_link(&path, &target).unwrap();
+        let held = [dir.join("call 2.wav")];
+        let failed = recase(&path, &target, &held, || {
+            std::fs::write(&path, b"other").unwrap();
+        })
+        .unwrap_err();
+        assert_eq!(failed.error, NameProblem::Taken.text());
+        // Not over the other file, nor to a name File Transcription holds.
+        let kept = dir.join("call 3.wav");
+        assert_eq!(failed.moved_to, Some(kept.clone()));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"take");
+        assert_eq!(std::fs::read(&path).unwrap(), b"other");
+        assert!(!dir.join(".call.wav.renaming").exists());
+        assert_eq!(
+            list(&dir)
+                .unwrap()
+                .iter()
+                .filter(|e| e.name == "call 3")
+                .count(),
+            1
+        );
+        // When only the new name is taken, the recording gets its own back.
+        let dir = folder("back");
+        let path = dir.join("call.wav");
+        std::fs::write(&path, b"take").unwrap();
+        let target = dir.join("Call.wav");
+        std::fs::hard_link(&path, &target).unwrap();
+        let failed = recase(&path, &target, &[], || {}).unwrap_err();
+        assert_eq!(failed.moved_to, None);
+        assert_eq!(std::fs::read(&path).unwrap(), b"take");
     }
 
     #[test]

@@ -92,6 +92,10 @@ msgstr "録音ファイルに 1 分間書き込めなかったため、録音を
 msgid "Nothing was recorded."
 msgstr "何も録音されませんでした。"
 
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording's file was moved or deleted while it was recorded, so TypeWhisper cannot tell where it is."
+msgstr "録音中に録音ファイルが移動または削除されたため、TypeWhisper はその場所を特定できません。"
+
 #: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
 msgstr "キャンセル済み"
@@ -315,6 +319,10 @@ msgstr "OK"
 msgid "Restart TypeWhisper once the dictation is done."
 msgstr "ディクテーションが終わってから TypeWhisper を再起動してください。"
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "Restart TypeWhisper once the recording is stopped and saved."
+msgstr "録音を停止して保存してから TypeWhisper を再起動してください。"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
@@ -349,6 +357,10 @@ msgstr "データを書き出せませんでした: {error}"
 #: crates/typewhisper/src/app/backup.rs
 msgid "Delete the data once the dictation and plugin installs are done."
 msgstr "音声入力とプラグインのインストールが終わってからデータを削除してください。"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete the data once the recording is stopped and saved."
+msgstr "録音を停止して保存してからデータを削除してください。"
 
 #: crates/typewhisper/src/app/backup.rs
 msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
@@ -1112,6 +1124,11 @@ msgstr "システム標準"
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "{plugin} をアンインストールすると {packages} も削除されます。パッケージマネージャーで削除してください。"
+
+#. Leave {error} and {name} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be renamed and is now named “{name}”: {error}"
+msgstr "録音の名前を変更できず、現在の名前は「{name}」です: {error}"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/recorder.rs

@@ -92,6 +92,10 @@ msgstr "录音文件一分钟内无法写入，录音已停止。"
 msgid "Nothing was recorded."
 msgstr "未录制到任何内容。"
 
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording's file was moved or deleted while it was recorded, so TypeWhisper cannot tell where it is."
+msgstr "录音文件在录制过程中被移动或删除，因此 TypeWhisper 无法确定它的位置。"
+
 #: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
 msgstr "已取消"
@@ -315,6 +319,10 @@ msgstr "好"
 msgid "Restart TypeWhisper once the dictation is done."
 msgstr "请在听写完成后重启 TypeWhisper。"
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "Restart TypeWhisper once the recording is stopped and saved."
+msgstr "请在录音停止并保存后重启 TypeWhisper。"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
@@ -349,6 +357,10 @@ msgstr "无法导出数据：{error}"
 #: crates/typewhisper/src/app/backup.rs
 msgid "Delete the data once the dictation and plugin installs are done."
 msgstr "请在听写和插件安装完成后再删除数据。"
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete the data once the recording is stopped and saved."
+msgstr "请在录音停止并保存后再删除数据。"
 
 #: crates/typewhisper/src/app/backup.rs
 msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
@@ -1112,6 +1124,11 @@ msgstr "系统默认"
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "卸载 {plugin} 也会移除 {packages}。请使用软件包管理器将其移除。"
+
+#. Leave {error} and {name} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be renamed and is now named “{name}”: {error}"
+msgstr "无法重命名录音，现在它的名称是“{name}”：{error}"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/recorder.rs

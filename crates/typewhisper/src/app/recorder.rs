@@ -53,6 +53,12 @@ pub(super) struct Recorder {
     monitor: Option<(PathBuf, gio::FileMonitor)>,
     /// The list is read again once the folder is quiet.
     relist: Option<glib::SourceId>,
+    /// The folder whose list is being read on a worker thread, and which
+    /// read of the list that is.
+    reading: Option<(PathBuf, u64)>,
+    reads: u64,
+    /// The list is read again once that read is done.
+    read_again: bool,
     sessions: VecDeque<ApiSession>,
 }
 
@@ -75,7 +81,8 @@ struct Loaded {
 struct ApiSession {
     id: String,
     status: ApiStatus,
-    output_file: String,
+    /// The recording's file, until it failed or went to the Trash.
+    output_file: Option<PathBuf>,
     error: Option<String>,
 }
 
@@ -158,9 +165,15 @@ pub(super) fn start(app: &Rc<App>) {
         #[upgrade_or_default]
         move || files::paths(&app)
     ));
-    watch_folder(app);
     refresh_library(app);
     refresh_live(app);
+}
+
+/// Whether no recording runs or is being saved: the app may then quit at
+/// once, as Delete All Data does.
+pub(super) fn idle(app: &App) -> bool {
+    let recorder = app.recorder.borrow();
+    recorder.running.is_none() && recorder.saving.is_none()
 }
 
 /// Stops a recording that runs, so that its file is complete, at the quit,
@@ -248,7 +261,6 @@ fn handle(app: &Rc<App>, request: Request) {
                     &[("error", &error.to_string())],
                 ));
             }
-            watch_folder(app);
             refresh_library(app);
         }
         Request::OpenFolder => open_folder(app),
@@ -358,7 +370,7 @@ fn start_recording(
         recorder.sessions.push_back(ApiSession {
             id: id.clone(),
             status: ApiStatus::Recording,
-            output_file: path.to_string_lossy().into_owned(),
+            output_file: Some(path.clone()),
             error: None,
         });
         while recorder.sessions.len() > KEPT_SESSIONS {
@@ -388,17 +400,18 @@ fn stop_recording(app: &Rc<App>) {
         set_status(&mut recorder, &id, ApiStatus::Finalizing, None);
     }
     refresh_live(app);
+    // The worker starts now, so that a quit that comes before the main loop
+    // turns again finds the file being closed and waits for it.
+    let stopping = gio::spawn_blocking(move || {
+        let outcome = session.stop();
+        drop(closed);
+        outcome
+    });
     glib::spawn_future_local(glib::clone!(
         #[strong]
         app,
         async move {
-            let outcome = gio::spawn_blocking(move || {
-                let outcome = session.stop();
-                drop(closed);
-                outcome
-            })
-            .await
-            .unwrap_or_else(|_| Outcome {
+            let outcome = stopping.await.unwrap_or_else(|_| Outcome {
                 saved: None,
                 problem: Some(tr("The recorder stopped unexpectedly.")),
             });
@@ -426,6 +439,12 @@ fn saved(app: &Rc<App>, id: &str, outcome: Outcome) {
             ),
         };
         set_status(&mut recorder, id, status, error);
+        // Where the file is now, as it may have been renamed meanwhile; a
+        // recording without a file has none.
+        let file = outcome.saved.as_ref().map(|saved| saved.path.clone());
+        if let Some(session) = recorder.sessions.iter_mut().find(|s| s.id == id) {
+            session.output_file = file;
+        }
     }
     if let Some(problem) = &outcome.problem {
         app.notice(problem);
@@ -568,24 +587,69 @@ fn refresh_live(app: &App) {
     page.show_live(&live);
 }
 
-/// Reads the folder again and shows its recordings.
-fn refresh_library(app: &App) {
+/// Reads the folder again and shows its recordings. The folder is read on a
+/// worker thread, as one on a network share may not answer; a list that
+/// comes once the Recorder has another folder is dropped. A folder that
+/// answered is watched for changes.
+fn refresh_library(app: &Rc<App>) {
     let (folder, _) = folder(app);
-    let listed = recorder::list(&folder);
-    {
+    let read = {
         let mut recorder = app.recorder.borrow_mut();
-        match listed {
-            Ok(entries) => {
-                recorder.entries = entries;
-                recorder.list_error = None;
-            }
-            Err(error) => {
-                recorder.entries.clear();
-                recorder.list_error = Some(error.to_string());
+        if recorder
+            .reading
+            .as_ref()
+            .is_some_and(|(reading, _)| *reading == folder)
+        {
+            recorder.read_again = true;
+            return;
+        }
+        recorder.reads += 1;
+        recorder.reading = Some((folder.clone(), recorder.reads));
+        recorder.reads
+    };
+    let path = folder.clone();
+    let listing = gio::spawn_blocking(move || recorder::list(&path));
+    glib::spawn_future_local(glib::clone!(
+        #[strong]
+        app,
+        async move {
+            // A read that panicked, which `list` does not.
+            let listed = listing
+                .await
+                .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()));
+            let again = {
+                let mut recorder = app.recorder.borrow_mut();
+                if recorder.reading.as_ref() != Some(&(folder.clone(), read)) {
+                    // Another folder was chosen meanwhile.
+                    return;
+                }
+                recorder.reading = None;
+                if self::folder(&app).0 != folder {
+                    // The folder changed without a read of its own, as
+                    // through an imported settings backup.
+                    drop(recorder);
+                    refresh_library(&app);
+                    return;
+                }
+                match listed {
+                    Ok(entries) => {
+                        recorder.entries = entries;
+                        recorder.list_error = None;
+                    }
+                    Err(error) => {
+                        recorder.entries.clear();
+                        recorder.list_error = Some(error.to_string());
+                    }
+                }
+                std::mem::take(&mut recorder.read_again)
+            };
+            show_library(&app);
+            watch_folder(&app);
+            if again {
+                refresh_library(&app);
             }
         }
-    }
-    show_library(app);
+    ));
 }
 
 /// Shows the recordings as the folder was last read, with the one that is
@@ -721,23 +785,49 @@ fn play(app: &Rc<App>, path: PathBuf) {
 
 fn rename(app: &App, path: &Path, name: &str) {
     match recorder::rename(path, name, &files::paths(app)) {
-        Ok(renamed) => {
-            // The player reads the same file under its new name, and File
-            // Transcription has it under that name too.
-            if let Some(loaded) = app.recorder.borrow_mut().player.as_mut()
-                && loaded.path == path
-            {
-                loaded.path = renamed.clone();
+        Ok(renamed) => moved(app, path, &renamed),
+        Err(failed) => match failed.moved_to {
+            // It could not keep its name either and went to a free one.
+            Some(kept) => {
+                moved(app, path, &kept);
+                let name = kept
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                app.notice(&tr_with(
+                    "The recording could not be renamed and is now named “{name}”: {error}",
+                    &[("name", &name), ("error", &failed.error)],
+                ));
             }
-            if renamed != path {
-                files::renamed(app, path, &renamed);
+            None => app.notice(&tr_with(
+                "The recording could not be renamed: {error}",
+                &[("error", &failed.error)],
+            )),
+        },
+    }
+}
+
+/// The recording at `from` is at `to` now: the player reads the same file
+/// under its new name, File Transcription has it under that name, and so
+/// does its session of the local API.
+fn moved(app: &App, from: &Path, to: &Path) {
+    if to == from {
+        return;
+    }
+    {
+        let mut recorder = app.recorder.borrow_mut();
+        if let Some(loaded) = recorder.player.as_mut()
+            && loaded.path == from
+        {
+            loaded.path = to.to_owned();
+        }
+        for session in &mut recorder.sessions {
+            if session.output_file.as_deref() == Some(from) {
+                session.output_file = Some(to.to_owned());
             }
         }
-        Err(error) => app.notice(&tr_with(
-            "The recording could not be renamed: {error}",
-            &[("error", &error)],
-        )),
     }
+    files::renamed(app, from, to);
 }
 
 async fn trash(app: Rc<App>, path: PathBuf) {
@@ -751,11 +841,20 @@ async fn trash(app: Rc<App>, path: PathBuf) {
     let trashed = gio::File::for_path(&path)
         .trash_future(glib::Priority::DEFAULT)
         .await;
-    if let Err(error) = trashed {
-        app.notice(&tr_with(
+    match trashed {
+        // A later recording may take its name: the sessions of the local
+        // API no longer have a file.
+        Ok(()) => {
+            for session in &mut app.recorder.borrow_mut().sessions {
+                if session.output_file.as_deref() == Some(path.as_path()) {
+                    session.output_file = None;
+                }
+            }
+        }
+        Err(error) => app.notice(&tr_with(
             "The recording could not be moved to the Trash: {error}",
             &[("error", error.message())],
-        ));
+        )),
     }
     refresh_library(&app);
 }
@@ -827,7 +926,6 @@ async fn choose_folder(app: Rc<App>) {
             settings::RECORDER_FOLDER_PATH,
             &folder.to_string_lossy(),
         );
-        watch_folder(&app);
         refresh_library(&app);
     }
 }
@@ -923,7 +1021,15 @@ pub(super) fn api_session(app: &App, request: &ApiRequest) -> Response {
         &object(vec![
             ("id", json!(session.id)),
             ("status", json!(session.status.raw())),
-            ("output_file", json!(session.output_file)),
+            (
+                "output_file",
+                json!(
+                    session
+                        .output_file
+                        .as_ref()
+                        .map(|path| path.to_string_lossy())
+                ),
+            ),
             ("error", json!(session.error)),
         ]),
     )

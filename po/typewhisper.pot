@@ -92,6 +92,10 @@ msgstr ""
 msgid "Nothing was recorded."
 msgstr ""
 
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording's file was moved or deleted while it was recorded, so TypeWhisper cannot tell where it is."
+msgstr ""
+
 #: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
 msgstr ""
@@ -318,6 +322,10 @@ msgstr ""
 msgid "Restart TypeWhisper once the dictation is done."
 msgstr ""
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "Restart TypeWhisper once the recording is stopped and saved."
+msgstr ""
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
@@ -351,6 +359,10 @@ msgstr ""
 
 #: crates/typewhisper/src/app/backup.rs
 msgid "Delete the data once the dictation and plugin installs are done."
+msgstr ""
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete the data once the recording is stopped and saved."
 msgstr ""
 
 #: crates/typewhisper/src/app/backup.rs
@@ -1114,6 +1126,11 @@ msgstr ""
 #. Leave {packages} and {plugin} as it is.
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
+msgstr ""
+
+#. Leave {error} and {name} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be renamed and is now named “{name}”: {error}"
 msgstr ""
 
 #. Leave {error} as it is.

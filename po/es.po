@@ -92,6 +92,10 @@ msgstr "La grabación se detuvo porque no se pudo escribir su archivo durante un
 msgid "Nothing was recorded."
 msgstr "No se grabó nada."
 
+#: crates/tw-platform/src/recorder.rs
+msgid "The recording's file was moved or deleted while it was recorded, so TypeWhisper cannot tell where it is."
+msgstr "El archivo de la grabación se movió o se eliminó mientras se grababa, así que TypeWhisper no sabe dónde está."
+
 #: crates/tw-platform/src/shortcuts.rs crates/typewhisper/src/app/files/models.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app.rs crates/typewhisper/src/catalog/job.rs crates/typewhisper/src/pages/file_transcription.rs
 msgid "Cancelled"
 msgstr "Cancelado"
@@ -318,6 +322,10 @@ msgstr "Aceptar"
 msgid "Restart TypeWhisper once the dictation is done."
 msgstr "Reinicia TypeWhisper cuando termine el dictado."
 
+#: crates/typewhisper/src/app/backup.rs
+msgid "Restart TypeWhisper once the recording is stopped and saved."
+msgstr "Reinicia TypeWhisper cuando la grabación se haya detenido y guardado."
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app/discover.rs crates/typewhisper/src/app/general.rs
 msgid "TypeWhisper could not restart: {error}"
@@ -352,6 +360,10 @@ msgstr "No se pudieron exportar los datos: {error}"
 #: crates/typewhisper/src/app/backup.rs
 msgid "Delete the data once the dictation and plugin installs are done."
 msgstr "Elimina los datos cuando terminen el dictado y las instalaciones de plugins."
+
+#: crates/typewhisper/src/app/backup.rs
+msgid "Delete the data once the recording is stopped and saved."
+msgstr "Elimina los datos cuando la grabación se haya detenido y guardado."
 
 #: crates/typewhisper/src/app/backup.rs
 msgid "TypeWhisper first releases this computer's license activation, so you can use the license on another computer. Then it deletes its history and audio, dictionary, snippets, workflows, settings, plugins, downloaded and imported models, API keys and license keys on this computer and quits. Exported files, data on other devices and the shortcuts your desktop keeps stay untouched. This cannot be undone."
@@ -1115,6 +1127,11 @@ msgstr "Predeterminado del sistema"
 #: crates/typewhisper/src/app/packages.rs
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "Desinstalar {plugin} también eliminaría {packages}. Elimínalo con tu gestor de paquetes."
+
+#. Leave {error} and {name} as it is.
+#: crates/typewhisper/src/app/recorder.rs
+msgid "The recording could not be renamed and is now named “{name}”: {error}"
+msgstr "No se pudo cambiar el nombre de la grabación, que ahora se llama «{name}»: {error}"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/recorder.rs
