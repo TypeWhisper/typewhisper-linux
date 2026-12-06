@@ -8,8 +8,9 @@
 //! A worker thread talks to the plugin, holding its lock only for one short
 //! call at a time. It keeps the samples until the model is ready, so that a
 //! model that loads again for the dictation still gets all of them. A
-//! dictation that is cancelled stops its stream at once, and the stream of
-//! the next dictation on the same plugin is safe from its last calls.
+//! dictation that is cancelled, or whose audio the managed settings no
+//! longer allow to go out, stops its stream at once, and the stream of the
+//! next dictation on the same plugin is safe from its last calls.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,12 +39,15 @@ const SHOWN_WIDTH: usize = 200;
 /// The stream of the dictation that records.
 pub(super) struct Live {
     commands: mpsc::Sender<Command>,
+    /// The options the dictation asked for, before the managed settings.
+    asked: TranscriptionOptions,
     /// What the stream asked of the engine. A dictation whose options
     /// changed by the end goes to the engine again.
     options: TranscriptionOptions,
     events: Option<async_channel::Receiver<StreamEvent>>,
-    /// Set when the dictation was cancelled, so that the stream stops at
-    /// once, before the samples that still wait.
+    /// Set when the stream must stop at once, before the samples that still
+    /// wait: the dictation was cancelled, or the managed settings no longer
+    /// let its audio go out.
     stopped: Arc<AtomicBool>,
     finished: bool,
 }
@@ -70,7 +74,8 @@ impl Live {
         if !wanted || !app.current_model().is_some_and(|model| model.streams) {
             return None;
         }
-        let options = dictation_options(app, app.transcription_options().options).ok()?;
+        let asked = app.transcription_options().options;
+        let options = dictation_options(app, asked.clone()).ok()?;
         let (commands, received) = mpsc::channel();
         let (events, shown) = async_channel::unbounded();
         let stopped = Arc::new(AtomicBool::new(false));
@@ -88,6 +93,7 @@ impl Live {
         }
         Some(Self {
             commands,
+            asked,
             options,
             events: Some(shown),
             stopped,
@@ -104,9 +110,12 @@ impl Live {
     }
 
     /// Hands the plugin to the stream once the model is ready, and the text
-    /// to the indicator while dictation `run` lasts.
+    /// to the indicator while dictation `run` lasts. The managed settings
+    /// decide again once the model is known.
     pub(super) fn follow(&mut self, app: &Rc<App>, run: u64) {
         let commands = self.commands.clone();
+        let stopped = Arc::clone(&self.stopped);
+        let (asked, options) = (self.asked.clone(), self.options.clone());
         let weak = Rc::downgrade(app);
         glib::spawn_future_local(async move {
             loop {
@@ -120,7 +129,14 @@ impl Live {
                 let now = app.setup.borrow().dictation_plugin();
                 match now {
                     ForDictation::Ready { plugin, .. } => {
-                        let _ = commands.send(Command::Plugin(plugin));
+                        if allowed(&app, &asked, &options) {
+                            let _ = commands.send(Command::Plugin(plugin));
+                        } else {
+                            eprintln!(
+                                "typewhisper: the managed settings stopped the live transcription"
+                            );
+                            stop(&stopped, &commands);
+                        }
                         return;
                     }
                     ForDictation::Loading => {}
@@ -178,6 +194,9 @@ impl Live {
         if *options != self.options {
             return Err("the dictation's options changed".into());
         }
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err("the managed settings stopped the live transcription".into());
+        }
         self.finished = true;
         let (reply, result) = mpsc::channel();
         let finish = Command::Finish {
@@ -207,6 +226,34 @@ impl Drop for Live {
 fn stop(stopped: &AtomicBool, commands: &mpsc::Sender<Command>) {
     stopped.store(true, Ordering::SeqCst);
     let _ = commands.send(Command::Cancel);
+}
+
+/// Whether the managed settings still let the dictation's audio go out as
+/// the stream began, with the options it asked for.
+fn allowed(app: &App, asked: &TranscriptionOptions, options: &TranscriptionOptions) -> bool {
+    dictation_options(app, asked.clone()).is_ok_and(|now| now == *options)
+}
+
+/// Stops the stream of the dictation that records when the managed settings
+/// changed so that its audio may no longer go out as it began. They apply to
+/// a dictation that already runs: its own transcription refuses it at the
+/// end, as one without a stream.
+pub(super) fn recheck(app: &App) {
+    let refused = {
+        let state = app.state.borrow();
+        let Some(live) = state.recorder.as_ref().and_then(|r| r.live.as_ref()) else {
+            return;
+        };
+        if live.stopped.load(Ordering::SeqCst) || allowed(app, &live.asked, &live.options) {
+            return;
+        }
+        stop(&live.stopped, &live.commands);
+        true
+    };
+    if refused {
+        eprintln!("typewhisper: the managed settings stopped the live transcription");
+        app.live_text("");
+    }
 }
 
 /// The recorder's `tap`, which also hands each chunk to `live`.
@@ -594,7 +641,8 @@ mod tests {
         assert!(late.open.is_none());
         new.audio(&[0.5; 1600]);
         new.send(false);
-        // Once stopped, a stream sends nothing more.
+        // Once stopped, as when the managed settings refuse the engine, a
+        // stream sends nothing more.
         new.audio(&[0.75; 1600]);
         new.stopped.store(true, Ordering::SeqCst);
         new.send(true);
