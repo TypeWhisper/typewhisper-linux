@@ -2960,6 +2960,7 @@ impl server_profiles::Host for ServerHost {
                 tw_openai_compatible::PLUGIN_ID.to_owned(),
             ));
             language_model::settings_changed(&app, tw_openai_compatible::PLUGIN_ID);
+            files::settings_changed(&app, tw_openai_compatible::PLUGIN_ID);
         }
     }
 }
@@ -3356,6 +3357,7 @@ fn save_plugin_setting(app: &Rc<App>, plugin: &str, key: &str, value: Value) {
         Ok(()) => {
             app.request(Request::SettingsChanged(plugin.to_owned()));
             language_model::settings_changed(app, plugin);
+            files::settings_changed(app, plugin);
         }
         Err(error) => app.notice(&tr_with(
             "The setting could not be saved: {error}",
@@ -3913,6 +3915,7 @@ fn apply_setup(app: &Rc<App>, effects: Vec<Effect<Plugin>>) {
             Effect::KeySaved { engine, key } => {
                 // A plugin's language models are ready only with its key.
                 language_model::keys_changed(app, &engine);
+                files::settings_changed(app, &engine);
                 app.show_api_key(&engine, key.as_deref());
                 app.notice(&if key.is_some() {
                     tr("API key saved.")
@@ -3954,10 +3957,24 @@ async fn run_step(app: Rc<App>, generation: u64, step: Step<Plugin>) {
             engine,
             plugin,
             model,
-        } => Outcome::Downloaded(match app.restrictions().model_downloads() {
-            Some(refusal) => Err(CallError::Failed(refusal.text())),
-            None => download_model(&app, generation, &engine, plugin, model).await,
-        }),
+        } => {
+            // One model of an engine downloads at a time, see
+            // `files::download_refusal`.
+            let refusal = app
+                .restrictions()
+                .model_downloads()
+                .map(|refusal| refusal.text())
+                .or_else(|| files::download_refusal(&app, &engine));
+            let id = model.id.clone();
+            let downloaded = match refusal {
+                Some(text) => Err(CallError::Failed(text)),
+                None => download_model(&app, generation, &engine, plugin, model).await,
+            };
+            if downloaded.is_ok() {
+                files::model_downloaded(&app, &engine, &id);
+            }
+            Outcome::Downloaded(downloaded)
+        }
         Step::SaveKey { engine, key } => {
             Outcome::KeySaved(store_api_key(&app, &engine, key.as_deref()).await)
         }
@@ -3984,6 +4001,12 @@ async fn find_engines(app: &Rc<App>) -> Result<Found, String> {
     .await;
     let plugins = match searched {
         Ok((done, plugins)) => {
+            // A plugin installed, updated or removed again may list other
+            // models than File Transcription remembers, also at the same
+            // version, as a removal with data deletes its models.
+            for (change, _) in &done {
+                files::settings_changed(app, change.id());
+            }
             installer::applied(app, done);
             plugins?
         }

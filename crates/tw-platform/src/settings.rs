@@ -80,6 +80,29 @@ pub const FILE_TRANSCRIPTION_AUTO_SAVE_FORMAT: &str = "fileTranscriptionAutoSave
 /// `fileTranscriptionAutoSaveFolderBookmark` instead, which only a Mac can
 /// read.
 pub const FILE_TRANSCRIPTION_AUTO_SAVE_FOLDER: &str = "fileTranscriptionAutoSaveFolder";
+/// The ID of the engine File Transcription and Watch Folder use; missing
+/// means the engine of Dictation, with its model. The macOS key.
+pub const FILE_TRANSCRIPTION_ENGINE: &str = "fileTranscriptionEngine";
+/// The ID of the model of [`FILE_TRANSCRIPTION_ENGINE`]; missing means that
+/// engine's default. The macOS key.
+pub const FILE_TRANSCRIPTION_MODEL: &str = "fileTranscriptionModel";
+/// The spoken language of files, stored as [`SELECTED_LANGUAGE`] is;
+/// missing means the language and the task of Dictation. The macOS key.
+pub const FILE_TRANSCRIPTION_LANGUAGE: &str = "fileTranscriptionLanguage";
+/// The folder Watch Folder watches. macOS keeps a security-scoped bookmark
+/// under `watchFolderBookmark` instead, which only a Mac can read.
+pub const WATCH_FOLDER: &str = "watchFolderPath";
+/// The folder Watch Folder writes the transcripts to; missing means the
+/// watched folder. macOS keeps a bookmark under `watchFolderOutputBookmark`.
+pub const WATCH_FOLDER_OUTPUT: &str = "watchFolderOutputPath";
+/// The format Watch Folder writes, with the values of
+/// [`FILE_TRANSCRIPTION_AUTO_SAVE_FORMAT`]; `md` by default. The macOS key.
+pub const WATCH_FOLDER_OUTPUT_FORMAT: &str = "watchFolderOutputFormat";
+/// Delete a watched file once its transcript is written. Off by default. The
+/// macOS key.
+pub const WATCH_FOLDER_DELETE_SOURCE: &str = "watchFolderDeleteSource";
+/// Start watching when the app starts. Off by default. The macOS key.
+pub const WATCH_FOLDER_AUTO_START: &str = "watchFolderAutoStart";
 /// The Recorder records the microphone. On by default. The macOS key.
 pub const RECORDER_MIC_ENABLED: &str = "recorderMicEnabled";
 /// The Recorder records the system audio. Off by default. The macOS key.

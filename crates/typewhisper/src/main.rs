@@ -51,6 +51,7 @@ mod terminals;
 mod transcript_export;
 mod tray;
 mod user_data;
+mod watch_folder;
 mod waveform;
 mod window;
 

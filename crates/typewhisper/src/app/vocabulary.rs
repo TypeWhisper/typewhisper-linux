@@ -111,7 +111,12 @@ fn support(plugin: &InstalledPlugin, on: impl Fn(&str) -> bool) -> Support {
 /// The dictionary terms for the engine in use, or `None` when it takes
 /// none.
 pub fn terms_prompt(app: &App) -> Option<String> {
-    let engine = app.engine()?;
+    terms_prompt_for(app, &app.engine()?)
+}
+
+/// The dictionary terms for `engine`, such as the one files use, or `None`
+/// when it takes none.
+pub fn terms_prompt_for(app: &App, engine: &InstalledPlugin) -> Option<String> {
     let values = app.settings.borrow().plugin_values(&engine.manifest.id);
     let limit = engine
         .manifest
