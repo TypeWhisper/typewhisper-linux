@@ -156,8 +156,10 @@ struct Shared {
     /// The commands sent, and those the thread carried out.
     sent: u64,
     done: u64,
-    /// What the last Play or Pause asked for, until it is carried out.
+    /// What the last Play or Pause asked for, and its number among the
+    /// commands sent: it counts until `done` gets there.
     wanted: Option<bool>,
+    wanted_at: u64,
     /// The caller let the player go: the thread does nothing more with it.
     closed: bool,
 }
@@ -201,6 +203,7 @@ impl Playback {
         shared.sent += 1;
         if wanted.is_some() {
             shared.wanted = wanted;
+            shared.wanted_at = shared.sent;
         }
         let _ = self.commands.send(command);
     }
@@ -210,7 +213,7 @@ impl Playback {
     pub fn playing(&self) -> bool {
         let shared = lock(&self.shared);
         match shared.wanted {
-            Some(wanted) if shared.done < shared.sent => wanted,
+            Some(wanted) if shared.done < shared.wanted_at => wanted,
             _ => shared.playing,
         }
     }
@@ -348,6 +351,35 @@ fn init() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seek_after_the_end_does_not_bring_back_the_last_play() {
+        let (commands, _inbox) = mpsc::channel();
+        let shared = Shared {
+            opened: true,
+            ..Shared::default()
+        };
+        let playback = Playback {
+            commands,
+            shared: Arc::new(Mutex::new(shared)),
+        };
+        playback.play();
+        assert!(playback.playing());
+        // The thread played the file to its end.
+        {
+            let mut shared = lock(&playback.shared);
+            shared.done = shared.sent;
+            shared.playing = false;
+        }
+        assert!(!playback.playing());
+        // A seek the thread has not got to yet is no Play.
+        playback.seek(Duration::from_secs(1));
+        assert!(!playback.playing());
+        playback.play();
+        assert!(playback.playing());
+        playback.pause();
+        assert!(!playback.playing());
+    }
 
     #[test]
     fn a_file_that_cannot_be_played_is_let_go() {
