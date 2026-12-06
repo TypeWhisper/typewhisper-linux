@@ -18,7 +18,7 @@
 //! terms beyond what the realtime API takes, the final text comes from the
 //! recording with all of them, as on macOS.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -368,7 +368,8 @@ fn encoded_json(value: &Value) -> String {
 /// with the words heard so far and ends with a formatted `Turn`. After
 /// `Terminate`, the server sends the turns of the remaining audio and then
 /// `Termination`. The transcript is complete then, or as soon as no turn is
-/// open and the audio after the last word is quiet, about a second earlier.
+/// open or waits for its formatted end, and the audio after the last word is
+/// quiet, about a second earlier.
 /// <https://www.assemblyai.com/docs/streaming/message-sequence>
 #[derive(Default)]
 struct Turns {
@@ -377,6 +378,9 @@ struct Turns {
     finished: BTreeMap<i64, (String, Option<f64>)>,
     /// The turn in progress.
     partial: Option<(i64, String)>,
+    /// Finished turns whose end came unformatted, until the formatted one
+    /// comes.
+    unformatted: BTreeSet<i64>,
     terminate_sent: bool,
     terminated: bool,
     levels: Levels,
@@ -417,6 +421,11 @@ impl Turns {
                 .and_then(|words| words.last())
                 .and_then(|word| milliseconds(word, "end"));
             self.finished.insert(order, (text.to_owned(), last_word));
+            if formatted {
+                self.unformatted.remove(&order);
+            } else {
+                self.unformatted.insert(order);
+            }
         }
         if self
             .partial
@@ -427,10 +436,11 @@ impl Turns {
         }
     }
 
-    /// After `Terminate`: no turn is open and the audio after the last word
-    /// is quiet, so no word of a turn still on its way is left.
+    /// After `Terminate`: no turn is open or waits for its formatted end,
+    /// and the audio after the last word is quiet, so no word of a turn
+    /// still on its way is left.
     fn covers_the_audio(&self) -> bool {
-        if !self.terminate_sent || self.partial.is_some() {
+        if !self.terminate_sent || self.partial.is_some() || !self.unformatted.is_empty() {
             return false;
         }
         let last = self
@@ -1566,6 +1576,16 @@ mod tests {
         open.heard(&turn(1, "und", false, false, 900));
         open.ended();
         assert!(!open.is_final());
+        // So does a turn whose end came unformatted, until the formatted one.
+        let mut unformatted = Turns::new(None);
+        unformatted.audio(&[0.3; 16_000]);
+        unformatted.rest(&[0.0001; 8_000]);
+        unformatted.ended();
+        unformatted.heard(&turn(0, "hallo", true, false, 950));
+        assert!(!unformatted.is_final());
+        unformatted.heard(&turn(0, "Hallo.", true, true, 950));
+        assert!(unformatted.is_final());
+        assert_eq!(unformatted.final_text(), "Hallo.");
         // The rest is padded to the shortest frame.
         let mut padded = Turns::new(None);
         let frame = padded.rest(&[0.5; 10]).unwrap();
@@ -1642,6 +1662,48 @@ mod tests {
         assert_eq!(upgrade.query("language_codes"), [r#"["de"]"#]);
         assert_eq!(audio, (16_000 + LIVE_SHORTEST_FRAME) * 2);
         assert_eq!(texts, [r#"{"type":"Terminate"}"#]);
+    }
+
+    #[test]
+    fn a_dictation_waits_for_the_formatted_end_of_its_last_turn() {
+        // After `Terminate`, the end of the last turn comes unformatted, the
+        // formatted one a moment later, then `Termination`.
+        let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
+            let send = |socket: &mut cloud::testing::ServerSocket, text: String| {
+                let _ = socket.send(Message::Text(text.into()));
+            };
+            send(socket, r#"{"type":"Begin","id":"5c4a"}"#.into());
+            loop {
+                match socket.read() {
+                    Ok(Message::Text(text)) if text.as_str() == r#"{"type":"Terminate"}"# => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            send(socket, turn(0, "hallo welt", true, false, 950));
+            std::thread::sleep(Duration::from_millis(300));
+            send(socket, turn(0, "Hallo Welt.", true, true, 950));
+            std::thread::sleep(Duration::from_millis(300));
+            send(socket, r#"{"type":"Termination"}"#.into());
+            while socket.read().is_ok() {}
+        });
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at("http://127.0.0.1:9")
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        // A word, then a quiet second.
+        let mut samples = vec![0.3; 16_000];
+        samples.extend([0.0001; 16_000]);
+        let (reply, _) =
+            cloud::testing::stream(&mut plugin, begin, &samples, Duration::from_millis(5));
+        assert_eq!(reply["result"]["text"], "Hallo Welt.", "{reply}");
+        drop(plugin);
+        server.join().unwrap();
     }
 
     #[test]
