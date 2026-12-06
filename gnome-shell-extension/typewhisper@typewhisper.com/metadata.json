@@ -1,7 +1,7 @@
 {
   "uuid": "typewhisper@typewhisper.com",
   "name": "TypeWhisper",
-  "description": "Shows the TypeWhisper dictation indicator above all windows and the TypeWhisper menu in the top bar, tells TypeWhisper which app is in front, for app-specific workflows, and lets Esc cancel a running dictation. Needs the TypeWhisper app.",
+  "description": "Shows the TypeWhisper dictation indicator above all windows and the TypeWhisper menu in the top bar, tells TypeWhisper which app is in front, for app-specific workflows, lets Esc cancel a running dictation, and lets Enter end one whose workflow submits with Enter. Needs the TypeWhisper app.",
   "shell-version": ["48", "49", "50", "51"],
   "url": "https://typewhisper.com",
   "version-name": "0.1"
