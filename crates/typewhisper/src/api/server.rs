@@ -44,6 +44,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/v1/rules/toggle"),
     ("GET", "/v1/profiles"),
     ("PUT", "/v1/profiles/toggle"),
+    ("GET", "/v1/settings/export"),
+    ("POST", "/v1/settings/import"),
 ];
 
 /// The only route that answers without the token, as on macOS and Windows.

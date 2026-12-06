@@ -70,6 +70,8 @@ the codes of the macOS app as well, listed under
 | `POST /v1/llm/process` | Runs a prompt: `{"system_prompt": "…", "text": "…"}`, optionally with `provider_id` and `model_id`. Returns `text` |
 | `GET /v1/rules`, `GET /v1/profiles` | Every workflow under the names of earlier versions, in both `rules` and `profiles` |
 | `PUT /v1/rules/toggle?id=…`, `PUT /v1/profiles/toggle?id=…` | Turns a workflow on or off and saves it, as its switch on Workflows does |
+| `GET /v1/settings/export` | A settings backup in the format of the macOS app, as Export Settings on Advanced writes it with every category |
+| `POST /v1/settings/import?mode=merge\|replace` | Imports a settings backup from the body, as Import Settings does with every category; `merge` (the default) only adds, `replace` also overwrites workflows with the same name. Returns the counts of the macOS app's `ImportResult` |
 
 A transcription answers with `text`, `language`, `duration`,
 `processing_time`, `engine` and `model`, or with the text alone for
@@ -184,6 +186,19 @@ only its provider with its model, or nothing while it cannot be used. macOS
 lists the other allowed providers too, though the enforced one takes their
 place.
 
+## Settings backups
+
+A backup is the JSON file of the macOS app's Export Settings, with
+`schemaVersion` 1, so a Mac's backup imports here and this app's backup
+imports on a Mac. The body of an import is the file as it is; one that misses
+a field the Mac requires gets 400 "Request body is not a valid TypeWhisper
+settings backup", and one larger than 256 MiB gets 413. Workflows, the
+dictionary, snippets and History take effect at once. Preferences take effect
+after the app restarts, and the API does not restart it. Profiles, prompt
+actions and hotkeys are counted as skipped, since this app has none it could
+set; missing plugins are skipped, not installed. While the app makes or
+imports a backup on Advanced, or deletes its data, an import gets 409.
+
 ## Diagnostics
 
 The support report on Advanced includes the API under `api`: whether it is
@@ -207,7 +222,8 @@ app's options.
 
 The app's options are those of the Windows app: `--page <name>` with the
 Windows page names, `--settings`, `--dashboard`, `--statistics`,
-`--dictionary`, `--snippets`, `--sync-backup`, `--account` (About),
+`--dictionary`, `--snippets`, `--sync-backup` (Advanced, where Backup &
+Restore is), `--account` (About),
 `--setup` (the setup wizard), `--files`, `--transcribe-file <file>` and
 `--history`, which opens the History window, or the entry whose ID follows
 it. A start while the app runs opens the page or window there and ends.
@@ -221,6 +237,8 @@ typewhisper dictation start
 typewhisper dictation start --workflow <id>
 typewhisper dictation stop
 typewhisper dictation result <id>
+typewhisper export typewhisper-settings.json
+typewhisper import typewhisper-settings.json --replace
 typewhisper completions bash
 ```
 
@@ -229,14 +247,16 @@ discovery file says, and `--json` prints the answer as JSON. The exit status is
 1 for wrong arguments or a missing file, 2 when the app cannot be reached, and
 3 when it answers with an error, as on macOS and Windows. A file given by its
 path goes to `/v1/transcribe/local-file`, so the app reads it; audio on stdin
-is uploaded.
+is uploaded. `export` and `import` take `-` for stdout and stdin.
 
 In the Flatpak, the tool runs as
 `flatpak run com.typewhisper.TypeWhisper <command>`, and Advanced shows an
 alias for a shorter command. The sandbox cannot read the user's files, and the
 app would need `--filesystem` access to change that, so audio comes on stdin
-there:
+there, and backups go through stdout and stdin:
 
 ```
 flatpak run com.typewhisper.TypeWhisper transcribe - < recording.wav
+flatpak run com.typewhisper.TypeWhisper export - > typewhisper-settings.json
+flatpak run com.typewhisper.TypeWhisper import - < typewhisper-settings.json
 ```

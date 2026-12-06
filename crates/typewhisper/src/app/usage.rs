@@ -15,6 +15,7 @@ use tw_platform::settings;
 use tw_plugin_host::InstalledPlugin;
 
 use super::{App, bind_setting, support};
+use crate::backup;
 use crate::diagnostics::error_log::Category;
 use crate::engine_setup::ModelInfo;
 use crate::history::{self, History, Record, Retention, Timestamp};
@@ -168,6 +169,52 @@ fn enabled(app: &App) -> bool {
 /// How many entries History holds, for the support report.
 pub fn history_records(app: &App) -> usize {
     app.usage.history.borrow().records().len()
+}
+
+/// History's entries as a settings backup holds them.
+pub fn history_for_backup(app: &App) -> Vec<backup::HistoryEntry> {
+    app.usage
+        .history
+        .borrow()
+        .records()
+        .iter()
+        .map(backup::HistoryEntry::from_record)
+        .collect()
+}
+
+/// Adds the entries of a settings backup that History does not have yet,
+/// and counts them in the statistics, as on macOS. Gives how many were
+/// added, and how many were skipped for their age or as already there.
+pub fn import_history(
+    app: &Rc<App>,
+    entries: &[backup::HistoryEntry],
+) -> std::io::Result<(usize, usize, usize)> {
+    let cutoff = backup::retention_cutoff(retention(app), Timestamp::now());
+    let changes = backup::history_changes(app.usage.history.borrow().records(), entries, cutoff);
+    let skipped = (changes.skipped_by_retention, changes.skipped_as_duplicate);
+    let added = changes.added;
+    if added.is_empty() {
+        return Ok((0, skipped.0, skipped.1));
+    }
+    app.usage.history.borrow_mut().add_all(added.clone())?;
+    let uses: Vec<Use> = added
+        .iter()
+        .map(|record| Use {
+            time: record.timestamp,
+            words: record.words_count,
+            seconds: record.duration_seconds,
+            app_id: record.app_bundle_identifier.as_deref(),
+            app_name: record.app_name.as_deref(),
+            engine: &record.engine_used,
+            model: record.model_used.as_deref(),
+        })
+        .collect();
+    if let Err(error) = app.usage.statistics.borrow_mut().record_all(&uses) {
+        eprintln!("typewhisper: saving the usage statistics: {error}");
+    }
+    refresh_history(app);
+    refresh_statistics(app);
+    Ok((added.len(), skipped.0, skipped.1))
 }
 
 /// Whether History keeps a dictation's recording with it.

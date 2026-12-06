@@ -394,7 +394,49 @@ async fn route(app: &Rc<App>, request: Request) -> Response {
         ("PUT", "/v1/rules/toggle" | "/v1/profiles/toggle") => {
             workflow_routes::toggle(app, &request)
         }
+        ("GET", "/v1/settings/export") => settings_export(app),
+        ("POST", "/v1/settings/import") => settings_import(app, &request),
         (method, path) => Response::error(404, &format!("Not found: {method} {path}")),
+    }
+}
+
+/// `GET /v1/settings/export`: a settings backup in the macOS app's format.
+fn settings_export(app: &App) -> Response {
+    Response {
+        status: 200,
+        content_type: "application/json",
+        body: super::backup::export_json(app),
+        headers: Vec::new(),
+    }
+}
+
+/// `POST /v1/settings/import?mode=merge|replace`, as on macOS: the whole
+/// backup, answered with what was imported. Nothing restarts; preferences
+/// take effect at the next start.
+fn settings_import(app: &Rc<App>, request: &Request) -> Response {
+    if request.body.is_empty() {
+        return Response::error(
+            400,
+            "Request body must contain a TypeWhisper settings backup",
+        );
+    }
+    let Some(mode) = crate::backup::Mode::parse(request.head.query("mode").unwrap_or("merge"))
+    else {
+        return Response::error(400, "mode must be merge or replace");
+    };
+    match super::backup::import_json(app, &request.body, mode) {
+        Ok(outcome) => Response::json(200, &json!(outcome)),
+        Err(super::backup::ImportError::Invalid) => Response::error(
+            400,
+            "Request body is not a valid TypeWhisper settings backup",
+        ),
+        Err(super::backup::ImportError::Busy) => Response::error(
+            409,
+            "A backup is being made or imported in the app. Try again once that is done.",
+        ),
+        Err(super::backup::ImportError::Failed) => {
+            Response::error(500, "Could not import TypeWhisper settings")
+        }
     }
 }
 
