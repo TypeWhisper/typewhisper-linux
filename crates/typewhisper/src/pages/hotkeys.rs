@@ -1,7 +1,9 @@
 //! Hotkeys, grouped as on macOS: the dictation hotkeys and Cancel, then the
-//! last transcription's. The desktop's global shortcuts portal binds them,
-//! so each row shows the keys the desktop gave the action, and "Change…"
-//! opens the desktop's settings for them.
+//! last transcription's, then the workflows' own. The desktop's global
+//! shortcuts portal binds them, so each row shows the keys the desktop gave
+//! the action, and "Change…" opens the desktop's settings for them.
+
+use std::cell::RefCell;
 
 use adw::prelude::*;
 use tw_platform::i18n::tr;
@@ -21,32 +23,42 @@ impl HotkeyRow {
             .title(action.title())
             .subtitle(action.subtitle())
             .build();
-        let keys = gtk::Box::builder()
-            .spacing(6)
-            .valign(gtk::Align::Center)
-            .build();
+        let keys = keys_box();
         row.add_suffix(&keys);
         (Self { action, keys }, row)
     }
 
     fn show(&self, row: &Row) {
-        while let Some(child) = self.keys.first_child() {
-            self.keys.remove(&child);
-        }
-        for key in &row.keys {
-            let cap = keycap();
-            cap.set_label(key);
-            cap.set_visible(true);
-            self.keys.append(&cap);
-        }
-        if row.keys.is_empty() {
-            self.keys.append(
-                &gtk::Label::builder()
-                    .label(&row.missing)
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
-        }
+        show_keys(&self.keys, row);
+    }
+}
+
+/// The box that shows a hotkey's keys.
+pub fn keys_box() -> gtk::Box {
+    gtk::Box::builder()
+        .spacing(6)
+        .valign(gtk::Align::Center)
+        .build()
+}
+
+/// Shows `row`'s keys as keycaps in `keys`, or why it has none.
+pub fn show_keys(keys: &gtk::Box, row: &Row) {
+    while let Some(child) = keys.first_child() {
+        keys.remove(&child);
+    }
+    for key in &row.keys {
+        let cap = keycap();
+        cap.set_label(key);
+        cap.set_visible(true);
+        keys.append(&cap);
+    }
+    if row.keys.is_empty() {
+        keys.append(
+            &gtk::Label::builder()
+                .label(&row.missing)
+                .css_classes(["dim-label"])
+                .build(),
+        );
     }
 }
 
@@ -58,6 +70,9 @@ pub struct HotkeysPage {
     notice_group: adw::PreferencesGroup,
     pub change: gtk::Button,
     rows: Vec<HotkeyRow>,
+    /// The workflows with a hotkey of their own; hidden without one.
+    workflows: adw::PreferencesGroup,
+    workflow_rows: RefCell<Vec<adw::ActionRow>>,
 }
 
 impl HotkeysPage {
@@ -89,16 +104,27 @@ impl HotkeysPage {
             rows.push(hotkey);
         }
 
+        let workflows = adw::PreferencesGroup::builder()
+            .title(tr("Workflows"))
+            .description(tr(
+                "Each starts a dictation through its workflow. Turn a workflow's hotkey on in its trigger.",
+            ))
+            .visible(false)
+            .build();
+
         let page = adw::PreferencesPage::new();
         page.add(&notice_group);
         page.add(&hotkeys);
         page.add(&recent);
+        page.add(&workflows);
         let page = Self {
             page,
             notice,
             notice_group,
             change,
             rows,
+            workflows,
+            workflow_rows: RefCell::default(),
         };
         page.show_change(false, false);
         page
@@ -109,6 +135,28 @@ impl HotkeysPage {
         for hotkey in &self.rows {
             hotkey.show(&row(hotkey.action));
         }
+    }
+
+    /// Shows the workflows with a hotkey of their own, by name, with their
+    /// keys or why they have none.
+    pub fn show_workflows(&self, workflows: Vec<(String, Row)>) {
+        for row in self.workflow_rows.take() {
+            self.workflows.remove(&row);
+        }
+        self.workflows.set_visible(!workflows.is_empty());
+        let mut rows = Vec::new();
+        for (name, keys) in workflows {
+            let row = adw::ActionRow::builder()
+                .title(&name)
+                .use_markup(false)
+                .build();
+            let shown = keys_box();
+            show_keys(&shown, &keys);
+            row.add_suffix(&shown);
+            self.workflows.add(&row);
+            rows.push(row);
+        }
+        *self.workflow_rows.borrow_mut() = rows;
     }
 
     pub fn show_notice(&self, visible: bool) {
