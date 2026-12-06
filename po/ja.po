@@ -330,7 +330,7 @@ msgstr "キャンセル"
 msgid "Delete All Data and Quit"
 msgstr "すべてのデータを削除して終了"
 
-#: crates/typewhisper/src/app/backup.rs
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app.rs
 msgid "Deleting all data…"
 msgstr "すべてのデータを削除中…"
 

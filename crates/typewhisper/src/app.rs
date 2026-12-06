@@ -4493,6 +4493,13 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
     if discover::restarting(app) {
         return fail(tr("TypeWhisper is restarting."), Category::General);
     }
+    // The app quits once the data is deleted. Not kept in the Error Log,
+    // whose file goes with the rest.
+    if backup::erasing() {
+        let text = tr("Deleting all data…");
+        app.notice(&text);
+        return Err(text);
+    }
     // Before the recording, so that the app in front chooses the workflow.
     let destination = workflows::Destination::now(app, workflow);
     let mut state = app.state.borrow_mut();

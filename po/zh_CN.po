@@ -330,7 +330,7 @@ msgstr "取消"
 msgid "Delete All Data and Quit"
 msgstr "删除所有数据并退出"
 
-#: crates/typewhisper/src/app/backup.rs
+#: crates/typewhisper/src/app/backup.rs crates/typewhisper/src/app.rs
 msgid "Deleting all data…"
 msgstr "正在删除所有数据…"
 

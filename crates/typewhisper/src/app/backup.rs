@@ -15,7 +15,7 @@ use tw_platform::secrets::{LICENSE_OWNER, SecretError};
 use tw_plugin_host::Origin;
 
 use super::license::{self, Released};
-use super::{App, Phase, installer, usage, workflows};
+use super::{App, Phase, http_api, installer, usage, workflows};
 use crate::APP_ID;
 use crate::backup::{self, Backup, Category, Mode, Outcome};
 use crate::backup_dialog::{self, Chosen, Purpose};
@@ -25,6 +25,14 @@ use crate::{restart, sounds, user_data, window};
 thread_local! {
     /// A backup is made or imported, or the data exported or deleted.
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// "Delete All Data" runs, and the app quits once it is done.
+    static ERASING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether "Delete All Data" runs, so that no dictation starts that quitting
+/// would cut off, and whose recovery audio would go with the data.
+pub(super) fn erasing() -> bool {
+    ERASING.get()
 }
 
 const README: &str = "TypeWhisper data export
@@ -674,6 +682,8 @@ async fn delete_all_data(app: Rc<App>) {
         return;
     }
     set_busy(&app, true);
+    // Before the first wait, which can be long while Polar does not answer.
+    stop_new_work(&app);
     // Shows until the app quits.
     app.ui
         .window
@@ -729,6 +739,20 @@ async fn delete_all_data(app: Rc<App>) {
         }
     }
     std::process::exit(0);
+}
+
+/// From here until the app quits nothing new starts: no dictation by a
+/// hotkey, a workflow's shortcut or the menu (see [`erasing`]), no
+/// transcription from Recovery and no paste of the last dictation (the app
+/// counts as busy), no request of the local API or the command line tool,
+/// whose server stops as on macOS, and nothing in the window.
+fn stop_new_work(app: &App) {
+    ERASING.set(true);
+    app.state.borrow_mut().busy = true;
+    http_api::quit(app);
+    app.ui.window.window.set_sensitive(false);
+    app.refresh_picker_sensitivity();
+    app.refresh_status_menu();
 }
 
 /// Turns Launch at Login off: the autostart file, or inside Flatpak the
