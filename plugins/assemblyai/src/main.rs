@@ -18,7 +18,7 @@
 //! terms beyond what the realtime API takes, the final text comes from the
 //! recording with all of them, as on macOS.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -367,21 +367,26 @@ fn encoded_json(value: &Value) -> String {
 /// The realtime API's turns, as the macOS plugin reads them: a turn grows
 /// with the words heard so far and ends with a formatted `Turn`. After
 /// `Terminate`, the server sends the turns of the remaining audio and then
-/// `Termination`, which completes the transcript. It came 0.55 to 0.94 s
-/// after `Terminate` in the macOS plugin's logs, and about 0.6 s after the
-/// last audio in tests on Linux. The macOS plugin does not wait for it once
-/// no turn is open and the audio after the last word is quiet, but a turn of
-/// soft speech, or one the server has not begun to send, may still be on
-/// its way then, and its words would be lost.
+/// `Termination`. The transcript is complete then, or, as on macOS, as soon
+/// as no turn is open or waits for its formatted end and the audio after the
+/// last word is quiet. In tests on Linux the text came 0.11 to 0.18 s after
+/// the stop that way, against 0.56 to 0.62 s with `Termination`, and was the
+/// same. A turn of soft speech after the last word, which counts as quiet,
+/// may be left out.
 /// <https://www.assemblyai.com/docs/streaming/message-sequence>
 #[derive(Default)]
 struct Turns {
     begun: bool,
-    /// The finished turns by their order.
-    finished: BTreeMap<i64, String>,
+    /// The finished turns by their order, with the end of their last word.
+    finished: BTreeMap<i64, (String, Option<f64>)>,
     /// The turn in progress.
     partial: Option<(i64, String)>,
+    /// Finished turns whose end came unformatted, until the formatted one
+    /// comes.
+    unformatted: BTreeSet<i64>,
+    terminate_sent: bool,
     terminated: bool,
+    levels: Levels,
     language: Option<String>,
     error: Option<String>,
 }
@@ -392,6 +397,11 @@ impl Turns {
             language,
             ..Self::default()
         }
+    }
+
+    fn frame(&mut self, samples: &[f32]) -> Message {
+        self.levels.append(samples);
+        Message::Binary(live::pcm16_bytes(samples).into())
     }
 
     fn turn(&mut self, event: &Value) {
@@ -409,7 +419,16 @@ impl Turns {
         // the formatted one.
         let formatted = event["turn_is_formatted"].as_bool().unwrap_or(true);
         if formatted || !self.finished.contains_key(&order) {
-            self.finished.insert(order, text.to_owned());
+            let last_word = event["words"]
+                .as_array()
+                .and_then(|words| words.last())
+                .and_then(|word| milliseconds(word, "end"));
+            self.finished.insert(order, (text.to_owned(), last_word));
+            if formatted {
+                self.unformatted.remove(&order);
+            } else {
+                self.unformatted.insert(order);
+            }
         }
         if self
             .partial
@@ -417,6 +436,24 @@ impl Turns {
             .is_some_and(|(open, _)| *open == order)
         {
             self.partial = None;
+        }
+    }
+
+    /// After `Terminate`: no turn is open or waits for its formatted end,
+    /// and the audio after the last word is quiet, so no word of a turn
+    /// still on its way is left.
+    fn covers_the_audio(&self) -> bool {
+        if !self.terminate_sent || self.partial.is_some() || !self.unformatted.is_empty() {
+            return false;
+        }
+        let last = self
+            .finished
+            .values()
+            .rev()
+            .find(|(text, _)| !text.is_empty());
+        match last.and_then(|(_, end)| *end) {
+            Some(end) => self.levels.quiet_after(end),
+            None => false,
         }
     }
 }
@@ -431,7 +468,7 @@ impl Protocol for Turns {
     }
 
     fn audio(&mut self, samples: &[f32]) -> Message {
-        Message::Binary(live::pcm16_bytes(samples).into())
+        self.frame(samples)
     }
 
     /// The rest, padded with silence to the shortest frame the API takes.
@@ -441,7 +478,7 @@ impl Protocol for Turns {
         }
         let mut frame = samples.to_vec();
         frame.resize(frame.len().max(LIVE_SHORTEST_FRAME), 0.0);
-        Some(self.audio(&frame))
+        Some(self.frame(&frame))
     }
 
     fn end(&mut self) -> Vec<Message> {
@@ -483,7 +520,12 @@ impl Protocol for Turns {
             .as_ref()
             .filter(|(order, _)| !self.finished.contains_key(order))
             .map(|(_, text)| text.as_str());
-        live::joined(self.finished.values().map(String::as_str).chain(open))
+        live::joined(
+            self.finished
+                .values()
+                .map(|(text, _)| text.as_str())
+                .chain(open),
+        )
     }
 
     fn language(&self) -> Option<String> {
@@ -491,12 +533,68 @@ impl Protocol for Turns {
     }
 
     fn is_final(&self) -> bool {
-        self.terminated
+        self.terminated || self.covers_the_audio()
     }
 
     fn refused(&self, code: u16, reason: &str) -> Option<String> {
         (code != 1000 && !reason.is_empty()).then(|| format!("{reason} ({code})"))
     }
+
+    fn ended(&mut self) {
+        self.terminate_sent = true;
+    }
+}
+
+/// The loudness of the audio a live session sent, in windows of 50 ms, to
+/// tell whether the audio after the last word could hold another word, as
+/// the macOS plugin does.
+#[derive(Default)]
+struct Levels {
+    windows: Vec<f32>,
+    partial: Vec<f32>,
+}
+
+impl Levels {
+    const WINDOW: usize = cloud::SAMPLE_RATE as usize / 20;
+    const WINDOW_SECONDS: f64 = 0.05;
+    /// A window is quiet below this share of the loudest one (26 dB down),
+    /// and always below the absolute level.
+    const RELATIVE_QUIET: f32 = 0.05;
+    const ABSOLUTE_QUIET: f32 = 0.001;
+    /// Word ends can come a little early; audio this soon after does not
+    /// count.
+    const WORD_END_TOLERANCE: f64 = 0.1;
+
+    fn append(&mut self, samples: &[f32]) {
+        self.partial.extend_from_slice(samples);
+        let whole = self.partial.len() / Self::WINDOW * Self::WINDOW;
+        for window in self.partial[..whole].chunks(Self::WINDOW) {
+            self.windows.push(level(window));
+        }
+        self.partial.drain(..whole);
+    }
+
+    /// Whether every window that ends after `seconds` from the start, plus
+    /// the tolerance, is quiet.
+    fn quiet_after(&self, seconds: f64) -> bool {
+        let mut windows = self.windows.clone();
+        if !self.partial.is_empty() {
+            windows.push(level(&self.partial));
+        }
+        let loudest = windows.iter().copied().fold(0.0, f32::max);
+        let quiet = Self::ABSOLUTE_QUIET.max(loudest * Self::RELATIVE_QUIET);
+        let first = ((seconds + Self::WORD_END_TOLERANCE) / Self::WINDOW_SECONDS).floor();
+        let first = if first > 0.0 { first as usize } else { 0 };
+        windows.iter().skip(first).all(|&level| level < quiet)
+    }
+}
+
+/// The root mean square of `samples`.
+fn level(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
 /// The spoken language as the model lists it, or an error for one it does
@@ -1456,22 +1554,41 @@ mod tests {
     }
 
     #[test]
-    fn only_termination_completes_the_transcript() {
+    fn the_transcript_is_complete_once_the_audio_after_the_last_word_is_quiet() {
         let mut turns = Turns::new(None);
         turns.heard(r#"{"type":"Begin"}"#);
-        // A loud second, then half a second of soft speech, whose turn comes
-        // after `Terminate`.
+        // One second of speech, then half a second of near silence.
         turns.audio(&[0.3; 16_000]);
-        turns.rest(&[0.001; 8_000]);
+        turns.rest(&[0.0001; 8_000]);
         turns.heard(&turn(0, "Hallo.", true, true, 950));
+        assert!(!turns.is_final(), "not before Terminate");
         turns.end();
         turns.ended();
-        assert!(!turns.is_final(), "not before Termination");
-        turns.heard(&turn(1, "Danke.", true, true, 1400));
-        assert!(!turns.is_final());
-        turns.heard(r#"{"type":"Termination"}"#);
         assert!(turns.is_final());
-        assert_eq!(turns.final_text(), "Hallo. Danke.");
+        // Speech after the last word waits for Termination.
+        let mut more = Turns::new(None);
+        more.audio(&[0.3; 16_000]);
+        more.audio(&[0.3; 8_000]);
+        more.heard(&turn(0, "Hallo.", true, true, 950));
+        more.ended();
+        assert!(!more.is_final());
+        // So does a turn that is still open.
+        let mut open = Turns::new(None);
+        open.audio(&[0.0001; 16_000]);
+        open.heard(&turn(0, "Hallo.", true, true, 100));
+        open.heard(&turn(1, "und", false, false, 900));
+        open.ended();
+        assert!(!open.is_final());
+        // So does a turn whose end came unformatted, until the formatted one.
+        let mut unformatted = Turns::new(None);
+        unformatted.audio(&[0.3; 16_000]);
+        unformatted.rest(&[0.0001; 8_000]);
+        unformatted.ended();
+        unformatted.heard(&turn(0, "hallo", true, false, 950));
+        assert!(!unformatted.is_final());
+        unformatted.heard(&turn(0, "Hallo.", true, true, 950));
+        assert!(unformatted.is_final());
+        assert_eq!(unformatted.final_text(), "Hallo.");
         // The rest is padded to the shortest frame.
         let mut padded = Turns::new(None);
         let frame = padded.rest(&[0.5; 10]).unwrap();
@@ -1593,9 +1710,9 @@ mod tests {
     }
 
     #[test]
-    fn a_dictation_waits_for_a_turn_that_comes_after_terminate() {
-        // After `Terminate`, the formatted end of the loud first turn, and a
-        // moment later the turn of the soft speech after it.
+    fn a_dictation_with_speech_after_the_last_word_waits_for_its_turn() {
+        // After `Terminate`, the formatted end of the first turn, and a
+        // moment later the turn of the speech after it.
         let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
             let send = |socket: &mut cloud::testing::ServerSocket, text: String| {
                 let _ = socket.send(Message::Text(text.into()));
@@ -1623,10 +1740,9 @@ mod tests {
             json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
         );
         let begin = json!({"requestId": "dictation-1", "language": "de"});
-        let mut samples = vec![0.3; 16_000];
-        samples.extend([0.001; 8_000]);
+        // A second and a half of speech: the first turn ends after one.
         let (reply, _) =
-            cloud::testing::stream(&mut plugin, begin, &samples, Duration::from_millis(5));
+            cloud::testing::stream(&mut plugin, begin, &[0.3; 24_000], Duration::from_millis(5));
         assert_eq!(reply["result"]["text"], "Hallo Welt. Danke.", "{reply}");
         drop(plugin);
         server.join().unwrap();
