@@ -617,30 +617,65 @@ fn write(
             .load(Ordering::Acquire)
             .then_some(Ending::Stalled)
     });
-    let ours = file.id().ok();
-    // What a player finds in the file, also when closing it failed.
-    let (recorded, closing) = file.finish();
+    let (outcome, recorded) = close(file, path, ending);
     shared.frames.store(recorded, Ordering::Relaxed);
     shared.ended.store(true, Ordering::Release);
+    outcome
+}
+
+/// Closes the file that was created at `path`, and says how the recording
+/// ended and how many frames it has. The file may have been renamed or
+/// moved meanwhile, as in a file manager, and another one may have taken
+/// its name: the outcome has the file where it is now, or none, when the
+/// system cannot tell where that is.
+fn close(file: WavWriter, path: &Path, ending: Option<Ending>) -> (Outcome, u64) {
+    let ours = file.id().ok();
+    let ours_at = |at: &Path| ours.is_some() && FileId::at(at) == ours;
+    let moved_to = file.location();
+    // What a player finds in the file, also when closing it failed.
+    let (recorded, closing) = file.finish();
     let problem = problem(ending, closing.err());
+    let at = if ours_at(path) {
+        Some(path.to_owned())
+    } else {
+        moved_to.filter(|moved| ours_at(moved))
+    };
     if recorded == 0 {
         // Only the recording's own file goes; another one that took its
         // name meanwhile stays.
-        if ours.is_some() && FileId::at(path) == ours {
-            let _ = std::fs::remove_file(path);
+        if let Some(at) = at {
+            let _ = std::fs::remove_file(at);
         }
-        return Outcome {
+        let outcome = Outcome {
             saved: None,
             problem: problem.or_else(|| Some(tr("Nothing was recorded."))),
         };
+        return (outcome, 0);
     }
-    Outcome {
+    let Some(at) = at else {
+        let moved = tr(
+            "The recording's file was moved or deleted while it was recorded, so TypeWhisper cannot tell where it is.",
+        );
+        let problem = Some(match problem {
+            Some(problem) => format!("{problem} {moved}"),
+            None => moved,
+        });
+        return (
+            Outcome {
+                saved: None,
+                problem,
+            },
+            recorded,
+        );
+    };
+    let outcome = Outcome {
         saved: Some(Saved {
-            path: path.to_owned(),
+            path: at,
             seconds: recorded as f64 / f64::from(RATE),
         }),
         problem,
-    }
+    };
+    (outcome, recorded)
 }
 
 #[cfg(test)]
@@ -681,6 +716,73 @@ mod tests {
         });
         let outcome = session.stop_within(Duration::from_secs(30));
         assert!(outcome.is_some_and(|o| o.saved.is_none() && o.problem.is_none()));
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tw-rec-close-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A file with a second of audio at `path`.
+    fn recorded(path: &Path) -> WavWriter {
+        let mut file = WavWriter::create(path, RATE, CHANNELS).unwrap();
+        file.write(&vec![0; RATE as usize * usize::from(CHANNELS)])
+            .unwrap();
+        file
+    }
+
+    #[test]
+    fn a_recording_that_was_moved_is_saved_where_it_is_now() {
+        let dir = temp("moved");
+        let path = dir.join("take.wav");
+        let file = recorded(&path);
+        // A file manager renames it and puts another file at its name.
+        let renamed = dir.join("call.wav");
+        std::fs::rename(&path, &renamed).unwrap();
+        std::fs::write(&path, b"another").unwrap();
+        let (outcome, frames) = close(file, &path, None);
+        assert_eq!(frames, u64::from(RATE));
+        let saved = outcome.saved.unwrap();
+        assert_eq!(saved.path, renamed);
+        assert_eq!(saved.seconds, 1.0);
+        assert_eq!(outcome.problem, None);
+        assert_eq!(std::fs::read(&path).unwrap(), b"another");
+        // One that stays where it was is saved there.
+        let file = recorded(&dir.join("stays.wav"));
+        let (outcome, _) = close(file, &dir.join("stays.wav"), None);
+        assert_eq!(outcome.saved.unwrap().path, dir.join("stays.wav"));
+    }
+
+    #[test]
+    fn a_recording_whose_file_went_is_not_handed_on() {
+        let dir = temp("gone");
+        let path = dir.join("take.wav");
+        let file = recorded(&path);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"another").unwrap();
+        let (outcome, frames) = close(file, &path, None);
+        assert_eq!(frames, u64::from(RATE));
+        assert!(outcome.saved.is_none());
+        assert!(outcome.problem.is_some());
+        // The other file stays.
+        assert_eq!(std::fs::read(&path).unwrap(), b"another");
+    }
+
+    #[test]
+    fn an_empty_recording_goes_where_it_is_now() {
+        let dir = temp("empty");
+        let path = dir.join("take.wav");
+        let file = WavWriter::create(&path, RATE, CHANNELS).unwrap();
+        let renamed = dir.join("call.wav");
+        std::fs::rename(&path, &renamed).unwrap();
+        std::fs::write(&path, b"another").unwrap();
+        let (outcome, frames) = close(file, &path, None);
+        assert_eq!(frames, 0);
+        assert!(outcome.saved.is_none());
+        assert!(!renamed.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), b"another");
     }
 
     #[test]

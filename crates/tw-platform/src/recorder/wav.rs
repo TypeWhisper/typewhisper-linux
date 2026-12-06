@@ -7,8 +7,9 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The header this writer puts before the samples.
 const HEADER_BYTES: u64 = 44;
@@ -107,6 +108,17 @@ impl WavWriter {
     /// The file that is written, also once it was moved or renamed.
     pub fn id(&self) -> io::Result<FileId> {
         self.file.get_ref().metadata().map(|m| FileId::of(&m))
+    }
+
+    /// Where the file that is written is now, also once it was moved or
+    /// renamed. `None` once it was removed, or where the system does not
+    /// tell.
+    pub fn location(&self) -> Option<PathBuf> {
+        let fd = self.file.get_ref().as_raw_fd();
+        let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+        // A removed file's link ends in " (deleted)", which names nothing.
+        let id = self.id().ok()?;
+        (FileId::at(&path) == Some(id)).then_some(path)
     }
 
     /// Writes out what is buffered and puts its sizes in the header.
@@ -425,6 +437,9 @@ mod tests {
         std::fs::write(&path, b"another").unwrap();
         assert_eq!(FileId::at(&moved), Some(id));
         assert_ne!(FileId::at(&path), Some(id));
+        assert_eq!(writer.location(), Some(moved.clone()));
+        std::fs::remove_file(&moved).unwrap();
+        assert_eq!(writer.location(), None);
         drop(writer);
     }
 
