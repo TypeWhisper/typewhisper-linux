@@ -149,6 +149,22 @@ pub fn renamed_path(
     name: &str,
     held: &[PathBuf],
 ) -> Result<Option<PathBuf>, NameProblem> {
+    let target = proposed_path(path, name, held)?;
+    if let Some(target) = &target
+        && name_taken(path, target)
+    {
+        return Err(NameProblem::Taken);
+    }
+    Ok(target)
+}
+
+/// [`renamed_path`] without looking whether another file has the name,
+/// see [`name_taken`].
+pub fn proposed_path(
+    path: &Path,
+    name: &str,
+    held: &[PathBuf],
+) -> Result<Option<PathBuf>, NameProblem> {
     let name = name.trim();
     if name.is_empty() {
         return Err(NameProblem::Empty);
@@ -171,13 +187,27 @@ pub fn renamed_path(
     if target == path {
         return Ok(None);
     }
-    // Another file of that name. A file system that ignores case finds the
-    // recording itself there when only the case changes.
-    let taken = std::fs::symlink_metadata(&target).is_ok() || held.contains(&target);
-    if taken && !same_file(path, &target) {
+    if held_elsewhere(held, path, &target) {
         return Err(NameProblem::Taken);
     }
     Ok(Some(target))
+}
+
+/// Whether another file has the name `target`, rather than the recording at
+/// `path`: a file system that ignores case finds the recording itself there
+/// when only the case changes. Asks the folder, which may not answer.
+pub fn name_taken(path: &Path, target: &Path) -> bool {
+    std::fs::symlink_metadata(target).is_ok() && !same_file(path, target)
+}
+
+/// Whether File Transcription holds the name `target` for another file than
+/// the recording at `path`. Names that differ only in case count as one, as
+/// on a file system that ignores case, and as for new recordings.
+fn held_elsewhere(held: &[PathBuf], path: &Path, target: &Path) -> bool {
+    let name = |of: &Path| of.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    held.iter().any(|other| {
+        other != path && other.parent() == target.parent() && name(other) == name(target)
+    })
 }
 
 /// Whether both names are one file: the device and inode of each, without
@@ -264,17 +294,26 @@ fn recase(
 
 /// Moves the recording at `from`, whose name `path` was taken, to the first
 /// free name of `path` with a number, as `Call 2.wav`, so that the list
-/// shows it. `None` when no such name could be taken.
+/// shows it. Only a taken name makes it try the next number; `None` once a
+/// move failed otherwise, as on a disk that takes no more.
 fn keep_visible(from: &Path, path: &Path, held: &[PathBuf]) -> Option<PathBuf> {
     let stem = stem(path);
     let extension = path
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    (2..1000)
-        .map(|n| path.with_file_name(format!("{stem} {n}{extension}")))
-        .filter(|candidate| !held.contains(candidate))
-        .find(|candidate| move_new(from, candidate).is_ok())
+    for n in 2u64.. {
+        let candidate = path.with_file_name(format!("{stem} {n}{extension}"));
+        if held_elsewhere(held, path, &candidate) {
+            continue;
+        }
+        match move_new(from, &candidate) {
+            Ok(()) => return Some(candidate),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Moves the file at `from` to `to`, unless something is there: at once
@@ -473,6 +512,41 @@ mod tests {
         // Its own name stays free.
         assert_eq!(renamed_path(&path, "b", &held), Ok(None));
         assert_eq!(renamed_path(&path, "c", &held), Ok(Some(dir.join("c.wav"))));
+        // A name it holds in another case is taken too: a file system that
+        // ignores case would find the held file's name there.
+        let held = [dir.join("A.wav"), path.clone()];
+        assert_eq!(renamed_path(&path, "a", &held), Err(NameProblem::Taken));
+        assert_eq!(proposed_path(&path, "a", &held), Err(NameProblem::Taken));
+        // Only the case of the recording's own name changes: that stays
+        // free, also while File Transcription holds the recording.
+        assert_eq!(renamed_path(&path, "B", &held), Ok(Some(dir.join("B.wav"))));
+        // Another file of the name is only found by looking.
+        std::fs::write(dir.join("d.wav"), b"d").unwrap();
+        assert_eq!(
+            proposed_path(&path, "d", &held),
+            Ok(Some(dir.join("d.wav")))
+        );
+        assert!(name_taken(&path, &dir.join("d.wav")));
+        assert_eq!(renamed_path(&path, "d", &held), Err(NameProblem::Taken));
+    }
+
+    #[test]
+    fn a_recording_finds_a_free_name_however_many_are_taken() {
+        let dir = folder("many");
+        let path = dir.join("call.wav");
+        let step = dir.join(".call.wav.renaming");
+        std::fs::write(&step, b"take").unwrap();
+        for n in 2..=1000 {
+            std::fs::write(dir.join(format!("call {n}.wav")), b"").unwrap();
+        }
+        // File Transcription holds the next name, in another case.
+        let held = [dir.join("CALL 1001.WAV")];
+        let kept = dir.join("call 1002.wav");
+        assert_eq!(keep_visible(&step, &path, &held), Some(kept.clone()));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"take");
+        assert!(!step.exists());
+        // A move that fails for another reason ends the search.
+        assert_eq!(keep_visible(&dir.join("missing"), &path, &[]), None);
     }
 
     #[test]
