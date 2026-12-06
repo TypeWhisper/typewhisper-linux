@@ -5061,8 +5061,8 @@ msgid "Delete source files after transcription"
 msgstr "Eliminar los archivos de origen después de transcribirlos"
 
 #: crates/typewhisper/src/pages/watch_folder.rs
-msgid "Moves them to the trash once the transcript is saved, unless they changed meanwhile."
-msgstr "Los mueve a la papelera cuando se guarda la transcripción, salvo que hayan cambiado mientras tanto."
+msgid "Moves them to the trash once the transcript is saved, unless they changed meanwhile. Where there is no trash, they are deleted permanently."
+msgstr "Los mueve a la papelera cuando se guarda la transcripción, salvo que hayan cambiado mientras tanto. Donde no hay papelera, se eliminan definitivamente."
 
 #: crates/typewhisper/src/pages/watch_folder.rs
 msgid "Start watching on app launch"

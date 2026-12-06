@@ -99,7 +99,8 @@ impl WatchFolderGroup {
         let delete_source = adw::SwitchRow::builder()
             .title(tr("Delete source files after transcription"))
             .subtitle(tr(
-                "Moves them to the trash once the transcript is saved, unless they changed meanwhile.",
+                "Moves them to the trash once the transcript is saved, unless they changed meanwhile. \
+                 Where there is no trash, they are deleted permanently.",
             ))
             .build();
         let auto_start = adw::SwitchRow::builder()

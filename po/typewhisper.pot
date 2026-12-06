@@ -5061,7 +5061,7 @@ msgid "Delete source files after transcription"
 msgstr ""
 
 #: crates/typewhisper/src/pages/watch_folder.rs
-msgid "Moves them to the trash once the transcript is saved, unless they changed meanwhile."
+msgid "Moves them to the trash once the transcript is saved, unless they changed meanwhile. Where there is no trash, they are deleted permanently."
 msgstr ""
 
 #: crates/typewhisper/src/pages/watch_folder.rs

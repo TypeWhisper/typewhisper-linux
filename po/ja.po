@@ -5058,8 +5058,8 @@ msgid "Delete source files after transcription"
 msgstr "文字起こし後にソースファイルを削除"
 
 #: crates/typewhisper/src/pages/watch_folder.rs
-msgid "Moves them to the trash once the transcript is saved, unless they changed meanwhile."
-msgstr "文字起こしが保存されたらゴミ箱に移動します。その間にファイルが変更された場合は移動しません。"
+msgid "Moves them to the trash once the transcript is saved, unless they changed meanwhile. Where there is no trash, they are deleted permanently."
+msgstr "文字起こしが保存されたらゴミ箱に移動します。その間にファイルが変更された場合は移動しません。ゴミ箱がない場所では完全に削除されます。"
 
 #: crates/typewhisper/src/pages/watch_folder.rs
 msgid "Start watching on app launch"
