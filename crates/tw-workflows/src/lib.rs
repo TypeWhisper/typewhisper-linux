@@ -4,10 +4,13 @@
 //! Each workflow is stored in the format of the macOS backup (`WorkflowDTO`
 //! in `SettingsBackupExporter.swift`), with its ID and times, so that a
 //! backup carries it between the apps. Fields this version does not use, such
-//! as macOS hotkeys, websites or an action target, stay as they are.
+//! as websites or an action target, stay as they are.
 
 mod prompt;
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -168,8 +171,14 @@ impl Tone {
     }
 }
 
+/// The `trigger.hotkeyBehavior` of a shortcut that starts a dictation.
+pub const START_DICTATION: &str = "startDictation";
+/// The `trigger.hotkeyBehavior` of a macOS shortcut that runs the workflow
+/// on the selected text, which Linux does not offer yet.
+pub const PROCESS_SELECTED_TEXT: &str = "processSelectedText";
+
 fn start_dictation() -> String {
-    "startDictation".to_owned()
+    START_DICTATION.to_owned()
 }
 
 /// `trigger`, with the macOS field names. The lists of excluded apps and
@@ -188,6 +197,10 @@ pub struct Trigger {
     pub hotkeys: Vec<Value>,
     #[serde(default = "start_dictation")]
     pub hotkey_behavior: String,
+    /// Linux only: the workflow has a shortcut of its own, whose keys the
+    /// desktop keeps. macOS does not read it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub linux_shortcut: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded_app_bundle_identifiers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -204,6 +217,7 @@ impl Trigger {
             website_patterns: Vec::new(),
             hotkeys: Vec::new(),
             hotkey_behavior: start_dictation(),
+            linux_shortcut: false,
             excluded_app_bundle_identifiers: Vec::new(),
             excluded_website_patterns: Vec::new(),
             extra: Map::new(),
@@ -233,7 +247,8 @@ impl Trigger {
     }
 
     /// Whether the trigger can start the workflow at all: an app, website or
-    /// hotkey trigger needs one of them, as macOS's `hasValues`.
+    /// hotkey trigger needs one of them, as macOS's `hasValues`, or a
+    /// shortcut set up on Linux.
     pub fn has_values(&self) -> bool {
         match self.kind() {
             Some(TriggerKind::Global | TriggerKind::Manual) => true,
@@ -241,10 +256,48 @@ impl Trigger {
                 !self.app_bundle_identifiers.is_empty()
                     || !self.website_patterns.is_empty()
                     || !self.hotkeys.is_empty()
+                    || self.linux_shortcut
             }
             None => false,
         }
     }
+
+    /// Whether the trigger has a shortcut, set up on Linux or brought from
+    /// macOS, in a kind that keeps one.
+    fn any_shortcut(&self) -> bool {
+        matches!(
+            self.kind(),
+            Some(TriggerKind::App | TriggerKind::Website | TriggerKind::Hotkey)
+        ) && (self.linux_shortcut || !self.hotkeys.is_empty())
+    }
+
+    /// Whether a shortcut of the workflow starts a dictation through it: one
+    /// set up on Linux, or a macOS hotkey, whose keys the desktop asks for.
+    pub fn starts_dictation_by_shortcut(&self) -> bool {
+        self.any_shortcut() && self.hotkey_behavior != PROCESS_SELECTED_TEXT
+    }
+
+    /// Whether the workflow has a macOS shortcut for the selected text,
+    /// which Linux keeps but does not offer yet.
+    pub fn processes_selected_text(&self) -> bool {
+        self.any_shortcut() && self.hotkey_behavior == PROCESS_SELECTED_TEXT
+    }
+
+    /// Turns the workflow's own shortcut on or off. Off also removes the
+    /// macOS hotkeys, as the macOS editor does when the last one goes; on
+    /// keeps them. A shortcut starts a dictation.
+    pub fn set_shortcut(&mut self, on: bool) {
+        self.linux_shortcut = on;
+        if on {
+            self.hotkey_behavior = start_dictation();
+        } else {
+            self.hotkeys.clear();
+        }
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A workflow's temperature: the provider's setting, the service's own, or
@@ -327,6 +380,106 @@ impl Behavior {
     }
 }
 
+/// When a workflow presses Enter after inserting its result, as macOS's
+/// `WorkflowAutoEnterMode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoEnter {
+    Never,
+    /// When the dictation ends with "press enter" or "press return".
+    SpokenCommand,
+    Always,
+    /// When Enter is pressed during the recording, which Linux does not
+    /// offer yet: dictations go in without Enter, as in the App Store
+    /// edition for macOS.
+    DuringDictation,
+}
+
+impl AutoEnter {
+    pub const ALL: [AutoEnter; 4] = [
+        AutoEnter::Never,
+        AutoEnter::SpokenCommand,
+        AutoEnter::Always,
+        AutoEnter::DuringDictation,
+    ];
+
+    pub fn raw(self) -> &'static str {
+        match self {
+            AutoEnter::Never => "never",
+            AutoEnter::SpokenCommand => "spokenCommand",
+            AutoEnter::Always => "always",
+            AutoEnter::DuringDictation => "duringDictation",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.raw() == raw)
+    }
+
+    /// Whether Linux can press Enter in this mode.
+    pub fn is_available(self) -> bool {
+        self != AutoEnter::DuringDictation
+    }
+}
+
+/// A dictation with its spoken "press enter" taken off, and whether Enter
+/// follows it, as macOS's `WorkflowAutoEnterResolution`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnterRequest {
+    pub text: String,
+    pub press_enter: bool,
+}
+
+/// What `mode` makes of a dictation's text, before the workflow processes
+/// it, as macOS's `WorkflowAutoEnterResolver`: in [`AutoEnter::SpokenCommand`]
+/// a dictation that ends with "press enter" or "press return", in any case
+/// and followed by punctuation only, loses those words and asks for Enter.
+pub fn resolve_auto_enter(text: &str, mode: AutoEnter) -> EnterRequest {
+    static SPOKEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)^(.+?)\s+press\s+(?:enter|return)[\s\p{P}\p{S}]*$")
+            .expect("a valid pattern")
+    });
+    let unchanged = |press_enter| EnterRequest {
+        text: text.to_owned(),
+        press_enter,
+    };
+    match mode {
+        AutoEnter::Never | AutoEnter::DuringDictation => unchanged(false),
+        AutoEnter::Always => unchanged(true),
+        AutoEnter::SpokenCommand => {
+            let trimmed = text.trim();
+            let content = SPOKEN
+                .captures(trimmed)
+                .and_then(|found| found.get(1))
+                .map(|content| content.as_str().trim())
+                .filter(|content| !content.is_empty());
+            match content {
+                Some(content) => EnterRequest {
+                    text: content.to_owned(),
+                    press_enter: true,
+                },
+                None => unchanged(false),
+            }
+        }
+    }
+}
+
+/// Whether Enter follows the inserted text, as macOS's
+/// `shouldPressEnterAfterInsertion`: Always, unless the language model
+/// failed and the dictation went in without it; otherwise when the
+/// dictation `requested` it, see [`resolve_auto_enter`], and something was
+/// inserted.
+pub fn presses_enter_after_inserting(
+    mode: AutoEnter,
+    requested: bool,
+    inserted: &str,
+    model_failed: bool,
+) -> bool {
+    if mode == AutoEnter::Always {
+        return !model_failed;
+    }
+    requested && !inserted.trim().is_empty()
+}
+
 /// `output`, with the macOS field names. `autoEnter` is always written:
 /// macOS cannot read an output without it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -336,8 +489,32 @@ pub struct Output {
     pub format: Option<String>,
     #[serde(default)]
     pub auto_enter: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_enter_mode_raw: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Output {
+    /// The stored mode; without one, `autoEnter` decides between Always
+    /// and Never, as on macOS. A mode this version does not know counts
+    /// the same way.
+    pub fn auto_enter_mode(&self) -> AutoEnter {
+        self.auto_enter_mode_raw
+            .as_deref()
+            .and_then(AutoEnter::parse)
+            .unwrap_or(if self.auto_enter {
+                AutoEnter::Always
+            } else {
+                AutoEnter::Never
+            })
+    }
+
+    /// Stores `mode` and `autoEnter` with it, as macOS does.
+    pub fn set_auto_enter_mode(&mut self, mode: AutoEnter) {
+        self.auto_enter_mode_raw = Some(mode.raw().to_owned());
+        self.auto_enter = mode == AutoEnter::Always;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

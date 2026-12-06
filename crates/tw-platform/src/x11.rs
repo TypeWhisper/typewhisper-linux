@@ -38,6 +38,7 @@ use crate::shortcuts::{Binding, NewBinding, RepeatFilter, ShortcutEvent, Signal}
 const XK_CONTROL_L: u32 = 0xffe3;
 const XK_SHIFT_L: u32 = 0xffe1;
 const XK_V: u32 = 0x76;
+const XK_RETURN: u32 = 0xff0d;
 /// Gap between the faked key events, as the portal path keeps.
 const KEY_GAP: Duration = Duration::from_millis(20);
 /// How long a poll waits before it looks again.
@@ -183,6 +184,21 @@ fn us_letter_keycode(keysym: u32) -> Option<u8> {
 
 /// Presses the paste keys in the focused window through XTEST.
 pub fn press_paste(keys: PasteKeys) -> Result<(), String> {
+    let mut held = vec![XK_CONTROL_L];
+    if keys == PasteKeys::ControlShiftV {
+        held.push(XK_SHIFT_L);
+    }
+    press(&held, XK_V)
+}
+
+/// Presses Return in the focused window through XTEST, as a workflow asks
+/// for after its text.
+pub fn press_return() -> Result<(), String> {
+    press(&[], XK_RETURN)
+}
+
+/// Presses the keysym `last` with the keysyms `held` down, in order.
+fn press(held: &[u32], last: u32) -> Result<(), String> {
     let (connection, root) = connect()?;
     connection
         .extension_information(x11rb::protocol::xtest::X11_EXTENSION_NAME)
@@ -194,11 +210,11 @@ pub fn press_paste(keys: PasteKeys) -> Result<(), String> {
             .keycode(keysym)
             .ok_or_else(|| format!("no key for keysym {keysym:#x}"))
     };
-    let mut held = vec![key(XK_CONTROL_L)?];
-    if keys == PasteKeys::ControlShiftV {
-        held.push(key(XK_SHIFT_L)?);
-    }
-    let v = key(XK_V)?;
+    let held = held
+        .iter()
+        .map(|&keysym| key(keysym))
+        .collect::<Result<Vec<_>, _>>()?;
+    let last = key(last)?;
     let fake = |kind: u8, keycode: u8| -> Result<(), String> {
         connection
             .xtest_fake_input(kind, keycode, CURRENT_TIME, root, 0, 0, 0)
@@ -208,7 +224,7 @@ pub fn press_paste(keys: PasteKeys) -> Result<(), String> {
         Ok(())
     };
     let mut down = Vec::new();
-    let pressed = held.iter().chain([&v]).try_for_each(|&keycode| {
+    let pressed = held.iter().chain([&last]).try_for_each(|&keycode| {
         fake(xproto::KEY_PRESS_EVENT, keycode)?;
         down.push(keycode);
         Ok::<(), String>(())
