@@ -3889,6 +3889,10 @@ msgid "The chosen engine is not installed, so no preview is shown."
 msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
 msgstr ""
 

@@ -36,7 +36,7 @@ use crate::engine_setup::ForDictation;
 mod preview;
 mod stabilize;
 
-pub(super) use preview::{MATCH_DICTATION, can_preview as previews, is_local};
+pub(super) use preview::{MATCH_DICTATION, can_preview as previews, has_model, is_local};
 use stabilize::{Activity, Tracker};
 
 /// How often the worker looks for the plugin's text between samples, and

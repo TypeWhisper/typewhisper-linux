@@ -24,7 +24,8 @@ use tw_plugin_host::{InstalledPlugin, PluginProcess, StreamEvent};
 use tw_plugin_protocol::TranscriptionOptions;
 
 use super::super::{
-    App, CallError, Plugin, configure_plugin, is_transcription, load_model, managed_models, models,
+    App, CallError, Plugin, configure_plugin, files, is_transcription, load_model, managed_models,
+    models,
 };
 use super::stabilize::{Activity, Tracker};
 use super::{Command, Flags, POLL};
@@ -56,9 +57,10 @@ pub(crate) const MATCH_DICTATION: &str = "";
 /// The engine that previews a dictation on `engine`, as the user chose:
 /// the dictation's engine, or another of the installed `plugins` that is
 /// local. `None` where none previews: the dictation's engine sends its audio
-/// to a service, or the chosen one is not installed, not local, turned off
-/// or not allowed. A cloud engine would get the audio every few seconds, so
-/// none previews a dictation, as on macOS and Windows.
+/// to a service, or the chosen one is not installed, not local, without a
+/// downloaded model, turned off or not allowed. A cloud engine would get the
+/// audio every few seconds, so none previews a dictation, as on macOS and
+/// Windows.
 pub(super) fn engine(
     app: &App,
     plugins: &[InstalledPlugin],
@@ -67,19 +69,25 @@ pub(super) fn engine(
 ) -> Option<Engine> {
     let restrictions = app.restrictions();
     let settings = app.settings.borrow();
-    choose(plugins, chosen, engine, &restrictions, |id| {
-        settings.plugin_enabled(id)
-    })
+    choose(
+        plugins,
+        chosen,
+        engine,
+        &restrictions,
+        |id| settings.plugin_enabled(id),
+        |plugin| has_model(app, plugin),
+    )
 }
 
-/// [`engine`], with the managed `restrictions` and whether the user has a
-/// plugin on.
+/// [`engine`], with the managed `restrictions`, whether the user has a
+/// plugin on, and whether a local engine `has_model` to preview with.
 fn choose(
     plugins: &[InstalledPlugin],
     chosen: &str,
     engine: Option<&InstalledPlugin>,
     restrictions: &Restrictions,
     enabled: impl Fn(&str) -> bool,
+    has_model: impl Fn(&InstalledPlugin) -> Option<bool>,
 ) -> Option<Engine> {
     let dictation = engine?;
     if chosen == MATCH_DICTATION || chosen == dictation.manifest.id {
@@ -102,7 +110,34 @@ fn choose(
         );
         return None;
     }
+    // Not known yet, it starts, and its models are known from then on.
+    if has_model(&own) == Some(false) {
+        eprintln!("typewhisper: the preview engine {chosen} has no downloaded model");
+        return None;
+    }
     Some(Engine::Own(Box::new(own)))
+}
+
+/// Whether the local `engine` has a downloaded model to preview with, as
+/// far as the app knows: `None` until its plugin has listed its models.
+pub(crate) fn has_model(app: &App, engine: &InstalledPlugin) -> Option<bool> {
+    {
+        // The dictation's engine, as it runs.
+        let setup = app.setup.borrow();
+        if setup
+            .engine()
+            .is_some_and(|e| e.manifest.id == engine.manifest.id)
+            && !setup.models().is_empty()
+        {
+            return Some(setup.models().iter().any(previews_with));
+        }
+    }
+    files::has_model(app, engine, previews_with)
+}
+
+/// A model that previews: downloaded, and not one that streams.
+fn previews_with(model: &ModelInfo) -> bool {
+    model.installed && !model.streams
 }
 
 /// Why the managed `restrictions` do not let `plugin` preview a dictation,
@@ -155,6 +190,7 @@ pub(super) async fn start_own(app: &App, engine: &InstalledPlugin) -> Result<Plu
     let plugin: Plugin = Arc::new(Mutex::new(process));
     let loaded = async {
         managed_models(app, engine, &mut listed)?;
+        files::listed_for_preview(app, engine, &listed);
         let model = smallest_installed(&listed)
             .ok_or_else(|| "the preview engine has no downloaded model".to_owned())?;
         if takes_settings {
@@ -180,7 +216,7 @@ pub(super) async fn start_own(app: &App, engine: &InstalledPlugin) -> Result<Plu
 fn smallest_installed(models: &[ModelInfo]) -> Option<ModelInfo> {
     models
         .iter()
-        .filter(|model| model.installed && !model.streams)
+        .filter(|model| previews_with(model))
         .min_by_key(|model| model.size_bytes)
         .cloned()
 }
@@ -530,7 +566,14 @@ mod tests {
         let open = Restrictions::default();
         let on = |_: &str| true;
         let chosen = |chosen, dictation, restrictions, enabled: &dyn Fn(&str) -> bool| {
-            let engine = choose(&plugins, chosen, Some(dictation), restrictions, enabled);
+            let engine = choose(
+                &plugins,
+                chosen,
+                Some(dictation),
+                restrictions,
+                enabled,
+                |_| Some(true),
+            );
             engine.map(|engine| match engine {
                 Engine::Own(own) => own.manifest.id,
                 Engine::Dictation => "dictation".to_owned(),
@@ -564,6 +607,29 @@ mod tests {
         assert_eq!(refusal(&managed, &own), Some(Refusal::Plugin));
         assert_eq!(refusal(&open, &own), None);
         assert_eq!(chosen(whisper, &cloud, &managed, &on), None);
+    }
+
+    #[test]
+    fn an_engine_of_its_own_without_a_downloaded_model_does_not_start() {
+        let whisper = "com.typewhisper.whisper-cpp";
+        let cloud = engine("com.example.cloud", "cloud");
+        let plugins = [cloud.clone(), engine(whisper, "local")];
+        let open = Restrictions::default();
+        let starts = |has_model: Option<bool>| {
+            choose(
+                &plugins,
+                whisper,
+                Some(&cloud),
+                &open,
+                |_| true,
+                |_| has_model,
+            )
+            .is_some()
+        };
+        assert!(starts(Some(true)));
+        assert!(!starts(Some(false)));
+        // Its models are not listed yet: it starts, and they are known then.
+        assert!(starts(None));
     }
 
     #[test]

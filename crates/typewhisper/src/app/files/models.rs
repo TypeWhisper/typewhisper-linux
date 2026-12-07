@@ -132,6 +132,35 @@ impl Models {
         }
     }
 
+    /// Whether `engine` has a model for which `fits` holds, as listed last;
+    /// `None` while its models are not listed, or could not be.
+    pub(in crate::app) fn has(
+        &self,
+        engine: &str,
+        fits: impl Fn(&ModelInfo) -> bool,
+    ) -> Option<bool> {
+        match self.lists.get(engine)? {
+            ModelList::Listed(_, listed) => Some(listed.models.iter().any(fits)),
+            ModelList::Listing(..) | ModelList::Failed(..) => None,
+        }
+    }
+
+    /// The models of `engine` as a plugin of its own listed them with
+    /// `key`, elsewhere than here, unless a list begun here may know more.
+    /// True when they count.
+    fn listed_elsewhere(&mut self, engine: &str, key: Key, models: Vec<ModelInfo>) -> bool {
+        if matches!(self.lists.get(engine), Some(ModelList::Listing(..))) {
+            return false;
+        }
+        let listed = Listed {
+            models,
+            needs_key: false,
+        };
+        self.lists
+            .insert(engine.to_owned(), ModelList::Listed(key, listed));
+        true
+    }
+
     /// A list of the models of `engine` begins with `key`, in place of
     /// any other. Returns the attempt, for [`Models::finish_listing`].
     fn begin_listing(&mut self, engine: &str, key: Key) -> u64 {
@@ -303,6 +332,30 @@ async fn list(app: Rc<App>, engine: InstalledPlugin, attempt: u64) {
         .finish_listing(&engine.manifest.id, attempt, listed);
     if counts {
         super::refresh(&app);
+        // Appearance offers a local engine to preview with only once it has
+        // a downloaded model.
+        super::super::appearance::models_listed(&app);
+    }
+}
+
+/// The live preview started `engine` in a plugin of its own, which listed
+/// `models` with the managed settings applied: the list keeps them, so
+/// that a preview engine without a downloaded model does not start again
+/// for each dictation.
+pub(in crate::app) fn listed_for_preview(
+    app: &App,
+    engine: &InstalledPlugin,
+    models: &[ModelInfo],
+) {
+    let key = Key::of(app, engine);
+    let counts =
+        app.files
+            .borrow_mut()
+            .models
+            .listed_elsewhere(&engine.manifest.id, key, models.to_vec());
+    if counts {
+        super::refresh(app);
+        super::super::appearance::models_listed(app);
     }
 }
 

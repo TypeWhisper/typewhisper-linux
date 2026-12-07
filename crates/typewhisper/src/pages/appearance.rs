@@ -17,14 +17,23 @@ use crate::indicator::{
     Placement, RESULT_DURATIONS, Screen, Style, Visibility, result_duration_index,
 };
 
-/// The engine chosen to preview the text, where it cannot: removed, turned
-/// off, or one that does not run on this computer.
+/// The engine chosen to preview the text, where it cannot: removed, without
+/// a downloaded model, turned off, or one that does not run on this
+/// computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unavailable {
     /// Its plugin's name, or its ID once the plugin is gone.
     pub name: String,
-    /// Whether its plugin is still installed.
-    pub installed: bool,
+    pub why: Why,
+}
+
+/// Why the engine chosen to preview the text cannot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    NotInstalled,
+    NoModel,
+    /// Turned off, or it does not run on this computer.
+    Off,
 }
 
 /// What the page says about the indicator on this desktop.
@@ -378,11 +387,14 @@ impl AppearancePage {
             .position(|(id, _)| id == chosen)
             .map_or(0, |found| found + 1);
         self.live_engine.set_selected(index as u32);
-        self.live_engine.set_subtitle(&match unavailable {
-            Some(Unavailable {
-                installed: false, ..
-            }) => tr("The chosen engine is not installed, so no preview is shown."),
-            Some(_) => tr(
+        self.live_engine.set_subtitle(&match unavailable.map(|u| u.why) {
+            Some(Why::NotInstalled) => {
+                tr("The chosen engine is not installed, so no preview is shown.")
+            }
+            Some(Why::NoModel) => tr(
+                "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page.",
+            ),
+            Some(Why::Off) => tr(
                 "The chosen engine is turned off or does not run on this computer, so no preview is shown.",
             ),
             None if index > 0 => tr(
@@ -605,7 +617,7 @@ mod tests {
         assert_eq!(live_choices(&engines, "", None), engines);
         let gone = Unavailable {
             name: "com.example.gone".into(),
-            installed: false,
+            why: Why::NotInstalled,
         };
         let offered = live_choices(&engines, "com.example.gone", Some(&gone));
         assert_eq!(offered.len(), 2);

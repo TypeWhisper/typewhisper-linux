@@ -3885,6 +3885,10 @@ msgid "The chosen engine is not installed, so no preview is shown."
 msgstr "選択したエンジンがインストールされていないため、プレビューは表示されません。"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
+msgstr "選択したエンジンにはダウンロード済みのモデルがないため、プレビューは表示されません。エンジンのページでモデルをダウンロードしてください。"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
 msgstr "選択したエンジンがオフになっているか、このコンピューターでは動作しないため、プレビューは表示されません。"
 

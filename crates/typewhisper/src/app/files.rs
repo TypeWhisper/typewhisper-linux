@@ -12,7 +12,7 @@
 mod models;
 mod watch;
 
-pub(super) use models::download_refusal;
+pub(super) use models::{download_refusal, listed_for_preview};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -465,6 +465,26 @@ impl Spec {
 /// it too, also once Dictation uses another engine.
 pub(super) fn model_downloaded(app: &Rc<App>, engine: &InstalledPlugin, model: &str) {
     models::downloaded_for_dictation(app, engine, model);
+}
+
+/// Whether `engine` has a model for which `fits` holds, as its plugin
+/// listed them last for files or for the live preview; `None` while they
+/// are not listed.
+pub(super) fn has_model(
+    app: &App,
+    engine: &InstalledPlugin,
+    fits: impl Fn(&ModelInfo) -> bool,
+) -> Option<bool> {
+    app.files.borrow().models.has(&engine.manifest.id, fits)
+}
+
+/// Lists the models of `engine` in the background, unless they are listed
+/// already, as for Appearance's choice of an engine to preview with.
+pub(super) fn list_models(app: &App, engine: &InstalledPlugin) {
+    let this = app.files.borrow().app.upgrade();
+    if let Some(this) = this {
+        models::ensure_listed(&this, engine);
+    }
 }
 
 /// A plugin's settings or keys changed, such as a server profile of the
