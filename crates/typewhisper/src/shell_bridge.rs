@@ -222,9 +222,12 @@ impl Extension {
     }
 
     /// The extension shows the text of a dictation as `liveText` in the
-    /// layout says, also in a card of its own.
+    /// layout says, also in a card of its own. The layout reaches only an
+    /// extension that takes it at all.
     fn takes_live_text_layout(&self) -> bool {
-        self.live_text_destination().is_some() && self.has(LIVE_TEXT_LAYOUT)
+        self.live_text_destination().is_some()
+            && self.takes_indicator_layout()
+            && self.has(LIVE_TEXT_LAYOUT)
     }
 
     /// The owner named `feature` among its features.
@@ -726,10 +729,14 @@ mod tests {
             features: Some((":1.5".to_owned(), vec![LIVE_TEXT.to_owned()])),
         };
         assert_eq!(former.live_text_destination(), None);
-        // The look of the text needs the text itself.
-        assert!(extension(&[LIVE_TEXT, LIVE_TEXT_LAYOUT]).takes_live_text_layout());
-        assert!(!extension(&[LIVE_TEXT]).takes_live_text_layout());
-        assert!(!extension(&[LIVE_TEXT_LAYOUT]).takes_live_text_layout());
+        // The look of the text needs the text itself, and the layout that
+        // carries it.
+        assert!(
+            extension(&[INDICATOR_LAYOUT, LIVE_TEXT, LIVE_TEXT_LAYOUT]).takes_live_text_layout()
+        );
+        assert!(!extension(&[LIVE_TEXT, LIVE_TEXT_LAYOUT]).takes_live_text_layout());
+        assert!(!extension(&[INDICATOR_LAYOUT, LIVE_TEXT]).takes_live_text_layout());
+        assert!(!extension(&[INDICATOR_LAYOUT, LIVE_TEXT_LAYOUT]).takes_live_text_layout());
     }
 
     #[test]

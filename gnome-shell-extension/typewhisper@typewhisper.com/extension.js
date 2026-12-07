@@ -224,6 +224,12 @@ function appInfo(app) {
     };
 }
 
+// Whether two rectangles, as {x, y, width, height}, cover a common point.
+function overlaps(a, b) {
+    return a.x < b.x + b.width && b.x < a.x + a.width &&
+        a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
 // A layout from the app, with the defaults for what it leaves out or names unknown.
 function readLayout(json) {
     let layout;
@@ -561,6 +567,10 @@ export default class TypeWhisperExtension extends Extension {
         this._indicatorLayout = layout;
         this._styleLive();
         if (!this._indicator.visible) {
+            // Text beside the indicator goes with it, also when the layout no longer
+            // gives it a card of its own.
+            if (!this._liveFloats())
+                this._live.hide();
             if (screenChanged && (this._live.visible || this._notice.visible))
                 this._monitorIndex = this._pickMonitor();
             this._placeNotice();
@@ -752,10 +762,16 @@ export default class TypeWhisperExtension extends Extension {
     _placeNotice() {
         if (!this._notice)
             return;
+        const layout = this._indicatorLayout;
+        let indicator = null;
+        // The card of its own at another place, when it shows at the notice's edge.
+        let card = null;
         let offset = 0;
         if (this._indicator.visible) {
             const [, width] = this._indicator.get_preferred_width(-1);
             const [, height] = this._indicator.get_preferred_height(width);
+            const [x, y] = this._position(width, height, 0);
+            indicator = {x, y, width, height};
             offset = height + NOTICE_GAP;
         }
         if (this._live.visible) {
@@ -763,14 +779,20 @@ export default class TypeWhisperExtension extends Extension {
             const [, liveHeight] = this._live.get_preferred_height(liveWidth);
             // The card of its own goes to its own place, and beside the indicator only
             // where the user put both at the same place.
-            const layout = this._indicatorLayout;
             const live = layout.liveText ?? DEFAULT_LIVE_TEXT;
             const apart = this._liveFloats() &&
                 (live.position !== layout.position || live.alignment !== layout.alignment);
             if (apart) {
                 const place = {style: 'standard', position: live.position, alignment: live.alignment};
-                const [liveX, liveY] = this._position(liveWidth, liveHeight, 0, place);
+                let [liveX, liveY] = this._position(liveWidth, liveHeight, 0, place);
+                // At another corner of the same edge, the card can reach the indicator on
+                // a narrow screen: it then goes past it, further from the edge.
+                const at = {x: liveX, y: liveY, width: liveWidth, height: liveHeight};
+                if (indicator && overlaps(indicator, at))
+                    [liveX, liveY] = this._position(liveWidth, liveHeight, offset, place);
                 this._live.set_position(liveX, liveY);
+                if (live.position === layout.position)
+                    card = {x: liveX, y: liveY, width: liveWidth, height: liveHeight};
             } else {
                 const [liveX, liveY] = this._position(liveWidth, liveHeight, offset);
                 this._live.set_position(liveX, liveY);
@@ -781,7 +803,14 @@ export default class TypeWhisperExtension extends Extension {
             return;
         const [, natWidth] = this._notice.get_preferred_width(-1);
         const [, natHeight] = this._notice.get_preferred_height(natWidth);
-        const [x, y] = this._position(natWidth, natHeight, offset);
+        let [x, y] = this._position(natWidth, natHeight, offset);
+        // The notice, too, goes past the card where it would reach it.
+        if (card && overlaps(card, {x, y, width: natWidth, height: natHeight})) {
+            offset += layout.position === 'top'
+                ? card.y + card.height + NOTICE_GAP - y
+                : y + natHeight + NOTICE_GAP - card.y;
+            [x, y] = this._position(natWidth, natHeight, offset);
+        }
         this._notice.set_position(x, y);
     }
 
