@@ -10,15 +10,26 @@
 //! request may take as long as on Windows and still leaves the async API time
 //! of its own, so the plugin asks the host for more time than other cloud
 //! plugins get.
+//!
+//! In the Live mode, the default as on macOS and Windows, dictations with
+//! AssemblyAI-STT-3.7 stream to the realtime API while the user speaks, see
+//! [`Turns`], and its turns are the final text. Recordings, files and
+//! dictations the stream cannot finish go to the Sync API. With dictionary
+//! terms beyond what the realtime API takes, the final text comes from the
+//! recording with all of them, as on macOS.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Map, Value, json};
+use tw_cloud_plugin::live::{self, Final, Live, Message, Protocol};
 use tw_cloud_plugin::{self as cloud, Engine, Error, ErrorKind, Job, Model, Segment, Transcript};
 use tw_openai_transcription::{self as openai, Method};
 
 const PLUGIN_ID: &str = "com.typewhisper.assemblyai";
 const BASE_URL: &str = "https://api.assemblyai.com";
+const LIVE_URL: &str = "wss://streaming.assemblyai.com";
 const SYNC_URL: &str = "https://sync.assemblyai.com/v1/transcribe";
 const DICTATION_URL: &str = "https://dictation.assemblyai.com/v1/transcribe";
 /// AssemblyAI's limit for an uploaded file, 2.2 GB.
@@ -34,6 +45,22 @@ const ASYNC_RESERVE: Duration = Duration::from_secs(30);
 const REQUEST_TIME: Duration = Duration::from_secs(75);
 /// The setting with the API the recordings go to.
 const MODE: &str = "transcriptionMode";
+/// The mode that streams dictations, the default.
+const LIVE: &str = "live";
+/// The setting with the realtime model of the Live mode.
+const LIVE_MODEL: &str = "liveModel";
+/// The realtime models: built for voice agents, the text so far grows word
+/// by word and rarely changes ($0.45/h, the default); built for captions,
+/// cheaper, but revised more often while the user speaks ($0.30/h).
+const REALTIME_AGENT: &str = "assemblyai-stt-3-7-realtime-agent";
+const REALTIME: &str = "assemblyai-stt-3-7-realtime";
+/// The realtime API's limits for dictionary terms.
+const LIVE_MAXIMUM_TERMS: usize = 100;
+const LIVE_MAXIMUM_TERM_CHARACTERS: usize = 50;
+/// 100 ms of audio in each frame of a live session; the realtime API takes
+/// frames of 50 ms to 1 s.
+const LIVE_CHUNK: usize = cloud::SAMPLE_RATE as usize / 10;
+const LIVE_SHORTEST_FRAME: usize = cloud::SAMPLE_RATE as usize / 20;
 
 /// The Sync API's model, which also routes the retired universal-3-5-pro, and
 /// the limits of the Sync and Dictation APIs.
@@ -95,6 +122,9 @@ struct AssemblyAi {
     base_url: String,
     sync_url: String,
     dictation_url: String,
+    /// Where live sessions go; without one, dictations wait for the
+    /// recording, as in the tests of the batch requests.
+    live_url: Option<String>,
     poll_interval: Duration,
     request_time: Duration,
     async_reserve: Duration,
@@ -106,10 +136,35 @@ impl AssemblyAi {
             base_url: BASE_URL.to_owned(),
             sync_url: SYNC_URL.to_owned(),
             dictation_url: DICTATION_URL.to_owned(),
+            live_url: Some(LIVE_URL.to_owned()),
             poll_interval: POLL_INTERVAL,
             request_time: REQUEST_TIME,
             async_reserve: ASYNC_RESERVE,
         }
+    }
+
+    /// The address of a live session, as the macOS plugin builds it: the
+    /// realtime model, the language when the realtime models take it, and
+    /// the dictionary terms they take.
+    fn live_url(&self, base: &str, job: &Job<'_>, terms: &[String]) -> String {
+        let model = match job.setting(LIVE_MODEL) {
+            Some(REALTIME) => REALTIME,
+            _ => REALTIME_AGENT,
+        };
+        let mut url = format!(
+            "{base}/v3/ws?sample_rate={}&speech_model={model}",
+            cloud::SAMPLE_RATE
+        );
+        if let Ok(Some(language)) = language(job) {
+            url.push_str(&format!(
+                "&language_codes={}",
+                encoded_json(&json!([language]))
+            ));
+        }
+        if !terms.is_empty() {
+            url.push_str(&format!("&keyterms_prompt={}", encoded_json(&json!(terms))));
+        }
+        url
     }
 
     /// The Sync or Dictation API's answer.
@@ -264,6 +319,282 @@ impl Engine for AssemblyAi {
         }
         self.async_job(job, language, &terms, &wav)
     }
+
+    /// AssemblyAI-STT-3.7 streams in the Live mode; Universal-2 has no
+    /// realtime model.
+    fn streams(&self, model: &'static Model, settings: &Map<String, Value>) -> bool {
+        let mode = settings.get(MODE).and_then(Value::as_str).unwrap_or(LIVE);
+        mode == LIVE && model.id == STT_37.id
+    }
+
+    fn live(&self, job: &Job<'_>) -> Option<Live> {
+        let base = self.live_url.as_deref()?;
+        // A language the model does not transcribe gets its error from the
+        // Sync API.
+        let language = language(job).ok()?;
+        let all = terms(job);
+        let fitting: Vec<String> = all
+            .iter()
+            .filter(|t| t.chars().count() <= LIVE_MAXIMUM_TERM_CHARACTERS)
+            .take(LIVE_MAXIMUM_TERMS)
+            .cloned()
+            .collect();
+        // With terms the realtime API does not take, the recording with all
+        // of them writes the final text.
+        let final_from = if fitting.len() < all.len() {
+            eprintln!(
+                "AssemblyAI: the live session streams {} of {} dictionary terms; the final text comes from the recording.",
+                fitting.len(),
+                all.len()
+            );
+            Final::Batch
+        } else {
+            Final::Stream
+        };
+        Some(Live {
+            url: self.live_url(base, job, &fitting),
+            headers: vec![("Authorization", job.api_key.to_owned())],
+            protocol: Box::new(Turns::new(language.map(str::to_owned))),
+            final_from,
+        })
+    }
+}
+
+fn encoded_json(value: &Value) -> String {
+    utf8_percent_encode(&value.to_string(), NON_ALPHANUMERIC).to_string()
+}
+
+/// The realtime API's turns, as the macOS plugin reads them: a turn grows
+/// with the words heard so far and ends with a formatted `Turn`. After
+/// `Terminate`, the server sends the turns of the remaining audio and then
+/// `Termination`. The transcript is complete then, or, as on macOS, as soon
+/// as no turn is open or waits for its formatted end and the audio after the
+/// last word is quiet. In tests on Linux the text came 0.11 to 0.18 s after
+/// the stop that way, against 0.56 to 0.62 s with `Termination`, and was the
+/// same. A turn of soft speech after the last word, which counts as quiet,
+/// may be left out.
+/// <https://www.assemblyai.com/docs/streaming/message-sequence>
+#[derive(Default)]
+struct Turns {
+    begun: bool,
+    /// The finished turns by their order, with the end of their last word.
+    finished: BTreeMap<i64, (String, Option<f64>)>,
+    /// The turn in progress.
+    partial: Option<(i64, String)>,
+    /// Finished turns whose end came unformatted, until the formatted one
+    /// comes.
+    unformatted: BTreeSet<i64>,
+    terminate_sent: bool,
+    terminated: bool,
+    levels: Levels,
+    language: Option<String>,
+    error: Option<String>,
+}
+
+impl Turns {
+    fn new(language: Option<String>) -> Self {
+        Self {
+            language,
+            ..Self::default()
+        }
+    }
+
+    fn frame(&mut self, samples: &[f32]) -> Message {
+        self.levels.append(samples);
+        Message::Binary(live::pcm16_bytes(samples).into())
+    }
+
+    fn turn(&mut self, event: &Value) {
+        let order = event["turn_order"]
+            .as_i64()
+            .unwrap_or_else(|| self.finished.keys().max().map_or(0, |last| last + 1));
+        let text = event["transcript"].as_str().unwrap_or_default().trim();
+        if event["end_of_turn"].as_bool() != Some(true) {
+            if !self.finished.contains_key(&order) {
+                self.partial = Some((order, text.to_owned()));
+            }
+            return;
+        }
+        // The realtime models can send an unformatted end of a turn before
+        // the formatted one.
+        let formatted = event["turn_is_formatted"].as_bool().unwrap_or(true);
+        if formatted || !self.finished.contains_key(&order) {
+            let last_word = event["words"]
+                .as_array()
+                .and_then(|words| words.last())
+                .and_then(|word| milliseconds(word, "end"));
+            self.finished.insert(order, (text.to_owned(), last_word));
+            if formatted {
+                self.unformatted.remove(&order);
+            } else {
+                self.unformatted.insert(order);
+            }
+        }
+        if self
+            .partial
+            .as_ref()
+            .is_some_and(|(open, _)| *open == order)
+        {
+            self.partial = None;
+        }
+    }
+
+    /// After `Terminate`: no turn is open or waits for its formatted end,
+    /// and the audio after the last word is quiet, so no word of a turn
+    /// still on its way is left.
+    fn covers_the_audio(&self) -> bool {
+        if !self.terminate_sent || self.partial.is_some() || !self.unformatted.is_empty() {
+            return false;
+        }
+        let last = self
+            .finished
+            .values()
+            .rev()
+            .find(|(text, _)| !text.is_empty());
+        match last.and_then(|(_, end)| *end) {
+            Some(end) => self.levels.quiet_after(end),
+            None => false,
+        }
+    }
+}
+
+impl Protocol for Turns {
+    fn ready(&self) -> bool {
+        self.begun
+    }
+
+    fn chunk(&self) -> usize {
+        LIVE_CHUNK
+    }
+
+    fn audio(&mut self, samples: &[f32]) -> Message {
+        self.frame(samples)
+    }
+
+    /// The rest, padded with silence to the shortest frame the API takes.
+    fn rest(&mut self, samples: &[f32]) -> Option<Message> {
+        if samples.is_empty() {
+            return None;
+        }
+        let mut frame = samples.to_vec();
+        frame.resize(frame.len().max(LIVE_SHORTEST_FRAME), 0.0);
+        Some(self.frame(&frame))
+    }
+
+    fn end(&mut self) -> Vec<Message> {
+        vec![Message::Text(r#"{"type":"Terminate"}"#.into())]
+    }
+
+    /// AssemblyAI bills a session until it hears `Terminate`.
+    fn goodbye(&mut self) -> Vec<Message> {
+        self.end()
+    }
+
+    fn heard(&mut self, event: &str) {
+        let Ok(event) = serde_json::from_str::<Value>(event) else {
+            return;
+        };
+        match event["type"].as_str().unwrap_or_default() {
+            "Begin" => self.begun = true,
+            "Turn" => self.turn(&event),
+            "Termination" => self.terminated = true,
+            "Error" => {
+                let detail = event["error"].as_str().unwrap_or("Unknown realtime error");
+                let code = event["error_code"]
+                    .as_i64()
+                    .map(|code| format!(" ({code})"))
+                    .unwrap_or_default();
+                self.error = Some(format!("{detail}{code}"));
+            }
+            _ => {}
+        }
+    }
+
+    fn error(&mut self) -> Option<String> {
+        self.error.take()
+    }
+
+    fn text(&self) -> String {
+        let open = self
+            .partial
+            .as_ref()
+            .filter(|(order, _)| !self.finished.contains_key(order))
+            .map(|(_, text)| text.as_str());
+        live::joined(
+            self.finished
+                .values()
+                .map(|(text, _)| text.as_str())
+                .chain(open),
+        )
+    }
+
+    fn language(&self) -> Option<String> {
+        self.language.clone()
+    }
+
+    fn is_final(&self) -> bool {
+        self.terminated || self.covers_the_audio()
+    }
+
+    fn refused(&self, code: u16, reason: &str) -> Option<String> {
+        (code != 1000 && !reason.is_empty()).then(|| format!("{reason} ({code})"))
+    }
+
+    fn ended(&mut self) {
+        self.terminate_sent = true;
+    }
+}
+
+/// The loudness of the audio a live session sent, in windows of 50 ms, to
+/// tell whether the audio after the last word could hold another word, as
+/// the macOS plugin does.
+#[derive(Default)]
+struct Levels {
+    windows: Vec<f32>,
+    partial: Vec<f32>,
+}
+
+impl Levels {
+    const WINDOW: usize = cloud::SAMPLE_RATE as usize / 20;
+    const WINDOW_SECONDS: f64 = 0.05;
+    /// A window is quiet below this share of the loudest one (26 dB down),
+    /// and always below the absolute level.
+    const RELATIVE_QUIET: f32 = 0.05;
+    const ABSOLUTE_QUIET: f32 = 0.001;
+    /// Word ends can come a little early; audio this soon after does not
+    /// count.
+    const WORD_END_TOLERANCE: f64 = 0.1;
+
+    fn append(&mut self, samples: &[f32]) {
+        self.partial.extend_from_slice(samples);
+        let whole = self.partial.len() / Self::WINDOW * Self::WINDOW;
+        for window in self.partial[..whole].chunks(Self::WINDOW) {
+            self.windows.push(level(window));
+        }
+        self.partial.drain(..whole);
+    }
+
+    /// Whether every window that ends after `seconds` from the start, plus
+    /// the tolerance, is quiet.
+    fn quiet_after(&self, seconds: f64) -> bool {
+        let mut windows = self.windows.clone();
+        if !self.partial.is_empty() {
+            windows.push(level(&self.partial));
+        }
+        let loudest = windows.iter().copied().fold(0.0, f32::max);
+        let quiet = Self::ABSOLUTE_QUIET.max(loudest * Self::RELATIVE_QUIET);
+        let first = ((seconds + Self::WORD_END_TOLERANCE) / Self::WINDOW_SECONDS).floor();
+        let first = if first > 0.0 { first as usize } else { 0 };
+        windows.iter().skip(first).all(|&level| level < quiet)
+    }
+}
+
+/// The root mean square of `samples`.
+fn level(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
 /// The spoken language as the model lists it, or an error for one it does
@@ -611,6 +942,7 @@ mod tests {
             base_url: url.to_owned(),
             sync_url: format!("{url}/sync"),
             dictation_url: format!("{url}/dictation"),
+            live_url: None,
             poll_interval: Duration::from_millis(1),
             request_time: REQUEST_TIME,
             async_reserve: ASYNC_RESERVE,
@@ -1037,8 +1369,485 @@ mod tests {
             .iter()
             .map(|o| o["value"].as_str().unwrap())
             .collect();
-        assert_eq!(options, ["sync", "dictation", "async"]);
+        assert_eq!(options, ["live", "sync", "dictation", "async"]);
+        assert_eq!(manifest["settings"][0]["default"], LIVE);
+        let live_model = &manifest["settings"][1];
+        assert_eq!(live_model["key"], LIVE_MODEL);
+        assert_eq!(live_model["default"], REALTIME_AGENT);
+        assert_eq!(live_model["options"][1]["value"], REALTIME);
         // The host sends the dictionary terms only to a plugin that asks.
         assert_eq!(manifest["dictionaryTerms"]["support"], "supported");
+    }
+
+    #[test]
+    fn streams_assemblyai_stt_3_7_in_the_live_mode() {
+        let mut plugin = Plugin::new(AssemblyAi::new());
+        let info = initialize(&mut plugin);
+        assert_eq!(info["models"][0]["streaming"], true);
+        assert!(info["models"][1].get("streaming").is_none());
+        let sync = configure(
+            &mut plugin,
+            json!({"values": {"transcriptionMode": "sync"}, "secrets": {"api-key": "k"}}),
+        );
+        assert!(sync["models"][0].get("streaming").is_none(), "{sync}");
+    }
+
+    fn job_with<'a>(
+        options: &'a cloud::TranscriptionOptions,
+        settings: &'a Map<String, Value>,
+    ) -> Job<'a> {
+        Job {
+            api_key: "aai-test",
+            model: &STT_37,
+            samples: &[],
+            options,
+            settings,
+            deadline: std::time::Instant::now(),
+        }
+    }
+
+    #[test]
+    fn opens_the_live_session_of_the_macos_plugin() {
+        let engine = AssemblyAi {
+            live_url: Some(LIVE_URL.to_owned()),
+            ..at("http://127.0.0.1:9")
+        };
+        let options: cloud::TranscriptionOptions =
+            serde_json::from_value(json!({"language": "de-CH", "prompt": "TypeWhisper, Groq"}))
+                .unwrap();
+        let settings = Map::new();
+        let live = engine.live(&job_with(&options, &settings)).unwrap();
+        assert_eq!(
+            live.url,
+            "wss://streaming.assemblyai.com/v3/ws?sample_rate=16000\
+             &speech_model=assemblyai-stt-3-7-realtime-agent\
+             &language_codes=%5B%22de%22%5D\
+             &keyterms_prompt=%5B%22TypeWhisper%22%2C%22Groq%22%5D"
+        );
+        assert_eq!(live.headers, [("Authorization", "aai-test".to_owned())]);
+        assert_eq!(live.final_from, Final::Stream);
+
+        // The cheaper model, without a language.
+        let cheaper: Map<String, Value> =
+            serde_json::from_value(json!({"liveModel": REALTIME})).unwrap();
+        let auto: cloud::TranscriptionOptions = serde_json::from_value(json!({})).unwrap();
+        let live = engine.live(&job_with(&auto, &cheaper)).unwrap();
+        assert_eq!(
+            live.url,
+            "wss://streaming.assemblyai.com/v3/ws?sample_rate=16000\
+             &speech_model=assemblyai-stt-3-7-realtime"
+        );
+
+        // Terms the realtime API does not take leave the final text to the
+        // recording, which keeps all of them.
+        let long = format!("TypeWhisper, {}", "x".repeat(51));
+        let options: cloud::TranscriptionOptions =
+            serde_json::from_value(json!({"prompt": long})).unwrap();
+        let live = engine.live(&job_with(&options, &settings)).unwrap();
+        assert_eq!(live.final_from, Final::Batch);
+        assert!(
+            live.url
+                .ends_with("&keyterms_prompt=%5B%22TypeWhisper%22%5D")
+        );
+        let many: Vec<String> = (0..101).map(|i| format!("Term{i}")).collect();
+        let options: cloud::TranscriptionOptions =
+            serde_json::from_value(json!({"prompt": many.join(", ")})).unwrap();
+        assert_eq!(
+            engine
+                .live(&job_with(&options, &settings))
+                .unwrap()
+                .final_from,
+            Final::Batch
+        );
+        // A language the model does not transcribe goes to the Sync API,
+        // which explains it.
+        let polish: cloud::TranscriptionOptions =
+            serde_json::from_value(json!({"language": "pl"})).unwrap();
+        assert!(engine.live(&job_with(&polish, &settings)).is_none());
+    }
+
+    /// A turn as the realtime API sends it, shortened.
+    fn turn(order: i64, text: &str, end_of_turn: bool, formatted: bool, last_end: u64) -> String {
+        json!({"type": "Turn", "turn_order": order, "turn_is_formatted": formatted,
+               "end_of_turn": end_of_turn, "transcript": text,
+               "end_of_turn_confidence": 0.5,
+               "words": [{"start": 100, "end": last_end, "text": text,
+                          "confidence": 0.9, "word_is_final": true}],
+               "utterance": ""})
+        .to_string()
+    }
+
+    #[test]
+    fn shows_the_formatted_turns_realtime_agent_sends_while_the_turn_is_open() {
+        // As AssemblyAI's Realtime-Agent answered in November 2026, shortened.
+        let mut turns = Turns::new(Some("en".into()));
+        turns.heard(
+            r#"{"type": "Begin", "id": "da74", "expires_at": 1796594070,
+                "configuration": {"model": "assemblyai-stt-3-7-realtime-agent", "mode": "balanced"}}"#,
+        );
+        turns.heard(r#"{"type": "SpeechStarted", "timestamp": 0, "confidence": 0.919002}"#);
+        turns.heard(&turn(0, "Good morning.", false, true, 286));
+        assert_eq!(turns.text(), "Good morning.");
+        turns.heard(&turn(
+            0,
+            "Good morning, today I am testing",
+            false,
+            true,
+            1788,
+        ));
+        assert_eq!(turns.text(), "Good morning, today I am testing");
+        turns.heard(&turn(
+            0,
+            "Good morning! Today I am testing live transcription.",
+            true,
+            true,
+            2784,
+        ));
+        turns.heard(
+            r#"{"type": "Termination", "audio_duration_seconds": 17, "session_duration_seconds": 17}"#,
+        );
+        assert!(turns.is_final());
+        assert_eq!(
+            turns.final_text(),
+            "Good morning! Today I am testing live transcription."
+        );
+    }
+
+    #[test]
+    fn collects_the_turns_as_the_macos_plugin_does() {
+        let mut turns = Turns::new(Some("de".into()));
+        assert!(!turns.ready());
+        turns.heard(r#"{"type":"Begin","id":"5c4a","expires_at":1765000000}"#);
+        assert!(turns.ready());
+        turns.heard(&turn(0, "hallo", false, false, 400));
+        assert_eq!(turns.text(), "hallo");
+        turns.heard(&turn(0, "hallo welt", true, false, 800));
+        turns.heard(&turn(0, "Hallo Welt.", true, true, 800));
+        // A late unformatted end does not replace the formatted one.
+        turns.heard(&turn(0, "hallo welt", true, false, 800));
+        turns.heard(&turn(1, "wie", false, false, 1200));
+        assert_eq!(turns.text(), "Hallo Welt. wie");
+        assert!(!turns.is_final());
+        turns.heard(&turn(1, "Wie geht's?", true, true, 1500));
+        assert_eq!(turns.text(), "Hallo Welt. Wie geht's?");
+        assert_eq!(turns.language().as_deref(), Some("de"));
+        turns.heard(
+            r#"{"type":"Termination","audio_duration_seconds":2,"session_duration_seconds":3}"#,
+        );
+        assert!(turns.is_final());
+
+        let mut refused = Turns::new(None);
+        refused
+            .heard(r#"{"type":"Error","error":"Insufficient account balance","error_code":3005}"#);
+        assert_eq!(
+            refused.error().as_deref(),
+            Some("Insufficient account balance (3005)")
+        );
+        assert_eq!(
+            refused.refused(1008, "Unauthorized connection"),
+            Some("Unauthorized connection (1008)".into())
+        );
+        let mut chinese = Turns::new(None);
+        chinese.heard(&turn(0, "你好。", true, true, 500));
+        chinese.heard(&turn(1, "谢谢。", true, true, 900));
+        assert_eq!(chinese.text(), "你好。谢谢。");
+    }
+
+    #[test]
+    fn the_transcript_is_complete_once_the_audio_after_the_last_word_is_quiet() {
+        let mut turns = Turns::new(None);
+        turns.heard(r#"{"type":"Begin"}"#);
+        // One second of speech, then half a second of near silence.
+        turns.audio(&[0.3; 16_000]);
+        turns.rest(&[0.0001; 8_000]);
+        turns.heard(&turn(0, "Hallo.", true, true, 950));
+        assert!(!turns.is_final(), "not before Terminate");
+        turns.end();
+        turns.ended();
+        assert!(turns.is_final());
+        // Speech after the last word waits for Termination.
+        let mut more = Turns::new(None);
+        more.audio(&[0.3; 16_000]);
+        more.audio(&[0.3; 8_000]);
+        more.heard(&turn(0, "Hallo.", true, true, 950));
+        more.ended();
+        assert!(!more.is_final());
+        // So does a turn that is still open.
+        let mut open = Turns::new(None);
+        open.audio(&[0.0001; 16_000]);
+        open.heard(&turn(0, "Hallo.", true, true, 100));
+        open.heard(&turn(1, "und", false, false, 900));
+        open.ended();
+        assert!(!open.is_final());
+        // So does a turn whose end came unformatted, until the formatted one.
+        let mut unformatted = Turns::new(None);
+        unformatted.audio(&[0.3; 16_000]);
+        unformatted.rest(&[0.0001; 8_000]);
+        unformatted.ended();
+        unformatted.heard(&turn(0, "hallo", true, false, 950));
+        assert!(!unformatted.is_final());
+        unformatted.heard(&turn(0, "Hallo.", true, true, 950));
+        assert!(unformatted.is_final());
+        assert_eq!(unformatted.final_text(), "Hallo.");
+        // The rest is padded to the shortest frame.
+        let mut padded = Turns::new(None);
+        let frame = padded.rest(&[0.5; 10]).unwrap();
+        assert_eq!(frame.len(), LIVE_SHORTEST_FRAME * 2);
+        assert!(padded.rest(&[]).is_none());
+    }
+
+    /// A realtime API stand-in: `Begin`, a turn per half second of audio and
+    /// `Termination` after `Terminate`. Returns the bytes of audio and the
+    /// text messages it got.
+    fn realtime_service() -> (
+        String,
+        std::thread::JoinHandle<(cloud::testing::Upgrade, usize, Vec<String>)>,
+    ) {
+        cloud::testing::fake_live_service(|upgrade, socket| {
+            // A client that is gone takes nothing more.
+            let send = |socket: &mut cloud::testing::ServerSocket, text: String| {
+                let _ = socket.send(Message::Text(text.into()));
+            };
+            send(
+                socket,
+                r#"{"type":"Begin","id":"5c4a","expires_at":1765000000}"#.into(),
+            );
+            let (mut audio, mut texts, mut order) = (0, Vec::new(), 0);
+            loop {
+                let Ok(message) = socket.read() else { break };
+                match message {
+                    Message::Binary(bytes) => {
+                        audio += bytes.len();
+                        if audio % 16_000 == 0 {
+                            send(socket, turn(order, "Hallo.", true, true, 450));
+                            order += 1;
+                        }
+                    }
+                    Message::Text(text) => {
+                        texts.push(text.to_string());
+                        if text.as_str() == r#"{"type":"Terminate"}"# {
+                            send(socket, r#"{"type":"Termination"}"#.into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (upgrade, audio, texts)
+        })
+    }
+
+    #[test]
+    fn a_dictation_streams_and_ends_with_the_turns() {
+        let (live_url, server) = realtime_service();
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at("http://127.0.0.1:9")
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        // One second and a bit: the rest is padded.
+        let (reply, notifications) = cloud::testing::stream(
+            &mut plugin,
+            begin,
+            &[0.1; 16_400],
+            Duration::from_millis(10),
+        );
+        assert_eq!(reply["result"]["text"], "Hallo. Hallo.", "{reply}");
+        assert_eq!(reply["result"]["language"], "de");
+        assert_eq!(notifications[0]["params"]["text"], "Hallo.");
+        drop(plugin);
+        let (upgrade, audio, texts) = server.join().unwrap();
+        assert_eq!(upgrade.header("Authorization"), Some("aai-test"));
+        assert_eq!(upgrade.query("speech_model"), [REALTIME_AGENT]);
+        assert_eq!(upgrade.query("language_codes"), [r#"["de"]"#]);
+        assert_eq!(audio, (16_000 + LIVE_SHORTEST_FRAME) * 2);
+        assert_eq!(texts, [r#"{"type":"Terminate"}"#]);
+    }
+
+    #[test]
+    fn a_dictation_waits_for_the_formatted_end_of_its_last_turn() {
+        // After `Terminate`, the end of the last turn comes unformatted, the
+        // formatted one a moment later, then `Termination`.
+        let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
+            let send = |socket: &mut cloud::testing::ServerSocket, text: String| {
+                let _ = socket.send(Message::Text(text.into()));
+            };
+            send(socket, r#"{"type":"Begin","id":"5c4a"}"#.into());
+            loop {
+                match socket.read() {
+                    Ok(Message::Text(text)) if text.as_str() == r#"{"type":"Terminate"}"# => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            send(socket, turn(0, "hallo welt", true, false, 950));
+            std::thread::sleep(Duration::from_millis(300));
+            send(socket, turn(0, "Hallo Welt.", true, true, 950));
+            std::thread::sleep(Duration::from_millis(300));
+            send(socket, r#"{"type":"Termination"}"#.into());
+            while socket.read().is_ok() {}
+        });
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at("http://127.0.0.1:9")
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        // A word, then a quiet second.
+        let mut samples = vec![0.3; 16_000];
+        samples.extend([0.0001; 16_000]);
+        let (reply, _) =
+            cloud::testing::stream(&mut plugin, begin, &samples, Duration::from_millis(5));
+        assert_eq!(reply["result"]["text"], "Hallo Welt.", "{reply}");
+        drop(plugin);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_dictation_with_speech_after_the_last_word_waits_for_its_turn() {
+        // After `Terminate`, the formatted end of the first turn, and a
+        // moment later the turn of the speech after it.
+        let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
+            let send = |socket: &mut cloud::testing::ServerSocket, text: String| {
+                let _ = socket.send(Message::Text(text.into()));
+            };
+            send(socket, r#"{"type":"Begin","id":"5c4a"}"#.into());
+            loop {
+                match socket.read() {
+                    Ok(Message::Text(text)) if text.as_str() == r#"{"type":"Terminate"}"# => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            send(socket, turn(0, "Hallo Welt.", true, true, 950));
+            std::thread::sleep(Duration::from_millis(300));
+            send(socket, turn(1, "Danke.", true, true, 1400));
+            send(socket, r#"{"type":"Termination"}"#.into());
+            while socket.read().is_ok() {}
+        });
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at("http://127.0.0.1:9")
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        // A second and a half of speech: the first turn ends after one.
+        let (reply, _) =
+            cloud::testing::stream(&mut plugin, begin, &[0.3; 24_000], Duration::from_millis(5));
+        assert_eq!(reply["result"]["text"], "Hallo Welt. Danke.", "{reply}");
+        drop(plugin);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_stream_without_text_leaves_the_recording_to_the_sync_api() {
+        // `Termination` right after `Terminate`, without a turn.
+        let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
+            let _ = socket.send(Message::Text(r#"{"type":"Begin","id":"5c4a"}"#.into()));
+            loop {
+                match socket.read() {
+                    Ok(Message::Text(text)) if text.as_str() == r#"{"type":"Terminate"}"# => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            let _ = socket.send(Message::Text(r#"{"type":"Termination"}"#.into()));
+            while socket.read().is_ok() {}
+        });
+        let body = json!({"text": "Danke.", "audio_duration_ms": 500});
+        let (url, received) = fake_service(vec![ok(body)]);
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at(&url)
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        let (reply, _) =
+            cloud::testing::stream(&mut plugin, begin, &[0.1; 8_000], Duration::from_millis(5));
+        assert_eq!(reply["result"]["text"], "Danke.", "{reply}");
+        assert!(received.recv().unwrap().head.starts_with("POST /sync "));
+        drop(plugin);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_session_the_service_ends_before_the_audio_does_is_interrupted() {
+        // `Termination` after the first audio, as at the session's limit.
+        let (live_url, server) = cloud::testing::fake_live_service(|_, socket| {
+            let send = |socket: &mut cloud::testing::ServerSocket, text: String| {
+                let _ = socket.send(Message::Text(text.into()));
+            };
+            send(socket, r#"{"type":"Begin","id":"5c4a"}"#.into());
+            loop {
+                match socket.read() {
+                    Ok(Message::Binary(_)) => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+            send(socket, turn(0, "Hallo.", true, true, 450));
+            send(socket, r#"{"type":"Termination"}"#.into());
+            while socket.read().is_ok() {}
+        });
+        let body = json!({"text": "Hallo Welt.", "audio_duration_ms": 2000});
+        let (url, received) = fake_service(vec![ok(body)]);
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at(&url)
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1", "language": "de"});
+        let (reply, notifications) = cloud::testing::stream(
+            &mut plugin,
+            begin,
+            &[0.1; 32_000],
+            Duration::from_millis(20),
+        );
+        assert_eq!(reply["result"]["text"], "Hallo Welt.", "{reply}");
+        assert!(received.recv().unwrap().head.starts_with("POST /sync "));
+        assert!(
+            notifications
+                .iter()
+                .any(|n| n["method"] == "transcription.interrupted"),
+            "{notifications:?}"
+        );
+        drop(plugin);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_dictation_terminates_its_session() {
+        let (live_url, server) = realtime_service();
+        let mut plugin = Plugin::new(AssemblyAi {
+            live_url: Some(live_url),
+            ..at("http://127.0.0.1:9")
+        });
+        configure(
+            &mut plugin,
+            json!({"values": {}, "secrets": {"api-key": "aai-test"}}),
+        );
+        let begin = json!({"requestId": "dictation-1"});
+        cloud::testing::begin_stream(&mut plugin, &begin);
+        let cancel = json!({"requestId": "dictation-1"});
+        let cancelled = cloud::testing::request(&mut plugin, "transcription.cancel", &cancel);
+        assert_eq!(cancelled, Ok(json!({})));
+        let (_, audio, texts) = server.join().unwrap();
+        assert_eq!(audio, 0);
+        assert_eq!(texts, [r#"{"type":"Terminate"}"#]);
     }
 }

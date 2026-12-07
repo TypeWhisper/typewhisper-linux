@@ -85,10 +85,19 @@
 //!
 //! A model in `models` with `"streaming": true` takes audio while the user
 //! still speaks. The host then sends `transcription.begin` when the recording
-//! starts, with a `requestId` of the stream's own, and the PCM frames as they
-//! come, and `transcription.end` after the last one, whose answer is the
-//! result as above. Until then the plugin may send the text it has so far,
-//! with the stream's `requestId`:
+//! starts, with a `requestId` of the stream's own and `"live": true`, and the
+//! PCM frames as they come, and `transcription.end` after the last one, whose
+//! answer is the result as above. Every other request leaves `live` out, also
+//! for a streaming model: a file, a dictation without the live preview, or the
+//! recording the host transcribes again after a stream broke off, whose audio
+//! comes all at once. A plugin opens its service's live session only for a
+//! stream with `live`. Hosts from before the member never send it, so their
+//! dictations go to the service after the recording. The exception is a
+//! model that reaches its service only through a live session, as a realtime
+//! profile of OpenAI Compatible does: its plugin opens one for every request,
+//! with or without `live`, and a request without it sends all of its audio
+//! at once. Until the end the plugin may send the text it has so far, with
+//! the stream's `requestId`:
 //!
 //! ```json
 //! {"jsonrpc": "2.0", "method": "transcription.partial",
@@ -487,6 +496,10 @@ pub struct TranscriptionOptions {
     /// Words that help the model spell names and terms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// The audio comes while the user speaks, for a stream the host begins
+    /// with a streaming model; see the section Streaming. The host sets it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
 }
 
 /// A stretch of a transcript with its time in the audio, in the `segments`
@@ -972,19 +985,21 @@ mod tests {
             language_hints: vec!["de".into(), "en".into()],
             translate: true,
             prompt: Some("TypeWhisper".into()),
+            live: true,
         };
         let written = serde_json::to_value(&all).unwrap();
         assert_eq!(
             written,
             json!({"language": null, "languageHints": ["de", "en"], "translate": true,
-                   "prompt": "TypeWhisper"})
+                   "prompt": "TypeWhisper", "live": true})
         );
         let read: TranscriptionOptions = serde_json::from_value(written).unwrap();
         assert_eq!(read, all);
+        // A host from before `live` begins every request without it.
         let old: TranscriptionOptions =
             serde_json::from_value(json!({"requestId": "dictation", "language": "de"})).unwrap();
         assert_eq!(old.language.as_deref(), Some("de"));
-        assert!(old.language_hints.is_empty() && !old.translate);
+        assert!(old.language_hints.is_empty() && !old.translate && !old.live);
     }
 
     #[test]

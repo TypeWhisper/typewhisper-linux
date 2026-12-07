@@ -13,13 +13,25 @@
     {
       "key": "transcriptionMode",
       "type": "choice",
-      "default": "sync",
+      "default": "live",
       "title": "Transcription",
-      "description": "Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Universal-2, dictations over 20 minutes or with more than 100 dictionary terms, and failed requests use Async. AssemblyAI list prices in November 2026.",
+      "description": "Live streams dictations that show a live preview to AssemblyAI's live model, whose text is also the final text. Recordings, files and dictations without a preview then use Sync. The live model takes up to 100 dictionary terms of up to 50 characters. Beyond that, a dictation still shows the preview, but its final text comes from Sync, or from Async if it exceeds Sync's limits below. Sync returns the text right after you stop. Dictation also removes filler words and fixes punctuation and capitalization. Async costs the least but takes a few seconds. Sync and Dictation take up to 20 minutes of audio and 100 dictionary terms. Longer recordings, more terms, Universal-2 and failed requests go to Async instead. AssemblyAI list prices in November 2026.",
       "options": [
+        {"value": "live", "title": "Live"},
         {"value": "sync", "title": "Sync ($0.30/h)"},
         {"value": "dictation", "title": "Dictation ($0.62/h)"},
         {"value": "async", "title": "Async ($0.21/h)"}
+      ]
+    },
+    {
+      "key": "liveModel",
+      "type": "choice",
+      "default": "assemblyai-stt-3-7-realtime-agent",
+      "title": "Live model",
+      "description": "Realtime-Agent keeps the preview steady as you speak. Realtime costs less, but the preview changes more while you speak. The final text is as accurate.",
+      "options": [
+        {"value": "assemblyai-stt-3-7-realtime-agent", "title": "Realtime-Agent ($0.45/h)"},
+        {"value": "assemblyai-stt-3-7-realtime", "title": "Realtime ($0.30/h)"}
       ]
     }
   ]

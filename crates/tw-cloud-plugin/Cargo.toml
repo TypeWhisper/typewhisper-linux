@@ -13,3 +13,8 @@ tw-plugin-protocol.workspace = true
 tw-openai-transcription.workspace = true
 tw-cloud-llm.workspace = true
 serde_json.workspace = true
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"], optional = true }
+
+[features]
+# Live sessions over a service's WebSocket, for plugins whose models stream.
+live = ["dep:tungstenite"]
