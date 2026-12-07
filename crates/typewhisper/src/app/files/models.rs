@@ -25,8 +25,7 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_plugin_host::{InstalledPlugin, PluginProcess, Stopper};
 
 use super::super::{
-    App, CallError, Plugin, Source, configure_plugin, is_cloud, is_server_engine, managed_models,
-    models,
+    App, CallError, Plugin, Source, configure_plugin, is_cloud, managed_models, models,
 };
 use crate::engine_setup::{ModelInfo, ModelState};
 
@@ -132,25 +131,28 @@ impl Models {
         }
     }
 
-    /// Whether `engine` has a model for which `fits` holds, as listed last;
-    /// `None` while its models are not listed, or could not be.
-    pub(in crate::app) fn has(
-        &self,
-        engine: &str,
-        fits: impl Fn(&ModelInfo) -> bool,
-    ) -> Option<bool> {
+    /// Whether `engine` has a model for which `fits` holds, as listed last
+    /// with `key`; `None` while its models are not listed, could not be, or
+    /// were listed by a plugin or with settings that have changed since.
+    fn has(&self, engine: &str, key: &Key, fits: impl Fn(&ModelInfo) -> bool) -> Option<bool> {
         match self.lists.get(engine)? {
-            ModelList::Listed(_, listed) => Some(listed.models.iter().any(fits)),
-            ModelList::Listing(..) | ModelList::Failed(..) => None,
+            ModelList::Listed(listed_with, listed) if listed_with == key => {
+                Some(listed.models.iter().any(fits))
+            }
+            _ => None,
         }
     }
 
     /// The models of `engine` as a plugin of its own listed them with
-    /// `key`, elsewhere than here, unless a list begun here may know more.
-    /// True when they count.
+    /// `key`, elsewhere than here, unless a list begun here may know more,
+    /// or one made here with the same key is there: that one also follows
+    /// the downloads, and it may have been made after this one. True when
+    /// they count.
     fn listed_elsewhere(&mut self, engine: &str, key: Key, models: Vec<ModelInfo>) -> bool {
-        if matches!(self.lists.get(engine), Some(ModelList::Listing(..))) {
-            return false;
+        match self.lists.get(engine) {
+            Some(ModelList::Listing(..)) => return false,
+            Some(ModelList::Listed(listed_with, _)) if *listed_with == key => return false,
+            _ => {}
         }
         let listed = Listed {
             models,
@@ -338,6 +340,21 @@ async fn list(app: Rc<App>, engine: InstalledPlugin, attempt: u64) {
     }
 }
 
+/// Whether `engine` has a model for which `fits` holds, as its plugin
+/// listed them last, with the settings it has now, for files or for the
+/// live preview; `None` while that is not known.
+pub(in crate::app) fn has_model(
+    app: &App,
+    engine: &InstalledPlugin,
+    fits: impl Fn(&ModelInfo) -> bool,
+) -> Option<bool> {
+    let key = Key::of(app, engine);
+    app.files
+        .borrow()
+        .models
+        .has(&engine.manifest.id, &key, fits)
+}
+
 /// The live preview started `engine` in a plugin of its own, which listed
 /// `models` with the managed settings applied: the list keeps them, so
 /// that a preview engine without a downloaded model does not start again
@@ -361,11 +378,12 @@ pub(in crate::app) fn listed_for_preview(
 
 async fn list_models(app: &App, engine: &InstalledPlugin) -> Result<Listed, String> {
     let (process, mut models) = start(engine).await?;
-    // The server profiles bring the models with the settings. A cloud
-    // engine says whether it has its key, which only it reads from the
-    // keyring, as when Dictation starts it.
+    // The settings may bring the models, as the server profiles do, and
+    // then they count, as when Dictation or the live preview starts the
+    // engine. A cloud engine says whether it has its key, which only it
+    // reads from the keyring.
     let mut needs_key = false;
-    if process.takes_settings() && (is_server_engine(engine) || is_cloud(engine)) {
+    if process.takes_settings() {
         let plugin: Plugin = Arc::new(Mutex::new(process));
         let configured = configure_plugin(app, engine, Arc::clone(&plugin), None).await;
         stop(plugin);
@@ -686,6 +704,39 @@ mod tests {
         assert!(!models.finish_listing(WHISPER, older, Err("gone".into())));
         assert_eq!(installed(&models), None);
         assert!(models.finish_listing(WHISPER, newer, Ok(listed(false))));
+        assert_eq!(installed(&models), Some(false));
+    }
+
+    #[test]
+    fn a_list_from_other_settings_says_nothing_about_the_models() {
+        let mut models = Models::default();
+        let attempt = models.begin_listing(WHISPER, key());
+        models.finish_listing(WHISPER, attempt, Ok(listed(false)));
+        let installed = |model: &ModelInfo| model.installed;
+        assert_eq!(models.has(WHISPER, &key(), installed), Some(false));
+        // The plugin was updated, or its settings changed, since.
+        let newer = Key {
+            revision: 1,
+            ..key()
+        };
+        assert_eq!(models.has(WHISPER, &newer, installed), None);
+    }
+
+    #[test]
+    fn a_list_of_the_preview_does_not_replace_one_made_here() {
+        let mut models = Models::default();
+        // The preview's plugin listed its models before files listed them
+        // and a model was downloaded; it is done only after that.
+        let attempt = models.begin_listing(WHISPER, key());
+        models.finish_listing(WHISPER, attempt, Ok(listed(true)));
+        assert!(!models.listed_elsewhere(WHISPER, key(), listed(false).models));
+        assert_eq!(installed(&models), Some(true));
+        // With other settings, or where files have no list, it counts.
+        let newer = Key {
+            revision: 1,
+            ..key()
+        };
+        assert!(models.listed_elsewhere(WHISPER, newer, listed(false).models));
         assert_eq!(installed(&models), Some(false));
     }
 

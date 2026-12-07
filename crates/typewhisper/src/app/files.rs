@@ -475,7 +475,7 @@ pub(super) fn has_model(
     engine: &InstalledPlugin,
     fits: impl Fn(&ModelInfo) -> bool,
 ) -> Option<bool> {
-    app.files.borrow().models.has(&engine.manifest.id, fits)
+    models::has_model(app, engine, fits)
 }
 
 /// Lists the models of `engine` in the background, unless they are listed

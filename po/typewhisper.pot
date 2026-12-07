@@ -3857,6 +3857,34 @@ msgid "14 days"
 msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation model streams its own live text. The chosen engine previews only dictations with a model that does not stream."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your organization does not allow the chosen engine, so no preview is shown."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr ""
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Immediately"
 msgstr ""
 
@@ -4002,26 +4030,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
-msgstr ""
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is not installed, so no preview is shown."
-msgstr ""
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
-msgstr ""
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
-msgstr ""
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr ""
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
 msgstr ""
 
 #: crates/typewhisper/src/pages/appearance.rs

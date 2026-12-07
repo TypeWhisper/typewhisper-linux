@@ -34,6 +34,53 @@ pub enum Why {
     NoModel,
     /// Turned off, or it does not run on this computer.
     Off,
+    /// The managed settings do not allow it.
+    NotAllowed,
+}
+
+/// How the dictation's engine shows the text while the user speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DictationLive {
+    /// It runs on this computer and previews it.
+    Local,
+    /// Its model streams the text; no preview engine runs then.
+    Streams,
+    /// A service without a stream: only a preview engine of its own shows
+    /// the text.
+    Silent,
+}
+
+/// What the row of the preview engine says: why the engine chosen, if it
+/// is `chosen`, does not preview, `why`, or what it does beside the
+/// `dictation`'s engine.
+fn engine_subtitle(why: Option<Why>, chosen: bool, dictation: DictationLive) -> String {
+    // A model that streams sends its own text, and no preview engine runs.
+    if dictation == DictationLive::Streams && (chosen || why.is_some()) {
+        return tr(
+            "Your dictation model streams its own live text. The chosen engine previews only dictations with a model that does not stream.",
+        );
+    }
+    match why {
+        Some(Why::NotInstalled) => {
+            tr("The chosen engine is not installed, so no preview is shown.")
+        }
+        Some(Why::NoModel) => tr(
+            "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page.",
+        ),
+        Some(Why::Off) => tr(
+            "The chosen engine is turned off or does not run on this computer, so no preview is shown.",
+        ),
+        Some(Why::NotAllowed) => {
+            tr("Your organization does not allow the chosen engine, so no preview is shown.")
+        }
+        None if chosen => tr(
+            "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak.",
+        ),
+        None if dictation != DictationLive::Silent => String::new(),
+        None => tr(
+            "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one.",
+        ),
+    }
 }
 
 /// What the page says about the indicator on this desktop.
@@ -354,7 +401,7 @@ impl AppearancePage {
     /// and how. `engines` are the local engines that can preview it, by ID
     /// and name, `chosen` the ID of the one chosen or empty to match the
     /// dictation's engine, `unavailable` the chosen one where it cannot
-    /// preview, and `dictation_shows` whether the dictation's engine shows
+    /// preview, and `dictation` how the dictation's engine shows its text.
     /// text itself: it runs on this computer, or its model streams. On
     /// `x11` nothing is beside an indicator, and the window manager places
     /// the floating window.
@@ -366,7 +413,7 @@ impl AppearancePage {
         engines: &[(String, String)],
         chosen: &str,
         unavailable: Option<&Unavailable>,
-        dictation_shows: bool,
+        dictation: DictationLive,
         x11: bool,
     ) {
         self.showing.set(true);
@@ -387,24 +434,11 @@ impl AppearancePage {
             .position(|(id, _)| id == chosen)
             .map_or(0, |found| found + 1);
         self.live_engine.set_selected(index as u32);
-        self.live_engine.set_subtitle(&match unavailable.map(|u| u.why) {
-            Some(Why::NotInstalled) => {
-                tr("The chosen engine is not installed, so no preview is shown.")
-            }
-            Some(Why::NoModel) => tr(
-                "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page.",
-            ),
-            Some(Why::Off) => tr(
-                "The chosen engine is turned off or does not run on this computer, so no preview is shown.",
-            ),
-            None if index > 0 => tr(
-                "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak.",
-            ),
-            None if dictation_shows => String::new(),
-            None => tr(
-                "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one.",
-            ),
-        });
+        self.live_engine.set_subtitle(&engine_subtitle(
+            unavailable.map(|u| u.why),
+            index > 0,
+            dictation,
+        ));
         self.live_size.set_value(look.font_size() as f64);
         let floating = look.placement == Placement::Floating;
         self.live_placement.set_selected(u32::from(floating));
@@ -607,6 +641,20 @@ fn position_row() -> (adw::PreferencesRow, Vec<gtk::ToggleButton>, gtk::Label) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dictation_model_that_streams_uses_no_preview_engine() {
+        let streams = engine_subtitle(None, true, DictationLive::Streams);
+        assert!(streams.contains("streams its own live text"));
+        // Also a chosen engine that could not preview is not used then.
+        let no_model = engine_subtitle(Some(Why::NoModel), true, DictationLive::Streams);
+        assert_eq!(no_model, streams);
+        assert!(engine_subtitle(None, false, DictationLive::Streams).is_empty());
+        let local = engine_subtitle(None, true, DictationLive::Local);
+        assert!(local.contains("runs on this engine"));
+        let silent = engine_subtitle(None, false, DictationLive::Silent);
+        assert!(silent.contains("no live stream"));
+    }
 
     #[test]
     fn an_unavailable_engine_is_a_choice_of_its_own() {

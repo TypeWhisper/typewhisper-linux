@@ -23,7 +23,7 @@ use crate::indicator::{
 use crate::kwin_capture;
 use crate::live_window::{self, LiveWindow};
 use crate::output_order;
-use crate::pages::appearance::{Support, Unavailable, Why};
+use crate::pages::appearance::{DictationLive, Support, Unavailable, Why};
 use crate::window;
 
 /// How long the notice card shows a notice, and a long one, as on Windows.
@@ -236,20 +236,31 @@ fn show_page(app: &App) {
 /// that the page offers only those with a downloaded model. The setup knows
 /// the models of the dictation's engine.
 fn list_live_engines(app: &App) {
+    let restrictions = app.restrictions();
     let engines: Vec<_> = {
         let settings = app.settings.borrow();
         let state = app.state.borrow();
         let dictation = app.setup.borrow().engine().map(|e| e.manifest.id.clone());
+        // A plugin the managed settings do not allow does not start.
         state
             .plugins
             .iter()
             .filter(|p| super::live::previews(p) && settings.plugin_enabled(&p.manifest.id))
+            .filter(|p| super::live::preview_refusal(&restrictions, p).is_none())
             .filter(|p| dictation.as_ref() != Some(&p.manifest.id))
             .cloned()
             .collect()
     };
     for engine in &engines {
         super::files::list_models(app, engine);
+    }
+}
+
+/// A dictation begins: the window on X11 shows its text again, also after
+/// the user closed it for the last dictation or a sample.
+pub(super) fn dictation_begins(app: &App) {
+    if let Some(window) = app.appearance.borrow().live_window.as_ref() {
+        window.reopen();
     }
 }
 
@@ -262,6 +273,7 @@ pub(super) fn models_listed(app: &App) {
 /// Shows the rows of the text while the user speaks, with the local engines
 /// installed and on now that have a downloaded model.
 fn show_live(app: &App) {
+    let restrictions = app.restrictions();
     let (engines, chosen, unavailable) = {
         let settings = app.settings.borrow();
         let state = app.state.borrow();
@@ -272,13 +284,18 @@ fn show_live(app: &App) {
             &state.plugins,
             &chosen,
             |id| settings.plugin_enabled(id),
+            |engine| super::live::preview_refusal(&restrictions, engine).is_none(),
             |engine| super::live::has_model(app, engine),
         );
         (engines, chosen, unavailable)
     };
-    // A local engine previews itself, and a model that streams sends its text.
-    let dictation_shows = app.engine().is_none_or(|e| super::live::is_local(&e))
-        || app.current_model().is_some_and(|model| model.streams);
+    let dictation = if app.current_model().is_some_and(|model| model.streams) {
+        DictationLive::Streams
+    } else if app.engine().is_none_or(|e| super::live::is_local(&e)) {
+        DictationLive::Local
+    } else {
+        DictationLive::Silent
+    };
     let appearance = app.appearance.borrow();
     app.ui.appearance.show_live(
         appearance.live_enabled,
@@ -286,27 +303,29 @@ fn show_live(app: &App) {
         &engines,
         &chosen,
         unavailable.as_ref(),
-        dictation_shows,
+        dictation,
         live_window::is_x11(),
     );
 }
 
 /// The engines of `plugins` that can preview the text, local ones the user
-/// has on that `has_model` to preview with, by ID and name, and the engine
-/// `chosen` to preview it where it cannot: it stays in the list on its own,
-/// so that "Match dictation engine" is still a choice that saves. An engine
-/// whose models are not known yet is offered until they are.
+/// has on, the managed settings have `allowed` and that `has_model` to
+/// preview with, by ID and name, and the engine `chosen` to preview it where
+/// it cannot: it stays in the list on its own, so that "Match dictation
+/// engine" is still a choice that saves. An engine whose models are not
+/// known yet is offered until they are.
 fn live_engines(
     plugins: &[tw_plugin_host::InstalledPlugin],
     chosen: &str,
     enabled: impl Fn(&str) -> bool,
+    allowed: impl Fn(&tw_plugin_host::InstalledPlugin) -> bool,
     has_model: impl Fn(&tw_plugin_host::InstalledPlugin) -> Option<bool>,
 ) -> (Vec<(String, String)>, Option<Unavailable>) {
     let runs =
         |p: &tw_plugin_host::InstalledPlugin| super::live::previews(p) && enabled(&p.manifest.id);
     let engines: Vec<(String, String)> = plugins
         .iter()
-        .filter(|p| runs(p) && has_model(p) != Some(false))
+        .filter(|p| runs(p) && allowed(p) && has_model(p) != Some(false))
         .map(|p| (p.manifest.id.clone(), p.manifest.name.clone()))
         .collect();
     let unavailable = (chosen != super::live::MATCH_DICTATION
@@ -317,8 +336,9 @@ fn live_engines(
             name: installed.map_or_else(|| chosen.to_owned(), |p| p.manifest.name.clone()),
             why: match installed {
                 None => Why::NotInstalled,
-                Some(p) if runs(p) => Why::NoModel,
-                Some(_) => Why::Off,
+                Some(p) if !runs(p) => Why::Off,
+                Some(p) if !allowed(p) => Why::NotAllowed,
+                Some(_) => Why::NoModel,
             },
         }
     });
@@ -825,9 +845,19 @@ fn send_live(app: &App) {
     if x11 && (floating || appearance.live_window.is_some()) {
         let look = appearance.live_look;
         let text = if floating { text } else { String::new() };
+        let weak = appearance.app.clone();
         appearance
             .live_window
-            .get_or_insert_with(LiveWindow::new)
+            .get_or_insert_with(|| {
+                let window = LiveWindow::new();
+                // Closed, its text shows nowhere: a preview pauses at once.
+                window.connect_closed(move || {
+                    if let Some(app) = weak.upgrade() {
+                        send_live(&app);
+                    }
+                });
+                window
+            })
             .set_text(&text, &look, &tr("LIVE TRANSCRIPT"));
     }
 }
@@ -992,7 +1022,15 @@ pub(super) fn refresh_preview(app: &Rc<App>) {
             }
         ),
     );
-    app.appearance.borrow_mut().preview = Some(source);
+    {
+        let mut appearance = app.appearance.borrow_mut();
+        appearance.preview = Some(source);
+        // The window on X11 shows the sample again, also after the user
+        // closed it.
+        if let Some(window) = appearance.live_window.as_ref() {
+            window.reopen();
+        }
+    }
     send_layout(app);
     show(app, true);
 }
@@ -1085,19 +1123,21 @@ mod tests {
             engine("com.example.cloud", "Cloud", "cloud"),
         ];
         let on = |_: &str| true;
+        let allowed = |_: &tw_plugin_host::InstalledPlugin| true;
         let ready = |_: &tw_plugin_host::InstalledPlugin| Some(true);
         let listed = |engines: &[(String, String)]| -> Vec<String> {
             engines.iter().map(|(id, _)| id.clone()).collect()
         };
         // Only local engines are offered, and only while they are on.
-        let (engines, unavailable) = live_engines(&plugins, "", on, ready);
+        let (engines, unavailable) = live_engines(&plugins, "", on, allowed, ready);
         assert_eq!(listed(&engines), [parakeet, whisper]);
         assert_eq!(unavailable, None);
-        let (engines, unavailable) = live_engines(&plugins, whisper, on, ready);
+        let (engines, unavailable) = live_engines(&plugins, whisper, on, allowed, ready);
         assert_eq!(listed(&engines), [parakeet, whisper]);
         assert_eq!(unavailable, None);
         // Turned off, it is no longer offered, but stays as the choice.
-        let (engines, unavailable) = live_engines(&plugins, whisper, |id| id != whisper, ready);
+        let (engines, unavailable) =
+            live_engines(&plugins, whisper, |id| id != whisper, allowed, ready);
         assert_eq!(listed(&engines), [parakeet]);
         let off = |name: &str| Unavailable {
             name: name.into(),
@@ -1105,7 +1145,7 @@ mod tests {
         };
         assert_eq!(unavailable, Some(off("Whisper")));
         // Removed, by its ID.
-        let (_, unavailable) = live_engines(&plugins, "com.example.gone", on, ready);
+        let (_, unavailable) = live_engines(&plugins, "com.example.gone", on, allowed, ready);
         assert_eq!(
             unavailable,
             Some(Unavailable {
@@ -1114,7 +1154,7 @@ mod tests {
             })
         );
         // A cloud engine, as a backup from macOS may choose.
-        let (_, unavailable) = live_engines(&plugins, "com.example.cloud", on, ready);
+        let (_, unavailable) = live_engines(&plugins, "com.example.cloud", on, allowed, ready);
         assert_eq!(unavailable, Some(off("Cloud")));
     }
 
@@ -1126,22 +1166,47 @@ mod tests {
             engine(whisper, "Whisper", "local"),
         ];
         let on = |_: &str| true;
+        let allowed = |_: &tw_plugin_host::InstalledPlugin| true;
         // Whisper has no downloaded model; Parakeet's models are not listed
         // yet, so it is offered until they are.
         let has_model =
             |p: &tw_plugin_host::InstalledPlugin| (p.manifest.id == whisper).then_some(false);
-        let (engines, unavailable) = live_engines(&plugins, "", on, has_model);
+        let (engines, unavailable) = live_engines(&plugins, "", on, allowed, has_model);
         assert_eq!(engines.len(), 1);
         assert_eq!(engines[0].0, parakeet);
         assert_eq!(unavailable, None);
         // Chosen before, it stays as the choice, and says why it does not
         // preview.
-        let (_, unavailable) = live_engines(&plugins, whisper, on, has_model);
+        let (_, unavailable) = live_engines(&plugins, whisper, on, allowed, has_model);
         assert_eq!(
             unavailable,
             Some(Unavailable {
                 name: "Whisper".into(),
                 why: Why::NoModel
+            })
+        );
+    }
+
+    #[test]
+    fn an_engine_the_managed_settings_refuse_is_not_offered() {
+        let (parakeet, whisper) = ("com.typewhisper.parakeet", "com.typewhisper.whisper-cpp");
+        let plugins = [
+            engine(parakeet, "NVIDIA Parakeet", "local"),
+            engine(whisper, "Whisper", "local"),
+        ];
+        let on = |_: &str| true;
+        let ready = |_: &tw_plugin_host::InstalledPlugin| Some(true);
+        let allowed = |p: &tw_plugin_host::InstalledPlugin| p.manifest.id != whisper;
+        let (engines, unavailable) = live_engines(&plugins, "", on, allowed, ready);
+        assert_eq!(engines.len(), 1);
+        assert_eq!(engines[0].0, parakeet);
+        assert_eq!(unavailable, None);
+        let (_, unavailable) = live_engines(&plugins, whisper, on, allowed, ready);
+        assert_eq!(
+            unavailable,
+            Some(Unavailable {
+                name: "Whisper".into(),
+                why: Why::NotAllowed
             })
         );
     }

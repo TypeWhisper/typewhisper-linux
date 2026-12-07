@@ -25,11 +25,12 @@ use tw_plugin_protocol::TranscriptionOptions;
 
 use super::super::{
     App, CallError, Plugin, configure_plugin, files, is_transcription, load_model, managed_models,
-    models,
+    models, vocabulary,
 };
 use super::stabilize::{Activity, Tracker};
 use super::{Command, Flags, POLL};
 use crate::engine_setup::ModelInfo;
+use crate::languages::{self, LanguageSelection, Task};
 use crate::managed::{Refusal, Restrictions};
 
 /// How long the recording runs before the first preview, and the time
@@ -143,7 +144,10 @@ fn previews_with(model: &ModelInfo) -> bool {
 /// Why the managed `restrictions` do not let `plugin` preview a dictation,
 /// when it runs as an engine of its own; also checked again when they
 /// change during the dictation.
-pub(super) fn refusal(restrictions: &Restrictions, plugin: &InstalledPlugin) -> Option<Refusal> {
+pub(in crate::app) fn refusal(
+    restrictions: &Restrictions,
+    plugin: &InstalledPlugin,
+) -> Option<Refusal> {
     let manifest = &plugin.manifest;
     restrictions
         .plugin(&manifest.id, &manifest.locality, &manifest.categories)
@@ -161,20 +165,28 @@ pub(crate) fn can_preview(plugin: &InstalledPlugin) -> bool {
     is_local(plugin) && is_transcription(plugin) && plugin.is_compatible()
 }
 
-/// What a preview asks of an engine of its own: the spoken language and
-/// the dictionary terms of the dictation, without a translation, which the
-/// engine may not offer.
-pub(super) fn own_options(options: &TranscriptionOptions) -> TranscriptionOptions {
+/// What a preview asks of an engine of its own with `model`: the part of
+/// the user's `selection` of spoken languages that the model takes, as for
+/// a dictation, and the engine's dictionary terms, `prompt`, without a
+/// translation.
+fn own_options(
+    selection: &LanguageSelection,
+    model: &ModelInfo,
+    prompt: Option<String>,
+) -> TranscriptionOptions {
     TranscriptionOptions {
-        language: options.language.clone(),
-        prompt: options.prompt.clone(),
-        ..TranscriptionOptions::default()
+        prompt,
+        ..languages::options(selection, Task::Transcribe, &model.languages)
     }
 }
 
-/// Starts `engine` at the lowest priority with its smallest downloaded
-/// model, for one dictation's preview.
-pub(super) async fn start_own(app: &App, engine: &InstalledPlugin) -> Result<Plugin, String> {
+/// Starts `engine` at the lowest priority with the model that previews
+/// best, see [`preview_model`], for one dictation's preview, and returns it
+/// with what the preview asks of that model.
+pub(super) async fn start_own(
+    app: &App,
+    engine: &InstalledPlugin,
+) -> Result<(Plugin, TranscriptionOptions), String> {
     let started = engine.clone();
     let (process, mut listed) = gio::spawn_blocking(move || {
         let data = tw_platform::plugin_data_dir(&started.manifest.id).map_err(|e| e.to_string())?;
@@ -188,23 +200,38 @@ pub(super) async fn start_own(app: &App, engine: &InstalledPlugin) -> Result<Plu
     .unwrap_or_else(|_| Err("the plugin host crashed".into()))?;
     let takes_settings = process.takes_settings();
     let plugin: Plugin = Arc::new(Mutex::new(process));
+    let selection = app.language_selection();
     let loaded = async {
-        managed_models(app, engine, &mut listed)?;
-        files::listed_for_preview(app, engine, &listed);
-        let model = smallest_installed(&listed)
-            .ok_or_else(|| "the preview engine has no downloaded model".to_owned())?;
-        if takes_settings {
-            configure_plugin(app, engine, Arc::clone(&plugin), Some(&model))
+        // The settings may bring the plugin's models, which then count, as
+        // for a dictation; the managed settings apply to them there.
+        let configured = if takes_settings {
+            configure_plugin(app, engine, Arc::clone(&plugin), None)
                 .await
-                .map_err(error_text)?;
+                .map_err(error_text)?
+                .models
+        } else {
+            None
+        };
+        match configured {
+            Some(models) => listed = models,
+            None => managed_models(app, engine, &mut listed)?,
         }
+        files::listed_for_preview(app, engine, &listed);
+        let model = preview_model(&listed, &selection)
+            .ok_or_else(|| "the preview engine has no downloaded model".to_owned())?;
+        let options = own_options(
+            &selection,
+            &model,
+            vocabulary::terms_prompt_for(app, engine),
+        );
         load_model(engine, Arc::clone(&plugin), model)
             .await
-            .map_err(error_text)
+            .map_err(error_text)?;
+        Ok::<_, String>(options)
     }
     .await;
     match loaded {
-        Ok(()) => Ok(plugin),
+        Ok(options) => Ok((plugin, options)),
         Err(error) => {
             stop(plugin);
             Err(error)
@@ -212,13 +239,30 @@ pub(super) async fn start_own(app: &App, engine: &InstalledPlugin) -> Result<Plu
     }
 }
 
-/// The downloaded model that previews fastest: the smallest one.
-fn smallest_installed(models: &[ModelInfo]) -> Option<ModelInfo> {
+/// The downloaded model that previews best: the smallest one, as it is the
+/// fastest, of those that know the languages of the user's `selection`. An
+/// English model, such as Whisper's tiny.en, would hear German as English.
+/// Without such a model, the smallest one, as before.
+fn preview_model(models: &[ModelInfo], selection: &LanguageSelection) -> Option<ModelInfo> {
     models
         .iter()
         .filter(|model| previews_with(model))
-        .min_by_key(|model| model.size_bytes)
+        .min_by_key(|model| (!knows(model, selection), model.size_bytes))
         .cloned()
+}
+
+/// Whether `model` knows every language of `selection`. Where the engine
+/// detects the language, a model that knows more than English.
+fn knows(model: &ModelInfo, selection: &LanguageSelection) -> bool {
+    let codes = selection.codes();
+    if codes.is_empty() {
+        return !model.english_only;
+    }
+    match model.languages.supported_languages.as_deref() {
+        // A model that does not list its languages.
+        None => !model.english_only || codes.iter().all(|code| code == "en"),
+        Some(supported) => selection.normalized_for(supported).codes().len() == codes.len(),
+    }
 }
 
 fn error_text(error: CallError) -> String {
@@ -348,6 +392,7 @@ impl Preview {
         match command {
             Command::Audio(samples) => self.audio(&samples),
             Command::Plugin(plugin) => self.plugin = Some(plugin),
+            Command::Options(options) => self.options = options,
             Command::Finish { reply, .. } => {
                 let _ = reply.send(Err(PREVIEW_ONLY.into()));
                 return false;
@@ -671,9 +716,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
     }
 
-    #[test]
-    fn prefers_the_smallest_downloaded_model() {
-        let model = |id: &str, size: u64, installed: bool| ModelInfo {
+    fn model(id: &str, size: u64, installed: bool) -> ModelInfo {
+        ModelInfo {
             id: id.into(),
             name: id.into(),
             english_only: false,
@@ -682,27 +726,69 @@ mod tests {
             installed,
             languages: Default::default(),
             streams: false,
-        };
+        }
+    }
+
+    /// A model as Whisper lists an English one, such as tiny.en.
+    fn english(id: &str, size: u64) -> ModelInfo {
+        let mut english = model(id, size, true);
+        english.english_only = true;
+        english.languages.supported_languages = Some(vec!["en".into()]);
+        english
+    }
+
+    #[test]
+    fn prefers_the_smallest_downloaded_model() {
         let models = [
             model("large", 3_000, true),
             model("tiny", 100, false),
             model("small", 500, true),
         ];
-        assert_eq!(smallest_installed(&models).unwrap().id, "small");
-        assert!(smallest_installed(&[model("tiny", 1, false)]).is_none());
+        let auto = LanguageSelection::Auto;
+        assert_eq!(preview_model(&models, &auto).unwrap().id, "small");
+        assert!(preview_model(&[model("tiny", 1, false)], &auto).is_none());
     }
 
     #[test]
-    fn own_engines_get_no_translation() {
-        let options = TranscriptionOptions {
-            language: Some("de".into()),
-            translate: true,
-            prompt: Some("TypeWhisper".into()),
-            ..TranscriptionOptions::default()
-        };
-        let own = own_options(&options);
+    fn prefers_a_model_that_knows_the_spoken_language() {
+        let mut base = model("base", 140, true);
+        base.languages.supported_languages = Some(vec!["de".into(), "en".into(), "fr".into()]);
+        let models = [english("tiny.en", 75), base];
+        let pick = |selection: LanguageSelection| preview_model(&models, &selection).unwrap().id;
+        assert_eq!(pick(LanguageSelection::Exact("de".into())), "base");
+        assert_eq!(
+            pick(LanguageSelection::Hints(vec!["en".into(), "de".into()])),
+            "base"
+        );
+        // The engine detects the language: not only English.
+        assert_eq!(pick(LanguageSelection::Auto), "base");
+        assert_eq!(pick(LanguageSelection::Exact("en".into())), "tiny.en");
+        // No model knows the language: the smallest one, as before.
+        let only_english = [english("tiny.en", 75), english("base.en", 140)];
+        let japanese = LanguageSelection::Exact("ja".into());
+        assert_eq!(
+            preview_model(&only_english, &japanese).unwrap().id,
+            "tiny.en"
+        );
+    }
+
+    #[test]
+    fn own_engines_get_the_options_of_their_model() {
+        let mut base = model("base", 140, true);
+        base.languages.supported_languages = Some(vec!["de".into(), "en".into()]);
+        base.languages.supports_translation = true;
+        let german = LanguageSelection::Exact("de".into());
+        let own = own_options(&german, &base, Some("TypeWhisper".into()));
         assert!(!own.translate);
         assert_eq!(own.language.as_deref(), Some("de"));
         assert_eq!(own.prompt.as_deref(), Some("TypeWhisper"));
+        // A model that does not know the language gets none, and one that
+        // takes no language, as Parakeet, none either.
+        assert_eq!(
+            own_options(&german, &english("tiny.en", 75), None).language,
+            None
+        );
+        base.languages.accepts_language = false;
+        assert_eq!(own_options(&german, &base, None).language, None);
     }
 }

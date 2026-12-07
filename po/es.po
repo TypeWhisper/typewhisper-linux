@@ -3857,6 +3857,34 @@ msgid "14 days"
 msgstr "14 días"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation model streams its own live text. The chosen engine previews only dictations with a model that does not stream."
+msgstr "Tu modelo de dictado transmite su propio texto en vivo. El motor elegido solo muestra una vista previa de los dictados con un modelo que no transmite."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr "El motor elegido no está instalado, así que no se muestra ninguna vista previa."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
+msgstr "El motor elegido no tiene ningún modelo descargado, así que no se muestra ninguna vista previa. Descarga uno en la página del motor."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "El motor elegido está desactivado o no funciona en este equipo, así que no se muestra ninguna vista previa."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your organization does not allow the chosen engine, so no preview is shown."
+msgstr "Tu organización no permite el motor elegido, así que no se muestra ninguna vista previa."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "La vista previa en vivo se ejecuta en este motor, mientras que la transcripción final sigue usando tu motor de dictado. Un motor local rápido evita solicitudes de red adicionales mientras hablas."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr "Tu motor de dictado no tiene transmisión en vivo. Para que tu audio no se vuelva a subir cada pocos segundos, no se muestra ninguna vista previa. Elige un motor local para verla."
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Immediately"
 msgstr "Inmediatamente"
 
@@ -4003,26 +4031,6 @@ msgstr "La pantalla que el escritorio considera principal."
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
 msgstr "Mínimo solo muestra el lado derecho."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is not installed, so no preview is shown."
-msgstr "El motor elegido no está instalado, así que no se muestra ninguna vista previa."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
-msgstr "El motor elegido no tiene ningún modelo descargado, así que no se muestra ninguna vista previa. Descarga uno en la página del motor."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
-msgstr "El motor elegido está desactivado o no funciona en este equipo, así que no se muestra ninguna vista previa."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "La vista previa en vivo se ejecuta en este motor, mientras que la transcripción final sigue usando tu motor de dictado. Un motor local rápido evita solicitudes de red adicionales mientras hablas."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
-msgstr "Tu motor de dictado no tiene transmisión en vivo. Para que tu audio no se vuelva a subir cada pocos segundos, no se muestra ninguna vista previa. Elige un motor local para verla."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."

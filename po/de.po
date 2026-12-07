@@ -3857,6 +3857,34 @@ msgid "14 days"
 msgstr "14 Tage"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation model streams its own live text. The chosen engine previews only dictations with a model that does not stream."
+msgstr "Dein Diktat-Modell streamt seinen eigenen Live-Text. Die gewählte Engine zeigt nur bei Diktaten mit einem Modell, das nicht streamt, eine Vorschau."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr "Die gewählte Engine ist nicht installiert, daher wird keine Vorschau angezeigt."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
+msgstr "Die gewählte Engine hat kein heruntergeladenes Modell, daher wird keine Vorschau angezeigt. Lade eins auf ihrer Engine-Seite herunter."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "Die gewählte Engine ist ausgeschaltet oder läuft nicht auf diesem Computer, daher wird keine Vorschau angezeigt."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your organization does not allow the chosen engine, so no preview is shown."
+msgstr "Deine Organisation erlaubt die gewählte Engine nicht, daher wird keine Vorschau angezeigt."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "Die Live-Vorschau läuft auf dieser Engine, während die endgültige Transkription weiterhin deine Diktat-Engine verwendet. Eine schnelle lokale Engine vermeidet zusätzliche Netzwerkanfragen während des Sprechens."
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr "Deine Diktat-Engine hat keinen Live-Stream. Damit dein Audio nicht alle paar Sekunden erneut hochgeladen wird, wird keine Vorschau angezeigt. Wähle eine lokale Engine, um eine zu sehen."
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Immediately"
 msgstr "Sofort"
 
@@ -4003,26 +4031,6 @@ msgstr "Der Bildschirm, den der Desktop als Hauptbildschirm führt."
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
 msgstr "Minimal zeigt nur die rechte Seite."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is not installed, so no preview is shown."
-msgstr "Die gewählte Engine ist nicht installiert, daher wird keine Vorschau angezeigt."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
-msgstr "Die gewählte Engine hat kein heruntergeladenes Modell, daher wird keine Vorschau angezeigt. Lade eins auf ihrer Engine-Seite herunter."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
-msgstr "Die gewählte Engine ist ausgeschaltet oder läuft nicht auf diesem Computer, daher wird keine Vorschau angezeigt."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "Die Live-Vorschau läuft auf dieser Engine, während die endgültige Transkription weiterhin deine Diktat-Engine verwendet. Eine schnelle lokale Engine vermeidet zusätzliche Netzwerkanfragen während des Sprechens."
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
-msgstr "Deine Diktat-Engine hat keinen Live-Stream. Damit dein Audio nicht alle paar Sekunden erneut hochgeladen wird, wird keine Vorschau angezeigt. Wähle eine lokale Engine, um eine zu sehen."
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."

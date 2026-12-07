@@ -36,7 +36,9 @@ use crate::engine_setup::ForDictation;
 mod preview;
 mod stabilize;
 
-pub(super) use preview::{MATCH_DICTATION, can_preview as previews, has_model, is_local};
+pub(super) use preview::{
+    MATCH_DICTATION, can_preview as previews, has_model, is_local, refusal as preview_refusal,
+};
 use stabilize::{Activity, Tracker};
 
 /// How often the worker looks for the plugin's text between samples, and
@@ -107,6 +109,9 @@ impl Control {
 enum Command {
     Audio(Vec<f32>),
     Plugin(Plugin),
+    /// What a preview asks of the model of an engine of its own, which
+    /// comes before that engine's plugin.
+    Options(TranscriptionOptions),
     Finish {
         samples: usize,
         plugin: Plugin,
@@ -121,6 +126,9 @@ impl Live {
     /// when the text shows somewhere and a local engine previews it. The
     /// app's `state` is borrowed while the dictation begins.
     pub(super) fn start(app: &App, state: &State) -> Option<Self> {
+        // A window on X11 that the user closed for the last dictation
+        // shows this one's text again.
+        super::appearance::dictation_begins(app);
         let (wanted, chosen) = {
             let settings = app.settings.borrow();
             (
@@ -167,8 +175,10 @@ impl Live {
             }
             Some(engine) => {
                 let own = matches!(engine, preview::Engine::Own(_));
+                // An engine of its own gets the options of the model it
+                // loads, with its plugin.
                 let begin = if own {
-                    preview::own_options(&options)
+                    TranscriptionOptions::default()
                 } else {
                     options.clone()
                 };
@@ -488,8 +498,9 @@ async fn start_own(
         || flags.stopped.load(Ordering::SeqCst)
         || flags.recorded.load(Ordering::SeqCst);
     match started {
-        Ok(plugin) if over => preview::stop(plugin),
-        Ok(plugin) => {
+        Ok((plugin, _)) if over => preview::stop(plugin),
+        Ok((plugin, options)) => {
+            let _ = commands.send(Command::Options(options));
             if let Err(mpsc::SendError(Command::Plugin(plugin))) =
                 commands.send(Command::Plugin(plugin))
             {
@@ -538,6 +549,8 @@ fn run(
         match command {
             Ok(Command::Audio(samples)) => stream.audio(&samples),
             Ok(Command::Plugin(plugin)) => stream.begin(plugin, options),
+            // Only for a preview's engine of its own.
+            Ok(Command::Options(_)) => {}
             Ok(Command::Finish {
                 samples,
                 plugin,

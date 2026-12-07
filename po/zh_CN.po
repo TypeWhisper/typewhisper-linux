@@ -3853,6 +3853,34 @@ msgid "14 days"
 msgstr "14 天"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation model streams its own live text. The chosen engine previews only dictations with a model that does not stream."
+msgstr "你的听写模型会流式输出自己的实时文本。所选引擎只为使用非流式模型的听写显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr "所选引擎未安装，因此不显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
+msgstr "所选引擎没有已下载的模型，因此不显示预览。请在该引擎的页面上下载一个模型。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "所选引擎已关闭或无法在此电脑上运行，因此不显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your organization does not allow the chosen engine, so no preview is shown."
+msgstr "你的组织不允许所选引擎，因此不显示预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "实时预览使用此引擎，最终转录仍使用听写引擎。选择快速的本地引擎可避免说话时产生额外网络请求。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr "你的听写引擎没有实时流。为避免每隔几秒重新上传音频，不显示预览。请选择本地引擎以查看预览。"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Immediately"
 msgstr "立即"
 
@@ -3999,26 +4027,6 @@ msgstr "桌面指定的主屏幕。"
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
 msgstr "极简样式仅显示右侧。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is not installed, so no preview is shown."
-msgstr "所选引擎未安装，因此不显示预览。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
-msgstr "所选引擎没有已下载的模型，因此不显示预览。请在该引擎的页面上下载一个模型。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
-msgstr "所选引擎已关闭或无法在此电脑上运行，因此不显示预览。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "实时预览使用此引擎，最终转录仍使用听写引擎。选择快速的本地引擎可避免说话时产生额外网络请求。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
-msgstr "你的听写引擎没有实时流。为避免每隔几秒重新上传音频，不显示预览。请选择本地引擎以查看预览。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."

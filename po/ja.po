@@ -3853,6 +3853,34 @@ msgid "14 days"
 msgstr "14 日"
 
 #: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation model streams its own live text. The chosen engine previews only dictations with a model that does not stream."
+msgstr "ディクテーションモデルが独自のライブテキストをストリーミングしています。選択したエンジンは、ストリーミングしないモデルでのディクテーションのみをプレビューします。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is not installed, so no preview is shown."
+msgstr "選択したエンジンがインストールされていないため、プレビューは表示されません。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
+msgstr "選択したエンジンにはダウンロード済みのモデルがないため、プレビューは表示されません。エンジンのページでモデルをダウンロードしてください。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
+msgstr "選択したエンジンがオフになっているか、このコンピューターでは動作しないため、プレビューは表示されません。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your organization does not allow the chosen engine, so no preview is shown."
+msgstr "組織は選択したエンジンを許可していないため、プレビューは表示されません。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
+msgstr "ライブプレビューはこのエンジンで実行され、最終的な文字起こしには引き続きディクテーションエンジンが使用されます。高速なローカルエンジンを使えば、話している間の余分なネットワークリクエストを回避できます。"
+
+#: crates/typewhisper/src/pages/appearance.rs
+msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
+msgstr "ディクテーションエンジンにはライブストリームがありません。数秒ごとに音声が再アップロードされないよう、プレビューは表示されません。表示するにはローカルエンジンを選択してください。"
+
+#: crates/typewhisper/src/pages/appearance.rs
 msgid "Immediately"
 msgstr "すぐに"
 
@@ -3999,26 +4027,6 @@ msgstr "デスクトップがメインに指定している画面。"
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "Minimal shows only the right side."
 msgstr "ミニマルでは右側だけを表示します。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is not installed, so no preview is shown."
-msgstr "選択したエンジンがインストールされていないため、プレビューは表示されません。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine has no downloaded model, so no preview is shown. Download one on its engine page."
-msgstr "選択したエンジンにはダウンロード済みのモデルがないため、プレビューは表示されません。エンジンのページでモデルをダウンロードしてください。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The chosen engine is turned off or does not run on this computer, so no preview is shown."
-msgstr "選択したエンジンがオフになっているか、このコンピューターでは動作しないため、プレビューは表示されません。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "The live preview runs on this engine while the final transcription still uses your dictation engine. A fast local engine avoids extra network requests while you speak."
-msgstr "ライブプレビューはこのエンジンで実行され、最終的な文字起こしには引き続きディクテーションエンジンが使用されます。高速なローカルエンジンを使えば、話している間の余分なネットワークリクエストを回避できます。"
-
-#: crates/typewhisper/src/pages/appearance.rs
-msgid "Your dictation engine has no live stream. So that your audio is not uploaded again every few seconds, no preview is shown. Choose a local engine to see one."
-msgstr "ディクテーションエンジンにはライブストリームがありません。数秒ごとに音声が再アップロードされないよう、プレビューは表示されません。表示するにはローカルエンジンを選択してください。"
 
 #: crates/typewhisper/src/pages/appearance.rs
 msgid "X11 has no indicator. Choose Floating window to see the text."

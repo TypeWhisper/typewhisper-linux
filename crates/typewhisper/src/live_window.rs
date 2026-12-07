@@ -3,8 +3,8 @@
 //! floating window on Appearance. It is a normal window that the window
 //! manager places and the user can move; it never takes the focus, stays
 //! above the other windows and is left out of the task bar, so that the text
-//! keeps going where the user types. Closed, it stays closed for the rest of
-//! the dictation.
+//! keeps going where the user types. Closed, it stays closed until the next
+//! dictation, or the next sample on Appearance.
 
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int, c_long, c_ulong, c_void};
@@ -117,10 +117,10 @@ impl LiveWindow {
     }
 
     /// Shows `text` in the look the user set, under `title`; empty text hides
-    /// the window. A window the user closed stays closed until then.
+    /// the window. A window the user closed stays closed, see
+    /// [`LiveWindow::reopen`].
     pub fn set_text(&self, text: &str, look: &LiveLook, title: &str) {
-        let (shown, shows) = self.shown.get().text(text.is_empty());
-        self.shown.set(shown);
+        let shows = self.shown.get().shows(text.is_empty());
         if text.is_empty() {
             self.window.set_visible(false);
             self.text.set_label("");
@@ -138,29 +138,40 @@ impl LiveWindow {
         }
     }
 
-    /// Whether the user closed the window during the dictation that runs.
+    /// Whether the user closed the window, during the dictation that runs or
+    /// the sample that shows.
     pub fn is_closed(&self) -> bool {
         self.shown.get().closed
+    }
+
+    /// A dictation, or a sample on Appearance, begins: the window shows
+    /// its text again, also after the user closed it for the last one.
+    pub fn reopen(&self) {
+        self.shown.set(Shown::default());
+    }
+
+    /// Calls `closed` once the user has closed the window.
+    pub fn connect_closed(&self, closed: impl Fn() + 'static) {
+        self.window.connect_close_request(move |_| {
+            closed();
+            glib::Propagation::Proceed
+        });
     }
 }
 
 /// Whether the window shows the dictation's text, as the user lets it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Shown {
-    /// The user closed the window during this dictation.
+    /// The user closed the window during this dictation, or this sample.
     closed: bool,
 }
 
 impl Shown {
-    /// The window takes a text, `empty` once the dictation's text goes;
-    /// returns what follows, and whether the window shows it.
-    fn text(self, empty: bool) -> (Self, bool) {
-        if empty {
-            // The next dictation shows its text again.
-            (Self::default(), false)
-        } else {
-            (self, !self.closed)
-        }
+    /// Whether the window shows a text, `empty` or not. Empty text, as
+    /// after a switch to Attached during the dictation, does not open a
+    /// closed window again.
+    fn shows(self, empty: bool) -> bool {
+        !empty && !self.closed
     }
 
     fn close(self) -> Self {
@@ -263,18 +274,16 @@ mod tests {
     #[test]
     fn a_window_the_user_closed_stays_closed_for_the_dictation() {
         let shown = Shown::default();
-        let (shown, shows) = shown.text(false);
-        assert!(shows);
+        assert!(shown.shows(false));
         let shown = shown.close();
         // The text grows, but the window stays closed.
-        let (shown, shows) = shown.text(false);
-        assert!(!shows);
-        assert!(shown.closed);
-        // The dictation ends, and the next one shows its text again.
-        let (shown, shows) = shown.text(true);
-        assert!(!shows);
-        let (_, shows) = shown.text(false);
-        assert!(shows);
+        assert!(!shown.shows(false));
+        // No text, as after a switch to Attached and back, does not open
+        // it again.
+        assert!(!shown.shows(true));
+        assert!(!shown.shows(false));
+        // The next dictation shows its text again, see LiveWindow::reopen.
+        assert!(Shown::default().shows(false));
     }
 
     #[test]
