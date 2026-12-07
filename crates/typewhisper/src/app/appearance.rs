@@ -312,7 +312,11 @@ pub(super) fn shows_live_text(app: &App, state: &super::State) -> bool {
         return false;
     }
     if appearance.live_look.placement == Placement::Floating && floats(state) {
-        return true;
+        // On X11 the user may close the window for the dictation.
+        return !appearance
+            .live_window
+            .as_ref()
+            .is_some_and(LiveWindow::is_closed);
     }
     appearance.layout.style != Style::Minimal
         && appearance.visibility.shows("recording")
