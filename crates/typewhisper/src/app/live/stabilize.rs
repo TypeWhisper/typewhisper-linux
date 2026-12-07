@@ -130,11 +130,9 @@ impl Tracker {
     /// text is the engine's newest reading of all the user said, so it
     /// replaces the text so far, as on Windows: kept steady, a first text
     /// such as "Hello." would stay in front of the next one, "Hello there".
+    /// An empty one too: the engine heard no words in all of it.
     pub(super) fn whole_text(&mut self, text: &str) -> Option<String> {
         let text = text.trim();
-        if text.is_empty() {
-            return None;
-        }
         self.show(text, text.to_owned())
     }
 
@@ -206,13 +204,14 @@ impl Tracker {
 
 /// Whether `stable` only adds words to `shown`. In a script written without
 /// spaces, as Chinese, each character counts as a word, so that text added
-/// there counts too.
+/// there counts too. The words of `shown` are compared without case and
+/// punctuation, which the engine may correct as it adds words.
 fn only_adds_words(shown: &str, stable: &str) -> bool {
     let (shown, stable) = (shown.trim(), stable.trim());
     if stable.is_empty() || word_count(stable) <= word_count(shown) {
         return false;
     }
-    shown.is_empty() || stable.starts_with(shown)
+    shown.is_empty() || compact(stable).starts_with(&compact(shown))
 }
 
 /// The words of `text`, see [`words`], with each letter of a script written
@@ -297,6 +296,31 @@ fn words(text: &str) -> Vec<Word> {
     let mut start = None;
     for (index, character) in text.char_indices() {
         if character.is_alphanumeric() || character == '\'' {
+            start.get_or_insert(index);
+        } else if let Some(begin) = start.take() {
+            push_word(&mut words, &text[begin..index], index);
+        }
+    }
+    if let Some(begin) = start {
+        push_word(&mut words, &text[begin..], text.len());
+    }
+    words
+}
+
+/// The words of `text` for lining up a window, see [`words`], with each
+/// letter of a script written without spaces as a word of its own, as
+/// [`word_count`] counts them: there, a word runs on for a whole sentence.
+fn window_words(text: &str) -> Vec<Word> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (index, character) in text.char_indices() {
+        if unspaced(character) && character.is_alphanumeric() {
+            if let Some(begin) = start.take() {
+                push_word(&mut words, &text[begin..index], index);
+            }
+            let end = index + character.len_utf8();
+            push_word(&mut words, &text[index..end], end);
+        } else if character.is_alphanumeric() || character == '\'' {
             start.get_or_insert(index);
         } else if let Some(begin) = start.take() {
             push_word(&mut words, &text[begin..index], index);
@@ -556,7 +580,7 @@ const WINDOW_SKIPPED: usize = 2;
 /// one would repeat the text between them. [`realign_window`] lines up all
 /// of the window's words instead.
 fn join_window(shown: &str, window: &str) -> Option<String> {
-    let (old, new) = (words(shown), words(window));
+    let (old, new) = (window_words(shown), window_words(window));
     if old.len() < WINDOW_ANCHOR {
         return None;
     }
@@ -586,7 +610,7 @@ fn join_window(shown: &str, window: &str) -> Option<String> {
             &shown[..old[at + last].end],
             &window[new[skipped + last].end..],
         );
-        return Some(append(kept, taken));
+        return Some(append_window(kept, taken));
     }
     None
 }
@@ -598,7 +622,7 @@ fn join_window(shown: &str, window: &str) -> Option<String> {
 /// words on, so that the place is sure. The text so far stays up to the
 /// first word they share, as it has it, and the window takes over after it.
 fn realign_window(shown: &str, window: &str) -> Option<String> {
-    let (old, new) = (words(shown), words(window));
+    let (old, new) = (window_words(shown), window_words(window));
     // No further back than join_window lets a window replace.
     let reach = old.len().min(new.len() * 3 / 2 + 2);
     let from = old.len() - reach;
@@ -616,7 +640,18 @@ fn realign_window(shown: &str, window: &str) -> Option<String> {
         &shown[..old[from + first.1].end],
         &window[new[first.0].end..],
     );
-    Some(append(kept, taken))
+    Some(append_window(kept, taken))
+}
+
+/// The text so far up to the window's place, `kept`, and the window's text
+/// after it, `taken`, as [`append`] joins them, but without a space within
+/// a script written without spaces.
+fn append_window(kept: &str, taken: &str) -> String {
+    let tail = taken.trim();
+    if kept.chars().last().is_some_and(unspaced) && tail.chars().next().is_some_and(unspaced) {
+        return format!("{kept}{tail}");
+    }
+    append(kept, taken)
 }
 
 /// The words `a` and `b` share in the same order, as many as possible, by
@@ -1088,6 +1123,54 @@ mod tests {
                 .as_deref(),
             Some("We went to the market, and then we went home and then we ate dinner together.")
         );
+    }
+
+    #[test]
+    fn a_window_in_a_script_without_spaces_joins_the_text_so_far() {
+        let mut tracker = Tracker::default();
+        tracker.whole_text("今天我们去公园散步");
+        assert_eq!(
+            tracker.window_text("去公园散步然后回家").as_deref(),
+            Some("今天我们去公园散步然后回家")
+        );
+        // After a full stop, and where the engine heard the first
+        // characters differently.
+        let mut tracker = Tracker::default();
+        tracker.whole_text("今天天气很好。我们去公园散步");
+        assert_eq!(
+            tracker.window_text("我们去公园散步然后回家").as_deref(),
+            Some("今天天气很好。我们去公园散步然后回家")
+        );
+        assert_eq!(
+            tracker.window_text("他们去公园散步然后回家吃饭").as_deref(),
+            Some("今天天气很好。我们去公园散步然后回家吃饭")
+        );
+    }
+
+    #[test]
+    fn an_empty_reading_of_the_whole_recording_clears_the_text() {
+        let mut tracker = Tracker::default();
+        assert_eq!(tracker.whole_text("Hello.").as_deref(), Some("Hello."));
+        assert_eq!(tracker.whole_text("").as_deref(), Some(""));
+        assert_eq!(tracker.whole_text(""), None);
+    }
+
+    #[test]
+    fn silence_holds_back_words_added_with_a_new_capital() {
+        let tracker = stream(
+            &[speech(1.0), quiet(2.0)],
+            &[
+                "the meeting starts at noon",
+                "The meeting starts at noon. Bring snacks.",
+            ],
+        );
+        assert_eq!(tracker.shown(), "the meeting starts at noon");
+        // A correction of the case alone still shows.
+        let tracker = stream(
+            &[speech(1.0), quiet(2.0)],
+            &["the meeting starts at noon", "The meeting starts at noon."],
+        );
+        assert_eq!(tracker.shown(), "The meeting starts at noon.");
     }
 
     #[test]
