@@ -529,7 +529,7 @@ msgstr "コマンドをコピーしました。"
 msgid "A plugin is being installed or removed. Restart once that is done."
 msgstr "プラグインをインストール中または削除中です。完了してから再起動してください。"
 
-#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
+#: crates/typewhisper/src/app/feedback.rs crates/typewhisper/src/app/files.rs crates/typewhisper/src/app/http_api.rs crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app/usage.rs crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "Copied to clipboard"
 msgstr "クリップボードにコピーしました"
 
@@ -1120,6 +1120,83 @@ msgstr "システム標準"
 msgid "Uninstalling {plugin} would also remove {packages}. Remove it with your package manager."
 msgstr "{plugin} をアンインストールすると {packages} も削除されます。パッケージマネージャーで削除してください。"
 
+#: crates/typewhisper/src/app/palette.rs
+msgid "No workflow can process text yet. Create one on Workflows."
+msgstr "テキストを処理できるワークフローはまだありません。「ワークフロー」で作成してください。"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app/workflow_hotkeys.rs
+msgid "The workflow “{name}” is turned off."
+msgstr "ワークフロー「{name}」はオフになっています。"
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "Search workflows..."
+msgstr "ワークフローを検索..."
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "Search workflows"
+msgstr "ワークフローを検索"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
+msgid "Workflows"
+msgstr "ワークフロー"
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "No matching workflows"
+msgstr "一致するワークフローはありません"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/pages/hotkeys.rs
+msgid "Workflow Palette"
+msgstr "ワークフローパレット"
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "Please select or copy some text first."
+msgstr "先にテキストを選択するかコピーしてください。"
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "Selected text"
+msgstr "選択したテキスト"
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "Text from the clipboard"
+msgstr "クリップボードのテキスト"
+
+#. Leave {source} and {text} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "{source}: {text}"
+msgstr "{source}：{text}"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "The workflow “{name}” can no longer process text."
+msgstr "ワークフロー「{name}」はテキストを処理できなくなりました。"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
+msgid "No connection to the desktop portals."
+msgstr "デスクトップポータルに接続できません。"
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "The workflow returned no text. Your selected text was not changed."
+msgstr "ワークフローからテキストが返されませんでした。選択したテキストは変更されていません。"
+
+#: crates/typewhisper/src/app/palette.rs
+msgid "The workflow returned no text."
+msgstr "ワークフローからテキストが返されませんでした。"
+
+#. Leave {reason} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "Processing failed. Your selected text was not changed. {reason}"
+msgstr "処理に失敗しました。選択したテキストは変更されていません。{reason}"
+
+#. Leave {reason} as it is.
+#: crates/typewhisper/src/app/palette.rs
+msgid "Processing failed. {reason}"
+msgstr "処理に失敗しました。{reason}"
+
+#: crates/typewhisper/src/app/palette.rs crates/typewhisper/src/app.rs
+msgid "Inserted"
+msgstr "挿入しました"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/recorder.rs
 msgid "The recording could not be played: {error}"
@@ -1177,6 +1254,18 @@ msgstr "試してみる"
 #: crates/typewhisper/src/app/setup.rs
 msgid "Press {key} and say something. The text appears in the field above."
 msgstr "{key} を押して何か話してください。上の欄にテキストが表示されます。"
+
+#: crates/typewhisper/src/app/submit_key.rs
+msgid "On GNOME this needs the current TypeWhisper extension. Without it, the text is inserted without Enter."
+msgstr "GNOME では最新の TypeWhisper 拡張機能が必要です。拡張機能がない場合、テキストは Enter なしで挿入されます。"
+
+#: crates/typewhisper/src/app/submit_key.rs
+msgid "This desktop gives TypeWhisper no Enter key, so the text is inserted without Enter."
+msgstr "このデスクトップでは TypeWhisper が Enter キーを受け取れないため、テキストは Enter なしで挿入されます。"
+
+#: crates/typewhisper/src/app/submit_key.rs crates/typewhisper/src/kglobalaccel.rs
+msgid "Stop the dictation, insert its text and press Enter"
+msgstr "音声入力を停止し、テキストを挿入して Enter を押す"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/support.rs
@@ -1356,8 +1445,16 @@ msgid "Presses Enter after every inserted dictation."
 msgstr "挿入したディクテーションの後に毎回Enterキーを押します。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "Not available on Linux yet. Dictations are inserted without pressing Enter."
-msgstr "Linux ではまだ利用できません。音声入力のテキストは Enter キーを押さずに挿入されます。"
+msgid "Press Enter during recording to stop, insert the text, and submit. Stopping normally only inserts the text."
+msgstr "録音中にEnterキーを押すと、録音を停止してテキストを挿入し、送信します。通常の停止ではテキストの挿入のみを行います。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Opens the workflow palette with this workflow and the selected text, or the clipboard's text when nothing is selected. Return runs it."
+msgstr "このワークフローと選択したテキスト（何も選択されていない場合はクリップボードのテキスト）でワークフローパレットを開きます。Enter キーで実行します。"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Starts a dictation through this workflow in any app. A short press toggles, holding records until you let go."
+msgstr "どのアプリでも、このワークフローで音声入力を開始します。短押しで切り替え、長押しすると離すまで録音します。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Auto-Detect"
@@ -1504,16 +1601,24 @@ msgid "Use a Hotkey"
 msgstr "ショートカットキーを使う"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Shortcut Behavior"
+msgstr "ショートカットの動作"
+
+#: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/status_menu.rs
+msgid "Start Dictation"
+msgstr "音声入力を開始"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "Process Selected Text"
+msgstr "選択したテキストを処理"
+
+#: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Keys"
 msgstr "キー"
 
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/setup_wizard.rs
 msgid "Hotkey"
 msgstr "ショートカットキー"
-
-#: crates/typewhisper/src/app/workflow_editor.rs
-msgid "Starts a dictation through this workflow in any app. A short press toggles, holding records until you let go."
-msgstr "どのアプリでも、このワークフローで音声入力を開始します。短押しで切り替え、長押しすると離すまで録音します。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Run Test"
@@ -1581,8 +1686,8 @@ msgstr "カスタムワークフローには、指示または微調整用のテ
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "{name} is kept as {template} but never runs automatically after dictation."
-msgstr "{name} は {template} として保持されますが、音声入力の後に自動では実行されません。"
+msgid "{name} is available as {template} from the Workflow Palette."
+msgstr "{name} はワークフローパレットから {template} として利用できます。"
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
@@ -1598,6 +1703,16 @@ msgstr "{name} は {apps} 以外で常に {template} として実行されます
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "{name} runs as {template} only on websites, which Linux does not support yet."
 msgstr "{name} は Web サイトでのみ {template} として実行されます。Linux ではまだ Web サイトに対応していません。"
+
+#. Leave {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} on the selected text with its hotkey."
+msgstr "ショートカットキーを押すと、{name} は選択したテキストに {template} として実行されます。"
+
+#. Leave {apps} and {name} and {template} as it is.
+#: crates/typewhisper/src/app/workflow_editor.rs
+msgid "{name} runs as {template} in {apps} and on the selected text with its hotkey."
+msgstr "{apps} で、またはショートカットキーを押すと選択したテキストに、{name} は {template} として実行されます。"
 
 #. Leave {name} and {template} as it is.
 #: crates/typewhisper/src/app/workflow_editor.rs
@@ -1624,8 +1739,8 @@ msgid "Enter an instruction or fine-tuning text first."
 msgstr "先に指示または微調整のテキストを入力してください。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
-msgid "It never runs automatically after dictation."
-msgstr "音声入力の後に自動では実行されません。"
+msgid "Available from the Workflow Palette. It never runs automatically after dictation."
+msgstr "ワークフローパレットから利用可能です。音声入力後に自動的に実行されることはありません。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Runs when no workflow for the app in front matches."
@@ -1634,10 +1749,6 @@ msgstr "前面のアプリに合うワークフローがないときに実行し
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here."
 msgstr "macOS から引き継いだ Web サイトでのみ実行されます。選択したアプリでも同じです。Linux ではまだ Web サイトに対応していないため、ここでは実行されません。"
-
-#: crates/typewhisper/src/app/workflow_editor.rs
-msgid "Its hotkey from macOS runs it on the selected text, which Linux does not support yet. The hotkey is kept."
-msgstr "macOS のショートカットキーは選択したテキストに対して実行されますが、Linux ではまだ対応していません。ショートカットキーは保持されます。"
 
 #: crates/typewhisper/src/app/workflow_editor.rs
 msgid "Hide Prompt"
@@ -1678,11 +1789,6 @@ msgstr "編集を続ける"
 #: crates/typewhisper/src/app/workflow_editor.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/pages/snippets.rs crates/typewhisper/src/server_profiles.rs
 msgid "Discard"
 msgstr "破棄"
-
-#. Leave {name} as it is.
-#: crates/typewhisper/src/app/workflow_hotkeys.rs
-msgid "The workflow “{name}” is turned off."
-msgstr "ワークフロー「{name}」はオフになっています。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/workflows.rs
@@ -1758,17 +1864,22 @@ msgid "Start with a flexible workflow draft."
 msgstr "柔軟なワークフローの下書きから開始します。"
 
 #: crates/typewhisper/src/app/workflows.rs
-msgid "Hotkey for selected text, not supported on Linux yet"
-msgstr "選択テキスト用のショートカットキー（Linux では未対応）"
-
-#: crates/typewhisper/src/app/workflows.rs
 msgid "Hotkey without a key yet"
 msgstr "ショートカットキー（キー未割り当て）"
+
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey for selected text, without a key yet"
+msgstr "選択したテキスト用のショートカットキー（キー未割り当て）"
 
 #. Leave {keys} as it is.
 #: crates/typewhisper/src/app/workflows.rs
 msgid "Hotkey {keys}"
 msgstr "ショートカットキー {keys}"
+
+#. Leave {keys} as it is.
+#: crates/typewhisper/src/app/workflows.rs
+msgid "Hotkey {keys} for selected text"
+msgstr "選択したテキスト用のショートカットキー {keys}"
 
 #. Leave {apps} as it is.
 #: crates/typewhisper/src/app/workflows.rs
@@ -1918,16 +2029,8 @@ msgid "Ready to start dictating?"
 msgstr "音声入力準備完了？"
 
 #: crates/typewhisper/src/app.rs
-msgid "No connection to the desktop portals."
-msgstr "デスクトップポータルに接続できません。"
-
-#: crates/typewhisper/src/app.rs
 msgid "No recent transcriptions"
 msgstr "最近の文字起こしはありません"
-
-#: crates/typewhisper/src/app.rs
-msgid "Inserted"
-msgstr "挿入しました"
 
 #. Leave {engine} and {plugin} as it is.
 #: crates/typewhisper/src/app.rs
@@ -2082,10 +2185,6 @@ msgstr "録音を削除できませんでした: {error}"
 #: crates/typewhisper/src/app.rs crates/typewhisper/src/history_window.rs
 msgid "The recording could not be read: {error}"
 msgstr "録音を読み込めませんでした: {error}"
-
-#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/pages/hotkeys.rs crates/typewhisper/src/pages/workflows.rs crates/typewhisper/src/window.rs
-msgid "Workflows"
-msgstr "ワークフロー"
 
 #: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/window.rs
 msgid "Dictionary"
@@ -2523,6 +2622,10 @@ msgid "Paste last transcription"
 msgstr "最後の文字起こしを貼り付け"
 
 #: crates/typewhisper/src/hotkeys.rs
+msgid "Open the workflow palette"
+msgstr "ワークフローパレットを開く"
+
+#: crates/typewhisper/src/hotkeys.rs
 msgid "Hybrid"
 msgstr "ハイブリッド"
 
@@ -2541,6 +2644,10 @@ msgstr "最後の文字起こしをコピーするショートカット"
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Paste last transcription shortcut"
 msgstr "最新の文字起こしを貼り付けるショートカット"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Palette shortcut"
+msgstr "パレットのキーボードショートカット"
 
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Short press to toggle, hold to push-to-talk."
@@ -2565,6 +2672,10 @@ msgstr "最新の文字起こしをクリップボードにコピーします。
 #: crates/typewhisper/src/hotkeys.rs
 msgid "Insert your latest transcription into the focused app."
 msgstr "最新の文字起こしをフォーカス中のアプリに挿入します。"
+
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Select or copy text in any app, press the shortcut, and choose a workflow to process the text."
+msgstr "任意のアプリでテキストを選択またはコピーし、ショートカットを押して、テキストを処理するワークフローを選択します。"
 
 #: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/kglobalaccel.rs
 msgid "Cancel dictation with Esc while it runs"
@@ -2616,6 +2727,11 @@ msgstr "ホットキーを再開するまで、キーはほかのアプリに届
 #: crates/typewhisper/src/hotkeys.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Resume"
 msgstr "再開"
+
+#. Leave {name} as it is.
+#: crates/typewhisper/src/hotkeys.rs
+msgid "Run workflow “{name}” on selected text"
+msgstr "選択したテキストにワークフロー「{name}」を実行"
 
 #. Leave {name} as it is.
 #: crates/typewhisper/src/hotkeys.rs
@@ -2733,6 +2849,10 @@ msgstr "右下"
 #: crates/typewhisper/src/kglobalaccel.rs
 msgid "TypeWhisper: Cancel dictation (Esc)"
 msgstr "TypeWhisper: 音声入力をキャンセル（Esc）"
+
+#: crates/typewhisper/src/kglobalaccel.rs
+msgid "TypeWhisper: Submit dictation (Enter)"
+msgstr "TypeWhisper: 音声入力を送信（Enter）"
 
 #. Leave {engine} as it is.
 #: crates/typewhisper/src/languages.rs
@@ -4614,8 +4734,8 @@ msgid "The keys are assigned in the desktop's settings."
 msgstr "キーはデスクトップの設定で割り当てます。"
 
 #: crates/typewhisper/src/pages/hotkeys.rs
-msgid "Each starts a dictation through its workflow. Turn a workflow's hotkey on in its trigger."
-msgstr "それぞれのワークフローで音声入力を開始します。ワークフローのショートカットキーは、そのトリガーでオンにします。"
+msgid "Each starts a dictation through its workflow, or runs it on the selected text. Turn a workflow's hotkey on in its trigger."
+msgstr "それぞれのワークフローで音声入力を開始するか、選択したテキストに実行します。ワークフローのショートカットキーは、そのトリガーでオンにします。"
 
 #. Leave {plugin} as it is.
 #: crates/typewhisper/src/pages/job.rs
@@ -6195,10 +6315,6 @@ msgstr "音声入力のショートカットキー: {key}"
 #: crates/typewhisper/src/status_menu.rs
 msgid "Stop Dictation"
 msgstr "音声入力を停止"
-
-#: crates/typewhisper/src/status_menu.rs
-msgid "Start Dictation"
-msgstr "音声入力を開始"
 
 #: crates/typewhisper/src/status_menu.rs
 msgid "Dictation Settings…"

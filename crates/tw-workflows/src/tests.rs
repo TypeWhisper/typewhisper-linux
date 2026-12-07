@@ -992,7 +992,10 @@ fn reads_and_writes_auto_enter_like_macos() {
     );
     output.set_auto_enter_mode(AutoEnter::DuringDictation);
     assert_eq!(output.auto_enter_mode(), AutoEnter::DuringDictation);
-    assert!(!AutoEnter::DuringDictation.is_available());
+    assert_eq!(
+        serde_json::to_value(&output).unwrap(),
+        json!({"autoEnter": false, "autoEnterModeRaw": "duringDictation"})
+    );
     for mode in AutoEnter::ALL {
         assert_eq!(AutoEnter::parse(mode.raw()), Some(mode));
     }
@@ -1003,7 +1006,7 @@ fn reads_and_writes_auto_enter_like_macos() {
 
 #[test]
 fn takes_a_spoken_press_enter_off_the_dictation() {
-    let spoken = |text: &str| resolve_auto_enter(text, AutoEnter::SpokenCommand);
+    let spoken = |text: &str| resolve_auto_enter(text, AutoEnter::SpokenCommand, false);
     let asks = |text: &str| EnterRequest {
         text: text.to_owned(),
         press_enter: true,
@@ -1035,14 +1038,26 @@ fn takes_a_spoken_press_enter_off_the_dictation() {
     }
 
     let text = "Ship it press enter";
-    assert!(!resolve_auto_enter(text, AutoEnter::Never).press_enter);
-    assert!(!resolve_auto_enter(text, AutoEnter::DuringDictation).press_enter);
-    assert_eq!(resolve_auto_enter(text, AutoEnter::Always), asks(text));
+    assert!(!resolve_auto_enter(text, AutoEnter::Never, true).press_enter);
+    assert!(!resolve_auto_enter(text, AutoEnter::DuringDictation, false).press_enter);
+    assert_eq!(
+        resolve_auto_enter(text, AutoEnter::Always, false),
+        asks(text)
+    );
+    // Enter during the recording asks for Enter, without taking words off,
+    // once there is text, as on macOS.
+    assert_eq!(
+        resolve_auto_enter(text, AutoEnter::DuringDictation, true),
+        asks(text)
+    );
+    assert!(!resolve_auto_enter(" \n", AutoEnter::DuringDictation, true).press_enter);
+    // Only the mode that asks for it counts the press.
+    assert!(!resolve_auto_enter("Ship it", AutoEnter::SpokenCommand, true).press_enter);
 }
 
 #[test]
 fn presses_enter_only_after_text_and_not_after_a_failed_language_model() {
-    let spoken = resolve_auto_enter("Ship it press enter", AutoEnter::SpokenCommand);
+    let spoken = resolve_auto_enter("Ship it press enter", AutoEnter::SpokenCommand, false);
     let mode = AutoEnter::SpokenCommand;
     assert!(presses_enter_after_inserting(
         mode,
@@ -1082,9 +1097,10 @@ fn presses_enter_only_after_text_and_not_after_a_failed_language_model() {
 
 #[test]
 fn a_shortcut_set_up_on_linux_starts_the_workflow_and_macos_ones_stay() {
-    // macOS hotkeys for the selected text are kept but start nothing here.
+    // A macOS hotkey for the selected text runs the workflow on it here too.
     let mac: Workflow = serde_json::from_value(mac_workflow()).unwrap();
     assert!(mac.active_trigger().is_some());
+    assert!(mac.trigger.has_shortcut());
     assert!(mac.trigger.processes_selected_text());
     assert!(!mac.trigger.starts_dictation_by_shortcut());
 
@@ -1120,5 +1136,29 @@ fn a_shortcut_set_up_on_linux_starts_the_workflow_and_macos_ones_stay() {
     // Always and Manual workflows have no shortcut.
     let mut always = Trigger::always(Vec::new());
     always.linux_shortcut = true;
+    assert!(!always.has_shortcut());
     assert!(!always.starts_dictation_by_shortcut());
+    assert!(!always.processes_selected_text());
+}
+
+#[test]
+fn a_shortcut_set_up_on_linux_can_process_the_selected_text() {
+    let mut trigger = Trigger::manual();
+    trigger.kind = TriggerKind::Hotkey.raw().to_owned();
+    trigger.set_shortcut(true);
+    trigger.set_processes_selected_text(true);
+    assert!(trigger.processes_selected_text());
+    assert!(!trigger.starts_dictation_by_shortcut());
+    // Written as macOS writes it.
+    let written = serde_json::to_value(&trigger).unwrap();
+    assert_eq!(written["hotkeyBehavior"], json!(PROCESS_SELECTED_TEXT));
+    assert_eq!(written["linuxShortcut"], json!(true));
+    assert_eq!(serde_json::from_value::<Trigger>(written).unwrap(), trigger);
+    trigger.set_processes_selected_text(false);
+    assert!(trigger.starts_dictation_by_shortcut());
+    // Turning the shortcut off keeps what it would do, as on macOS.
+    trigger.set_processes_selected_text(true);
+    trigger.set_shortcut(false);
+    assert_eq!(trigger.hotkey_behavior, PROCESS_SELECTED_TEXT);
+    assert!(!trigger.processes_selected_text());
 }

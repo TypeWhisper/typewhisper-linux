@@ -1,5 +1,6 @@
 //! Hotkeys, grouped as on macOS: the dictation hotkeys and Cancel, then the
-//! last transcription's, then the workflows' own. The desktop's global
+//! workflow palette's, then the last transcription's, then the workflows'
+//! own. The desktop's global
 //! shortcuts portal binds them, so each row shows the keys the desktop gave
 //! the action, and "Change…" opens the desktop's settings for them.
 
@@ -91,6 +92,9 @@ impl HotkeysPage {
             .description(tr("The keys are assigned in the desktop's settings."))
             .header_suffix(&change)
             .build();
+        let palette = adw::PreferencesGroup::builder()
+            .title(tr("Workflow Palette"))
+            .build();
         let recent = adw::PreferencesGroup::builder()
             .title(tr("Recent Transcriptions"))
             .build();
@@ -98,6 +102,7 @@ impl HotkeysPage {
         for action in Action::ALL {
             let (hotkey, row) = HotkeyRow::new(action);
             match action {
+                Action::WorkflowPalette => palette.add(&row),
                 Action::CopyLast | Action::PasteLast => recent.add(&row),
                 _ => hotkeys.add(&row),
             }
@@ -107,7 +112,7 @@ impl HotkeysPage {
         let workflows = adw::PreferencesGroup::builder()
             .title(tr("Workflows"))
             .description(tr(
-                "Each starts a dictation through its workflow. Turn a workflow's hotkey on in its trigger.",
+                "Each starts a dictation through its workflow, or runs it on the selected text. Turn a workflow's hotkey on in its trigger.",
             ))
             .visible(false)
             .build();
@@ -115,6 +120,7 @@ impl HotkeysPage {
         let page = adw::PreferencesPage::new();
         page.add(&notice_group);
         page.add(&hotkeys);
+        page.add(&palette);
         page.add(&recent);
         page.add(&workflows);
         let page = Self {

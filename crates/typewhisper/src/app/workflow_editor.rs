@@ -17,7 +17,7 @@ use tw_workflows::{
 
 use super::language_model::{self, Provider};
 use super::workflows::{self, app_names, template_description, template_icon, template_name};
-use super::{App, configure_hotkeys, set_up_hotkeys};
+use super::{App, configure_hotkeys, set_up_hotkeys, submit_key};
 use crate::hotkeys::Row;
 use crate::pages::hotkeys::{keys_box, show_keys};
 use crate::terminals::TerminalApps;
@@ -152,6 +152,9 @@ pub(super) struct Editor {
     /// The workflow's own hotkey, with an Automatic trigger.
     hotkey_group: adw::PreferencesGroup,
     hotkey: adw::SwitchRow,
+    /// What the hotkey does: start a dictation, or run the workflow on the
+    /// selected text. Only for a workflow with a prompt.
+    hotkey_behavior: adw::ComboRow,
     hotkey_row: adw::ActionRow,
     hotkey_keys: gtk::Box,
     /// "Change…" while the session has the hotkey, else "Set Up".
@@ -338,19 +341,24 @@ fn auto_enter_help(mode: AutoEnter) -> String {
             n_("Presses Enter when the dictation ends with “press enter” or “press return”.")
         }
         AutoEnter::Always => n_("Presses Enter after every inserted dictation."),
-        AutoEnter::DuringDictation => {
-            n_("Not available on Linux yet. Dictations are inserted without pressing Enter.")
-        }
+        AutoEnter::DuringDictation => n_(
+            "Press Enter during recording to stop, insert the text, and submit. Stopping normally only inserts the text.",
+        ),
     })
 }
 
-/// The modes "Press Enter after inserting" lists: those Linux offers, and
-/// the stored one, as macOS lists a mode its edition lacks once chosen.
-fn auto_enter_modes(stored: AutoEnter) -> Vec<AutoEnter> {
-    AutoEnter::ALL
-        .into_iter()
-        .filter(|mode| mode.is_available() || *mode == stored)
-        .collect()
+/// What a workflow's own shortcut does, as macOS explains it below the
+/// choice.
+fn hotkey_help(selected_text: bool) -> String {
+    if selected_text {
+        tr(
+            "Opens the workflow palette with this workflow and the selected text, or the clipboard's text when nothing is selected. Return runs it.",
+        )
+    } else {
+        tr(
+            "Starts a dictation through this workflow in any app. A short press toggles, holding records until you let go.",
+        )
+    }
 }
 
 fn format_title(value: &str) -> String {
@@ -415,14 +423,22 @@ pub(super) fn choose_template(app: &Rc<App>) {
                 return;
             };
             dialog.close();
-            // A new workflow starts with an app trigger, so it runs only
-            // where the user chooses. macOS starts most templates as
-            // manual, for its Workflow Palette, which Linux does not have yet.
+            // As on macOS, a new workflow runs from the Workflow Palette,
+            // and Dictation Only, which the palette does not list, by its
+            // own hotkey.
+            let trigger = if template == Template::Dictation {
+                let mut trigger = Trigger::apps(Vec::new());
+                trigger.set_shortcut(true);
+                trigger.kind = TriggerKind::Hotkey.raw().to_owned();
+                trigger
+            } else {
+                Trigger::manual()
+            };
             let mut workflow = Workflow::new(
                 workflows::new_id(),
                 template_name(template),
                 template,
-                Trigger::apps(Vec::new()),
+                trigger,
                 &workflows::now(),
             );
             if template == Template::Translation {
@@ -586,7 +602,7 @@ impl Editor {
         crate::pages::set_choices(&format, &titles, selected as u32);
         format.set_visible(uses_model);
         let stored_enter = w.output.auto_enter_mode();
-        let auto_enter_modes = auto_enter_modes(stored_enter);
+        let auto_enter_modes = AutoEnter::ALL.to_vec();
         let auto_enter = combo(&tr("Press Enter after inserting"), "");
         crate::pages::show_whole_choices(&auto_enter);
         let enter_titles: Vec<String> = auto_enter_modes
@@ -666,10 +682,15 @@ impl Editor {
             .build();
         let hotkey = adw::SwitchRow::builder()
             .title(tr("Use a Hotkey"))
-            .active(w.trigger.starts_dictation_by_shortcut())
-            // A macOS hotkey for the selected text stays as it is.
-            .sensitive(!w.trigger.processes_selected_text())
+            .active(w.trigger.has_shortcut())
             .build();
+        // Dictation Only has no prompt for the selected text.
+        let hotkey_behavior = combo(&tr("Shortcut Behavior"), "");
+        crate::pages::set_choices(
+            &hotkey_behavior,
+            &[tr("Start Dictation"), tr("Process Selected Text")],
+            u32::from(w.trigger.hotkey_behavior == wf::PROCESS_SELECTED_TEXT && uses_model),
+        );
         let hotkey_keys = keys_box();
         let hotkey_button = gtk::Button::builder()
             .valign(gtk::Align::Center)
@@ -678,13 +699,9 @@ impl Editor {
         let hotkey_row = adw::ActionRow::builder().title(tr("Keys")).build();
         hotkey_row.add_suffix(&hotkey_keys);
         hotkey_row.add_suffix(&hotkey_button);
-        let hotkey_group = adw::PreferencesGroup::builder()
-            .title(tr("Hotkey"))
-            .description(tr(
-                "Starts a dictation through this workflow in any app. A short press toggles, holding records until you let go.",
-            ))
-            .build();
+        let hotkey_group = adw::PreferencesGroup::builder().title(tr("Hotkey")).build();
         hotkey_group.add(&hotkey);
+        hotkey_group.add(&hotkey_behavior);
         hotkey_group.add(&hotkey_row);
 
         let (sample, sample_area) = text_area("", 80);
@@ -887,6 +904,7 @@ impl Editor {
             apps: RefCell::new(apps.clone()),
             hotkey_group,
             hotkey,
+            hotkey_behavior,
             hotkey_row,
             hotkey_keys,
             hotkey_button,
@@ -965,6 +983,7 @@ impl Editor {
             &editor.temperature_mode,
             &editor.format,
             &editor.auto_enter,
+            &editor.hotkey_behavior,
         ] {
             row.connect_selected_notify({
                 let changed = changed(&editor);
@@ -1354,10 +1373,16 @@ impl Editor {
             _ => automatic_trigger(
                 original,
                 self.apps.borrow().clone(),
-                Some(self.hotkey.is_active())
-                    .filter(|on| *on != original.starts_dictation_by_shortcut()),
+                Some(self.hotkey.is_active()).filter(|on| *on != original.has_shortcut()),
             ),
         };
+        // A behavior the user leaves alone stays as stored.
+        let selected_text = self.hotkey_behavior.selected() == 1;
+        if self.template.uses_language_model()
+            && selected_text != (trigger.hotkey_behavior == wf::PROCESS_SELECTED_TEXT)
+        {
+            trigger.set_processes_selected_text(selected_text);
+        }
         trigger.extra = original.extra.clone();
         w.trigger = trigger;
         w
@@ -1397,7 +1422,7 @@ impl Editor {
         let trigger = &draft.trigger;
         match self.trigger_mode().as_str() {
             MANUAL => tr_with(
-                "{name} is kept as {template} but never runs automatically after dictation.",
+                "{name} is available as {template} from the Workflow Palette.",
                 &[("name", name), ("template", &template)],
             ),
             ALWAYS if trigger.excluded_app_bundle_identifiers.is_empty() => tr_with(
@@ -1416,6 +1441,20 @@ impl Editor {
             _ if !trigger.website_patterns.is_empty() => tr_with(
                 "{name} runs as {template} only on websites, which Linux does not support yet.",
                 &[("name", name), ("template", &template)],
+            ),
+            _ if trigger.processes_selected_text() && trigger.app_bundle_identifiers.is_empty() => {
+                tr_with(
+                    "{name} runs as {template} on the selected text with its hotkey.",
+                    &[("name", name), ("template", &template)],
+                )
+            }
+            _ if trigger.processes_selected_text() => tr_with(
+                "{name} runs as {template} in {apps} and on the selected text with its hotkey.",
+                &[
+                    ("name", name),
+                    ("template", &template),
+                    ("apps", &app_names(&trigger.app_bundle_identifiers)),
+                ],
             ),
             _ if trigger.starts_dictation_by_shortcut()
                 && trigger.app_bundle_identifiers.is_empty() =>
@@ -1478,13 +1517,12 @@ impl Editor {
         self.excluded_group.set_visible(mode == ALWAYS);
         let trigger = &draft.trigger;
         let note = match mode.as_str() {
-            MANUAL => tr("It never runs automatically after dictation."),
+            MANUAL => tr(
+                "Available from the Workflow Palette. It never runs automatically after dictation.",
+            ),
             ALWAYS => tr("Runs when no workflow for the app in front matches."),
             _ if !trigger.website_patterns.is_empty() => tr(
                 "It runs only on its websites from macOS, also in the apps you select. Linux does not support websites yet, so it does not run here.",
-            ),
-            _ if trigger.processes_selected_text() => tr(
-                "Its hotkey from macOS runs it on the selected text, which Linux does not support yet. The hotkey is kept.",
             ),
             _ => String::new(),
         };
@@ -1493,8 +1531,14 @@ impl Editor {
         self.temperature.set_visible(
             self.temperature_mode.is_visible() && self.temperature_mode.selected() == 2,
         );
-        self.auto_enter
-            .set_subtitle(&auto_enter_help(self.chosen_auto_enter()));
+        let auto_enter = self.chosen_auto_enter();
+        let mut enter_help = auto_enter_help(auto_enter);
+        if auto_enter == AutoEnter::DuringDictation
+            && let Some(missing) = submit_key::missing_route(&app)
+        {
+            enter_help = format!("{enter_help} {missing}");
+        }
+        self.auto_enter.set_subtitle(&enter_help);
         self.show_hotkey(&app);
         self.review.set_label(&self.review_text(&draft));
 
@@ -1554,12 +1598,17 @@ impl Editor {
     fn show_hotkey(&self, app: &App) {
         let on = self.hotkey.is_active();
         self.hotkey_row.set_visible(on);
+        self.hotkey_behavior
+            .set_visible(on && self.template.uses_language_model());
+        let selected_text =
+            self.hotkey_behavior.is_visible() && self.hotkey_behavior.selected() == 1;
+        self.hotkey.set_subtitle(&hotkey_help(selected_text));
         if !on {
             return;
         }
         let id = &self.original.id;
         // The desktop asks for the keys once the hotkey is saved.
-        let saved = !self.is_new && self.original.trigger.starts_dictation_by_shortcut();
+        let saved = !self.is_new && self.original.trigger.has_shortcut();
         let hotkeys = app.hotkeys.borrow();
         let (row, button) = if !saved {
             let row = Row {

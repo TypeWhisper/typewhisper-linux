@@ -18,6 +18,7 @@ mod history;
 mod history_window;
 mod hotkeys;
 mod indicator;
+mod key_guard;
 mod kglobalaccel;
 mod kwin_capture;
 mod kwin_script;
@@ -65,6 +66,10 @@ fn main() -> gtk::glib::ExitCode {
     // takes them lossily, so a name that is not UTF-8 is not found rather
     // than a panic.
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    // The app's guard, which gives Esc and Enter back once the app is gone.
+    if key_guard::wanted(&args) {
+        std::process::exit(key_guard::run());
+    }
     if cli::wanted(&args) {
         let args: Vec<String> = args
             .iter()

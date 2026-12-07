@@ -15,9 +15,11 @@ mod live;
 mod managed;
 mod microphone;
 mod packages;
+mod palette;
 mod preroll;
 mod recorder;
 mod setup;
+mod submit_key;
 mod support;
 mod text_processing;
 mod usage;
@@ -67,6 +69,7 @@ use crate::hotkeys::{
     EscapeMeans, EscapeOutcome, EscapeRoute, GrabStep, Hotkeys, Notice, PasteOnRelease, Runs,
     Stored,
 };
+use crate::key_guard;
 use crate::kglobalaccel::KGlobalAccel;
 use crate::kwin_script;
 use crate::languages::{self, LanguageSelection, Task, TextLanguages};
@@ -896,6 +899,7 @@ pub fn startup(application: &adw::Application, restart_page: Option<&str>) {
             if let Some(kglobalaccel) = app.state.borrow().kglobalaccel.as_ref() {
                 kglobalaccel.release_now();
             }
+            submit_key::quit();
         }
     ));
     if let Some(connection) = application.dbus_connection() {
@@ -2140,6 +2144,8 @@ impl App {
         self.refresh_picker_sensitivity();
         self.refresh_hotkeys();
         self.refresh_cancel_key();
+        submit_key::refresh(self);
+        palette::refresh(self);
         microphone::refresh_test(self);
         preroll::refresh(self);
         // A change of the workflows' shortcuts waits for the recording.
@@ -2402,7 +2408,7 @@ fn show_status_menu(app: &Rc<App>) {
         app,
         move || escape_pressed(&app)
     ));
-    // The extension also takes Esc, once it says that it can.
+    // The extension also takes Esc and Enter, once it says that it can.
     bridge.watch_extension(glib::clone!(
         #[weak]
         app,
@@ -2416,6 +2422,9 @@ fn show_status_menu(app: &Rc<App>) {
             app.show_tray(!shown);
             app.refresh_escape_note();
             app.refresh_cancel_key();
+            // A recording that began without the extension takes Enter
+            // through it as soon as it comes.
+            submit_key::refresh(&app);
             setup::refresh_extension(&app);
             appearance::extension_changed(&app);
         }
@@ -2600,6 +2609,7 @@ fn hotkey_event(app: &Rc<App>, action: Hotkey, event: ShortcutEvent) {
     match action {
         Hotkey::Cancel => cancel_dictation(app),
         Hotkey::CopyLast => copy_last_transcription(app),
+        Hotkey::WorkflowPalette => palette::toggle(app),
         Hotkey::Hybrid | Hotkey::PushToTalk | Hotkey::Toggle | Hotkey::PasteLast => {}
     }
 }
@@ -2795,7 +2805,7 @@ async fn insert_text(
         return Err(tr("No connection to the desktop portals."));
     };
     let target = paste_target(app).await;
-    paste(app, text, false, false, &inserter, target, None)
+    paste(app, text, false, false, &inserter, target, async || true)
         .await
         .map(drop)
 }
@@ -2843,6 +2853,10 @@ async fn deliver(
             } else {
                 None
             };
+            let still_there = async || match &original {
+                Some(original) => output::may_paste(original, &current_target(app).await),
+                None => true,
+            };
             Ok(
                 match paste(
                     app,
@@ -2851,7 +2865,7 @@ async fn deliver(
                     then_enter,
                     &inserter,
                     target,
-                    original.as_ref(),
+                    still_there,
                 )
                 .await?
                 {
@@ -2882,9 +2896,9 @@ async fn deliver(
 
 /// Pastes `text` where `target` says: fitted to the text around the cursor,
 /// unless `as_written`, with the paste keys of a terminal where one has the
-/// focus, and with `then_enter` Return after it. With `locked_to`, the field
-/// or window must still have the focus right before the paste keys go down,
-/// after the desktop's approval, which may have waited for the user.
+/// focus, and with `then_enter` Return after it. `still_there` is asked
+/// right before the paste keys go down, after the desktop's approval, which
+/// may have waited for the user; when it answers false, nothing is pasted.
 async fn paste(
     app: &Rc<App>,
     text: &str,
@@ -2892,7 +2906,7 @@ async fn paste(
     then_enter: bool,
     inserter: &TextInserter,
     target: PasteTarget,
-    locked_to: Option<&Target>,
+    still_there: impl AsyncFnOnce() -> bool,
 ) -> Result<Paste, String> {
     let (preserve, app_formatting, standalone_value_period) = {
         let stored = app.settings.borrow();
@@ -2931,18 +2945,9 @@ async fn paste(
     } else {
         KeyInput::Keysyms
     };
-    let inserted = match locked_to {
-        Some(original) => {
-            let still_there = async || output::may_paste(original, &current_target(app).await);
-            inserter
-                .insert_checked(&formatted, preserve, keys, input, then_enter, still_there)
-                .await
-        }
-        None => inserter
-            .insert(&formatted, preserve, keys, input, then_enter)
-            .await
-            .map(|()| Paste::Sent),
-    };
+    let inserted = inserter
+        .insert_checked(&formatted, preserve, keys, input, then_enter, still_there)
+        .await;
     app.refresh_typing_row();
     match inserted {
         Ok(Paste::Sent) => Ok(Paste::Sent),
@@ -3484,8 +3489,13 @@ fn is_gnome() -> bool {
 /// as the connection is there.
 async fn initialize(app: Rc<App>, bus: Option<gio::DBusConnection>) {
     // Known before the hotkeys bind, which asks a portal for Esc elsewhere.
+    submit_key::start(&app, bus.as_ref()).await;
     if let Some(bus) = bus {
         find_kglobalaccel(&app, &bus).await;
+        if app.state.borrow().kglobalaccel.is_some() {
+            // Started aside: in a Flatpak it waits for the Flatpak portal.
+            glib::spawn_future_local(key_guard::start(bus.clone()));
+        }
     }
     match tw_platform::portal::connection(APP_ID).await {
         Ok(connection) => {
@@ -4548,7 +4558,16 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
         return Err(text);
     }
     // Before the recording, so that the app in front chooses the workflow.
-    let destination = workflows::Destination::now(app, workflow);
+    // The workflow palette is not that app: the dictation is for the window
+    // it opened over, and the recording closes it.
+    let palette = palette::origin();
+    let destination = match &palette {
+        Some((_, destination)) => workflows::Destination {
+            workflow,
+            ..destination.clone()
+        },
+        None => workflows::Destination::now(app, workflow),
+    };
     let mut state = app.state.borrow_mut();
     let setup = app.setup.borrow();
     // The setup may not have taken in the end of the last dictation yet.
@@ -4604,14 +4623,28 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
             // Only a locked paste needs to know where the recording began.
             let target = (output.delivery() == Delivery::Insert { locked: true }).then(|| {
                 let app = Rc::clone(app);
-                glib::spawn_future_local(async move { current_target(&app).await })
+                let palette = palette.as_ref().map(|(window, _)| window.clone());
+                glib::spawn_future_local(async move {
+                    // The palette's window may still have the focus. When the
+                    // window it opened over does not get it back, the paste
+                    // is held to that window.
+                    if let Some(window) = palette
+                        && !palette::back_at_origin(&app, &window).await
+                    {
+                        return Target::new(None, window);
+                    }
+                    current_target(&app).await
+                })
             });
             state.silence_watch = watched.then_some(run);
-            let focused = state
-                .bridge
-                .as_ref()
-                .map(|b| b.focused_app())
-                .unwrap_or_default();
+            let focused = match palette {
+                Some((window, _)) => window,
+                None => state
+                    .bridge
+                    .as_ref()
+                    .map(|b| b.focused_app())
+                    .unwrap_or_default(),
+            };
             state.destination = destination.clone();
             state.recorder = Some(Recording {
                 recorder,
@@ -5233,6 +5266,7 @@ async fn transcribe_dictation(
         as_written: false,
         auto_enter,
         enter_requested: false,
+        submitted: workflow.is_some_and(|(_, run)| submit_key::submitted(run)),
     };
     // The stream's text, unless it failed or was stopped.
     let streamed = match live {
@@ -5349,7 +5383,8 @@ fn heard_from(result: &Value, processing: &mut Processing) -> (Heard, String) {
         (String::new(), String::new())
     } else {
         // A spoken "press enter" comes off before the steps, as on macOS.
-        let request = tw_workflows::resolve_auto_enter(text, processing.auto_enter);
+        let request =
+            tw_workflows::resolve_auto_enter(text, processing.auto_enter, processing.submitted);
         processing.enter_requested = request.press_enter;
         (
             processing.rules(&request.text, language),
@@ -5383,6 +5418,8 @@ struct Processing {
     /// The dictation asked for Enter: it ended with a spoken "press enter",
     /// which came off, or the workflow always presses it.
     enter_requested: bool,
+    /// Enter stopped the recording, for a workflow that submits with it.
+    submitted: bool,
 }
 
 impl Processing {
@@ -5874,6 +5911,7 @@ mod tests {
             as_written: false,
             auto_enter: tw_workflows::AutoEnter::Never,
             enter_requested: false,
+            submitted: false,
         };
         let english = processing("en");
         // Numbers, as macOS normalizes them where its engine answers.

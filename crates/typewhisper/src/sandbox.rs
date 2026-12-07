@@ -168,6 +168,27 @@ pub async fn start_in_new_sandbox(
     spawn(bus, &[program], &[], env, &fds).await
 }
 
+/// Starts `argv` in a new sandbox of the app with `input` as its standard
+/// input. It outlives this sandbox, and its input ends with this sandbox's
+/// processes.
+pub async fn start_with_input(
+    bus: &gio::DBusConnection,
+    argv: &[&str],
+    input: UnixStream,
+) -> Result<(), String> {
+    let fds = gio::UnixFDList::new();
+    let index = fds.append(&input).map_err(|e| e.to_string())?;
+    drop(input);
+    let started = spawn(bus, argv, &[(0, index)], &[], &fds).await;
+    // The list keeps a copy, which would keep the input open.
+    for fd in fds.steal_fds() {
+        // SAFETY: stealing hands over the list's descriptors, and nothing
+        // else closes them.
+        drop(unsafe { OwnedFd::from_raw_fd(fd) });
+    }
+    started
+}
+
 /// `Spawn` with `argv` run in the app's newest version; `fds` maps the new
 /// process's descriptors to entries of `fd_list`.
 async fn spawn(

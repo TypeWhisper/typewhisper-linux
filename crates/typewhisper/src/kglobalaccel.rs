@@ -1,4 +1,5 @@
-//! Esc while a dictation runs on KDE Plasma, straight through KGlobalAccel.
+//! Esc while a dictation runs on KDE Plasma, straight through KGlobalAccel,
+//! and Enter while one runs whose workflow submits with it.
 //!
 //! A second portal session that binds only Esc deletes the other hotkeys on
 //! Plasma 6.0.5 to 6.7.3: xdg-desktop-portal-kde registers every shortcut it
@@ -6,9 +7,11 @@
 //! out. So the app asks kglobalacceld itself, in a component of its own that
 //! the portal does not know, and the hotkeys stay in the portal session.
 //! There is no dialog. The shortcut exists only while the app holds Esc: it
-//! is removed when the dictation ends, when the app quits, and at the next
-//! start after a crash. kglobalacceld drops the component with its last
-//! shortcut, so System Settings lists it only while a dictation runs.
+//! is removed when the dictation ends, when the app quits, by the app's
+//! guard after a crash (see `key_guard`), and at the next start.
+//! kglobalacceld drops the component with its last shortcut, so System
+//! Settings lists it only while a dictation runs. Enter has a component of
+//! its own, which comes and goes in the same way.
 //!
 //! Inside Flatpak the bus name needs `--talk-name=org.kde.kglobalaccel`;
 //! without it the app does not see kglobalacceld and uses the portal.
@@ -18,7 +21,7 @@ use std::rc::Rc;
 
 use gtk::gio;
 use gtk::glib::{self, VariantTy, prelude::ToVariant};
-use tw_platform::i18n::tr;
+use tw_platform::i18n::{n_, tr};
 use tw_platform::shortcuts::{RepeatFilter, ShortcutEvent};
 
 use crate::hotkeys::GrabAnswer;
@@ -27,12 +30,46 @@ const SERVICE: &str = "org.kde.kglobalaccel";
 const PATH: &str = "/kglobalaccel";
 const INTERFACE: &str = "org.kde.KGlobalAccel";
 const COMPONENT_INTERFACE: &str = "org.kde.kglobalaccel.Component";
-/// The app's own component. The portal keeps the hotkeys in the one named
-/// after the app ID.
-const COMPONENT: &str = "com.typewhisper.TypeWhisper.Cancel";
-const ACTION: &str = "escape";
 /// `Qt::Key_Escape`, without modifiers.
 const KEY_ESCAPE: i32 = 0x0100_0000;
+/// `Qt::Key_Return`.
+const KEY_RETURN: i32 = 0x0100_0004;
+/// The keypad's Enter: `Qt::Key_Enter` with `Qt::KeypadModifier`, as KWin
+/// reports it; `Qt::Key_Enter` alone never fires.
+const KEY_KEYPAD_ENTER: i32 = 0x2000_0000 | 0x0100_0005;
+
+/// A key the app takes in a component of its own. The portal keeps the
+/// hotkeys in the one named after the app ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grab {
+    component: &'static str,
+    action: &'static str,
+    /// The keys, without Ctrl, Alt, Shift or Meta; the shortcut counts as
+    /// taken with the first.
+    keys: &'static [i32],
+    /// What the desktop's settings call the component and the shortcut,
+    /// to translate.
+    name: &'static str,
+    description: &'static str,
+}
+
+/// Esc, which cancels a dictation.
+pub const ESCAPE: Grab = Grab {
+    component: "com.typewhisper.TypeWhisper.Cancel",
+    action: "escape",
+    keys: &[KEY_ESCAPE],
+    name: n_("TypeWhisper: Cancel dictation (Esc)"),
+    description: n_("Cancel dictation with Esc while it runs"),
+};
+
+/// Return and Enter, which stop a dictation and submit its text.
+pub const SUBMIT: Grab = Grab {
+    component: "com.typewhisper.TypeWhisper.Submit",
+    action: "submit",
+    keys: &[KEY_RETURN, KEY_KEYPAD_ENTER],
+    name: n_("TypeWhisper: Submit dictation (Enter)"),
+    description: n_("Stop the dictation, insert its text and press Enter"),
+};
 /// `setShortcutKeys`: take the key now (`SetPresent`, 2), and Esc rather
 /// than a key stored for the shortcut (`NoAutoloading`, 4).
 const SET_PRESENT_NO_AUTOLOADING: u32 = 2 | 4;
@@ -49,50 +86,50 @@ struct Call {
 }
 
 /// The component, the shortcut, and what the desktop's settings call them.
-fn action_id() -> Vec<String> {
+fn action_id(grab: &Grab) -> Vec<String> {
     vec![
-        COMPONENT.to_owned(),
-        ACTION.to_owned(),
-        tr("TypeWhisper: Cancel dictation (Esc)"),
-        tr("Cancel dictation with Esc while it runs"),
+        grab.component.to_owned(),
+        grab.action.to_owned(),
+        tr(grab.name),
+        tr(grab.description),
     ]
 }
 
-fn do_register() -> Call {
+fn do_register(grab: &Grab) -> Call {
     Call {
         method: "doRegister",
-        parameters: (action_id(),).to_variant(),
+        parameters: (action_id(grab),).to_variant(),
     }
 }
 
-fn set_escape() -> Call {
-    let keys = vec![(vec![KEY_ESCAPE, 0, 0, 0],)];
+fn set_keys(grab: &Grab) -> Call {
+    let keys: Vec<(Vec<i32>,)> = grab.keys.iter().map(|key| (vec![*key, 0, 0, 0],)).collect();
     Call {
         method: "setShortcutKeys",
-        parameters: (action_id(), keys, SET_PRESENT_NO_AUTOLOADING).to_variant(),
+        parameters: (action_id(grab), keys, SET_PRESENT_NO_AUTOLOADING).to_variant(),
     }
 }
 
-fn set_inactive() -> Call {
+fn set_inactive(grab: &Grab) -> Call {
     Call {
         method: "setInactive",
-        parameters: (action_id(),).to_variant(),
+        parameters: (action_id(grab),).to_variant(),
     }
 }
 
-fn unregister() -> Call {
+fn unregister(grab: &Grab) -> Call {
     Call {
         method: "unregister",
-        parameters: (COMPONENT, ACTION).to_variant(),
+        parameters: (grab.component, grab.action).to_variant(),
     }
 }
 
 /// `setShortcutKeys` answers with the keys the shortcut has now. Plasma 6.6
 /// leaves out a key that another global shortcut has; Plasma 6.8 gives it
 /// anyway, and the presses go to the shortcut that had it first.
-fn answer(reply: &glib::Variant) -> GrabAnswer {
+fn answer(grab: &Grab, reply: &glib::Variant) -> GrabAnswer {
     match reply.get::<(Vec<(Vec<i32>,)>,)>() {
-        Some((keys,)) if keys.iter().any(|(key,)| key.first() == Some(&KEY_ESCAPE)) => {
+        Some((keys,)) if keys.iter().any(|(key,)| key.first() == grab.keys.first()) => {
             GrabAnswer::Taken
         }
         Some(_) => GrabAnswer::Refused,
@@ -100,8 +137,9 @@ fn answer(reply: &glib::Variant) -> GrabAnswer {
     }
 }
 
-/// kglobalacceld, which takes Esc for the app and reports its presses.
+/// kglobalacceld, which takes a key for the app and reports its presses.
 pub struct KGlobalAccel {
+    grab: Grab,
     connection: gio::DBusConnection,
     /// Counts a held Esc as one press, as on the portal route, so that
     /// holding it cannot confirm a double press by itself. Plasma 6.6 and
@@ -118,6 +156,15 @@ impl KGlobalAccel {
     /// for each press of Esc while the app holds it; repeats of a held key
     /// do not count.
     pub async fn find(
+        connection: &gio::DBusConnection,
+        pressed: impl Fn() + 'static,
+    ) -> Option<Self> {
+        Self::find_for(ESCAPE, connection, pressed).await
+    }
+
+    /// [`Self::find`] for the key `grab`.
+    pub async fn find_for(
+        grab: Grab,
         connection: &gio::DBusConnection,
         pressed: impl Fn() + 'static,
     ) -> Option<Self> {
@@ -140,7 +187,8 @@ impl KGlobalAccel {
         let repeats = Rc::new(RefCell::new(RepeatFilter::default()));
         let filter = Rc::clone(&repeats);
         let on_escape: Rc<dyn Fn(bool)> = Rc::new(move |down| {
-            let first = filter.borrow_mut().filter(ACTION, down) == Some(ShortcutEvent::Pressed);
+            let first =
+                filter.borrow_mut().filter(grab.action, down) == Some(ShortcutEvent::Pressed);
             if first {
                 pressed();
             }
@@ -152,17 +200,18 @@ impl KGlobalAccel {
                 Some(COMPONENT_INTERFACE),
                 Some(member),
                 None,
-                Some(COMPONENT),
+                Some(grab.component),
                 gio::DBusSignalFlags::NONE,
                 move |signal| {
                     let action = signal.parameters.try_child_value(1);
-                    if action.and_then(|a| a.get::<String>()).as_deref() == Some(ACTION) {
+                    if action.and_then(|a| a.get::<String>()).as_deref() == Some(grab.action) {
                         on_escape(down);
                     }
                 },
             )
         };
         Some(Self {
+            grab,
             connection: connection.clone(),
             repeats,
             _pressed: subscribe("globalShortcutPressed", true),
@@ -179,17 +228,18 @@ impl KGlobalAccel {
         // shortcut is gone.
         *self.repeats.borrow_mut() = RepeatFilter::default();
         let connection = self.connection.clone();
-        self.call(do_register(), None, move |registered| {
+        let grab = self.grab;
+        self.call(do_register(&grab), None, move |registered| {
             if let Err(error) = registered {
-                eprintln!("typewhisper: no Esc while dictating: {error}");
+                eprintln!("typewhisper: no {} while dictating: {error}", grab.action);
                 answered(GrabAnswer::Failed);
                 return;
             }
-            call(&connection, set_escape(), Some("(a(ai))"), move |keys| {
+            call(&connection, set_keys(&grab), Some("(a(ai))"), move |keys| {
                 answered(match keys {
-                    Ok(keys) => answer(&keys),
+                    Ok(keys) => answer(&grab, &keys),
                     Err(error) => {
-                        eprintln!("typewhisper: no Esc while dictating: {error}");
+                        eprintln!("typewhisper: no {} while dictating: {error}", grab.action);
                         GrabAnswer::Failed
                     }
                 });
@@ -200,10 +250,11 @@ impl KGlobalAccel {
     /// Gives Esc back to the other apps and removes the shortcut, also one
     /// that a run that crashed left behind.
     pub fn release(&self) {
-        for request in [set_inactive(), unregister()] {
-            self.call(request, None, |result| {
+        let action = self.grab.action;
+        for request in [set_inactive(&self.grab), unregister(&self.grab)] {
+            self.call(request, None, move |result| {
                 if let Err(error) = result {
-                    eprintln!("typewhisper: Esc could not be given back: {error}");
+                    eprintln!("typewhisper: {action} could not be given back: {error}");
                 }
             });
         }
@@ -211,19 +262,7 @@ impl KGlobalAccel {
 
     /// [`Self::release`] while the app quits, waiting briefly at most.
     pub fn release_now(&self) {
-        for request in [set_inactive(), unregister()] {
-            let _ = self.connection.call_sync(
-                Some(SERVICE),
-                PATH,
-                INTERFACE,
-                request.method,
-                Some(&request.parameters),
-                None,
-                FLAGS,
-                QUIT_TIMEOUT_MS,
-                None::<&gio::Cancellable>,
-            );
-        }
+        release_sync(&self.connection, &self.grab);
     }
 
     fn call(
@@ -233,6 +272,24 @@ impl KGlobalAccel {
         done: impl FnOnce(Result<glib::Variant, glib::Error>) + 'static,
     ) {
         call(&self.connection, request, reply, done);
+    }
+}
+
+/// Gives the key of `grab` back and removes its shortcut, waiting briefly at
+/// most, as the app quits or after it has gone.
+pub fn release_sync(connection: &gio::DBusConnection, grab: &Grab) {
+    for request in [set_inactive(grab), unregister(grab)] {
+        let _ = connection.call_sync(
+            Some(SERVICE),
+            PATH,
+            INTERFACE,
+            request.method,
+            Some(&request.parameters),
+            None,
+            FLAGS,
+            QUIT_TIMEOUT_MS,
+            None::<&gio::Cancellable>,
+        );
     }
 }
 
@@ -263,27 +320,56 @@ mod tests {
 
     #[test]
     fn the_calls_have_kglobalaccels_signatures() {
-        assert_eq!(do_register().parameters.type_().as_str(), "(as)");
-        assert_eq!(set_escape().parameters.type_().as_str(), "(asa(ai)u)");
-        assert_eq!(set_inactive().parameters.type_().as_str(), "(as)");
-        assert_eq!(unregister().parameters.type_().as_str(), "(ss)");
+        for grab in [ESCAPE, SUBMIT] {
+            assert_eq!(do_register(&grab).parameters.type_().as_str(), "(as)");
+            assert_eq!(set_keys(&grab).parameters.type_().as_str(), "(asa(ai)u)");
+            assert_eq!(set_inactive(&grab).parameters.type_().as_str(), "(as)");
+            assert_eq!(unregister(&grab).parameters.type_().as_str(), "(ss)");
+        }
     }
 
     #[test]
     fn the_grab_forces_plain_esc_on_the_apps_own_component() {
-        let (id, keys, flags) = set_escape()
+        let (id, keys, flags) = set_keys(&ESCAPE)
             .parameters
             .get::<(Vec<String>, Vec<(Vec<i32>,)>, u32)>()
             .unwrap();
         assert_eq!(id.len(), 4);
-        assert_eq!(&id[..2], [COMPONENT, ACTION]);
+        assert_eq!(&id[..2], [ESCAPE.component, ESCAPE.action]);
         assert_eq!(keys, [(vec![0x0100_0000, 0, 0, 0],)]);
         assert_eq!(flags, 6);
         // The portal's component is the app ID; this one must differ.
-        assert_ne!(COMPONENT, crate::APP_ID);
+        assert_ne!(ESCAPE.component, crate::APP_ID);
         assert_eq!(
-            unregister().parameters.get::<(String, String)>().unwrap(),
-            (COMPONENT.to_owned(), ACTION.to_owned())
+            unregister(&ESCAPE)
+                .parameters
+                .get::<(String, String)>()
+                .unwrap(),
+            (ESCAPE.component.to_owned(), ESCAPE.action.to_owned())
+        );
+    }
+
+    #[test]
+    fn enter_has_a_component_of_its_own_with_return_and_the_keypads_enter() {
+        let (id, keys, _) = set_keys(&SUBMIT)
+            .parameters
+            .get::<(Vec<String>, Vec<(Vec<i32>,)>, u32)>()
+            .unwrap();
+        assert_eq!(&id[..2], [SUBMIT.component, SUBMIT.action]);
+        assert_eq!(
+            keys,
+            [(vec![0x0100_0004, 0, 0, 0],), (vec![0x2100_0005, 0, 0, 0],)]
+        );
+        assert_ne!(SUBMIT.component, ESCAPE.component);
+        assert_ne!(SUBMIT.component, crate::APP_ID);
+        let reply = |keys: Vec<(Vec<i32>,)>| (keys,).to_variant();
+        assert_eq!(
+            answer(&SUBMIT, &reply(vec![(vec![KEY_RETURN, 0, 0, 0],)])),
+            GrabAnswer::Taken
+        );
+        assert_eq!(
+            answer(&SUBMIT, &reply(vec![(vec![KEY_ESCAPE, 0, 0, 0],)])),
+            GrabAnswer::Refused
         );
     }
 
@@ -291,14 +377,14 @@ mod tests {
     fn the_answer_says_whether_esc_was_taken() {
         let reply = |keys: Vec<(Vec<i32>,)>| (keys,).to_variant();
         assert_eq!(
-            answer(&reply(vec![(vec![KEY_ESCAPE, 0, 0, 0],)])),
+            answer(&ESCAPE, &reply(vec![(vec![KEY_ESCAPE, 0, 0, 0],)])),
             GrabAnswer::Taken
         );
-        assert_eq!(answer(&reply(vec![])), GrabAnswer::Refused);
+        assert_eq!(answer(&ESCAPE, &reply(vec![])), GrabAnswer::Refused);
         assert_eq!(
-            answer(&reply(vec![(vec![0x44, 0, 0, 0],)])),
+            answer(&ESCAPE, &reply(vec![(vec![0x44, 0, 0, 0],)])),
             GrabAnswer::Refused
         );
-        assert_eq!(answer(&"other".to_variant()), GrabAnswer::Failed);
+        assert_eq!(answer(&ESCAPE, &"other".to_variant()), GrabAnswer::Failed);
     }
 }
