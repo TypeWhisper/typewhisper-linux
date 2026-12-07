@@ -124,6 +124,20 @@ impl Tracker {
         self.show(text, stable)
     }
 
+    /// Takes the text of a whole recording so far, as the local preview
+    /// transcribes it while the recording is no longer than its window, and
+    /// returns the text to show, or `None` when it shows already. Each such
+    /// text is the engine's newest reading of all the user said, so it
+    /// replaces the text so far, as on Windows: kept steady, a first text
+    /// such as "Hello." would stay in front of the next one, "Hello there".
+    pub(super) fn whole_text(&mut self, text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        self.show(text, text.to_owned())
+    }
+
     /// Takes the text of the last seconds of a recording that began before
     /// them, as the local preview transcribes them, and returns the text to
     /// show, or `None` when there is nothing new to show. The text so far
@@ -201,12 +215,13 @@ fn only_adds_words(shown: &str, stable: &str) -> bool {
     shown.is_empty() || stable.starts_with(shown)
 }
 
-/// The words of `text`, see [`words`], with each character of a script
-/// written without spaces as a word of its own.
+/// The words of `text`, see [`words`], with each letter of a script written
+/// without spaces as a word of its own. Its punctuation, as "・" or "။",
+/// and its marks count as none.
 fn word_count(text: &str) -> usize {
     let (mut count, mut in_word) = (0, false);
     for character in text.chars() {
-        if unspaced(character) {
+        if unspaced(character) && character.is_alphanumeric() {
             count += 1;
             in_word = false;
         } else if character.is_alphanumeric() || character == '\'' {
@@ -221,8 +236,8 @@ fn word_count(text: &str) -> usize {
     count
 }
 
-/// A letter of a script written without spaces between its words: Chinese,
-/// Japanese, Thai, Lao, Khmer and Burmese.
+/// A character of a script written without spaces between its words:
+/// Chinese, Japanese, Thai, Lao, Khmer and Burmese, with their punctuation.
 fn unspaced(character: char) -> bool {
     matches!(
         character,
@@ -531,9 +546,15 @@ const WINDOW_SKIPPED: usize = 2;
 
 /// `shown` up to the end of the words that `window` begins with, and
 /// `window` after them; `None` when they are not in `shown`, or only so far
-/// back that the window would replace much more text than it has. The latest
-/// place wins. The text so far keeps those words as it has them: at its
-/// start, the window lacks what came before.
+/// back that the window would replace much more text than it has, or more
+/// than once in that reach. The text so far keeps those words as it has
+/// them: at its start, the window lacks what came before.
+///
+/// Words that come twice, as "I think that" in "I think that the plan
+/// works, and I think that we can start", do not tell where the window
+/// begins: joined at the later place, a window that begins at the earlier
+/// one would repeat the text between them. [`realign_window`] lines up all
+/// of the window's words instead.
 fn join_window(shown: &str, window: &str) -> Option<String> {
     let (old, new) = (words(shown), words(window));
     if old.len() < WINDOW_ANCHOR {
@@ -541,17 +562,23 @@ fn join_window(shown: &str, window: &str) -> Option<String> {
     }
     for skipped in 0..=WINDOW_SKIPPED {
         let anchor = new.get(skipped..skipped + WINDOW_ANCHOR)?;
-        let found = (0..=old.len() - WINDOW_ANCHOR).rev().find(|&at| {
+        let mut places = (0..=old.len() - WINDOW_ANCHOR).rev().filter(|&at| {
             old[at..at + WINDOW_ANCHOR]
                 .iter()
                 .zip(anchor)
                 .all(|(a, b)| words_match(&a.folded, &b.folded))
         });
-        let Some(at) = found else {
+        let Some(at) = places.next() else {
             continue;
         };
-        let (replaced, taking) = (old.len() - at, new.len() - skipped);
-        if replaced > taking * 3 / 2 + 2 {
+        // How far back the window may reach: no more words than it brings,
+        // and half again.
+        let reach = (new.len() - skipped) * 3 / 2 + 2;
+        if old.len() - at > reach
+            || places
+                .next()
+                .is_some_and(|earlier| old.len() - earlier <= reach)
+        {
             return None;
         }
         let last = WINDOW_ANCHOR - 1;
@@ -1023,6 +1050,61 @@ mod tests {
         let tracker = stream(&[speech(1.0), quiet(2.0)], &["hello", "hello world"]);
         assert_eq!(tracker.shown(), "hello");
         assert_eq!(word_count("Hello 你好 world's"), 4);
+    }
+
+    #[test]
+    fn words_that_come_twice_do_not_repeat_the_text_between_them() {
+        // The window begins at the first of two places of its first words.
+        let mut tracker = Tracker::default();
+        tracker.text(
+            "Okay, so. I think that the plan works, and I think that we can start on Monday",
+            false,
+        );
+        assert_eq!(
+            tracker
+                .window_text(
+                    "I think that the plan works, and I think that we can start on Monday morning."
+                )
+                .as_deref(),
+            Some(
+                "Okay, so. I think that the plan works, and I think that we can start on Monday morning."
+            )
+        );
+        let shown = "We went to the market, and then we went home and then we ate";
+        let mut tracker = Tracker::default();
+        tracker.text(shown, false);
+        assert_eq!(
+            tracker
+                .window_text("and then we went home and then we ate dinner together.")
+                .as_deref(),
+            Some("We went to the market, and then we went home and then we ate dinner together.")
+        );
+        // A window that begins at the later place still joins there.
+        let mut tracker = Tracker::default();
+        tracker.text(shown, false);
+        assert_eq!(
+            tracker
+                .window_text("and then we ate dinner together.")
+                .as_deref(),
+            Some("We went to the market, and then we went home and then we ate dinner together.")
+        );
+    }
+
+    #[test]
+    fn punctuation_of_a_script_without_spaces_is_no_word() {
+        // In silence, a punctuation mark still shows, as with "。".
+        let tracker = stream(&[speech(1.0), quiet(2.0)], &["こんにちは", "こんにちは・"]);
+        assert_eq!(tracker.shown(), "こんにちは・");
+        let tracker = stream(&[speech(1.0), quiet(2.0)], &["မင်္ဂလာပါ", "မင်္ဂလာပါ။"]);
+        assert_eq!(tracker.shown(), "မင်္ဂလာပါ။");
+        assert_eq!(word_count("こんにちは・"), 5);
+        assert_eq!(word_count("សួស្តី។"), word_count("សួស្តី"));
+        // A letter still counts, in silence held back as before.
+        let tracker = stream(
+            &[speech(1.0), quiet(2.0)],
+            &["こんにちは", "こんにちは世界"],
+        );
+        assert_eq!(tracker.shown(), "こんにちは");
     }
 
     #[test]

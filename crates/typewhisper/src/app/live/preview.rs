@@ -321,13 +321,14 @@ impl Preview {
     }
 
     /// The text to show for a preview's `text`; `None` when it shows
-    /// already. Once the recording is longer than the window, the window's
-    /// text replaces only the end of the text so far.
+    /// already. While the window holds the whole recording, its text is the
+    /// newest reading of it and replaces the text so far; once the recording
+    /// is longer, the window's text replaces only the end of it.
     fn shown(&mut self, text: &str) -> Option<String> {
         if self.heard > WINDOW {
             self.tracker.window_text(text)
         } else {
-            self.tracker.text(text, false)
+            self.tracker.whole_text(text)
         }
     }
 
@@ -412,6 +413,31 @@ mod tests {
         assert!(!preview.take(Command::Cancel));
         drop((preview, plugin));
         let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_window_of_the_whole_recording_replaces_the_text_so_far() {
+        let mut preview = Preview::new(Arc::default(), TranscriptionOptions::default());
+        preview.audio(&[0.2; 24_000]);
+        assert_eq!(preview.shown("Hello.").as_deref(), Some("Hello."));
+        preview.audio(&[0.2; 24_000]);
+        // Kept steady, "Hello." would stay in front of it.
+        assert_eq!(
+            preview
+                .shown("Hello there, how are you doing today?")
+                .as_deref(),
+            Some("Hello there, how are you doing today?")
+        );
+        assert_eq!(preview.shown("Hello there, how are you doing today?"), None);
+        // Once the recording is longer than the window, the window joins
+        // the text so far.
+        preview.audio(&[0.2; WINDOW]);
+        assert_eq!(
+            preview
+                .shown("how are you doing today? I am fine.")
+                .as_deref(),
+            Some("Hello there, how are you doing today? I am fine.")
+        );
     }
 
     #[test]
