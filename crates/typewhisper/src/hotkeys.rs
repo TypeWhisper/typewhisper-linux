@@ -23,19 +23,22 @@ pub enum Action {
     Cancel,
     CopyLast,
     PasteLast,
+    /// Opens the workflow palette, or closes it.
+    WorkflowPalette,
 }
 
 impl Action {
     /// Every action, in the order the Hotkeys page lists them. All of them
     /// are bound together, so a new version that adds some shows the
     /// desktop's dialog once.
-    pub const ALL: [Action; 6] = [
+    pub const ALL: [Action; 7] = [
         Action::Hybrid,
         Action::PushToTalk,
         Action::Toggle,
         Action::Cancel,
         Action::CopyLast,
         Action::PasteLast,
+        Action::WorkflowPalette,
     ];
 
     pub fn id(self) -> &'static str {
@@ -46,6 +49,7 @@ impl Action {
             Action::Cancel => "cancel",
             Action::CopyLast => "copy_last",
             Action::PasteLast => "paste_last",
+            Action::WorkflowPalette => "workflow_palette",
         }
     }
 
@@ -63,6 +67,7 @@ impl Action {
             Action::Cancel => n_("Cancel dictation"),
             Action::CopyLast => n_("Copy last transcription"),
             Action::PasteLast => n_("Paste last transcription"),
+            Action::WorkflowPalette => n_("Open the workflow palette"),
         }
     }
 
@@ -75,6 +80,7 @@ impl Action {
             Action::Cancel => n_("Cancel"),
             Action::CopyLast => n_("Copy last transcription shortcut"),
             Action::PasteLast => n_("Paste last transcription shortcut"),
+            Action::WorkflowPalette => n_("Palette shortcut"),
         })
     }
 
@@ -86,6 +92,9 @@ impl Action {
             Action::Cancel => n_("Cancels the recording or the transcription that runs."),
             Action::CopyLast => n_("Copy your latest transcription to the clipboard."),
             Action::PasteLast => n_("Insert your latest transcription into the focused app."),
+            Action::WorkflowPalette => n_(
+                "Select or copy text in any app, press the shortcut, and choose a workflow to process the text.",
+            ),
         })
     }
 
@@ -151,11 +160,13 @@ impl From<Action> for Id {
     }
 }
 
-/// A workflow with a shortcut of its own: its ID and name.
+/// A workflow with a shortcut of its own: its ID and name, and whether the
+/// shortcut runs it on the selected text rather than starting a dictation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkflowShortcut {
     pub id: String,
     pub name: String,
+    pub selected_text: bool,
 }
 
 /// The ID of the one shortcut of the second session, which takes Esc while
@@ -365,8 +376,9 @@ pub struct Hotkeys {
     taken: Vec<String>,
     /// The workflows with a shortcut of their own, in the user's order.
     workflows: Vec<WorkflowShortcut>,
-    /// The names the workflows' shortcuts were last bound with.
-    bound_names: BTreeMap<String, String>,
+    /// The names the workflows' shortcuts were last bound with, and
+    /// whether they ran the workflow on the selected text.
+    bound_names: BTreeMap<String, (String, bool)>,
     /// The shortcuts and descriptions of the last bind that began, so that
     /// a change of the workflows binds once, also when the user closes the
     /// desktop's dialog.
@@ -510,21 +522,30 @@ impl Hotkeys {
         match id {
             Id::Action(action) => tr(action.description()),
             Id::Workflow(workflow) => {
-                let name = self
+                let (name, selected_text) = self
                     .workflow_name(workflow)
-                    .or_else(|| self.bound_names.get(workflow).map(String::as_str))
+                    .or_else(|| {
+                        self.bound_names
+                            .get(workflow)
+                            .map(|(name, selected)| (name.as_str(), *selected))
+                    })
                     .unwrap_or_default();
-                // {name} is the name the user gave the workflow.
-                tr_with("Dictate with workflow “{name}”", &[("name", name)])
+                if selected_text {
+                    // {name} is the name the user gave the workflow.
+                    tr_with("Run workflow “{name}” on selected text", &[("name", name)])
+                } else {
+                    // {name} is the name the user gave the workflow.
+                    tr_with("Dictate with workflow “{name}”", &[("name", name)])
+                }
             }
         }
     }
 
-    fn workflow_name(&self, workflow: &str) -> Option<&str> {
+    fn workflow_name(&self, workflow: &str) -> Option<(&str, bool)> {
         self.workflows
             .iter()
             .find(|w| w.id == workflow)
-            .map(|w| w.name.as_str())
+            .map(|w| (w.name.as_str(), w.selected_text))
     }
 
     fn describe(&self, list: &[Id]) -> Vec<(String, String)> {
@@ -571,10 +592,12 @@ impl Hotkeys {
                 Id::Action(_) => None,
             })
             .filter_map(|workflow| {
-                let name = self
-                    .workflow_name(workflow)
-                    .or_else(|| self.bound_names.get(workflow).map(String::as_str))?;
-                Some((workflow.clone(), name.to_owned()))
+                let (name, selected_text) = self.workflow_name(workflow).or_else(|| {
+                    self.bound_names
+                        .get(workflow)
+                        .map(|(name, selected)| (name.as_str(), *selected))
+                })?;
+                Some((workflow.clone(), (name.to_owned(), selected_text)))
             })
             .collect();
         self.take_keys(bindings);
@@ -1100,6 +1123,7 @@ mod tests {
             binding("cancel", ""),
             binding("copy_last", ""),
             binding("paste_last", ""),
+            binding("workflow_palette", ""),
         ]
     }
 
@@ -1111,7 +1135,7 @@ mod tests {
         }
         assert_eq!(Action::from_id("escape"), None);
         let new = Hotkeys::default().new_bindings(&all());
-        assert_eq!(new.len(), 6);
+        assert_eq!(new.len(), 7);
         assert_eq!(new[0].trigger, Some("CTRL+ALT+d"));
         assert_eq!(new[0].description, "Start and stop dictation");
         assert!(new[1..].iter().all(|n| n.trigger.is_none()));
@@ -1458,7 +1482,63 @@ mod tests {
         WorkflowShortcut {
             id: id.to_owned(),
             name: name.to_owned(),
+            selected_text: false,
         }
+    }
+
+    #[test]
+    fn the_version_with_the_palette_asks_for_it_once() {
+        // The six actions before the palette, bound and offered.
+        let before: Vec<Id> = all()
+            .into_iter()
+            .filter(|id| *id != Id::Action(Action::WorkflowPalette))
+            .collect();
+        let stored = Stored {
+            bound: before.clone(),
+            offered: before.clone(),
+            keys: BTreeMap::new(),
+        };
+        let mut hotkeys = Hotkeys::new(stored, false);
+        assert_eq!(hotkeys.startup_list(), Some(all()));
+        hotkeys.begin_bind(&all());
+        assert_eq!(hotkeys.notice(), Notice::Waiting, "the desktop asks");
+        // Closed on GNOME: the old list binds again, and it is not asked
+        // at the next start.
+        assert_eq!(hotkeys.declined(&all()), Some(before.clone()));
+        hotkeys.bound(&before, &all_bound(), true);
+        assert_eq!(hotkeys.row(Action::WorkflowPalette).missing, "Not set up");
+        let restarted = Hotkeys::new(hotkeys.stored().clone(), false);
+        assert_eq!(restarted.startup_list(), Some(before));
+    }
+
+    #[test]
+    fn the_palette_binds_without_a_key_and_a_selected_text_shortcut_says_so() {
+        let new = Hotkeys::default().new_bindings(&[Action::WorkflowPalette.into()]);
+        assert_eq!(new[0].id, "workflow_palette");
+        assert_eq!(new[0].description, "Open the workflow palette");
+        assert_eq!(new[0].trigger, None);
+
+        let mut hotkeys = set_up();
+        let mut selected = shortcut("W1", "Fix");
+        selected.selected_text = true;
+        hotkeys.set_workflows(vec![selected]);
+        let list = with_workflows(&["W1"]);
+        assert_eq!(
+            hotkeys.new_bindings(&list)[7].description,
+            "Run workflow “Fix” on selected text"
+        );
+        hotkeys.begin_bind(&list);
+        hotkeys.bound(&list, &all_bound(), true);
+        assert!(!hotkeys.needs_rebind());
+        // Another behavior is a new description, which binds again.
+        hotkeys.set_workflows(vec![shortcut("W1", "Fix")]);
+        assert!(hotkeys.needs_rebind());
+        // A fallback names the workflow that is gone as it was bound.
+        hotkeys.set_workflows(Vec::new());
+        assert_eq!(
+            hotkeys.new_bindings(&[Id::Workflow("W1".into())])[0].description,
+            "Run workflow “Fix” on selected text"
+        );
     }
 
     fn with_workflows(ids: &[&str]) -> Vec<Id> {
@@ -1485,9 +1565,9 @@ mod tests {
         let list = with_workflows(&["W1"]);
         assert_eq!(hotkeys.target_list(), list);
         let new = hotkeys.new_bindings(&list);
-        assert_eq!(new[6].id, "workflow-W1");
-        assert_eq!(new[6].description, "Dictate with workflow “Mail”");
-        assert_eq!(new[6].trigger, None, "the user picks the key");
+        assert_eq!(new[7].id, "workflow-W1");
+        assert_eq!(new[7].description, "Dictate with workflow “Mail”");
+        assert_eq!(new[7].trigger, None, "the user picks the key");
 
         hotkeys.begin_bind(&list);
         assert_eq!(hotkeys.notice(), Notice::Waiting);
@@ -1550,7 +1630,7 @@ mod tests {
         assert!(hotkeys.needs_rebind());
         assert_eq!(hotkeys.target_list(), list);
         assert_eq!(
-            hotkeys.new_bindings(&list)[6].description,
+            hotkeys.new_bindings(&list)[7].description,
             "Dictate with workflow “Email”"
         );
         hotkeys.begin_bind(&list);

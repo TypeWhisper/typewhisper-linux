@@ -1,8 +1,9 @@
 //! Workflows with a hotkey of their own, as on macOS: each binds its own
 //! shortcut in the hotkeys' portal session, and a press starts a dictation
 //! through that workflow the way Hybrid does, a short press toggling and a
-//! hold recording until the release. The desktop keeps the keys and asks
-//! for them in its dialog, as for the app's other hotkeys.
+//! hold recording until the release, or opens the workflow palette with
+//! only that workflow for the selected text. The desktop keeps the keys and
+//! asks for them in its dialog, as for the app's other hotkeys.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -14,7 +15,7 @@ use tw_platform::shortcuts::{Command, ShortcutEvent, Trigger};
 use tw_workflows::Workflows;
 
 use super::{
-    App, NOTHING_TO_PASTE_FEEDBACK, Phase, bind_hotkeys, start_recording, stop_recording,
+    App, NOTHING_TO_PASTE_FEEDBACK, Phase, bind_hotkeys, palette, start_recording, stop_recording,
     workflow_editor, workflows,
 };
 use crate::hotkeys::{Id, Row, WorkflowShortcut};
@@ -27,16 +28,17 @@ thread_local! {
     static SHOWN: RefCell<Option<Vec<(String, String, Row)>>> = const { RefCell::new(None) };
 }
 
-/// The workflows whose hotkey starts a dictation, in the user's order. A
+/// The workflows with a hotkey of their own, in the user's order. A
 /// workflow whose ID cannot name a shortcut has none.
 fn wanted(workflows: &Workflows) -> Vec<WorkflowShortcut> {
     workflows
         .all()
         .iter()
-        .filter(|w| w.trigger.starts_dictation_by_shortcut() && Id::workflow(&w.id).is_some())
+        .filter(|w| w.trigger.has_shortcut() && Id::workflow(&w.id).is_some())
         .map(|w| WorkflowShortcut {
             id: w.id.clone(),
             name: w.name.clone(),
+            selected_text: w.trigger.processes_selected_text(),
         })
         .collect()
 }
@@ -75,8 +77,20 @@ pub(super) fn sync(app: &Rc<App>) {
 
 /// The hotkey of the workflow with the ID `workflow` went down or up. Like
 /// any dictation hotkey, a press ends the recording that runs. A workflow
-/// that is turned off starts nothing, and the indicator says why.
+/// that is turned off starts nothing, and the indicator says why. A hotkey
+/// for the selected text opens the palette with its workflow on the press.
 pub(super) fn pressed(app: &Rc<App>, workflow: &str, event: ShortcutEvent) {
+    let selected_text = app
+        .workflows
+        .borrow()
+        .get(workflow)
+        .is_some_and(|w| w.trigger.processes_selected_text());
+    if selected_text {
+        if event == ShortcutEvent::Pressed {
+            palette::open_for_workflow(app, workflow);
+        }
+        return;
+    }
     let recording = app.state.borrow().phase == Phase::Recording;
     if event == ShortcutEvent::Pressed && !recording {
         let found = app

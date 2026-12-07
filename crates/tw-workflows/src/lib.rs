@@ -173,8 +173,8 @@ impl Tone {
 
 /// The `trigger.hotkeyBehavior` of a shortcut that starts a dictation.
 pub const START_DICTATION: &str = "startDictation";
-/// The `trigger.hotkeyBehavior` of a macOS shortcut that runs the workflow
-/// on the selected text, which Linux does not offer yet.
+/// The `trigger.hotkeyBehavior` of a shortcut that runs the workflow on the
+/// selected text, without a recording.
 pub const PROCESS_SELECTED_TEXT: &str = "processSelectedText";
 
 fn start_dictation() -> String {
@@ -263,8 +263,8 @@ impl Trigger {
     }
 
     /// Whether the trigger has a shortcut, set up on Linux or brought from
-    /// macOS, in a kind that keeps one.
-    fn any_shortcut(&self) -> bool {
+    /// macOS, in a kind that keeps one, whatever the shortcut does.
+    pub fn has_shortcut(&self) -> bool {
         matches!(
             self.kind(),
             Some(TriggerKind::App | TriggerKind::Website | TriggerKind::Hotkey)
@@ -274,18 +274,19 @@ impl Trigger {
     /// Whether a shortcut of the workflow starts a dictation through it: one
     /// set up on Linux, or a macOS hotkey, whose keys the desktop asks for.
     pub fn starts_dictation_by_shortcut(&self) -> bool {
-        self.any_shortcut() && self.hotkey_behavior != PROCESS_SELECTED_TEXT
+        self.has_shortcut() && self.hotkey_behavior != PROCESS_SELECTED_TEXT
     }
 
-    /// Whether the workflow has a macOS shortcut for the selected text,
-    /// which Linux keeps but does not offer yet.
+    /// Whether a shortcut of the workflow runs it on the selected text, as
+    /// macOS's `processSelectedText`.
     pub fn processes_selected_text(&self) -> bool {
-        self.any_shortcut() && self.hotkey_behavior == PROCESS_SELECTED_TEXT
+        self.has_shortcut() && self.hotkey_behavior == PROCESS_SELECTED_TEXT
     }
 
     /// Turns the workflow's own shortcut on or off. Off also removes the
     /// macOS hotkeys, as the macOS editor does when the last one goes; on
-    /// keeps them. A shortcut starts a dictation.
+    /// keeps them. A shortcut that is turned on starts a dictation, unless
+    /// [`Trigger::set_processes_selected_text`] says otherwise.
     pub fn set_shortcut(&mut self, on: bool) {
         self.linux_shortcut = on;
         if on {
@@ -293,6 +294,17 @@ impl Trigger {
         } else {
             self.hotkeys.clear();
         }
+    }
+
+    /// What the workflow's shortcut does: run it on the selected text, or
+    /// start a dictation through it. Stored also while the shortcut is off,
+    /// as on macOS.
+    pub fn set_processes_selected_text(&mut self, selected_text: bool) {
+        self.hotkey_behavior = if selected_text {
+            PROCESS_SELECTED_TEXT.to_owned()
+        } else {
+            start_dictation()
+        };
     }
 }
 
@@ -388,9 +400,8 @@ pub enum AutoEnter {
     /// When the dictation ends with "press enter" or "press return".
     SpokenCommand,
     Always,
-    /// When Enter is pressed during the recording, which Linux does not
-    /// offer yet: dictations go in without Enter, as in the App Store
-    /// edition for macOS.
+    /// When Enter is pressed during the recording: it stops the recording,
+    /// and Enter follows the text.
     DuringDictation,
 }
 
@@ -414,11 +425,6 @@ impl AutoEnter {
     pub fn parse(raw: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|mode| mode.raw() == raw)
     }
-
-    /// Whether Linux can press Enter in this mode.
-    pub fn is_available(self) -> bool {
-        self != AutoEnter::DuringDictation
-    }
 }
 
 /// A dictation with its spoken "press enter" taken off, and whether Enter
@@ -433,7 +439,9 @@ pub struct EnterRequest {
 /// it, as macOS's `WorkflowAutoEnterResolver`: in [`AutoEnter::SpokenCommand`]
 /// a dictation that ends with "press enter" or "press return", in any case
 /// and followed by punctuation only, loses those words and asks for Enter.
-pub fn resolve_auto_enter(text: &str, mode: AutoEnter) -> EnterRequest {
+/// In [`AutoEnter::DuringDictation`] a dictation asks for Enter when it was
+/// `submitted` with Enter during the recording and has text.
+pub fn resolve_auto_enter(text: &str, mode: AutoEnter, submitted: bool) -> EnterRequest {
     static SPOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?is)^(.+?)\s+press\s+(?:enter|return)[\s\p{P}\p{S}]*$")
             .expect("a valid pattern")
@@ -443,7 +451,8 @@ pub fn resolve_auto_enter(text: &str, mode: AutoEnter) -> EnterRequest {
         press_enter,
     };
     match mode {
-        AutoEnter::Never | AutoEnter::DuringDictation => unchanged(false),
+        AutoEnter::Never => unchanged(false),
+        AutoEnter::DuringDictation => unchanged(submitted && !text.trim().is_empty()),
         AutoEnter::Always => unchanged(true),
         AutoEnter::SpokenCommand => {
             let trimmed = text.trim();
