@@ -243,6 +243,9 @@ pub(super) fn run(
         }
         if let Some(text) = preview.transcribe()
             && let Some(shown) = preview.shown(&text)
+            // Stopped while the engine transcribed, as by a cancel or the
+            // managed settings: its text no longer shows.
+            && !preview.is_stopped()
         {
             let _ = events.try_send(StreamEvent::Partial(shown));
         }
@@ -294,7 +297,14 @@ impl Preview {
     /// The dictation was cancelled or its recording stopped: no preview
     /// begins any more.
     fn is_over(&self) -> bool {
-        self.flags.stopped.load(Ordering::SeqCst) || self.flags.recorded.load(Ordering::SeqCst)
+        self.is_stopped() || self.flags.recorded.load(Ordering::SeqCst)
+    }
+
+    /// The dictation was cancelled, or its preview stopped. The text of a
+    /// preview that ends only as the recording stopped still shows: it is
+    /// the newest one.
+    fn is_stopped(&self) -> bool {
+        self.flags.stopped.load(Ordering::SeqCst)
     }
 
     /// Takes a command of the dictation; false when the preview ends.
@@ -438,6 +448,45 @@ mod tests {
                 .as_deref(),
             Some("Hello there, how are you doing today? I am fine.")
         );
+    }
+
+    #[test]
+    fn a_text_that_comes_after_a_stop_does_not_show() {
+        // The plugin answers the preview's request only once the test lets
+        // it, after the stop.
+        let first = vec![serde_json::json!({})];
+        let later = vec![serde_json::json!({}), serde_json::json!({"text": "hello"})];
+        let (plugin, input, go) = super::super::tests::held_plugin("after-stop", first, later);
+        let flags = Arc::new(Flags::default());
+        let (commands, received) = mpsc::channel();
+        let (events, shown) = async_channel::unbounded();
+        let worker = {
+            let flags = Arc::clone(&flags);
+            std::thread::spawn(move || {
+                run(
+                    &flags,
+                    false,
+                    &received,
+                    &TranscriptionOptions::default(),
+                    &events,
+                );
+            })
+        };
+        commands.send(Command::Plugin(Arc::clone(&plugin))).unwrap();
+        commands.send(Command::Audio(vec![0.2; 32_000])).unwrap();
+        // The preview holds the plugin while it waits for the answer.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while plugin.try_lock().is_ok() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(plugin.try_lock().is_err(), "no preview began");
+        // A cancel, or the managed settings.
+        flags.stopped.store(true, Ordering::SeqCst);
+        std::fs::write(go, "").unwrap();
+        worker.join().unwrap();
+        assert!(shown.try_recv().is_err());
+        drop((commands, plugin));
+        let _ = std::fs::remove_dir_all(input.parent().unwrap().parent().unwrap());
     }
 
     #[test]

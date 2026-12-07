@@ -270,6 +270,7 @@ impl Live {
             return;
         };
         let weak = Rc::downgrade(app);
+        let flags = Arc::clone(&self.flags);
         glib::spawn_future_local(async move {
             while let Ok(mut event) = events.recv().await {
                 let Some(app) = weak.upgrade() else {
@@ -286,6 +287,10 @@ impl Live {
                     event = next;
                 }
                 match event {
+                    // A stream stopped by the managed settings or the
+                    // preview's switch took its text away; a call that was
+                    // under way does not bring it back.
+                    StreamEvent::Partial(_) if flags.stopped.load(Ordering::SeqCst) => {}
                     StreamEvent::Partial(text) => app.live_text(&text),
                     StreamEvent::Interrupted(reason) => {
                         eprintln!("typewhisper: the live transcription broke off: {reason}");
@@ -864,6 +869,21 @@ mod tests {
     /// A plugin that answers the first four requests with an empty result,
     /// and keeps everything it gets in the file it returns.
     pub(super) fn fake_plugin(name: &str) -> (Plugin, std::path::PathBuf) {
+        let empty = vec![serde_json::json!({}); 4];
+        let (plugin, input, go) = held_plugin(name, empty, Vec::new());
+        std::fs::write(go, "").unwrap();
+        (plugin, input)
+    }
+
+    /// A plugin that answers its requests in turn with the results `first`,
+    /// and with the results `later` once the last file it returns is there.
+    /// It keeps everything it gets in the first file it returns, once it
+    /// has given all answers.
+    pub(super) fn held_plugin(
+        name: &str,
+        first: Vec<Value>,
+        later: Vec<Value>,
+    ) -> (Plugin, std::path::PathBuf, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         use tw_plugin_host::{Host, Origin, discover};
         use tw_plugin_protocol::{Frame, write_frame};
@@ -879,17 +899,23 @@ mod tests {
             "architectures": ["x64", "arm64"]
         });
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
-        let mut answers = Vec::new();
-        for id in 1..=4 {
-            let answer = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}});
-            write_frame(&mut answers, &Frame::Json(answer)).unwrap();
+        let first_count = first.len();
+        for (file, results, offset) in [("first", first, 1), ("later", later, first_count + 1)] {
+            let mut answers = Vec::new();
+            for (index, result) in results.into_iter().enumerate() {
+                let id = offset + index;
+                let answer = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+                write_frame(&mut answers, &Frame::Json(answer)).unwrap();
+            }
+            std::fs::write(dir.join(file), answers).unwrap();
         }
-        std::fs::write(dir.join("answers"), answers).unwrap();
-        let input = dir.join("input");
+        let (input, go) = (dir.join("input"), dir.join("go"));
         let script = format!(
-            "#!/bin/sh\ncat '{}'\nexec cat > '{}'\n",
-            dir.join("answers").display(),
-            input.display()
+            "#!/bin/sh\ncat '{first}'\nwhile [ ! -e '{go}' ]; do sleep 0.02; done\ncat '{later}'\nexec cat > '{input}'\n",
+            first = dir.join("first").display(),
+            later = dir.join("later").display(),
+            go = go.display(),
+            input = input.display()
         );
         let executable = dir.join("plugin");
         std::fs::write(&executable, script).unwrap();
@@ -900,7 +926,9 @@ mod tests {
         // Another test's fork may still hold the new script open for writing.
         for _ in 0..50 {
             match PluginProcess::start(&installed, &root.join("data"), "0.1.0") {
-                Ok((process, _)) => return (Arc::new(std::sync::Mutex::new(process)), input),
+                Ok((process, _)) => {
+                    return (Arc::new(std::sync::Mutex::new(process)), input, go);
+                }
                 Err(_) => std::thread::sleep(Duration::from_millis(20)),
             }
         }
