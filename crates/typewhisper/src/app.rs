@@ -5271,7 +5271,18 @@ async fn transcribe_dictation(
     };
     // A plugin that died while the user spoke, as in a stream, starts again
     // for the whole recording.
-    let (plugin, id) = if streamed.is_none() && has_exited(&plugin).await {
+    let exited = streamed.is_none() && has_exited(&plugin).await;
+    // The check may have waited for a preview whose plugin ended meanwhile,
+    // as when the watchdog stopped it. A cancel already ended the dictation,
+    // also in the indicator, so nothing starts for it; the setup replaces
+    // the plugin, see stop_recording.
+    if exited
+        && let Some((run, _)) = shown_for
+        && !app.state.borrow().runs.is_current(run)
+    {
+        return (Err(CallError::Lost), Some(id), None);
+    }
+    let (plugin, id) = if exited {
         eprintln!("typewhisper: the speech model stopped during the recording; starting it again");
         if shown_for.is_some() {
             app.show_step(&tr("Loading model…"));
