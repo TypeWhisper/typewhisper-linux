@@ -26,7 +26,7 @@
           <li>New cloud engines: OpenAI, Deepgram, AssemblyAI, Gladia, Speechmatics, ElevenLabs, Mistral, xAI, Gemini, Cohere and OpenRouter.</li>
           <li>File Transcription turns audio and video files into text and subtitles, with an engine of its own and a watched folder.</li>
           <li>The Recorder records the microphone and the system audio to WAV files and keeps them in a library.</li>
-          <li>History, usage statistics, a Dictionary for names and terms, and Snippets.</li>
+          <li>History with filters and a Changes view, usage statistics, a Dictionary for names and terms, and Snippets.</li>
           <li>As on macOS, spoken numbers become digits in English, German, French, Spanish, Dutch, Polish, Chinese and Japanese, English dates and German clock times get their written form, and spoken punctuation becomes characters.</li>
           <li>A local HTTP API and the <code>typewhisper</code> command line tool.</li>
           <li>Settings backups in the format of the macOS app, and export or deletion of all data.</li>
