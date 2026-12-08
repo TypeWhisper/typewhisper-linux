@@ -105,7 +105,7 @@
     {
       "id": "com.typewhisper.parakeet",
       "name": "NVIDIA Parakeet",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "minHostVersion": "0.1.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
@@ -132,14 +132,14 @@
         "runtime": "org.gnome.Platform//51",
         "downloads": {
           "x64": {
-            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-parakeet-v0.1.0/com.typewhisper.parakeet-0.1.0-flatpak-gnome51-x64.zip",
-            "sha256": "3399670ab504eb4bcaca661cb9a0acdb762627d5fa1d0993c03711e014dadeae",
-            "size": 16584657
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-parakeet-v0.2.0/com.typewhisper.parakeet-0.2.0-flatpak-gnome51-x64.zip",
+            "sha256": "1620fa880f8f1f845aa983d2f443de95543dfbdf0c24083fc3c5d29691f24ad6",
+            "size": 16592709
           },
           "arm64": {
-            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-parakeet-v0.1.0/com.typewhisper.parakeet-0.1.0-flatpak-gnome51-arm64.zip",
-            "sha256": "08efa5f393a6e464b74985d5f5af99f79dd1494ebf42f2ad968fe7dfa0466466",
-            "size": 15811954
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-parakeet-v0.2.0/com.typewhisper.parakeet-0.2.0-flatpak-gnome51-arm64.zip",
+            "sha256": "a0671812cda1f0b85a25618b22a790df1dc819731bc34d7630eada4e4a1b079c",
+            "size": 15821810
           }
         }
       },
