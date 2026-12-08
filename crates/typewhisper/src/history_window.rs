@@ -8,7 +8,7 @@
 //! change; edits and deletions go back as requests.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -220,10 +220,14 @@ pub struct HistoryWindow {
     actions: gio::SimpleActionGroup,
     /// Every entry, newest first.
     entries: RefCell<Vec<Entry>>,
+    /// Where each entry is in `entries`, by ID.
+    entry_index: RefCell<HashMap<String, usize>>,
     /// The mailbox, search, filters and order of the list.
     view: RefCell<View>,
     /// The groups the user folded.
     folded: RefCell<HashSet<Group>>,
+    /// Where each entry is in the list, by ID; a folded one is not.
+    positions: RefCell<HashMap<String, u32>>,
     /// The entry on the right, when one is.
     shown: RefCell<Option<String>>,
     /// The final text of that entry when it was shown, to tell an edit
@@ -641,8 +645,6 @@ impl HistoryWindow {
             adw::LengthUnit::Sp,
         ));
         narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-        // One click opens an entry when the list fills the window.
-        narrow.add_setter(&list, "single-click-activate", Some(&true.to_value()));
         window.add_breakpoint(narrow);
         search.set_key_capture_widget(Some(&window));
 
@@ -684,8 +686,10 @@ impl HistoryWindow {
             detail_actions: vec![copy.upcast(), export.upcast(), delete.upcast()],
             actions: gio::SimpleActionGroup::new(),
             entries: RefCell::default(),
+            entry_index: RefCell::default(),
             view: RefCell::default(),
             folded: RefCell::default(),
+            positions: RefCell::default(),
             shown: RefCell::default(),
             shown_text: RefCell::default(),
             chosen: RefCell::default(),
@@ -823,6 +827,8 @@ impl HistoryWindow {
         let group = gtk::Button::builder()
             .child(&parts)
             .action_name("history.fold")
+            // Of the type the action takes; the row sets the group.
+            .action_target(&0i32.to_variant())
             .css_classes(["flat"])
             .build();
 
@@ -894,6 +900,30 @@ impl HistoryWindow {
             }
         ));
         entry.add_controller(long_press);
+        // When the list fills the window, a click opens the entry, after
+        // the list has chosen it. GTK's single-click-activate would also
+        // choose the rows the pointer passes over.
+        let click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .build();
+        click.connect_released(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |gesture, presses, x, y| {
+                let choosing = gesture
+                    .current_event_state()
+                    .intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK);
+                let inside = gesture.widget().is_some_and(|w| w.contains(x, y));
+                if presses == 1 && inside && !choosing && this.split.is_collapsed() {
+                    glib::idle_add_local_once(glib::clone!(
+                        #[weak]
+                        this,
+                        move || this.split.set_show_content(true)
+                    ));
+                }
+            }
+        ));
+        entry.add_controller(click);
 
         let stack = gtk::Stack::builder().vhomogeneous(false).build();
         stack.add_named(&group, Some("group"));
@@ -1148,13 +1178,20 @@ impl HistoryWindow {
     /// Shows History as it is now. The entry on the right stays, with the
     /// text the user is editing.
     pub fn update(&self, entries: Vec<Entry>) {
+        let mut index = HashMap::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            index.entry(entry.record.id.clone()).or_insert(i);
+        }
         *self.entries.borrow_mut() = entries;
+        *self.entry_index.borrow_mut() = index;
         self.fill_filter_menu();
         self.fill_list();
         let shown = self.shown.borrow().clone();
         let exists = shown.as_ref().is_some_and(|id| self.entry(id).is_some());
         if shown.is_some() && !exists {
-            self.show_target(&Target::of(self.chosen.borrow().clone()));
+            // A copy: showing the target changes the chosen entries.
+            let chosen = self.chosen.borrow().clone();
+            self.show_target(&Target::of(chosen));
         } else if exists && self.unsaved_text().is_none() {
             self.show_entry(shown.as_deref());
         }
@@ -1232,11 +1269,8 @@ impl HistoryWindow {
     }
 
     fn entry(&self, id: &str) -> Option<Entry> {
-        self.entries
-            .borrow()
-            .iter()
-            .find(|e| e.record.id == id)
-            .cloned()
+        let i = *self.entry_index.borrow().get(id)?;
+        self.entries.borrow().get(i).cloned()
     }
 
     /// The entries the mailbox, the search and the filters let through, in
@@ -1273,6 +1307,7 @@ impl HistoryWindow {
         let count: usize = groups.iter().map(|(_, members)| members.len()).sum();
         let folded = self.folded.borrow().clone();
         let mut rows = Vec::new();
+        let mut positions = HashMap::with_capacity(count);
         for (group, members) in &groups {
             let expanded = !folded.contains(group);
             rows.push(glib::BoxedAnyObject::new(Item::Group {
@@ -1281,17 +1316,20 @@ impl HistoryWindow {
                 expanded,
             }));
             if expanded {
-                rows.extend(members.iter().map(|entry| {
-                    glib::BoxedAnyObject::new(Item::Entry {
+                for entry in members {
+                    let position = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+                    positions.entry(entry.record.id.clone()).or_insert(position);
+                    rows.push(glib::BoxedAnyObject::new(Item::Entry {
                         id: entry.record.id.clone(),
                         preview: entry.record.preview(),
                         meta: meta_line(&entry.record, false),
                         audio: entry.audio.is_some(),
-                    })
-                }));
+                    }));
+                }
             }
         }
         self.filling.set(true);
+        *self.positions.borrow_mut() = positions;
         self.store.splice(0, self.store.n_items(), &rows);
         self.filling.set(false);
         let view = self.view.borrow().clone();
@@ -1431,7 +1469,7 @@ impl HistoryWindow {
     }
 
     fn position_of(&self, id: &str) -> Option<u32> {
-        (0..self.store.n_items()).find(|&i| self.id_at(i).as_deref() == Some(id))
+        self.positions.borrow().get(id).copied()
     }
 
     /// The chosen entries, in the order of the list.
@@ -2141,5 +2179,80 @@ mod tests {
         assert_eq!(Version::from_name("?"), Version::Final);
         assert_eq!(words_of("  Hello  World "), ["hello", "world"]);
         assert_eq!(group_index(Group::Older), 4);
+    }
+
+    /// Runs `test` on GTK's thread for tests. Without a display, as in CI,
+    /// it is skipped.
+    fn with_gtk(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+            eprintln!("skipped: no display");
+            return;
+        }
+        gtk::test_synced(move || {
+            adw::init().expect("libadwaita starts");
+            test();
+        });
+    }
+
+    fn entry(text: &str, minutes_ago: i64) -> Entry {
+        let time = Timestamp(Timestamp::now().0 - minutes_ago * 60_000);
+        Entry {
+            record: Record::new(time, text, text, "whisper"),
+            audio: None,
+            engine: "Whisper".into(),
+        }
+    }
+
+    #[test]
+    fn entries_can_go_while_the_window_shows_them() {
+        with_gtk(|| {
+            let application =
+                adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+            application
+                .register(None::<&gio::Cancellable>)
+                .expect("the application registers");
+            let window = HistoryWindow::new(&application);
+            let [a, b, c] = [entry("first", 1), entry("second", 2), entry("third", 3)];
+            let id = |e: &Entry| e.record.id.clone();
+            window.update(vec![a.clone(), b.clone(), c.clone()]);
+            for e in [&a, &b, &c] {
+                let position = window.position_of(&e.record.id).expect("listed");
+                assert_eq!(window.id_at(position), Some(id(e)));
+                assert_eq!(window.entry(&e.record.id).map(|e| e.record.id), Some(id(e)));
+            }
+
+            // The entry on the right goes, as when the retention removes it
+            // or the API deletes it.
+            window.choose(&[id(&a)]);
+            window.show_target(&Target::One(id(&a)));
+            window.update(vec![b.clone(), c.clone()]);
+            assert!(window.chosen.borrow().is_empty());
+            assert_eq!(*window.shown.borrow(), None);
+            assert_eq!(
+                window.detail_stack.visible_child_name().as_deref(),
+                Some("none")
+            );
+            assert_eq!(window.position_of(&id(&a)), None);
+            assert!(window.entry(&id(&a)).is_none());
+
+            // One of two chosen entries goes: the other one is shown.
+            window.choose(&[id(&b), id(&c)]);
+            window.show_target(&Target::Several(vec![id(&b), id(&c)]));
+            window.update(vec![c.clone()]);
+            assert_eq!(*window.chosen.borrow(), [id(&c)]);
+            assert_eq!(window.shown.borrow().as_deref(), Some(id(&c).as_str()));
+            assert_eq!(window.selected_ids(), [id(&c)]);
+
+            // Folded groups have no rows.
+            for group in Group::ALL {
+                window.fold(group);
+            }
+            assert_eq!(window.position_of(&id(&c)), None);
+            for group in Group::ALL {
+                window.fold(group);
+            }
+            assert!(window.position_of(&id(&c)).is_some());
+            window.window.destroy();
+        });
     }
 }

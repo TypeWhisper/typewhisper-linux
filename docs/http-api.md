@@ -3,8 +3,8 @@
 The app serves the local HTTP API of the macOS and Windows apps, with the same
 routes, answers and discovery file, so the command line tool, scripts and
 other local tools work the same way on all three. It covers status, models,
-file transcription, dictation control, workflows and the language models of
-Workflows. History, dictionary and the recorder follow with those features.
+file transcription, dictation control, the recorder, History, workflows and
+the language models of Workflows. The dictionary's routes are not there yet.
 
 ## Turning it on
 
@@ -68,6 +68,8 @@ the codes of the macOS app as well, listed under
 | `POST /v1/recorder/stop` | Stops the recording, also one started on Recorder. Returns the session `id` with `status` `finalizing`. While the recording starts, it answers 409, as on macOS |
 | `GET /v1/recorder/status` | `recording`: whether a recording runs, also while it is paused, and from the moment it starts, as on macOS |
 | `GET /v1/recorder/session?id=…` | The session's `status` (`recording`, `finalizing`, `completed`, `failed`), `output_file` and, when something went wrong, `error`; the last 32 sessions are kept |
+| `GET /v1/history?q=…&limit=…&offset=…` | History's entries, newest first, in the format of the macOS app: `entries`, `total`, `limit` and `offset`. An entry has `id`, `text`, `raw_text`, `timestamp`, `app_name`, `app_bundle_id`, `app_url`, `duration`, `language`, `engine`, `model` and `words_count`, without those it has no value for. `limit` is 0 to 200 (default 50). `q` is one text, found whatever its case in the original and the final text, the app's name and the web page's domain |
+| `DELETE /v1/history?id=…` | Deletes the entry with this ID and its recording, and returns `{"deleted": true}`; 404 when no entry has the ID |
 | `GET /v1/workflows` | The enabled workflows that process text: `id`, `name`, `template` |
 | `POST /v1/workflows/run` | Runs a workflow on a text: `{"workflow_id": "…", "text": "…"}`, optionally with `language`. Returns `text`, `workflow_id`, `workflow_name` |
 | `GET /v1/llm/models` | The language models of the enabled plugins that the managed settings offer: `provider_id`, `provider_name`, `model_id`, `name`, `ready` |
@@ -103,6 +105,11 @@ Where this app differs from the others:
   accepted and has no effect yet.
 - As on macOS, transcriptions are not saved to History; dictations started
   through the API are, as those of the hotkeys.
+- History has no speaker routes (`/v1/history/speakers/…`), its entries have
+  no `llm_usage` and `recording_id`, and `q` searches no sources or speaker
+  names, as this app keeps none yet. As on macOS, both History routes work
+  while "Save history" is off. When History cannot be saved, `DELETE` gets
+  500, as on Windows.
 - A recorder session has no `text`: the recording goes to File Transcription
   when "Send to File Transcription" is on, and the session is `completed` once
   its file is saved. `error` is left out unless something went wrong; a
@@ -249,13 +256,19 @@ typewhisper dictation start
 typewhisper dictation start --workflow <id>
 typewhisper dictation stop
 typewhisper dictation result <id>
+typewhisper history
+typewhisper history search "meeting notes" --limit 10
+typewhisper history --query invoice --offset 50
+typewhisper last
 typewhisper export typewhisper-settings.json
 typewhisper import typewhisper-settings.json --replace
 typewhisper completions bash
 ```
 
 `--port` and `--api-token` (or `TYPEWHISPER_API_TOKEN`) override what the
-discovery file says, and `--json` prints the answer as JSON. The exit status is
+discovery file says, and `--json` prints the answer as JSON. As the Windows
+tool, `history` prints an entry a line, its time in UTC and its text, and
+`last` only the text of the latest entry. The exit status is
 1 for wrong arguments or a missing file, 2 when the app cannot be reached, and
 3 when it answers with an error, as on macOS and Windows. A file given by its
 path goes to `/v1/transcribe/local-file`, so the app reads it; audio on stdin

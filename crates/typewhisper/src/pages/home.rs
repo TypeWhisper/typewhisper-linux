@@ -275,11 +275,13 @@ impl HomePage {
         for record in records {
             let row = adw::ActionRow::builder()
                 .title(record.preview())
-                .subtitle(meta_line(record, false))
                 .use_markup(false)
                 .title_lines(1)
                 .activatable(true)
                 .build();
+            // Not in the builder: the row would read an app name such as
+            // "Tom & Jerry" as markup before `use_markup` applies.
+            row.set_subtitle(&meta_line(record, false));
             let copy = gtk::Button::builder()
                 .icon_name("edit-copy-symbolic")
                 .tooltip_text(tr("Copy"))

@@ -5848,9 +5848,6 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         app.request(Request::DictationEnded(ending));
         let error = match transcribed {
             Ok((text, raw, detected)) if !text.trim().is_empty() => {
-                if kind == Kind::Failed {
-                    discard_recoveries(&app, std::slice::from_ref(&path));
-                }
                 review::show(
                     app.ui.window.window.application().as_ref(),
                     &text,
@@ -5868,6 +5865,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                     origin,
                 };
                 usage::record_recovered(&app, dictated, recorded_at).await;
+                // As on macOS, once History has the text and the recording.
+                if kind == Kind::Failed {
+                    discard_recoveries(&app, std::slice::from_ref(&path));
+                }
                 None
             }
             Ok(_) => Some(tr("No speech detected")),
