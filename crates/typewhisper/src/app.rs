@@ -2339,7 +2339,8 @@ impl App {
             has_last_transcription: state.last_transcription.is_some(),
             hotkeys_paused: hotkeys.is_paused(),
             can_pause: state.connection.is_some()
-                && hotkeys.can_pause(state.phase == Phase::Recording),
+                && hotkeys.can_pause(state.phase == Phase::Recording)
+                && !workflow_hotkeys::bind_waits(),
         }
     }
 
@@ -2543,7 +2544,8 @@ fn toggle_pause(app: &Rc<App>) {
     let recording = app.state.borrow().phase == Phase::Recording;
     let (paused, list) = {
         let hotkeys = app.hotkeys.borrow();
-        if !hotkeys.can_pause(recording) {
+        // A bind that waits would end the pause.
+        if !hotkeys.can_pause(recording) || workflow_hotkeys::bind_waits() {
             return;
         }
         (hotkeys.is_paused(), hotkeys.resume_list())
@@ -3585,7 +3587,11 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
     let Some(connection) = app.state.borrow().connection.clone() else {
         return;
     };
-    if app.hotkeys.borrow().is_binding() || app.rebind_would_cut_recording() {
+    // A bind that waits goes first, as one that runs does.
+    if app.hotkeys.borrow().is_binding()
+        || workflow_hotkeys::bind_waits()
+        || app.rebind_would_cut_recording()
+    {
         return;
     }
     workflow_hotkeys::binding().await;

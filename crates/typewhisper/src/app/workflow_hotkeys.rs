@@ -167,6 +167,12 @@ impl Drop for Counted {
 /// How often a bind looks whether the cleanups ended.
 const CLEANUP_CHECK: Duration = Duration::from_millis(20);
 
+/// A bind waits in [`binding`]. Until it begins, the hotkeys do not pause
+/// and no other bind starts.
+pub(super) fn bind_waits() -> bool {
+    WAITING.get() > 0
+}
+
 /// A bind is about to begin. The bind may bring back a shortcut that a
 /// running cleanup found stale, so the cleanup stops before its next call
 /// to the desktop, and the bind waits until it has: a removal on its way
