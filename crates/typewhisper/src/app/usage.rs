@@ -482,6 +482,7 @@ fn purge(app: &Rc<App>) {
 
 /// Opens the History window, with the entry `id` if it is given.
 pub fn open_window(app: &Rc<App>, id: Option<&str>, token: Option<String>) {
+    super::setup::window_opened(app);
     let window = app.usage.window.borrow().clone();
     let window = match window {
         Some(window) => window,

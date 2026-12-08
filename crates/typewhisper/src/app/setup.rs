@@ -29,6 +29,9 @@ const SHELL_TIMEOUT_MS: i32 = 3000;
 /// the hotkeys and the model to be ready, as on Windows.
 const READY_WAIT: Duration = Duration::from_secs(20);
 const READY_CHECK: Duration = Duration::from_millis(250);
+/// How much longer that start waits once the app is activated again. The
+/// portals and the hotkeys are done in about a second.
+const HURRY_WAIT: Duration = Duration::from_millis(2500);
 
 pub(super) struct Wizard {
     /// The wizard opens with the first activation instead of the settings.
@@ -37,8 +40,12 @@ pub(super) struct Wizard {
     /// ready, see [`resume_when_ready`]. The wizard opened from General
     /// meanwhile ends the wait.
     waiting: bool,
-    /// An activation came while it waits, so it decides now.
-    hurried: bool,
+    /// Another activation came while it waits: once this passes before the
+    /// app is settled, Home opens and the wait goes on.
+    hurry: Option<Instant>,
+    /// A window showed while it waits, which the user opened or Home for
+    /// another activation. The wait then opens none at its end.
+    shown: bool,
     extension: Extension,
     /// A dictation went into the test field since the wizard opened.
     succeeded: bool,
@@ -57,7 +64,8 @@ impl Wizard {
                 restart_page.is_some() || background,
             ),
             waiting: false,
-            hurried: false,
+            hurry: None,
+            shown: false,
             extension: Extension::NotNeeded,
             succeeded: false,
         }
@@ -205,18 +213,53 @@ pub(super) fn resume(app: &Rc<App>) {
 
 /// The first activation at the first start, and each one while that start
 /// waits under `SkipOnboardingWhenReady`. As macOS decides on every reopen
-/// of the app, another activation ends the wait: the app decides with what
-/// it knows now. A window the user opened meanwhile comes to the front.
+/// of the app, another activation shortens the wait to [`HURRY_WAIT`]: the
+/// app decides once it is settled, or shows Home after that and waits on
+/// in the background. Once a window showed meanwhile, the wait opens none
+/// at its end, so this activation opens the settings, as any later one.
 pub(super) fn activated(app: &Rc<App>) {
     if !app.wizard.borrow().waiting {
         resume(app);
         return;
     }
     super::SETUP_DUE.set(Some(Rc::downgrade(app)));
-    app.wizard.borrow_mut().hurried = true;
-    if app.ui.window.window.is_visible() {
+    let shown = {
+        let mut wizard = app.wizard.borrow_mut();
+        wizard
+            .hurry
+            .get_or_insert_with(|| Instant::now() + HURRY_WAIT);
+        wizard.shown
+    };
+    if shown || window_shown(app) {
         app.present(None, None);
     }
+}
+
+/// A window the user opens while the start waits under
+/// `SkipOnboardingWhenReady` keeps the wait from opening one at its end,
+/// also once the user closed it again. The wait's own window at its end
+/// comes after it.
+pub(super) fn window_opened(app: &App) {
+    let mut wizard = app.wizard.borrow_mut();
+    if wizard.waiting {
+        wizard.shown = true;
+    }
+}
+
+/// Whether a window of the app other than the wizard shows, as macOS's
+/// `hasVisibleManagedWindow`.
+fn window_shown(app: &App) -> bool {
+    let wizard = app.ui.setup.window.upcast_ref::<gtk::Window>();
+    app.ui
+        .window
+        .window
+        .application()
+        .is_some_and(|application| {
+            application
+                .windows()
+                .iter()
+                .any(|window| window != wizard && window.is_visible())
+        })
 }
 
 /// `SkipOnboardingWhenReady`, as on macOS: the settings open in place of
@@ -228,38 +271,100 @@ pub(super) fn activated(app: &Rc<App>) {
 /// gone. A wizard that was not begun opens at the first step that is
 /// missing, past Welcome.
 async fn resume_when_ready(app: Rc<App>, stored: Step) {
-    let deadline = Instant::now() + READY_WAIT;
+    let start = Instant::now();
+    let deadline = start + READY_WAIT;
     let parts = loop {
         let parts = parts(&app);
-        let (waiting, hurried) = {
+        let (waiting, hurry, shown) = {
             let wizard = app.wizard.borrow();
-            (wizard.waiting, wizard.hurried)
+            (wizard.waiting, wizard.hurry, wizard.shown)
         };
         // The wizard opened from General meanwhile stays on the user's step.
         if !waiting {
             return;
         }
-        if parts.settled() || hurried || Instant::now() >= deadline {
-            break parts;
+        match tick(parts.settled(), Instant::now(), deadline, hurry) {
+            Tick::Decide => break parts,
+            // Home answers the activation, and counts as a window shown
+            // meanwhile.
+            Tick::Hurry if !shown => app.present(Some(window::HOME), None),
+            Tick::Hurry | Tick::Wait => {}
         }
         glib::timeout_future(READY_CHECK).await;
     };
+    let (hurried, shown) = {
+        let wizard = app.wizard.borrow();
+        (wizard.hurry.is_some(), wizard.shown)
+    };
+    let shown = shown || window_shown(&app);
     stop_waiting(&app);
-    // As on macOS, where a reopen opens the wizard only while no window
-    // shows, the settings the user opened meanwhile stay as they are. The
-    // wizard comes back at the next start then.
-    let shown = app.ui.window.window.is_visible();
-    match parts.first_missing() {
-        None => {
+    let missing = parts.first_missing();
+    let flag = |on: bool| if on { "true" } else { "false" };
+    support::timed(
+        &app,
+        "setup.waited",
+        start.elapsed(),
+        &[
+            ("ready", flag(missing.is_none())),
+            ("hurried", flag(hurried)),
+        ],
+    );
+    match ending(missing, stored, shown) {
+        Ending::Skipped { home } => {
             save(&app, false, stored);
             support::event(&app, "setup.skipped", &[]);
-            if !shown {
+            if home {
                 app.present(Some(window::HOME), None);
             }
         }
-        Some(_) if shown => save(&app, false, stored),
-        Some(missing) if stored == Step::Welcome => open(&app, missing),
-        Some(_) => open(&app, stored),
+        Ending::Later => save(&app, false, stored),
+        Ending::Wizard(step) => open(&app, step),
+    }
+}
+
+/// What the start under `SkipOnboardingWhenReady` does after a check.
+#[derive(Debug, PartialEq)]
+enum Tick {
+    Wait,
+    /// Another activation waited [`HURRY_WAIT`] for the app in vain: Home
+    /// opens, and the wait goes on.
+    Hurry,
+    /// The app is settled, or the time is up.
+    Decide,
+}
+
+/// The app decides once it is settled, never on what is still on its way,
+/// and at the latest at `deadline`. `hurry` is when another activation
+/// stops waiting for that.
+fn tick(settled: bool, now: Instant, deadline: Instant, hurry: Option<Instant>) -> Tick {
+    if settled || now >= deadline {
+        Tick::Decide
+    } else if hurry.is_some_and(|hurry| now >= hurry) {
+        Tick::Hurry
+    } else {
+        Tick::Wait
+    }
+}
+
+/// How the start under `SkipOnboardingWhenReady` ends.
+#[derive(Debug, PartialEq)]
+enum Ending {
+    /// The app can dictate. Home opens unless a window showed meanwhile.
+    Skipped { home: bool },
+    /// Something is missing, but a window showed meanwhile, as macOS opens
+    /// the wizard on a reopen only while none shows. It opens at the next
+    /// start then.
+    Later,
+    /// The wizard opens on this step.
+    Wizard(Step),
+}
+
+fn ending(missing: Option<Step>, stored: Step, shown: bool) -> Ending {
+    match missing {
+        None => Ending::Skipped { home: !shown },
+        Some(_) if shown => Ending::Later,
+        Some(missing) if stored == Step::Welcome => Ending::Wizard(missing),
+        Some(_) => Ending::Wizard(stored),
     }
 }
 
@@ -269,7 +374,8 @@ fn stop_waiting(app: &App) {
     let mut wizard = app.wizard.borrow_mut();
     if wizard.waiting {
         wizard.waiting = false;
-        wizard.hurried = false;
+        wizard.hurry = None;
+        wizard.shown = false;
         super::SETUP_DUE.set(None);
     }
 }
@@ -640,7 +746,12 @@ fn enable_extension(app: &Rc<App>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Card, ModelState, Parts, Phase, Step, UsageIntent, is_due, saves_usage_intent};
+    use std::time::{Duration, Instant};
+
+    use super::{
+        Card, Ending, HURRY_WAIT, ModelState, Parts, Phase, READY_WAIT, Step, Tick, UsageIntent,
+        ending, is_due, saves_usage_intent, tick,
+    };
 
     fn parts(access: bool, hotkey: bool, model: ModelState) -> Parts {
         Parts {
@@ -718,6 +829,66 @@ mod tests {
         assert!(parts(true, false, ModelState::Ready).settled());
         assert!(parts(true, true, ModelState::NotDownloaded).settled());
         assert!(parts(false, false, ModelState::NeedsKey).settled());
+    }
+
+    #[test]
+    fn another_activation_waits_briefly_but_not_on_what_is_on_its_way() {
+        let second = Duration::from_secs(1);
+        let start = Instant::now();
+        let deadline = start + READY_WAIT;
+        // Alone, the start waits until the app is settled or the time is up.
+        assert_eq!(tick(false, start + second, deadline, None), Tick::Wait);
+        assert_eq!(tick(true, start + second, deadline, None), Tick::Decide);
+        assert_eq!(tick(false, deadline, deadline, None), Tick::Decide);
+        // Another activation after a second does not decide while the
+        // portals, the hotkeys or the model are still on their way.
+        let hurry = Some(start + second + HURRY_WAIT);
+        assert_eq!(tick(false, start + 2 * second, deadline, hurry), Tick::Wait);
+        // Settled in time, the app decides as it would have.
+        assert_eq!(
+            tick(true, start + 2 * second, deadline, hurry),
+            Tick::Decide
+        );
+        // Otherwise Home opens, and the wait goes on.
+        let late = start + second + HURRY_WAIT;
+        assert_eq!(tick(false, late, deadline, hurry), Tick::Hurry);
+        assert_eq!(tick(false, late + second, deadline, hurry), Tick::Hurry);
+        assert_eq!(tick(true, late + second, deadline, hurry), Tick::Decide);
+        // Never past the whole wait.
+        let hurry = Some(deadline - second + HURRY_WAIT);
+        assert_eq!(tick(false, deadline, deadline, hurry), Tick::Decide);
+    }
+
+    #[test]
+    fn a_window_shown_while_it_waits_gets_none_over_it() {
+        // Ready: Home opens, unless a window showed meanwhile.
+        assert_eq!(
+            ending(None, Step::Welcome, false),
+            Ending::Skipped { home: true }
+        );
+        assert_eq!(
+            ending(None, Step::Hotkey, true),
+            Ending::Skipped { home: false }
+        );
+        // Something missing: the wizard opens on it, or where the user left
+        // it, unless a window showed meanwhile. Then it waits for the next
+        // start.
+        assert_eq!(
+            ending(Some(Step::Engine), Step::Welcome, false),
+            Ending::Wizard(Step::Engine)
+        );
+        assert_eq!(
+            ending(Some(Step::Engine), Step::Hotkey, false),
+            Ending::Wizard(Step::Hotkey)
+        );
+        assert_eq!(
+            ending(Some(Step::Permissions), Step::Welcome, true),
+            Ending::Later
+        );
+        assert_eq!(
+            ending(Some(Step::Engine), Step::Hotkey, true),
+            Ending::Later
+        );
     }
 
     #[test]

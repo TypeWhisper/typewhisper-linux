@@ -2376,6 +2376,7 @@ impl App {
     /// click in a menu or on the tray icon and lets the window take the
     /// focus, which Wayland refuses an app in the background otherwise.
     fn present(&self, page: Option<&str>, token: Option<String>) {
+        setup::window_opened(self);
         if let Some(page) = page {
             discover::forget_pending_page(self);
             self.ui.window.show(page);
