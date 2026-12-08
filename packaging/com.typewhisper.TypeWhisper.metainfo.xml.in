@@ -24,17 +24,18 @@
           <li>Workflows rework dictations and selected text with language models from OpenAI, Claude, Gemini, Groq, Mistral, OpenRouter, xAI, Cerebras or an OpenAI-compatible server. A workflow can have its own shortcut and press Enter after its text, and a palette runs one on the selected text.</li>
           <li>Live text shows the dictation while you speak, also in a floating window. It comes from Parakeet and Whisper on this computer, from Deepgram, AssemblyAI, Speechmatics and Mistral, or from OpenAI's realtime models through OpenAI Compatible.</li>
           <li>New cloud engines: OpenAI, Deepgram, AssemblyAI, Gladia, Speechmatics, ElevenLabs, Mistral, xAI, Gemini, Cohere and OpenRouter.</li>
-          <li>File Transcription turns audio and video files into text and subtitles, with an engine of its own and a watched folder.</li>
+          <li>File Transcription turns audio and video files into text and subtitles, with an engine of its own and a watched folder. Open With in the file manager sends files there too.</li>
           <li>The Recorder records the microphone and the system audio to WAV files and keeps them in a library.</li>
-          <li>History with filters and a Changes view, usage statistics, a Dictionary for names and terms, and Snippets.</li>
-          <li>As on macOS, spoken numbers become digits in English, German, French, Spanish, Dutch, Polish, Chinese and Japanese, English dates and German clock times get their written form, and spoken punctuation becomes characters.</li>
+          <li>History with filters and a Changes view, usage statistics, a Dictionary of terms and corrections, and Snippets.</li>
+          <li>As on macOS, History keeps every dictation on this computer by default. Its settings turn it off or delete entries after 30 to 180 days.</li>
+          <li>As on macOS, spoken numbers become digits in English, German, French, Spanish, Dutch, Polish, Chinese and Japanese. English dates such as "June first" become "June 1", German clock times such as 20.45 Uhr get a colon, and spoken punctuation becomes characters in English, German, Italian and Japanese.</li>
           <li>A local HTTP API and the <code>typewhisper</code> command line tool.</li>
           <li>Settings backups in the format of the macOS app, and export or deletion of all data.</li>
           <li>A setup wizard, an Error Log and support diagnostics.</li>
           <li>License keys on the License page.</li>
           <li>Managed settings for administrators in <code>/etc/typewhisper/policy.json</code>.</li>
-          <li>Plugins from TypeWhisper's package repositories install through PackageKit.</li>
-          <li>X11 sessions such as Cinnamon, MATE and XFCE can paste and use hotkeys.</li>
+          <li>With the .deb or .rpm app, plugins from TypeWhisper's package repositories install through PackageKit.</li>
+          <li>X11 sessions such as Cinnamon, MATE and XFCE can paste, start a dictation with Ctrl+Alt+D and cancel it with Esc.</li>
           <li>Screen readers announce the dictation status and errors.</li>
           <li>Local models use one thread per CPU core, at most eight, and File Transcription runs at low priority.</li>
         </ul>

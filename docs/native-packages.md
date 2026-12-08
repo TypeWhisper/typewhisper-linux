@@ -266,7 +266,7 @@ Each run also publishes the repository packages when their version is new.
 | --- | --- |
 | Name the release | Reads the release from the tag or the input and lists its packages. A tag whose version differs from `Cargo.toml` or the plugin's manifest stops here. |
 | Packages | `packages.yml`: builds every package, publishes into a folder with a throwaway key and installs on all four distributions. |
-| Publish | Only for a tag or a run by hand without dry run, in the environment `release`. Stops unless the environment has a required reviewer. Picks a `.deb` and an `.rpm` for each architecture of every package in the release, the app or a plugin for a tag, builds the repository packages with the key in `packaging/repo/`, and runs `publish.sh` against the bucket. Its summary lists what was added and removed. |
+| Publish | Only for a tag or a run by hand without dry run, in the environment `release`. Stops unless the environment has a required reviewer. Picks the release's package, the app or one plugin, as a `.deb` and an `.rpm` for x86_64 and aarch64, builds the repository packages with the key in `packaging/repo/`, and runs `publish.sh` against the bucket. Its summary lists what was added and removed. |
 
 `publish.sh` takes the bucket as an rclone remote and the secret signing key
 as a file. To publish by hand, which should not be needed:
