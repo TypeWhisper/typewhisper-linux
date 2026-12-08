@@ -350,6 +350,56 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.speechmatics",
+      "name": "Speechmatics",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Speechmatics",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Speechmatics",
+        "es": "Reconocimiento de voz en la nube con Speechmatics",
+        "ja": "Speechmatics によるクラウド音声認識",
+        "zh-Hans": "通过 Speechmatics 进行云端语音识别"
+      },
+      "categories": [
+        "transcription"
+      ],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/speechmatics/logo.png",
+      "detailsURL": "https://www.typewhisper.com/addons/speechmatics/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-speechmatics-v0.1.0/com.typewhisper.speechmatics-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "cb11188babf0a4721a37c5fa83133accd2d54d79cb8fc598775e7a4954c151d2",
+            "size": 1836333
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-speechmatics-v0.1.0/com.typewhisper.speechmatics-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "ccc68a5662a579d5bf7fb3096d523dc337559c995e14c02d1ffc9c5bafc45e84",
+            "size": 1833060
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-speechmatics",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
