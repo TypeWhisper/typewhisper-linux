@@ -29,6 +29,9 @@ pub const TARGET_LANGUAGE: &str = "targetLanguage";
 pub const WRITING_TONE: &str = "writingTone";
 pub const INSTRUCTION: &str = "instruction";
 pub const INPUT_LANGUAGE: &str = "inputLanguage";
+/// The keys a custom workflow's instruction can have, in the order macOS
+/// reads them.
+const INSTRUCTION_KEYS: [&str; 3] = [INSTRUCTION, "goal", "prompt"];
 
 /// The settings key of the language models workflows use when they choose
 /// none, in order. Linux uses the first one, see [`default_model`].
@@ -586,14 +589,28 @@ impl Workflow {
             .or_else(|| self.behavior.setting("target"))
     }
 
-    /// A custom workflow's instruction, under any of the macOS keys.
+    /// A custom workflow's instruction, under the first of the macOS keys
+    /// that is there, also when it is blank, as macOS's prompt and editor
+    /// read it.
     pub fn instruction(&self) -> Option<&str> {
-        ["instruction", "goal", "prompt"]
+        INSTRUCTION_KEYS
             .iter()
             .find_map(|key| self.behavior.settings.get(*key))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
+    }
+
+    /// Whether any of the macOS keys holds an instruction, as macOS's
+    /// support report checks.
+    pub fn has_instruction(&self) -> bool {
+        INSTRUCTION_KEYS.iter().any(|key| {
+            self.behavior
+                .settings
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        })
     }
 
     /// The trigger when it can start the workflow, as macOS's `trigger`.

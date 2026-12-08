@@ -19,7 +19,7 @@ use crate::languages;
 use crate::managed;
 use crate::pages::home::Hero;
 use crate::sandbox;
-use crate::setup_wizard::{Extension, Readiness, Step};
+use crate::setup_wizard::{Extension, Readiness, Step, UsageIntent};
 use crate::window;
 
 /// The TypeWhisper extension for GNOME Shell.
@@ -33,6 +33,12 @@ const READY_CHECK: Duration = Duration::from_millis(250);
 pub(super) struct Wizard {
     /// The wizard opens with the first activation instead of the settings.
     pub(super) due: bool,
+    /// A start under `SkipOnboardingWhenReady` waits for the app to be
+    /// ready, see [`resume_when_ready`]. The wizard opened from General
+    /// meanwhile ends the wait.
+    waiting: bool,
+    /// An activation came while it waits, so it decides now.
+    hurried: bool,
     extension: Extension,
     /// A dictation went into the test field since the wizard opened.
     succeeded: bool,
@@ -50,6 +56,8 @@ impl Wizard {
                 hotkeys_known,
                 restart_page.is_some() || background,
             ),
+            waiting: false,
+            hurried: false,
             extension: Extension::NotNeeded,
             succeeded: false,
         }
@@ -85,10 +93,9 @@ pub(super) fn start(app: &Rc<App>, application: &adw::Application) {
         app,
         move |_| {
             let step = app.ui.setup.step();
-            // A stored answer the user leaves as it is stays, such as
-            // macOS's `enterprise`, which shows as a team.
             let intent = app.ui.setup.usage_intent();
-            if step == Step::Welcome && license::usage_intent(&app) != Some(intent) {
+            let stored = license::stored_usage_intent(&app);
+            if step == Step::Welcome && saves_usage_intent(stored.as_deref(), intent) {
                 license::set_usage_intent(&app, intent);
             }
             if step == Step::TryItOut {
@@ -168,6 +175,15 @@ pub(super) fn start(app: &Rc<App>, application: &adw::Application) {
     ));
 }
 
+/// Whether "Continue" on Welcome saves the answer `chosen`: when none is
+/// stored, or the user chose another than the wizard showed. A stored
+/// answer the user leaves as it is stays, such as macOS's `enterprise`,
+/// which shows as a team, or one this version does not know, which shows
+/// as GPLv3 / OSS.
+fn saves_usage_intent(stored: Option<&str>, chosen: UsageIntent) -> bool {
+    stored.is_none_or(|raw| chosen != UsageIntent::shown(UsageIntent::parse(raw)))
+}
+
 /// Opens the wizard where the last start left it, at the first start.
 /// Under `SkipOnboardingWhenReady`, see [`resume_when_ready`].
 pub(super) fn resume(app: &Rc<App>) {
@@ -178,9 +194,28 @@ pub(super) fn resume(app: &Rc<App>) {
         .unwrap_or_default();
     let stored = Step::from_index(stored);
     if managed::skips_onboarding_when_ready(&app.managed.borrow().snapshot) {
+        app.wizard.borrow_mut().waiting = true;
+        // The activations while it waits come here, see [`activated`].
+        super::SETUP_DUE.set(Some(Rc::downgrade(app)));
         glib::spawn_future_local(resume_when_ready(Rc::clone(app), stored));
     } else {
         open(app, stored);
+    }
+}
+
+/// The first activation at the first start, and each one while that start
+/// waits under `SkipOnboardingWhenReady`. As macOS decides on every reopen
+/// of the app, another activation ends the wait: the app decides with what
+/// it knows now. A window the user opened meanwhile comes to the front.
+pub(super) fn activated(app: &Rc<App>) {
+    if !app.wizard.borrow().waiting {
+        resume(app);
+        return;
+    }
+    super::SETUP_DUE.set(Some(Rc::downgrade(app)));
+    app.wizard.borrow_mut().hurried = true;
+    if app.ui.window.window.is_visible() {
+        app.present(None, None);
     }
 }
 
@@ -196,24 +231,52 @@ async fn resume_when_ready(app: Rc<App>, stored: Step) {
     let deadline = Instant::now() + READY_WAIT;
     let parts = loop {
         let parts = parts(&app);
-        if parts.settled() || Instant::now() >= deadline {
+        let (waiting, hurried) = {
+            let wizard = app.wizard.borrow();
+            (wizard.waiting, wizard.hurried)
+        };
+        // The wizard opened from General meanwhile stays on the user's step.
+        if !waiting {
+            return;
+        }
+        if parts.settled() || hurried || Instant::now() >= deadline {
             break parts;
         }
         glib::timeout_future(READY_CHECK).await;
     };
+    stop_waiting(&app);
+    // As on macOS, where a reopen opens the wizard only while no window
+    // shows, the settings the user opened meanwhile stay as they are. The
+    // wizard comes back at the next start then.
+    let shown = app.ui.window.window.is_visible();
     match parts.first_missing() {
         None => {
             save(&app, false, stored);
             support::event(&app, "setup.skipped", &[]);
-            app.present(Some(window::HOME), None);
+            if !shown {
+                app.present(Some(window::HOME), None);
+            }
         }
+        Some(_) if shown => save(&app, false, stored),
         Some(missing) if stored == Step::Welcome => open(&app, missing),
         Some(_) => open(&app, stored),
     }
 }
 
+/// The start no longer waits under `SkipOnboardingWhenReady`, and
+/// activations open the settings again.
+fn stop_waiting(app: &App) {
+    let mut wizard = app.wizard.borrow_mut();
+    if wizard.waiting {
+        wizard.waiting = false;
+        wizard.hurried = false;
+        super::SETUP_DUE.set(None);
+    }
+}
+
 /// Opens the wizard on `step`; one that is open stays where it is.
 pub(super) fn open(app: &Rc<App>, step: Step) {
+    stop_waiting(app);
     let wizard = &app.ui.setup;
     if !wizard.window.is_visible() {
         app.wizard.borrow_mut().succeeded = false;
@@ -326,9 +389,10 @@ impl Parts {
 
     /// The app can dictate, or will not without the user: the portals and
     /// the hotkeys are done starting and the model is not on its way. A
-    /// missing access or hotkey then waits for the user.
+    /// missing access or hotkey then waits for the user. A start that looks
+    /// ready waits too, as a bind that runs may still end without a key.
     fn settled(&self) -> bool {
-        self.first_missing().is_none() || (!self.starting && self.model.is_settled())
+        !self.starting && self.model.is_settled()
     }
 }
 
@@ -576,7 +640,7 @@ fn enable_extension(app: &Rc<App>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Card, ModelState, Parts, Phase, Step, is_due};
+    use super::{Card, ModelState, Parts, Phase, Step, UsageIntent, is_due, saves_usage_intent};
 
     fn parts(access: bool, hotkey: bool, model: ModelState) -> Parts {
         Parts {
@@ -630,9 +694,17 @@ mod tests {
             starting: true,
             ..parts
         };
-        // Ready, also before the start is over.
+        // Ready once the start is over.
         assert!(parts(true, true, ModelState::Ready).settled());
-        assert!(starting(parts(true, true, ModelState::Unloaded)).settled());
+        assert!(parts(true, true, ModelState::Unloaded).settled());
+        // While the hotkeys bind, they show no notice and count as there.
+        // The bind may still end without a key, so the start waits for it.
+        assert!(!starting(parts(true, true, ModelState::Unloaded)).settled());
+        assert!(!starting(parts(true, true, ModelState::Ready)).settled());
+        // It ended without one: the wizard opens on the hotkey step.
+        let unbound = parts(true, false, ModelState::Ready);
+        assert!(unbound.settled());
+        assert_eq!(unbound.first_missing(), Some(Step::Hotkey));
         // The model is on its way.
         assert!(!parts(true, true, ModelState::Searching).settled());
         assert!(!parts(false, false, ModelState::Loading).settled());
@@ -646,6 +718,32 @@ mod tests {
         assert!(parts(true, false, ModelState::Ready).settled());
         assert!(parts(true, true, ModelState::NotDownloaded).settled());
         assert!(parts(false, false, ModelState::NeedsKey).settled());
+    }
+
+    #[test]
+    fn keeps_a_stored_usage_intent_the_user_leaves_as_it_is() {
+        // Nothing stored: the answer shown is saved.
+        assert!(saves_usage_intent(None, UsageIntent::PersonalOss));
+        assert!(saves_usage_intent(None, UsageIntent::Team));
+        // Stored and left, or chosen anew.
+        assert!(!saves_usage_intent(Some("workSolo"), UsageIntent::WorkSolo));
+        assert!(saves_usage_intent(
+            Some("workSolo"),
+            UsageIntent::PersonalOss
+        ));
+        // macOS's `enterprise` shows as a team.
+        assert!(!saves_usage_intent(Some("enterprise"), UsageIntent::Team));
+        assert!(saves_usage_intent(
+            Some("enterprise"),
+            UsageIntent::WorkSolo
+        ));
+        // An answer this version does not know shows as GPLv3 / OSS and
+        // stays, unless the user picks another.
+        assert!(!saves_usage_intent(
+            Some("school"),
+            UsageIntent::PersonalOss
+        ));
+        assert!(saves_usage_intent(Some("school"), UsageIntent::WorkSolo));
     }
 
     #[test]

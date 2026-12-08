@@ -127,8 +127,9 @@ pub fn workflows(workflows: &Workflows, default: Option<&ModelChoice>) -> Value 
 }
 
 /// One workflow that is on, with macOS's field names. The counts are those
-/// of a trigger that can start it, as macOS counts. A workflow without a
-/// language model of its own names the default one.
+/// of a trigger that can start it, as macOS counts. Its shortcut on Linux
+/// counts as a hotkey, besides the macOS key combinations it keeps. A
+/// workflow without a language model of its own names the default one.
 fn workflow(w: &Workflow, default: Option<&ModelChoice>) -> Value {
     let trigger = w.active_trigger();
     let count = |list: fn(&tw_workflows::Trigger) -> usize| trigger.map_or(0, list);
@@ -144,7 +145,7 @@ fn workflow(w: &Workflow, default: Option<&ModelChoice>) -> Value {
         "triggerKind": identifier(&w.trigger.kind),
         "triggerAppBundleIdentifierCount": count(|t| t.app_bundle_identifiers.len()),
         "triggerWebsitePatternCount": count(|t| t.website_patterns.len()),
-        "triggerHotkeyCount": count(|t| t.hotkeys.len()),
+        "triggerHotkeyCount": count(|t| t.hotkeys.len() + usize::from(t.linux_shortcut)),
         "triggerExcludedAppBundleIdentifierCount":
             count(|t| t.excluded_app_bundle_identifiers.len()),
         "triggerExcludedWebsitePatternCount": count(|t| t.excluded_website_patterns.len()),
@@ -157,7 +158,7 @@ fn workflow(w: &Workflow, default: Option<&ModelChoice>) -> Value {
         "llmCloudModel": known(model),
         "transcriptionEngineId": field(&w.behavior.extra, "transcriptionEngineId"),
         "transcriptionModelId": field(&w.behavior.extra, "transcriptionModelId"),
-        "hasCustomInstruction": w.instruction().is_some(),
+        "hasCustomInstruction": w.has_instruction(),
         "hasFineTuning": !w.behavior.fine_tuning.trim().is_empty(),
         // Linux translates with the language model.
         "usesAppleTranslate": false,
@@ -871,6 +872,51 @@ mod tests {
         let report = super::workflows(&workflows, None);
         assert_eq!(report["defaultLLMProviderId"], Value::Null);
         assert_eq!(report["enabledWorkflows"][1]["llmProviderId"], Value::Null);
+    }
+
+    #[test]
+    fn counts_linux_shortcuts_and_instructions_under_any_key() {
+        let file = json!({
+            "schemaVersion": 1,
+            "workflows": [
+                {
+                    "id": "A", "name": "Linux", "isEnabled": true, "sortOrder": 0,
+                    "template": "custom",
+                    "trigger": {"kind": "hotkey", "hotkeys": [], "linuxShortcut": true},
+                    "behavior": {"settings": {"instruction": "", "goal": "Rhyme."}, "fineTuning": ""},
+                    "output": {}
+                },
+                {
+                    "id": "B", "name": "Mac", "isEnabled": true, "sortOrder": 1,
+                    "template": "custom",
+                    "trigger": {"kind": "hotkey", "hotkeys": [{"keyCode": 1}, {"keyCode": 2}]},
+                    "behavior": {"settings": {}, "fineTuning": ""},
+                    "output": {}
+                },
+                {
+                    "id": "C", "name": "Both", "isEnabled": true, "sortOrder": 2,
+                    "template": "custom",
+                    "trigger": {
+                        "kind": "app", "appBundleIdentifiers": ["firefox"],
+                        "hotkeys": [{"keyCode": 1}], "linuxShortcut": true
+                    },
+                    "behavior": {"settings": {}, "fineTuning": ""},
+                    "output": {}
+                }
+            ]
+        });
+        let workflows = Workflows::from_json(file.to_string().as_bytes()).unwrap();
+        let report = super::workflows(&workflows, None);
+        let all = report["enabledWorkflows"].as_array().unwrap();
+        assert_eq!(all[0]["triggerKind"], "hotkey");
+        assert_eq!(all[0]["triggerHotkeyCount"], 1);
+        assert_eq!(all[0]["hotkeyBehavior"], "startDictation");
+        assert_eq!(all[1]["triggerHotkeyCount"], 2);
+        assert_eq!(all[2]["triggerHotkeyCount"], 2);
+        assert_eq!(all[2]["triggerAppBundleIdentifierCount"], 1);
+        // An instruction under any of the macOS keys counts, as on macOS.
+        assert_eq!(all[0]["hasCustomInstruction"], true);
+        assert_eq!(all[1]["hasCustomInstruction"], false);
     }
 
     #[test]

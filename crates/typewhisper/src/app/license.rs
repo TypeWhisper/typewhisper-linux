@@ -1766,11 +1766,18 @@ pub(super) fn show(app: &App) {
 
 /// What the user said they use TypeWhisper for, if they said it.
 pub(super) fn usage_intent(app: &App) -> Option<UsageIntent> {
+    stored_usage_intent(app)
+        .as_deref()
+        .and_then(UsageIntent::parse)
+}
+
+/// The stored answer as it is, also one this version does not know.
+pub(super) fn stored_usage_intent(app: &App) -> Option<String> {
     app.settings
         .borrow()
         .value(USAGE_INTENT)
         .and_then(Value::as_str)
-        .and_then(UsageIntent::parse)
+        .map(str::to_owned)
 }
 
 /// Saves what the user uses TypeWhisper for with the keys macOS writes, and

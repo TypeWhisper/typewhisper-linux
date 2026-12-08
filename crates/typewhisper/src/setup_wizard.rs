@@ -141,6 +141,13 @@ impl UsageIntent {
         }
     }
 
+    /// The choice Welcome shows for a stored one: without one, or with one
+    /// this version does not know, GPLv3 / OSS, as a missing answer counts
+    /// on macOS.
+    pub fn shown(stored: Option<Self>) -> Self {
+        stored.unwrap_or(UsageIntent::PersonalOss)
+    }
+
     /// macOS's older `userType`, which it writes with it.
     pub fn user_type(self) -> &'static str {
         match self {
@@ -656,10 +663,9 @@ impl SetupWizard {
             .map_or(UsageIntent::PersonalOss, |(intent, _)| *intent)
     }
 
-    /// Shows the stored choice; without one, GPLv3 / OSS, as a missing
-    /// answer counts on macOS.
+    /// Shows the stored choice, see [`UsageIntent::shown`].
     pub fn show_usage_intent(&self, intent: Option<UsageIntent>) {
-        let intent = intent.unwrap_or(UsageIntent::PersonalOss);
+        let intent = UsageIntent::shown(intent);
         for (choice, check) in &self.usage {
             if *choice == intent {
                 check.set_active(true);

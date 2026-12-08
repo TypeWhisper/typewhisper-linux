@@ -551,6 +551,17 @@ fn reads_settings_under_every_macos_key() {
         .settings
         .insert("goal".to_owned(), json!("Make it rhyme."));
     assert_eq!(custom.instruction(), Some("Make it rhyme."));
+    assert!(custom.has_instruction());
+    // The prompt reads the first key that is there, also a blank one, as
+    // macOS does; the support report finds the instruction under any key.
+    custom
+        .behavior
+        .settings
+        .insert("instruction".to_owned(), json!(" "));
+    assert_eq!(custom.instruction(), None);
+    assert!(custom.has_instruction());
+    custom.behavior.settings.remove("goal");
+    assert!(!custom.has_instruction());
 
     // Only Email Reply has a tone.
     let mut summary = workflow("S", "Summary", Template::Summary, Trigger::manual());

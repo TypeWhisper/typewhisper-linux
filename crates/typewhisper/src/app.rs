@@ -161,7 +161,8 @@ thread_local! {
     /// no window.
     static IN_BACKGROUND: Cell<bool> = const { Cell::new(false) };
     /// Set at a first start until the first activation, which then opens
-    /// the setup wizard instead of the settings.
+    /// the setup wizard instead of the settings, and while that start waits
+    /// for the app to be ready, see `setup::activated`.
     static SETUP_DUE: RefCell<Option<Weak<App>>> = const { RefCell::new(None) };
     /// Set when a start opened a window of its own, History or the setup
     /// wizard, until the first activation, which then leaves the settings
@@ -407,6 +408,8 @@ struct Recording {
     destination: workflows::Destination,
     /// Its stream, for a model that takes the audio while the user speaks.
     live: Option<live::Live>,
+    /// The microphone gain it applies, which follows the settings.
+    gain: microphone::DictationGain,
 }
 
 /// What a dictation asks of the engine, and the languages of the text it
@@ -1086,7 +1089,7 @@ pub fn activate(application: &adw::Application) {
     }
     // At the first start the wizard opens first, as on macOS.
     if let Some(app) = SETUP_DUE.take().and_then(|app| app.upgrade()) {
-        setup::resume(&app);
+        setup::activated(&app);
         return;
     }
     // The start opened History or the setup wizard, which the settings
@@ -4610,9 +4613,9 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
     let tap = live::with_feed(live.as_ref(), tap);
     // The microphone kept open between dictations, with the last half
     // second before the hotkey, or a stream of its own.
-    let started = match preroll::record(app, &source, gain.clone(), tap) {
+    let started = match preroll::record(app, &source, gain.shared(), tap) {
         Ok(recorder) => Ok(recorder),
-        Err(tap) => Recorder::start_with(source.as_deref(), gain, tap),
+        Err(tap) => Recorder::start_with(source.as_deref(), gain.shared(), tap),
     };
     match started {
         Ok(recorder) => {
@@ -4667,6 +4670,7 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
                 ),
                 destination,
                 live,
+                gain,
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
