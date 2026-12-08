@@ -15,6 +15,8 @@ mod error_log_window;
 mod file_queue;
 mod formatting;
 mod history;
+mod history_diff;
+mod history_list;
 mod history_window;
 mod hotkeys;
 mod indicator;

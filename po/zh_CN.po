@@ -1322,6 +1322,18 @@ msgstr "诊断日志已导出到 {file}"
 msgid "The diagnostic log could not be exported: {error}"
 msgstr "无法导出诊断日志：{error}"
 
+#: crates/typewhisper/src/app/usage.rs
+msgid "Dictation Recovery"
+msgstr "听写恢复"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Recovered recording"
+msgstr "已恢复录音"
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/pages/recovery.rs
+msgid "Saved to History"
+msgstr "已保存到历史记录"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/usage.rs
 msgid "The transcription could not be saved to History: {error}"
@@ -2214,7 +2226,7 @@ msgstr "快捷键"
 msgid "Plugins"
 msgstr "插件"
 
-#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "History"
 msgstr "历史记录"
 
@@ -2511,13 +2523,85 @@ msgstr "纯文本（.txt）"
 msgid "JSON (.json)"
 msgstr "JSON (.json)"
 
+#: crates/typewhisper/src/history_list.rs
+msgid "All History"
+msgstr "所有历史记录"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "With Audio"
+msgstr "含音频"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Last 7 Days"
+msgstr "最近 7 天"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Last 30 Days"
+msgstr "最近 30 天"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Last 90 Days"
+msgstr "最近 90 天"
+
+#: crates/typewhisper/src/history_list.rs crates/typewhisper/src/pages/statistics.rs
+msgid "All Time"
+msgstr "全部时间"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Newest First"
+msgstr "最新优先"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Oldest First"
+msgstr "最早优先"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Duration"
+msgstr "时长"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "App Name"
+msgstr "应用名称"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Today"
+msgstr "今天"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Yesterday"
+msgstr "昨天"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "This Week"
+msgstr "本周"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "This Month"
+msgstr "本月"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Older"
+msgstr "更早的"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Final"
+msgstr "最终版本"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Original"
+msgstr "原始版本"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Changes"
+msgstr "更改"
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Search History"
 msgstr "搜索历史记录"
 
 #: crates/typewhisper/src/history_window.rs
-msgid "Audio available"
-msgstr "有音频"
+msgid "Smart Mailboxes"
+msgstr "智能邮箱"
 
 #: crates/typewhisper/src/history_window.rs
 msgid "No History Yet"
@@ -2526,6 +2610,18 @@ msgstr "尚无历史记录"
 #: crates/typewhisper/src/history_window.rs
 msgid "Your saved transcriptions will appear here."
 msgstr "你保存的转录会显示在这里。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No Audio Saved"
+msgstr "未保存音频"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Turn on “Save audio with transcriptions” in History & Sync to listen to new dictations again."
+msgstr "在“历史记录与同步”中打开“保存转录及音频”，即可再次收听新的听写。"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Clear Filters"
+msgstr "清除过滤器"
 
 #: crates/typewhisper/src/history_window.rs
 msgid "No Results"
@@ -2539,9 +2635,37 @@ msgstr "没有历史记录符合当前搜索和筛选条件。"
 msgid "Export as…"
 msgstr "导出为…"
 
+#: crates/typewhisper/src/history_window.rs
+msgid "Filter"
+msgstr "筛选"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Filter History"
+msgstr "筛选历史记录"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Sort History"
+msgstr "历史记录排序"
+
 #: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Play"
 msgstr "播放"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Text Version"
+msgstr "文本版本"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/engine.rs
+msgid "Loading"
+msgstr "加载中"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Changes Unavailable"
+msgstr "无法显示更改"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "This entry is too long to compare word by word. Use Final or Original to read the full text."
+msgstr "此条目过长，无法逐词比较。请使用“最终版本”或“原始版本”阅读全文。"
 
 #: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
 msgid "Language"
@@ -2571,10 +2695,54 @@ msgstr "选择一个条目"
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr "选择一个条目以阅读和编辑文本，或查看其详细信息。"
 
+#: crates/typewhisper/src/history_window.rs
+msgid "Copy, export, or delete the selected entries."
+msgstr "复制、导出或删除所选条目。"
+
+#. Leave {count} and {group} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "{group}, {count} entry"
+msgid_plural "{group}, {count} entries"
+msgstr[0] "{group}，{count} 个条目"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Audio available"
+msgstr "有音频"
+
 #. Leave {id} as it is.
 #: crates/typewhisper/src/history_window.rs
 msgid "No History entry has the ID {id}."
 msgstr "没有 ID 为 {id} 的历史记录条目。"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "{count} entry"
+msgid_plural "{count} entries"
+msgstr[0] "{count} 个条目"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "All Apps"
+msgstr "所有应用"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Date"
+msgstr "日期"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "{count} Entry Selected"
+msgid_plural "{count} Entries Selected"
+msgstr[0] "已选择 {count} 个条目"
+
+#. Leave {word} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "(Removed: {word})"
+msgstr "（已删除：{word}）"
+
+#. Leave {word} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "(Added: {word})"
+msgstr "（已添加：{word}）"
 
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
@@ -2591,6 +2759,16 @@ msgstr "删除条目？"
 #: crates/typewhisper/src/history_window.rs
 msgid "This cannot be undone."
 msgstr "此操作无法撤销。"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "Delete {count} Entry?"
+msgid_plural "Delete {count} Entries?"
+msgstr[0] "删除 {count} 个条目？"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "This removes the selected history from this computer. This cannot be undone."
+msgstr "这会从此电脑中移除所选历史记录，且无法撤销。"
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
@@ -4280,7 +4458,7 @@ msgstr "此引擎当前仅使用“词典纠正”功能。"
 msgid "Corrections only"
 msgstr "仅修正"
 
-#: crates/typewhisper/src/pages/dictionary.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/plugin_settings.rs
 msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
 msgstr "默认关闭，因为词典词条可能导致此引擎跳过部分听写内容。转录后的词典修正在任何情况下都会生效。"
 
@@ -4516,9 +4694,10 @@ msgstr "默认引擎"
 msgid "Download"
 msgstr "下载"
 
-#: crates/typewhisper/src/pages/engine.rs
-msgid "Loading"
-msgstr "加载中"
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent}%"
 
 #: crates/typewhisper/src/pages/file_engine.rs
 msgid "Use the spoken language of Dictation"
@@ -4725,7 +4904,7 @@ msgstr "设置"
 msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
 msgstr "系统没有可用于翻译的区域设置，因此文本仍为英文。请安装 UTF-8 区域设置（例如 en_US.UTF-8），然后重启 TypeWhisper。"
 
-#: crates/typewhisper/src/pages/history.rs
+#: crates/typewhisper/src/pages/history.rs crates/typewhisper/src/pages/recovery.rs
 msgid "Open History"
 msgstr "打开历史记录"
 
@@ -4825,11 +5004,6 @@ msgstr "正在安装…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "正在等待身份验证…"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent}%"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"
@@ -5445,6 +5619,11 @@ msgstr "没有可恢复的录音"
 msgid "Recovery recording is disabled"
 msgstr "恢复录音已停用"
 
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recording from {date}"
+msgstr "{date} 的录音"
+
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Recent successful dictation"
 msgstr "最近成功的听写"
@@ -5511,10 +5690,6 @@ msgstr "动态占位符"
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "Click to insert a placeholder:"
 msgstr "点击插入占位符："
-
-#: crates/typewhisper/src/pages/snippets.rs
-msgid "Date"
-msgstr "日期"
 
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "Time"
@@ -5737,10 +5912,6 @@ msgid "Month"
 msgstr "月"
 
 #: crates/typewhisper/src/pages/statistics.rs
-msgid "All Time"
-msgstr "全部时间"
-
-#: crates/typewhisper/src/pages/statistics.rs
 msgid "Period"
 msgstr "时间段"
 
@@ -5917,6 +6088,10 @@ msgstr "启用 {workflow}"
 #: crates/typewhisper/src/pages/workflows.rs
 msgid "Edit"
 msgstr "编辑"
+
+#: crates/typewhisper/src/plugin_settings.rs
+msgid "Send Dictionary Terms"
+msgstr "发送词典术语"
 
 #: crates/typewhisper/src/recorder.rs
 msgid "Enter a name."
@@ -6236,6 +6411,30 @@ msgid "Press your hotkey and say something."
 msgstr "按下快捷键，说点什么试试。"
 
 #: crates/typewhisper/src/setup_wizard.rs
+msgid "GPLv3 / OSS"
+msgstr "GPLv3 / OSS"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Commercial license"
+msgstr "商业许可证"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "With a team"
+msgstr "团队使用"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Install and run the GPL version as-is, including personal or internal use."
+msgstr "可直接安装和运行 GPL 版本，包括个人或内部使用。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Non-GPL terms, procurement, support, or proprietary distribution for one person."
+msgstr "面向个人的非 GPL 条款、采购、技术支持或专有分发。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Procurement, support, managed seats, and multi-device rollout."
+msgstr "采购、支持、席位管理和多设备部署。"
+
+#: crates/typewhisper/src/setup_wizard.rs
 msgid "Speak naturally"
 msgstr "自然说话"
 
@@ -6250,6 +6449,10 @@ msgstr "即时输入"
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Your words appear as text right away."
 msgstr "说完即刻转换为文字。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose the scenario closest to you. You can change it when you run the setup again."
+msgstr "选择最贴近你的场景。再次运行设置时可以更改。"
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "GNOME Shell Extension"

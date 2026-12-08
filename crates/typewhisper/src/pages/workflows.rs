@@ -139,10 +139,11 @@ impl WorkflowsPage {
     fn row(&self, view: &RowView) -> adw::ActionRow {
         let row = adw::ActionRow::builder()
             .title(&view.name)
-            .subtitle(&view.subtitle)
             .use_markup(false)
             .activatable(true)
             .build();
+        // Plain text once built, see `super::row`.
+        row.set_subtitle(&view.subtitle);
         row.add_prefix(&gtk::Image::from_icon_name(view.icon));
         let switch = gtk::Switch::builder()
             .active(view.enabled)

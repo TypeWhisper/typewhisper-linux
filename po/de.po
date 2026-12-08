@@ -1325,6 +1325,18 @@ msgstr "Diagnoseprotokoll exportiert nach {file}"
 msgid "The diagnostic log could not be exported: {error}"
 msgstr "Das Diagnoseprotokoll konnte nicht exportiert werden: {error}"
 
+#: crates/typewhisper/src/app/usage.rs
+msgid "Dictation Recovery"
+msgstr "Diktat-Wiederherstellung"
+
+#: crates/typewhisper/src/app/usage.rs
+msgid "Recovered recording"
+msgstr "Wiederhergestellte Aufnahme"
+
+#: crates/typewhisper/src/app/usage.rs crates/typewhisper/src/pages/recovery.rs
+msgid "Saved to History"
+msgstr "Im Verlauf gespeichert"
+
 #. Leave {error} as it is.
 #: crates/typewhisper/src/app/usage.rs
 msgid "The transcription could not be saved to History: {error}"
@@ -2217,7 +2229,7 @@ msgstr "Tastenkürzel"
 msgid "Plugins"
 msgstr "Plugins"
 
-#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/status_menu.rs
+#: crates/typewhisper/src/backup_dialog.rs crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/history.rs crates/typewhisper/src/pages/recovery.rs crates/typewhisper/src/status_menu.rs
 msgid "History"
 msgstr "Verlauf"
 
@@ -2515,13 +2527,85 @@ msgstr "Klartext (.txt)"
 msgid "JSON (.json)"
 msgstr "JSON (.json)"
 
+#: crates/typewhisper/src/history_list.rs
+msgid "All History"
+msgstr "Gesamter Verlauf"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "With Audio"
+msgstr "Mit Audio"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Last 7 Days"
+msgstr "Letzte 7 Tage"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Last 30 Days"
+msgstr "Letzte 30 Tage"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Last 90 Days"
+msgstr "Letzte 90 Tage"
+
+#: crates/typewhisper/src/history_list.rs crates/typewhisper/src/pages/statistics.rs
+msgid "All Time"
+msgstr "Gesamter Zeitraum"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Newest First"
+msgstr "Neueste zuerst"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Oldest First"
+msgstr "Älteste zuerst"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Duration"
+msgstr "Dauer"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "App Name"
+msgstr "App-Name"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Today"
+msgstr "Heute"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Yesterday"
+msgstr "Gestern"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "This Week"
+msgstr "Diese Woche"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "This Month"
+msgstr "Dieser Monat"
+
+#: crates/typewhisper/src/history_list.rs
+msgid "Older"
+msgstr "Älter"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Final"
+msgstr "Final"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Original"
+msgstr "Original"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Changes"
+msgstr "Änderungen"
+
 #: crates/typewhisper/src/history_window.rs
 msgid "Search History"
 msgstr "Verlauf durchsuchen"
 
 #: crates/typewhisper/src/history_window.rs
-msgid "Audio available"
-msgstr "Audio verfügbar"
+msgid "Smart Mailboxes"
+msgstr "Intelligente Postfächer"
 
 #: crates/typewhisper/src/history_window.rs
 msgid "No History Yet"
@@ -2530,6 +2614,18 @@ msgstr "Noch kein Verlauf"
 #: crates/typewhisper/src/history_window.rs
 msgid "Your saved transcriptions will appear here."
 msgstr "Deine gespeicherten Transkriptionen erscheinen hier."
+
+#: crates/typewhisper/src/history_window.rs
+msgid "No Audio Saved"
+msgstr "Kein Audio gespeichert"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Turn on “Save audio with transcriptions” in History & Sync to listen to new dictations again."
+msgstr "Schalte „Audio mit Transkriptionen speichern“ unter „Verlauf & Sync“ ein, um neue Diktate später anzuhören."
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Clear Filters"
+msgstr "Filter löschen"
 
 #: crates/typewhisper/src/history_window.rs
 msgid "No Results"
@@ -2543,9 +2639,37 @@ msgstr "Keine Verlaufseinträge entsprechen der aktuellen Suche und den Filtern.
 msgid "Export as…"
 msgstr "Exportieren als …"
 
+#: crates/typewhisper/src/history_window.rs
+msgid "Filter"
+msgstr "Filter"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Filter History"
+msgstr "Verlauf filtern"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Sort History"
+msgstr "Verlauf sortieren"
+
 #: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/recorder.rs
 msgid "Play"
 msgstr "Abspielen"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Text Version"
+msgstr "Textversion"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/engine.rs
+msgid "Loading"
+msgstr "Wird geladen"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Changes Unavailable"
+msgstr "Änderungen nicht verfügbar"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "This entry is too long to compare word by word. Use Final or Original to read the full text."
+msgstr "Dieser Eintrag ist zu lang für einen wortweisen Vergleich. Verwende „Final“ oder „Original“, um den vollständigen Text zu lesen."
 
 #: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/general.rs crates/typewhisper/src/status_menu.rs
 msgid "Language"
@@ -2575,10 +2699,57 @@ msgstr "Eintrag auswählen"
 msgid "Choose an entry to read and edit its text or inspect its details."
 msgstr "Wähle einen Eintrag aus, um seinen Text zu lesen und zu bearbeiten oder seine Details anzusehen."
 
+#: crates/typewhisper/src/history_window.rs
+msgid "Copy, export, or delete the selected entries."
+msgstr "Kopiere, exportiere oder lösche die ausgewählten Einträge."
+
+#. Leave {count} and {group} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "{group}, {count} entry"
+msgid_plural "{group}, {count} entries"
+msgstr[0] "{group}, {count} Eintrag"
+msgstr[1] "{group}, {count} Einträge"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "Audio available"
+msgstr "Audio verfügbar"
+
 #. Leave {id} as it is.
 #: crates/typewhisper/src/history_window.rs
 msgid "No History entry has the ID {id}."
 msgstr "Kein Verlaufseintrag hat die ID {id}."
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "{count} entry"
+msgid_plural "{count} entries"
+msgstr[0] "{count} Eintrag"
+msgstr[1] "{count} Einträge"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "All Apps"
+msgstr "Alle Apps"
+
+#: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/snippets.rs
+msgid "Date"
+msgstr "Datum"
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "{count} Entry Selected"
+msgid_plural "{count} Entries Selected"
+msgstr[0] "{count} Eintrag ausgewählt"
+msgstr[1] "{count} Einträge ausgewählt"
+
+#. Leave {word} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "(Removed: {word})"
+msgstr "(Entfernt: {word})"
+
+#. Leave {word} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "(Added: {word})"
+msgstr "(Hinzugefügt: {word})"
 
 #: crates/typewhisper/src/history_window.rs
 msgid "Save Changes?"
@@ -2595,6 +2766,17 @@ msgstr "Eintrag löschen?"
 #: crates/typewhisper/src/history_window.rs
 msgid "This cannot be undone."
 msgstr "Dies kann nicht rückgängig gemacht werden."
+
+#. Leave {count} as it is.
+#: crates/typewhisper/src/history_window.rs
+msgid "Delete {count} Entry?"
+msgid_plural "Delete {count} Entries?"
+msgstr[0] "{count} Eintrag löschen?"
+msgstr[1] "{count} Einträge löschen?"
+
+#: crates/typewhisper/src/history_window.rs
+msgid "This removes the selected history from this computer. This cannot be undone."
+msgstr "Dadurch wird der ausgewählte Verlauf von diesem Computer entfernt. Dies kann nicht rückgängig gemacht werden."
 
 #. Leave {error} as it is.
 #: crates/typewhisper/src/history_window.rs crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/pages/snippets.rs
@@ -4284,7 +4466,7 @@ msgstr "Diese Engine nutzt derzeit nur Wörterbuchkorrekturen."
 msgid "Corrections only"
 msgstr "Nur Korrekturen"
 
-#: crates/typewhisper/src/pages/dictionary.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/plugin_settings.rs
 msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
 msgstr "Standardmäßig aus, weil diese Engine mit Wörterbuchbegriffen Teile eines Diktats auslassen kann. Wörterbuchkorrekturen nach der Transkription gelten in jedem Fall."
 
@@ -4520,9 +4702,10 @@ msgstr "Standard-Engine"
 msgid "Download"
 msgstr "Herunterladen"
 
-#: crates/typewhisper/src/pages/engine.rs
-msgid "Loading"
-msgstr "Wird geladen"
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent} %"
 
 #: crates/typewhisper/src/pages/file_engine.rs
 msgid "Use the spoken language of Dictation"
@@ -4729,7 +4912,7 @@ msgstr "Einrichtung"
 msgid "The texts stay in English: the system has no locale that allows translations. Install a UTF-8 locale, such as en_US.UTF-8, and restart TypeWhisper."
 msgstr "Die Texte bleiben englisch: Das System hat keine Locale, die Übersetzungen erlaubt. Installiere eine UTF-8-Locale wie en_US.UTF-8 und starte TypeWhisper neu."
 
-#: crates/typewhisper/src/pages/history.rs
+#: crates/typewhisper/src/pages/history.rs crates/typewhisper/src/pages/recovery.rs
 msgid "Open History"
 msgstr "Verlauf öffnen"
 
@@ -4829,11 +5012,6 @@ msgstr "Wird installiert …"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "Warte auf Authentifizierung …"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent} %"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"
@@ -5449,6 +5627,11 @@ msgstr "Keine Aufnahme zur Wiederherstellung"
 msgid "Recovery recording is disabled"
 msgstr "Wiederherstellungsaufnahme ist deaktiviert"
 
+#. Leave {date} as it is.
+#: crates/typewhisper/src/pages/recovery.rs
+msgid "Recording from {date}"
+msgstr "Aufnahme vom {date}"
+
 #: crates/typewhisper/src/pages/recovery.rs
 msgid "Recent successful dictation"
 msgstr "Kürzlich erfolgreiches Diktat"
@@ -5515,10 +5698,6 @@ msgstr "Dynamische Platzhalter"
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "Click to insert a placeholder:"
 msgstr "Klicke, um einen Platzhalter einzufügen:"
-
-#: crates/typewhisper/src/pages/snippets.rs
-msgid "Date"
-msgstr "Datum"
 
 #: crates/typewhisper/src/pages/snippets.rs
 msgid "Time"
@@ -5741,10 +5920,6 @@ msgid "Month"
 msgstr "Monat"
 
 #: crates/typewhisper/src/pages/statistics.rs
-msgid "All Time"
-msgstr "Gesamter Zeitraum"
-
-#: crates/typewhisper/src/pages/statistics.rs
 msgid "Period"
 msgstr "Zeitraum"
 
@@ -5921,6 +6096,10 @@ msgstr "{workflow} aktivieren"
 #: crates/typewhisper/src/pages/workflows.rs
 msgid "Edit"
 msgstr "Bearbeiten"
+
+#: crates/typewhisper/src/plugin_settings.rs
+msgid "Send Dictionary Terms"
+msgstr "Wörterbuchbegriffe senden"
 
 #: crates/typewhisper/src/recorder.rs
 msgid "Enter a name."
@@ -6240,6 +6419,30 @@ msgid "Press your hotkey and say something."
 msgstr "Drücke dein Tastenkürzel und sag etwas."
 
 #: crates/typewhisper/src/setup_wizard.rs
+msgid "GPLv3 / OSS"
+msgstr "GPLv3 / OSS"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Commercial license"
+msgstr "Kommerzielle Lizenz"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "With a team"
+msgstr "Mit Team"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Install and run the GPL version as-is, including personal or internal use."
+msgstr "Installiere und nutze die GPL-Version unverändert, auch privat oder intern."
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Non-GPL terms, procurement, support, or proprietary distribution for one person."
+msgstr "Nicht-GPL-Bedingungen, Beschaffung, Support oder proprietäre Weiterverteilung für eine Person."
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Procurement, support, managed seats, and multi-device rollout."
+msgstr "Beschaffung, Support, verwaltete Plätze und Rollout auf mehreren Geräten."
+
+#: crates/typewhisper/src/setup_wizard.rs
 msgid "Speak naturally"
 msgstr "Natürlich sprechen"
 
@@ -6254,6 +6457,10 @@ msgstr "Sofort schreiben"
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Your words appear as text right away."
 msgstr "Deine Worte erscheinen direkt als Text."
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose the scenario closest to you. You can change it when you run the setup again."
+msgstr "Wähle den Fall, der dir am nächsten kommt. Du kannst ihn ändern, wenn du die Einrichtung erneut startest."
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "GNOME Shell Extension"

@@ -15,7 +15,7 @@ use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::settings;
 
-use super::{App, LEVEL_INTERVAL, Phase};
+use super::{App, LEVEL_INTERVAL, Phase, workflows};
 use crate::APP_ID;
 use crate::indicator::{
     self, Content, Details, Layout, LiveLook, Placement, Style, TargetApp, Visibility,
@@ -884,9 +884,9 @@ fn show(app: &App, overlay: bool) {
     send_live(app);
 }
 
-/// What the content of the sides names: the model, and the app the text goes
-/// to; in the preview, also a workflow and TypeWhisper as the app, as on
-/// macOS.
+/// What the content of the sides names: the model, the workflow of the
+/// dictation and the app the text goes to; in the preview, a workflow and
+/// TypeWhisper as the app, as on macOS.
 fn details(app: &App) -> Details {
     let appearance = app.appearance.borrow();
     let preview = appearance.preview.is_some();
@@ -911,10 +911,23 @@ fn details(app: &App) -> Details {
     }
     Details {
         model,
-        // Workflows come in a later version; until then none runs.
-        workflow: String::new(),
+        workflow: workflow_name(app),
         app: appearance.target.clone(),
     }
+}
+
+/// The name of the workflow the dictation runs, as `/v1/dictation/status`
+/// names it; none between dictations, as on macOS. The sides show only
+/// while a dictation records, and the layout goes out when it begins.
+fn workflow_name(app: &App) -> String {
+    let state = app.state.borrow();
+    if state.phase == Phase::Idle {
+        return String::new();
+    }
+    let workflows = app.workflows.borrow();
+    workflows::for_dictation(&workflows, &state.destination)
+        .map(|workflow| workflow.name.clone())
+        .unwrap_or_default()
 }
 
 /// Hands the layout and its details to the extension and the overlay.

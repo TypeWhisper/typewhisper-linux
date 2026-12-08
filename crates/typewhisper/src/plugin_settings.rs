@@ -10,8 +10,8 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::glib;
 use serde_json::{Map, Value};
-use tw_platform::i18n::tr;
-use tw_plugin_protocol::{Setting, SettingKind, SettingOption};
+use tw_platform::i18n::{n_, tr};
+use tw_plugin_protocol::{Manifest, Setting, SettingKind, SettingOption, TermsSupport};
 
 /// A text is saved this long after the last key, so that the plugin gets
 /// it once and not for every key.
@@ -21,15 +21,55 @@ const TYPING_PAUSE: Duration = Duration::from_millis(800);
 /// cleared it.
 type Changed = Rc<dyn Fn(&str, Value)>;
 
+/// Reads the saved value of a setting.
+type Saved = Rc<dyn Fn(&str) -> Option<Value>>;
+
+/// The settings for the plugin's page: those of its manifest, and the
+/// switch that sends the dictionary terms when the manifest names one but
+/// does not list it, as Groq's does. macOS shows that switch on the
+/// plugin's page too; Dictionary shows it as well. Off until the user turns
+/// it on, as there.
+pub fn shown(manifest: &Manifest) -> Vec<Setting> {
+    let mut settings = manifest.settings();
+    let terms = manifest
+        .dictionary_terms
+        .as_ref()
+        .filter(|terms| terms.support == TermsSupport::Setting)
+        .and_then(|terms| terms.setting.as_ref());
+    if let Some(key) = terms
+        && !key.contains('.')
+        && !settings.iter().any(|setting| setting.key == *key)
+    {
+        settings.push(Setting {
+            key: key.clone(),
+            title: n_("Send Dictionary Terms").to_owned(),
+            description: Some(
+                n_(
+                    "Off by default because dictionary terms can make this engine skip \
+                    parts of a dictation. Dictionary corrections after transcription \
+                    apply either way.",
+                )
+                .to_owned(),
+            ),
+            kind: SettingKind::Switch { default: false },
+        });
+    }
+    settings
+}
+
 /// The groups for `settings`, filled with the saved `values`. A text with
 /// several lines gets a group of its own, with the setting's title and
 /// description above the field; the other settings share one group, in rows.
+/// A switch shows the `saved` value again each time it shows, as Dictionary
+/// also changes the one for the terms.
 pub fn groups(
     settings: &[Setting],
     values: &Map<String, Value>,
     changed: impl Fn(&str, Value) + 'static,
+    saved: impl Fn(&str) -> Option<Value> + 'static,
 ) -> Vec<adw::PreferencesGroup> {
     let changed: Changed = Rc::new(changed);
+    let read: Saved = Rc::new(saved);
     let mut groups = Vec::new();
     let mut rows: Option<adw::PreferencesGroup> = None;
     for setting in settings {
@@ -53,7 +93,7 @@ pub fn groups(
             }
             SettingKind::Switch { default } => {
                 let on = saved.and_then(Value::as_bool).unwrap_or(*default);
-                switch_row(setting, on, &changed).upcast()
+                switch_row(setting, on, *default, &changed, &read).upcast()
             }
             SettingKind::Choice { options, default } => {
                 let index = chosen(options, saved.and_then(Value::as_str), default.as_deref());
@@ -71,7 +111,13 @@ pub fn groups(
 }
 
 /// A switch, saved as soon as the user flips it.
-fn switch_row(setting: &Setting, on: bool, changed: &Changed) -> adw::SwitchRow {
+fn switch_row(
+    setting: &Setting,
+    on: bool,
+    default: bool,
+    changed: &Changed,
+    read: &Saved,
+) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
         .title(tr(&setting.title))
         .active(on)
@@ -79,6 +125,14 @@ fn switch_row(setting: &Setting, on: bool, changed: &Changed) -> adw::SwitchRow 
     if let Some(description) = &setting.description {
         row.set_subtitle(&tr(description));
     }
+    let key = setting.key.clone();
+    let read = Rc::clone(read);
+    row.connect_map(move |row| {
+        let on = read(&key).and_then(|v| v.as_bool()).unwrap_or(default);
+        if row.is_active() != on {
+            row.set_active(on);
+        }
+    });
     let key = setting.key.clone();
     let changed = Rc::clone(changed);
     row.connect_active_notify(move |row| changed(&key, Value::Bool(row.is_active())));
@@ -276,6 +330,44 @@ fn entry_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_offers_the_switch_for_the_terms_that_the_manifest_names() {
+        let manifest = |extra: serde_json::Value| -> Manifest {
+            let mut manifest = serde_json::json!({
+                "id": "com.typewhisper.groq", "name": "Groq", "version": "0.1.1",
+                "protocolVersion": 1, "minHostVersion": "0.1.0", "executable": "bin/x",
+                "categories": ["transcription"], "locality": "cloud", "architectures": ["x64"],
+            });
+            manifest
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(manifest).unwrap()
+        };
+        let groq = manifest(serde_json::json!({
+            "dictionaryTerms": {"support": "setting", "setting": "sendDictionaryTerms"}
+        }));
+        let settings = shown(&groq);
+        assert_eq!(settings.len(), 1);
+        assert_eq!(settings[0].key, "sendDictionaryTerms");
+        assert_eq!(settings[0].title, "Send Dictionary Terms");
+        assert_eq!(settings[0].kind, SettingKind::Switch { default: false });
+        // A manifest that lists the switch keeps its own.
+        let listed = manifest(serde_json::json!({
+            "dictionaryTerms": {"support": "setting", "setting": "terms"},
+            "settings": [{"key": "terms", "type": "switch", "default": true, "title": "Terms"}]
+        }));
+        assert_eq!(shown(&listed), listed.settings());
+        for terms in [
+            serde_json::json!({"support": "supported"}),
+            serde_json::json!({"support": "setting"}),
+            serde_json::json!({"support": "setting", "setting": "a.b"}),
+        ] {
+            let other = manifest(serde_json::json!({ "dictionaryTerms": terms }));
+            assert!(shown(&other).is_empty());
+        }
+    }
 
     #[test]
     fn shows_the_saved_option_else_the_default_else_the_first() {

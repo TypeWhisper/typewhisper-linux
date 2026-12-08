@@ -135,9 +135,10 @@ impl TerminalApps {
             let (name, icon) = describe(app_id);
             let row = adw::ActionRow::builder()
                 .title(name.as_deref().unwrap_or(app_id))
-                .subtitle(if name.is_some() { app_id.as_str() } else { "" })
                 .use_markup(false)
                 .build();
+            // Plain text once built, see `pages::row`.
+            row.set_subtitle(if name.is_some() { app_id.as_str() } else { "" });
             row.add_prefix(&app_icon(icon.as_ref()));
             let remove = gtk::Button::builder()
                 .icon_name("list-remove-symbolic")
@@ -176,9 +177,10 @@ impl TerminalApps {
         for (app_id, name, icon) in installed_apps() {
             let row = adw::ActionRow::builder()
                 .title(&name)
-                .subtitle(&app_id)
                 .use_markup(false)
                 .build();
+            // Plain text once built, see `pages::row`.
+            row.set_subtitle(&app_id);
             row.add_prefix(&app_icon(icon.as_ref()));
             let check = gtk::CheckButton::builder()
                 .active(self.contains(&app_id))

@@ -1879,6 +1879,35 @@ mod tests {
     }
 
     #[test]
+    fn a_recovered_dictation_goes_to_a_backup_as_the_mac_writes_it() {
+        let mut record = Record::new(
+            Timestamp::parse("2026-12-08T09:30:00Z").unwrap(),
+            "five dollars",
+            "$5",
+            "com.typewhisper.parakeet",
+        );
+        record.app_name = Some("Dictation Recovery".into());
+        record.app_bundle_identifier = Some("com.typewhisper.TypeWhisper".into());
+        record.duration_seconds = 3.0;
+        record.extra.insert(
+            "pipelineSteps".into(),
+            serde_json::json!(["Recovered recording"]),
+        );
+        let entry = HistoryEntry::from_record(&record);
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["rawText"], "five dollars");
+        assert_eq!(json["finalText"], "$5");
+        assert_eq!(json["appBundleIdentifier"], "com.typewhisper.TypeWhisper");
+        assert_eq!(
+            json["pipelineSteps"],
+            serde_json::json!(["Recovered recording"])
+        );
+        let back = entry.to_record().unwrap();
+        assert_eq!(back.extra, record.extra);
+        assert!(back.was_post_processed());
+    }
+
+    #[test]
     fn skips_history_that_is_there_or_too_old() {
         let backup = mac();
         let mut there = backup.history[0].to_record().unwrap();

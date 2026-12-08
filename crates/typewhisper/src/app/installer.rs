@@ -17,7 +17,7 @@
 //! refused meanwhile with a toast, see [`admit`].
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -832,17 +832,17 @@ pub(super) fn after_search(app: &Rc<App>) {
                     record_failure(app, &name, Problem::Disk);
                 }
             }
-            Change::Remove { id, name, .. } => match result {
+            Change::Remove { id, name, dir, .. } => match result {
                 Ok(left) => finish_removal(app, id, name, left, false),
                 Err(error) => {
                     app.installer.borrow_mut().end(&id);
-                    uninstall_failed(
-                        app,
-                        &tr_with(
-                            "{plugin} could not be uninstalled: {error}",
-                            &[("plugin", &name), ("error", &error)],
-                        ),
+                    let text = tr_with(
+                        "{plugin} could not be uninstalled: {error}",
+                        &[("plugin", &name), ("error", &error)],
                     );
+                    app.notice(&text);
+                    let entry = without_folders(&text, &dir, &glib::home_dir());
+                    support::record_error(app, &entry, Category::Plugin);
                 }
             },
             Change::Cleanup { id, name, .. } => {
@@ -1132,6 +1132,23 @@ pub(super) fn uninstall_failed(app: &App, text: &str) {
     support::record_error(app, text, Category::Plugin);
 }
 
+/// The Error Log's entry for `text`, a plugin's failed removal, with the
+/// plugin's folder `dir` by its name and other folders in `home` from `~`:
+/// the support report shows no folders, as for a file that File
+/// Transcription could not transcribe. A rare error names the folder, such
+/// as one that is not in the plugin folder.
+fn without_folders(text: &str, dir: &Path, home: &Path) -> String {
+    let mut entry = text.to_owned();
+    if let Some(name) = dir.file_name() {
+        entry = entry.replace(&*dir.to_string_lossy(), &name.to_string_lossy());
+    }
+    let home = home.to_string_lossy();
+    if home.len() > 1 {
+        entry = entry.replace(&*home, "~");
+    }
+    entry
+}
+
 /// Shows the downloads and removals on Discover Plugins and the plugins'
 /// pages.
 pub(super) fn show(app: &App) {
@@ -1141,6 +1158,41 @@ pub(super) fn show(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_error_log_names_no_folder_of_a_failed_removal() {
+        let home = Path::new("/home/someone");
+        let dir = Path::new("/home/someone/.local/share/typewhisper/plugins/groq");
+        assert_eq!(
+            without_folders(
+                "Groq could not be uninstalled: /home/someone/.local/share/typewhisper/plugins/groq is not in the plugin folder",
+                dir,
+                home,
+            ),
+            "Groq could not be uninstalled: groq is not in the plugin folder"
+        );
+        assert_eq!(
+            without_folders(
+                "Groq could not be uninstalled: /home/someone/.local/share/typewhisper/plugins/.staging is not a folder",
+                dir,
+                home,
+            ),
+            "Groq could not be uninstalled: ~/.local/share/typewhisper/plugins/.staging is not a folder"
+        );
+        assert_eq!(
+            without_folders(
+                "Groq could not be uninstalled: Permission denied (os error 13)",
+                dir,
+                home
+            ),
+            "Groq could not be uninstalled: Permission denied (os error 13)"
+        );
+        // A home of "/" would replace every slash.
+        assert_eq!(
+            without_folders("a /b/c d", Path::new("/x"), Path::new("/")),
+            "a /b/c d"
+        );
+    }
 
     #[test]
     fn every_change_names_its_plugin() {

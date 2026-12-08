@@ -161,7 +161,8 @@ thread_local! {
     /// no window.
     static IN_BACKGROUND: Cell<bool> = const { Cell::new(false) };
     /// Set at a first start until the first activation, which then opens
-    /// the setup wizard instead of the settings.
+    /// the setup wizard instead of the settings, and while that start waits
+    /// for the app to be ready, see `setup::activated`.
     static SETUP_DUE: RefCell<Option<Weak<App>>> = const { RefCell::new(None) };
     /// Set when a start opened a window of its own, History or the setup
     /// wizard, until the first activation, which then leaves the settings
@@ -407,6 +408,8 @@ struct Recording {
     destination: workflows::Destination,
     /// Its stream, for a model that takes the audio while the user speaks.
     live: Option<live::Live>,
+    /// The microphone gain it applies, which follows the settings.
+    gain: microphone::DictationGain,
 }
 
 /// What a dictation asks of the engine, and the languages of the text it
@@ -1086,7 +1089,7 @@ pub fn activate(application: &adw::Application) {
     }
     // At the first start the wizard opens first, as on macOS.
     if let Some(app) = SETUP_DUE.take().and_then(|app| app.upgrade()) {
-        setup::resume(&app);
+        setup::activated(&app);
         return;
     }
     // The start opened History or the setup wizard, which the settings
@@ -1432,9 +1435,7 @@ impl App {
             return;
         };
         if speaker.is::<gtk::Window>() {
-            speaker
-                .upcast_ref::<gtk::Widget>()
-                .announce(&message, urgency.priority());
+            announce::say(speaker, &message, urgency.priority());
             return;
         }
         let burst = self.state.borrow().announcement_burst.clone();
@@ -1442,7 +1443,7 @@ impl App {
             let speaker = speaker.clone().upcast::<gtk::Widget>();
             glib::timeout_add_local_once(announce::BURST, move || {
                 if let Some((message, urgency)) = burst.take() {
-                    speaker.announce(&message, urgency.priority());
+                    announce::say(&speaker, &message, urgency.priority());
                 }
             });
         }
@@ -2338,7 +2339,8 @@ impl App {
             has_last_transcription: state.last_transcription.is_some(),
             hotkeys_paused: hotkeys.is_paused(),
             can_pause: state.connection.is_some()
-                && hotkeys.can_pause(state.phase == Phase::Recording),
+                && hotkeys.can_pause(state.phase == Phase::Recording)
+                && !workflow_hotkeys::bind_waits(),
         }
     }
 
@@ -2375,6 +2377,7 @@ impl App {
     /// click in a menu or on the tray icon and lets the window take the
     /// focus, which Wayland refuses an app in the background otherwise.
     fn present(&self, page: Option<&str>, token: Option<String>) {
+        setup::window_opened(self);
         if let Some(page) = page {
             discover::forget_pending_page(self);
             self.ui.window.show(page);
@@ -2541,7 +2544,8 @@ fn toggle_pause(app: &Rc<App>) {
     let recording = app.state.borrow().phase == Phase::Recording;
     let (paused, list) = {
         let hotkeys = app.hotkeys.borrow();
-        if !hotkeys.can_pause(recording) {
+        // A bind that waits would end the pause.
+        if !hotkeys.can_pause(recording) || workflow_hotkeys::bind_waits() {
             return;
         }
         (hotkeys.is_paused(), hotkeys.resume_list())
@@ -3356,14 +3360,21 @@ fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::Preferenc
 fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::PreferencesGroup> {
     let id = plugin.manifest.id.clone();
     let values = app.settings.borrow().plugin_values(&id);
+    let weak = Rc::downgrade(app);
+    let read = id.clone();
     plugin_settings::groups(
-        &plugin.manifest.settings(),
+        &plugin_settings::shown(&plugin.manifest),
         &values,
         glib::clone!(
             #[weak]
             app,
             move |key: &str, value: Value| save_plugin_setting(&app, &id, key, value)
         ),
+        move |key: &str| {
+            let app = weak.upgrade()?;
+            let values = app.settings.borrow().plugin_values(&read);
+            values.get(key).cloned()
+        },
     )
 }
 
@@ -3576,6 +3587,16 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
     let Some(connection) = app.state.borrow().connection.clone() else {
         return;
     };
+    // A bind that waits goes first, as one that runs does.
+    if app.hotkeys.borrow().is_binding()
+        || workflow_hotkeys::bind_waits()
+        || app.rebind_would_cut_recording()
+    {
+        return;
+    }
+    workflow_hotkeys::binding().await;
+    // A recording or another bind may have begun meanwhile. From here on
+    // nothing waits until the session that runs is closed.
     if app.hotkeys.borrow().is_binding() || app.rebind_would_cut_recording() {
         return;
     }
@@ -4598,16 +4619,16 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
     // The test does not run while a dictation records.
     microphone::stop_test(app);
     let source = microphone::source(app);
-    let gain = microphone::gain(app);
+    let gain = microphone::dictation_gain(app, &destination);
     let cue = feedback::start_cue(app);
     let mut live = live::Live::start(app, &state);
     let (tap, phases, watched) = recording_tap(app, cue);
     let tap = live::with_feed(live.as_ref(), tap);
     // The microphone kept open between dictations, with the last half
     // second before the hotkey, or a stream of its own.
-    let started = match preroll::record(app, &source, gain.clone(), tap) {
+    let started = match preroll::record(app, &source, gain.shared(), tap) {
         Ok(recorder) => Ok(recorder),
-        Err(tap) => Recorder::start_with(source.as_deref(), gain, tap),
+        Err(tap) => Recorder::start_with(source.as_deref(), gain.shared(), tap),
     };
     match started {
         Ok(recorder) => {
@@ -4662,6 +4683,7 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
                 ),
                 destination,
                 live,
+                gain,
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from
@@ -4964,6 +4986,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                     &app,
                     usage::Dictated {
                         text: text.clone(),
+                        raw: raw.clone(),
                         language,
                         seconds,
                         audio,
@@ -5734,14 +5757,14 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     if !app.can_transcribe_recovery() {
         return;
     }
-    let kind = app
+    let found = app
         .state
         .borrow()
         .recordings
         .iter()
         .find(|r| r.path == path)
-        .map(|r| r.kind);
-    let Some(kind) = kind else {
+        .map(|r| (r.kind, r.time));
+    let Some((kind, recorded_at)) = found else {
         return;
     };
     let source = app.source();
@@ -5760,6 +5783,8 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     glib::spawn_future_local(async move {
         // An unloaded model loads again first.
         let plugin = plugin_for_dictation(&app, None, false).await;
+        let origin = usage::Origin::recovered(app.engine().as_ref(), app.current_model().as_ref());
+        let chosen_language = options.language.clone();
         let processing = text_processing::options(&app);
         let file = path.clone();
         let translate = options.translate;
@@ -5774,6 +5799,12 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        // How long it is, and the recording itself while History keeps
+        // recordings.
+        let recorded = samples.as_ref().ok().map(|samples| {
+            let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
+            (seconds, usage::keeps_audio(&app).then(|| samples.clone()))
+        });
         // The managed settings may have changed while the model loaded or
         // the file was read. As for a dictation, they are checked right
         // before the audio goes to the engine, once it is read.
@@ -5824,27 +5855,43 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                     app: &app,
                     previewed: &[],
                 };
-                Ok(postprocessing::apply_vocabulary(&text, &origin, steps).await)
+                let processed = postprocessing::apply_vocabulary(&text, &origin, steps).await;
+                // The engine's text stays as the original, as for a dictation.
+                Ok((processed, text, detected))
             }
-            other => other.map(|(text, _)| text),
+            other => other.map(|(text, detected)| (text.clone(), text, detected)),
         };
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
-        app.state.borrow_mut().recovering = None;
-        app.request(Request::DictationEnded(ending));
+        // Recovery stays busy until History has the text, so the recording
+        // cannot be transcribed a second time while its audio is written.
         let error = match transcribed {
-            Ok(text) if !text.trim().is_empty() => {
-                if kind == Kind::Failed {
-                    discard_recoveries(&app, std::slice::from_ref(&path));
-                }
+            Ok((text, raw, detected)) if !text.trim().is_empty() => {
                 review::show(
                     app.ui.window.window.application().as_ref(),
                     &text,
                     ReviewReason::Recovered,
                 );
+                let (seconds, audio) = recorded.unwrap_or_default();
+                let language =
+                    chosen_language.or_else(|| detected.as_deref().and_then(usage::language_code));
+                let dictated = usage::Dictated {
+                    text,
+                    raw: Some(raw),
+                    language,
+                    seconds,
+                    audio,
+                    origin,
+                };
+                let kept = usage::record_recovered(&app, dictated, recorded_at).await;
+                // As on macOS, once History has the text and the recording;
+                // one History could not save stays for another try.
+                if kind == Kind::Failed && kept {
+                    discard_recoveries(&app, std::slice::from_ref(&path));
+                }
                 None
             }
             Ok(_) => Some(tr("No speech detected")),
@@ -5852,6 +5899,8 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             Err(CallError::NeedsKey) => Some(tr("An API key is required for transcription.")),
             Err(CallError::Lost) => Some(tr("The speech model stopped unexpectedly.")),
         };
+        app.state.borrow_mut().recovering = None;
+        app.request(Request::DictationEnded(ending));
         if let Some(error) = error {
             app.notice(&error);
             app.state.borrow_mut().recovery_errors.insert(path, error);

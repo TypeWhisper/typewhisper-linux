@@ -150,6 +150,8 @@ fn apply(app: &Rc<App>) {
     super::language_model::changed(app);
     super::discover::refresh(app);
     general::apply_policy(app);
+    // `SuppressOptionalPrompts` hides Home's hint on commercial terms.
+    super::license::show(app);
     show(app);
 }
 

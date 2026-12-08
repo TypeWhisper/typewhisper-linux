@@ -735,10 +735,7 @@ impl Manifest {
         let terms = self.dictionary_terms.as_ref()?;
         let allowed = match terms.support {
             TermsSupport::Supported => true,
-            TermsSupport::Setting => terms
-                .setting
-                .as_ref()
-                .is_some_and(|name| values.get(name).and_then(Value::as_bool) == Some(true)),
+            TermsSupport::Setting => self.terms_on(values),
             TermsSupport::Unknown => false,
         };
         allowed.then(|| {
@@ -746,6 +743,28 @@ impl Manifest {
                 .max_chars
                 .map_or(host_limit, |max| max.min(host_limit))
         })
+    }
+
+    /// The value of [`DictionaryTerms::setting`], the switch that sends the
+    /// terms: as the user set it, else the `default` of a switch of that
+    /// key in [`Manifest::settings`], as the plugin's page shows it; off
+    /// without either. `values` are the plugin's settings.
+    pub fn terms_on(&self, values: &Map<String, Value>) -> bool {
+        let Some(name) = self
+            .dictionary_terms
+            .as_ref()
+            .and_then(|terms| terms.setting.as_ref())
+        else {
+            return false;
+        };
+        values
+            .get(name)
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| {
+                self.settings().iter().any(|setting| {
+                    setting.key == *name && setting.kind == SettingKind::Switch { default: true }
+                })
+            })
     }
 
     /// The settings the host can show, in their order. Settings of a type
@@ -901,6 +920,17 @@ mod tests {
             manifest(json!({"support": "boosting"})).terms_limit(&on, 600),
             None
         );
+        // A switch in the settings gives the value until the user sets one.
+        let mut listed = setting.clone();
+        listed.settings = vec![json!({
+            "key": "sendDictionaryTerms", "type": "switch", "default": true, "title": "Terms"
+        })];
+        assert!(listed.terms_on(&off));
+        assert_eq!(listed.terms_limit(&off, 600), Some(600));
+        let set_off = Map::from_iter([("sendDictionaryTerms".to_owned(), json!(false))]);
+        assert_eq!(listed.terms_limit(&set_off, 600), None);
+        assert!(!setting.terms_on(&off));
+        assert!(!supported.terms_on(&on));
         let broken = manifest(json!("yes"));
         assert_eq!(broken.dictionary_terms, None);
         assert_eq!(broken.terms_limit(&on, 600), None);

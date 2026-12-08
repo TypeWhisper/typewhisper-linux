@@ -108,11 +108,13 @@ fn xai_code(language: &str) -> &str {
         .map_or(language, |&(_, xai)| xai)
 }
 
-/// The app's code for a language xAI reports.
+/// The app's code for a language xAI reports, also with a region, such as
+/// `nb-NO` or `fil_PH`. Other codes stay as xAI sends them.
 fn app_code(language: &str) -> &str {
+    let base = language.split(['-', '_']).next().unwrap_or(language);
     XAI_CODES
         .iter()
-        .find(|(_, xai)| xai.eq_ignore_ascii_case(language))
+        .find(|(_, xai)| xai.eq_ignore_ascii_case(base))
         .map_or(language, |&(app, _)| app)
 }
 
@@ -244,6 +246,18 @@ mod tests {
         let text = request.text();
         assert!(text.contains("name=\"model\"\r\n\r\ngrok-voice-transcribe-2.0\r\n"));
         assert!(text.contains("name=\"language\"\r\n\r\nde\r\n"));
+    }
+
+    #[test]
+    fn takes_norwegian_and_tagalog_back_also_with_a_region() {
+        assert_eq!(app_code("nb"), "no");
+        assert_eq!(app_code("nb-NO"), "no");
+        assert_eq!(app_code("NB_no"), "no");
+        assert_eq!(app_code("fil-PH"), "tl");
+        assert_eq!(app_code("fil_PH"), "tl");
+        assert_eq!(app_code("en-US"), "en-US");
+        assert_eq!(app_code("nbx"), "nbx");
+        assert_eq!(app_code(""), "");
     }
 
     #[test]

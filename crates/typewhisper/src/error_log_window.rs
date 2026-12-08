@@ -108,11 +108,12 @@ fn entry_row(entry: &Entry) -> adw::ActionRow {
     let when = local_time(&entry.timestamp);
     let row = adw::ActionRow::builder()
         .title(&entry.message)
-        .subtitle(format!("{} · {when}", entry.category.title()))
         .use_markup(false)
         .title_lines(3)
         .title_selectable(true)
         .build();
+    // Plain text once built, see `pages::row`.
+    row.set_subtitle(&format!("{} · {when}", entry.category.title()));
     let icon = gtk::Image::from_icon_name(entry.category.icon());
     icon.add_css_class("error");
     row.add_prefix(&icon);

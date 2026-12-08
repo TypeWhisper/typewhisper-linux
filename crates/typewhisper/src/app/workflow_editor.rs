@@ -1362,14 +1362,9 @@ impl Editor {
         }
 
         let original = &self.original.trigger;
-        let kept = original.kind();
         let mut trigger = match self.trigger_mode().as_str() {
             ALWAYS => always_trigger(original, self.excluded.borrow().clone()),
-            // The same kind as before: what the editor does not show, such
-            // as hotkeys from macOS, stays.
-            MANUAL if kept == Some(TriggerKind::Manual) => original.clone(),
-            // Another kind starts afresh, as macOS writes it.
-            MANUAL => Trigger::manual(),
+            MANUAL => manual_trigger(original),
             _ => automatic_trigger(
                 original,
                 self.apps.borrow().clone(),
@@ -1863,16 +1858,34 @@ fn initial_excluded(trigger: &Trigger) -> Vec<String> {
 }
 
 /// The trigger an Always choice saves with the excluded `apps`, from the
-/// workflow's trigger, `original`. An Always trigger keeps what the editor
-/// does not show, such as hotkeys from macOS and excluded websites. Another
-/// kind starts afresh without exclusions, as macOS writes it.
+/// workflow's trigger, `original`, as macOS writes it: only the exclusions,
+/// without apps, websites or hotkeys, which Always does not use. An Always
+/// trigger keeps the excluded websites, which the editor does not show, and
+/// what its shortcut would do; another kind starts without exclusions.
 fn always_trigger(original: &Trigger, apps: Vec<String>) -> Trigger {
-    let mut trigger = if original.kind() == Some(TriggerKind::Global) {
-        original.clone()
-    } else {
-        Trigger::always(Vec::new())
-    };
-    trigger.excluded_app_bundle_identifiers = apps;
+    let mut trigger = Trigger::always(apps);
+    if original.kind() == Some(TriggerKind::Global) {
+        trigger
+            .excluded_website_patterns
+            .clone_from(&original.excluded_website_patterns);
+        trigger
+            .hotkey_behavior
+            .clone_from(&original.hotkey_behavior);
+    }
+    trigger
+}
+
+/// The trigger a Manual choice saves, from the workflow's trigger,
+/// `original`, as macOS writes it: nothing but the kind, as Manual uses no
+/// apps, websites, exclusions or hotkeys. A Manual trigger keeps what its
+/// shortcut would do.
+fn manual_trigger(original: &Trigger) -> Trigger {
+    let mut trigger = Trigger::manual();
+    if original.kind() == Some(TriggerKind::Manual) {
+        trigger
+            .hotkey_behavior
+            .clone_from(&original.hotkey_behavior);
+    }
     trigger
 }
 
@@ -2144,6 +2157,37 @@ mod tests {
         assert_eq!(initial_excluded(&global), ["org.gnome.Ptyxis"]);
         let kept = always_trigger(&global, initial_excluded(&global));
         assert_eq!(kept, global);
+    }
+
+    #[test]
+    fn manual_and_always_keep_no_fields_they_do_not_use() {
+        // Left over from another kind, such as in a file from macOS.
+        let leftovers = |mut trigger: Trigger| {
+            trigger.app_bundle_identifiers = vec!["org.gnome.TextEditor".to_owned()];
+            trigger.website_patterns = vec!["example.com".to_owned()];
+            trigger.hotkeys = vec![json!({"keyCode": 3, "modifierFlags": 1048576})];
+            trigger.linux_shortcut = true;
+            trigger.set_processes_selected_text(true);
+            trigger
+        };
+        let manual = leftovers(Trigger::manual());
+        let mut expected = Trigger::manual();
+        expected.set_processes_selected_text(true);
+        assert_eq!(manual_trigger(&manual), expected);
+        // From another kind, as macOS writes it.
+        assert_eq!(
+            manual_trigger(&leftovers(Trigger::apps(Vec::new()))),
+            Trigger::manual()
+        );
+
+        let mut global = leftovers(Trigger::always(vec!["org.gnome.Ptyxis".to_owned()]));
+        global.excluded_website_patterns = vec!["mail.example.com".to_owned()];
+        let saved = always_trigger(&global, vec!["org.gnome.Console".to_owned()]);
+        let mut expected = Trigger::always(vec!["org.gnome.Console".to_owned()]);
+        expected.excluded_website_patterns = vec!["mail.example.com".to_owned()];
+        expected.set_processes_selected_text(true);
+        assert_eq!(saved, expected);
+        assert!(!saved.has_shortcut());
     }
 
     #[test]

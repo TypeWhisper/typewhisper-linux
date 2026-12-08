@@ -48,6 +48,7 @@ const KEYS: &[(&str, Kind)] = &[
     ("connected", Kind::Flag),
     ("enabled", Kind::Flag),
     ("extension", Kind::Flag),
+    ("hurried", Kind::Flag),
     ("kwinScript", Kind::Flag),
     ("paused", Kind::Flag),
     ("ready", Kind::Flag),

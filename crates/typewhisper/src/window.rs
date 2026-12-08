@@ -72,7 +72,9 @@ const SECTIONS: &[&[(&str, &str, &str)]] = &[
             n_("Dictionary"),
             "tools-check-spelling-symbolic",
         ),
-        (SNIPPETS, n_("Snippets"), "insert-text-symbolic"),
+        // A stored text, as macOS's `text.badge.plus`; Dictation's
+        // app-aware formatting has `insert-text-symbolic`.
+        (SNIPPETS, n_("Snippets"), "accessories-text-editor-symbolic"),
         (WORKFLOWS, n_("Workflows"), "system-run-symbolic"),
         (PREMIUM, n_("Premium"), "starred-symbolic"),
     ],

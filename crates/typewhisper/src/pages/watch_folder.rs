@@ -277,10 +277,11 @@ impl WatchFolderGroup {
         };
         let row = adw::ActionRow::builder()
             .title(&entry.file_name)
-            .subtitle(format!("{when}\n{detail}"))
             .subtitle_lines(4)
             .use_markup(false)
             .build();
+        // Plain text once built, see `super::row`.
+        row.set_subtitle(&format!("{when}\n{detail}"));
         let (icon, label, css) = if entry.success {
             ("object-select-symbolic", tr("Done"), "success")
         } else {
