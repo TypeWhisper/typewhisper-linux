@@ -548,6 +548,56 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.openrouter",
+      "name": "OpenRouter",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition and language models with OpenRouter",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit OpenRouter",
+        "es": "Reconocimiento de voz en la nube y modelos de lenguaje con OpenRouter",
+        "ja": "OpenRouter によるクラウド音声認識と言語モデル",
+        "zh-Hans": "通过 OpenRouter 提供的云端语音识别和语言模型"
+      },
+      "categories": [
+        "transcription",
+        "llm"
+      ],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/openrouter/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openrouter-v0.1.0/com.typewhisper.openrouter-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "81605305da8e86aa1992f89d2d3947a5981a84c4a4476b47aa736b4ff39b19c9",
+            "size": 1665932
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openrouter-v0.1.0/com.typewhisper.openrouter-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "7d3538e53028b5efe16860e689620bd2a162be9e1d1816d605ead8c460d00980",
+            "size": 1665291
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-openrouter",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
