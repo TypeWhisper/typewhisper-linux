@@ -7,6 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
@@ -34,6 +35,8 @@ thread_local! {
     static BINDS: Cell<u64> = const { Cell::new(0) };
     /// The cleanups that run, which a bind waits for.
     static CLEANUPS: Cell<u32> = const { Cell::new(0) };
+    /// The binds that wait for them, during which no cleanup begins.
+    static WAITING: Cell<u32> = const { Cell::new(0) };
     /// The workflows' hotkeys as Hotkeys and Workflows show them, so that
     /// they are drawn again only when they change.
     static SHOWN: RefCell<Option<Vec<(String, String, Row)>>> = const { RefCell::new(None) };
@@ -93,11 +96,13 @@ pub(super) fn sync(app: &Rc<App>) {
 /// without it; this removes it, see [`kglobalaccel::remove_stale`]. Once
 /// for each list of the workflows' shortcuts, and not while the workflows
 /// could not be read, whose shortcuts would all look stale. Not while the
-/// hotkeys bind either: the sync at the end of the bind cleans up.
+/// hotkeys bind or a bind waits either: the sync at the end of the bind
+/// cleans up.
 fn remove_stale(app: &App) {
     if app.state.borrow().kglobalaccel.is_none()
         || app.workflows_file.borrow().load_error().is_some()
         || app.hotkeys.borrow().is_binding()
+        || WAITING.get() > 0
     {
         return;
     }
@@ -123,7 +128,7 @@ fn remove_stale(app: &App) {
     };
     let binds = BINDS.get();
     CLEANED.set(Some((binds, kept.clone())));
-    let running = Cleanup::begin();
+    let running = Counted::begin(&CLEANUPS);
     glib::spawn_future_local(async move {
         let _running = running;
         let current = || BINDS.get() == binds;
@@ -143,34 +148,36 @@ fn remove_stale(app: &App) {
     });
 }
 
-/// A cleanup that runs, counted in [`CLEANUPS`] until it ends.
-struct Cleanup;
+/// One of [`CLEANUPS`] or [`WAITING`], counted until it is dropped.
+struct Counted(&'static LocalKey<Cell<u32>>);
 
-impl Cleanup {
-    fn begin() -> Self {
-        CLEANUPS.set(CLEANUPS.get() + 1);
-        Cleanup
+impl Counted {
+    fn begin(count: &'static LocalKey<Cell<u32>>) -> Self {
+        count.set(count.get() + 1);
+        Counted(count)
     }
 }
 
-impl Drop for Cleanup {
+impl Drop for Counted {
     fn drop(&mut self) {
-        CLEANUPS.set(CLEANUPS.get().saturating_sub(1));
+        self.0.set(self.0.get().saturating_sub(1));
     }
 }
 
 /// How often a bind looks whether the cleanups ended.
 const CLEANUP_CHECK: Duration = Duration::from_millis(20);
 
-/// A bind begins. The bind may bring back a shortcut that a running cleanup
-/// found stale, so the cleanup stops before its next call to the desktop,
-/// and the bind waits until it has: a removal on its way gets its answer
-/// before the portal binds, which talks to kglobalacceld over another
-/// connection. That is one call at most, which times out. The sync at the
-/// end of the bind cleans up again.
+/// A bind is about to begin. The bind may bring back a shortcut that a
+/// running cleanup found stale, so the cleanup stops before its next call
+/// to the desktop, and the bind waits until it has: a removal on its way
+/// gets its answer before the portal binds, which talks to kglobalacceld
+/// over another connection. That is one call at most, which times out. No
+/// cleanup begins meanwhile; the sync at the end of the bind cleans up
+/// again. Without a cleanup that runs, this returns without waiting.
 pub(super) async fn binding() {
     BINDS.set(BINDS.get().wrapping_add(1));
     CLEANED.set(None);
+    let _waiting = Counted::begin(&WAITING);
     while CLEANUPS.get() > 0 {
         glib::timeout_future(CLEANUP_CHECK).await;
     }

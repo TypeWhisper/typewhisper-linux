@@ -311,6 +311,9 @@ pub async fn remove_stale(
     kept: &[String],
     current: impl Fn() -> bool,
 ) -> bool {
+    if !current() {
+        return false;
+    }
     let path = connection
         .call_future(
             Some(SERVICE),

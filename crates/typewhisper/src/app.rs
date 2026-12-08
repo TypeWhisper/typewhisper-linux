@@ -3588,6 +3588,12 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
     if app.hotkeys.borrow().is_binding() || app.rebind_would_cut_recording() {
         return;
     }
+    workflow_hotkeys::binding().await;
+    // A recording or another bind may have begun meanwhile. From here on
+    // nothing waits until the session that runs is closed.
+    if app.hotkeys.borrow().is_binding() || app.rebind_would_cut_recording() {
+        return;
+    }
     let bind = app.hotkeys.borrow_mut().begin_bind(&list);
     app.refresh_hotkeys();
     let waiting = Rc::downgrade(&app);
@@ -3599,7 +3605,6 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
             app.refresh_hotkeys();
         }
     });
-    workflow_hotkeys::binding().await;
     if let Some(session) = close_session(&app) {
         let _ = session.close().await;
     }
