@@ -6,8 +6,10 @@
 //! none runs while a dictation does, as on Windows. Dictations started
 //! through the API run like those of the hotkeys and insert their text,
 //! with the workflow the request names in place of the one for the app.
-//! The routes for workflows and language models are in [`workflow_routes`].
+//! The routes for workflows and language models are in [`workflow_routes`],
+//! those for History in [`history_routes`].
 
+mod history_routes;
 mod workflow_routes;
 
 use std::collections::VecDeque;
@@ -390,6 +392,8 @@ async fn route(app: &Rc<App>, request: Request) -> Response {
         ("POST", "/v1/recorder/stop") => super::recorder::api_stop(app),
         ("GET", "/v1/recorder/status") => super::recorder::api_status(app),
         ("GET", "/v1/recorder/session") => super::recorder::api_session(app, &request).await,
+        ("GET", "/v1/history") => history_routes::list(app, &request),
+        ("DELETE", "/v1/history") => history_routes::delete(app, &request),
         ("GET", "/v1/workflows") => workflow_routes::list(app),
         ("POST", "/v1/workflows/run") => workflow_routes::run(app, &request).await,
         ("GET", "/v1/llm/models") => workflow_routes::llm_models(app).await,

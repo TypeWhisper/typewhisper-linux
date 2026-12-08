@@ -30,11 +30,13 @@ const FLATPAK_COMMAND: &str = "flatpak run com.typewhisper.TypeWhisper";
 /// help.
 const CLI_OPTIONS: [&str; 5] = ["--port", "--api-token", "--json", "--help", "-h"];
 /// The commands, `help` and the one the completion scripts call.
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 11] = [
     "transcribe",
     "status",
     "models",
     "dictation",
+    "history",
+    "last",
     "export",
     "import",
     "completions",
@@ -43,7 +45,7 @@ const COMMANDS: [&str; 9] = [
 ];
 /// Commands of the macOS and Windows tools that need what this app does not
 /// have yet.
-const NOT_YET: [&str; 4] = ["history", "last", "audio", "profiles"];
+const NOT_YET: [&str; 2] = ["audio", "profiles"];
 
 /// Whether the arguments ask for the command line tool rather than the app.
 /// The app's own options, such as `--background`, `--page` and `--version`,
@@ -171,6 +173,10 @@ struct Options {
     workflow: Option<String>,
     /// `import --replace`.
     replace: bool,
+    /// `history --query`, `--limit` and `--offset`.
+    query: Option<String>,
+    limit: Option<u8>,
+    offset: Option<u32>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -226,6 +232,23 @@ impl Options {
                 "--engine" => options.engine = Some(value(name)?),
                 "--model" => options.model = Some(value(name)?),
                 "--workflow" => options.workflow = Some(value(name)?),
+                "--query" => options.query = Some(value(name)?),
+                "--limit" => {
+                    let limit = value(name).ok().and_then(|v| v.parse().ok());
+                    options.limit = Some(
+                        limit
+                            .filter(|l| *l <= 200)
+                            .ok_or("--limit requires a number between 0 and 200.")?,
+                    );
+                }
+                "--offset" => {
+                    let offset = value(name).ok().and_then(|v| v.parse::<i32>().ok());
+                    options.offset = Some(
+                        offset
+                            .and_then(|o| u32::try_from(o).ok())
+                            .ok_or("--offset requires a nonnegative integer.")?,
+                    );
+                }
                 _ if arg.starts_with('-') && arg != "-" => {
                     return Err(format!("Unknown option '{arg}'."));
                 }
@@ -256,6 +279,12 @@ impl Options {
                 p.len() == 1 && matches!(action, Some("start" | "stop" | "status"))
                     || p.len() == 2 && action == Some("result")
             }
+            "history" => {
+                p.is_empty()
+                    || p.len() == 1 && action == Some("last")
+                    || p.len() == 2 && action == Some("search")
+            }
+            "last" => p.is_empty(),
             "completions" => p.len() == 1,
             "__complete" => p.len() == 1,
             "export" if p.len() != 1 => {
@@ -296,6 +325,9 @@ impl Options {
             ]),
             "dictation" if action == Some("start") => allowed.push("--workflow"),
             "import" => allowed.push("--replace"),
+            "history" if action != Some("last") => {
+                allowed.extend(["--query", "--limit", "--offset"]);
+            }
             "__complete" => allowed.push("--engine"),
             _ => {}
         }
@@ -311,6 +343,9 @@ impl Options {
             .is_some_and(|t| t != "transcribe" && t != "translate")
         {
             return Err("--task must be transcribe or translate.".into());
+        }
+        if self.command == "history" && action == Some("search") && self.query.is_some() {
+            return Err("Use either history search <query> or --query.".into());
         }
         if action == Some("result") && !discovery::is_uuid(&p[1]) {
             return Err("dictation result requires a session ID.".into());
@@ -356,6 +391,7 @@ fn execute(options: &Options) -> Result<String, Failure> {
             transcribe(&client, options).map(|result| format_transcription(&result, json))
         }
         "dictation" => dictation(&client, options),
+        "history" | "last" => history(&client, options),
         "export" => export(&client, options),
         "import" => import(&client, options).map(|result| format_import(&result, json)),
         _ => unreachable!("validated"),
@@ -817,6 +853,48 @@ fn dictation(client: &Client, options: &Options) -> Result<String, Failure> {
     Ok(output)
 }
 
+/// `history` and `last`, as the Windows tool prints them: an entry a line
+/// with its time in UTC, or only the text of the latest.
+fn history(client: &Client, options: &Options) -> Result<String, Failure> {
+    let action = options.positionals.first().map(String::as_str);
+    let last = options.command == "last" || action == Some("last");
+    let query = match action {
+        Some("search") => options.positionals.get(1),
+        _ => options.query.as_ref(),
+    };
+    let limit = if last { 1 } else { options.limit.unwrap_or(50) };
+    let mut path = format!(
+        "/v1/history?limit={limit}&offset={}",
+        options.offset.unwrap_or(0)
+    );
+    if let Some(query) = query {
+        path.push_str(&format!("&q={}", percent_encode(query)));
+    }
+    let answer = client.get(&path, TIMEOUT)?;
+    Ok(format_history(&answer, options.json, last))
+}
+
+fn format_history(answer: &Value, json: bool, last: bool) -> String {
+    let Some(entries) = answer["entries"].as_array().filter(|_| !json) else {
+        return pretty(answer);
+    };
+    if entries.is_empty() {
+        return "No history entries.".into();
+    }
+    let text = |value: &Value, name: &str| value[name].as_str().unwrap_or_default().to_owned();
+    entries
+        .iter()
+        .map(|entry| {
+            if last {
+                text(entry, "text")
+            } else {
+                format!("{}  {}", text(entry, "timestamp"), text(entry, "text"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// JSON as the macOS tool prints it: indented, with sorted keys.
 fn pretty(value: &Value) -> String {
     fn sorted(value: &Value) -> Value {
@@ -974,6 +1052,8 @@ Commands:
   dictation start          Start a dictation that inserts its text
   dictation stop|status    Stop the dictation or show its state
   dictation result <id>    Get a dictation session result
+  history [search <query>] List history; --query, --limit, --offset
+  history last | last      Show the latest history entry
   export <file>            Export a settings backup as JSON (- for stdout)
   import <file>            Import all settings from a JSON backup (- for stdin)
   completions <shell>      Print a completion script for bash, zsh or fish
@@ -987,6 +1067,11 @@ Global options:
 
 Dictation options:
   --workflow <id>          Run this workflow on the dictation, whatever its trigger
+
+History options:
+  --query <text>           Filter history
+  --limit <N>              Maximum entries, 0-200 (default: 50)
+  --offset <N>             Skip entries (default: 0)
 
 Import options:
   --replace                Overwrite workflows with the same name (default: only
@@ -1084,7 +1169,7 @@ _typewhisper() {
     COMPREPLY=()
 
     case "$prev" in
-        --port|--api-token|--language|--language-hint|--translate-to|--workflow) return 0 ;;
+        --port|--api-token|--language|--language-hint|--translate-to|--workflow|--query|--limit|--offset) return 0 ;;
         --transcribe-file) _typewhisper_files; return 0 ;;
         --task) COMPREPLY=($(compgen -W "transcribe translate" -- "$cur")); return 0 ;;
         --engine) COMPREPLY=($(compgen -W "$(_typewhisper_dynamic engines)" -- "$cur")); return 0 ;;
@@ -1096,7 +1181,7 @@ _typewhisper() {
     for ((i = 1; i < COMP_CWORD; i++)); do
         word="${COMP_WORDS[i]}"
         case "$word" in
-            --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page|--transcribe-file) ((i++)) ;;
+            --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--query|--limit|--offset|--page|--transcribe-file) ((i++)) ;;
             -?*) ;;
             *) if [[ -z "$cmd" ]]; then cmd="$word"; else positionals+=("$word"); fi ;;
         esac
@@ -1107,7 +1192,7 @@ _typewhisper() {
     case "$cmd" in
         "")
             if [[ "$cur" != -* ]]; then
-                COMPREPLY=($(compgen -W "transcribe status models dictation export import completions" -- "$cur"))
+                COMPREPLY=($(compgen -W "transcribe status models dictation history last export import completions" -- "$cur"))
                 return 0
             fi
             opts="$opts --background --settings --page --dashboard --statistics --dictionary --snippets --sync-backup --history --setup --account --files --transcribe-file"
@@ -1122,6 +1207,10 @@ _typewhisper() {
         dictation)
             if [[ "$cur" != -* && $npos -eq 0 ]]; then COMPREPLY=($(compgen -W "start stop status result" -- "$cur")); return 0; fi
             [[ "${positionals[0]}" == start ]] && opts="$opts --workflow"
+            ;;
+        history)
+            if [[ "$cur" != -* && $npos -eq 0 ]]; then COMPREPLY=($(compgen -W "search last" -- "$cur")); return 0; fi
+            [[ "${positionals[0]}" != last ]] && opts="$opts --query --limit --offset"
             ;;
         export|import)
             [[ "$cmd" == import ]] && opts="$opts --replace"
@@ -1167,6 +1256,8 @@ _typewhisper() {
     --api-token) _message 'API token'; return ;;
     --language|--language-hint|--translate-to) _message 'language code'; return ;;
     --workflow) _message 'workflow ID'; return ;;
+    --query) _message 'search text'; return ;;
+    --limit|--offset) _message 'number'; return ;;
     --page) _message 'page name'; return ;;
     --transcribe-file) _files; return ;;
     --task) compadd transcribe translate; return ;;
@@ -1178,7 +1269,7 @@ _typewhisper() {
   local -a positionals
   for (( i = 2; i < CURRENT; i++ )); do
     case ${words[i]} in
-      --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--page|--transcribe-file) (( i++ )) ;;
+      --port|--api-token|--language|--language-hint|--task|--translate-to|--engine|--model|--workflow|--query|--limit|--offset|--page|--transcribe-file) (( i++ )) ;;
       -?*) ;;
       *) if [[ -z $cmd ]]; then cmd=${words[i]}; else positionals+=(${words[i]}); fi ;;
     esac
@@ -1200,6 +1291,8 @@ _typewhisper() {
           'status:Show server status'
           'models:List available models'
           'dictation:Start, stop or check a dictation'
+          'history:List or search history'
+          'last:Show the latest history entry'
           'export:Export a settings backup as JSON'
           'import:Import all settings from a JSON backup'
           'completions:Print a shell completion script'
@@ -1256,6 +1349,21 @@ _typewhisper() {
       fi
       [[ ${positionals[1]} == start ]] && opts+=('--workflow:Workflow ID')
       ;;
+    history)
+      if [[ $cur != -* && ${#positionals} -eq 0 ]]; then
+        local -a actions=(
+          'search:Search history'
+          'last:Show the latest history entry'
+        )
+        _describe -t actions 'history action' actions
+        return
+      fi
+      [[ ${positionals[1]} != last ]] && opts+=(
+        '--query:Filter history'
+        '--limit:Maximum entries, 0-200 (default: 50)'
+        '--offset:Skip entries (default: 0)'
+      )
+      ;;
     export|import)
       [[ $cmd == import ]] && opts+=('--replace:Overwrite workflows with the same name')
       if [[ $cur != -* && ${#positionals} -eq 0 ]]; then _files; return; fi
@@ -1291,7 +1399,7 @@ function __typewhisper_positionals
             continue
         end
         switch $token
-            case --port --api-token --language --language-hint --task --translate-to --engine --model --workflow --page --transcribe-file
+            case --port --api-token --language --language-hint --task --translate-to --engine --model --workflow --query --limit --offset --page --transcribe-file
                 set skip 1
             case -
                 echo $token
@@ -1363,6 +1471,8 @@ complete -c typewhisper -n '__typewhisper_at' -a transcribe -d 'Transcribe an au
 complete -c typewhisper -n '__typewhisper_at' -a status -d 'Show server status'
 complete -c typewhisper -n '__typewhisper_at' -a models -d 'List available models'
 complete -c typewhisper -n '__typewhisper_at' -a dictation -d 'Start, stop or check a dictation'
+complete -c typewhisper -n '__typewhisper_at' -a history -d 'List or search history'
+complete -c typewhisper -n '__typewhisper_at' -a last -d 'Show the latest history entry'
 complete -c typewhisper -n '__typewhisper_at' -a export -d 'Export a settings backup as JSON'
 complete -c typewhisper -n '__typewhisper_at' -a import -d 'Import all settings from a JSON backup'
 complete -c typewhisper -n '__typewhisper_at' -a completions -d 'Print a shell completion script'
@@ -1384,6 +1494,12 @@ complete -c typewhisper -n '__typewhisper_at dictation' -a stop -d 'Stop the dic
 complete -c typewhisper -n '__typewhisper_at dictation' -a status -d 'Show the dictation state'
 complete -c typewhisper -n '__typewhisper_at dictation' -a result -d 'Get a dictation session result'
 complete -c typewhisper -n '__typewhisper_sub dictation start' -l workflow -x -d 'Workflow ID'
+
+complete -c typewhisper -n '__typewhisper_at history' -a search -d 'Search history'
+complete -c typewhisper -n '__typewhisper_at history' -a last -d 'Show the latest history entry'
+complete -c typewhisper -n '__typewhisper_cmd history; and not __typewhisper_sub history last' -l query -x -d 'Filter history'
+complete -c typewhisper -n '__typewhisper_cmd history; and not __typewhisper_sub history last' -l limit -x -d 'Maximum entries, 0-200 (default: 50)'
+complete -c typewhisper -n '__typewhisper_cmd history; and not __typewhisper_sub history last' -l offset -x -d 'Skip entries (default: 0)'
 
 complete -c typewhisper -n '__typewhisper_at export; or __typewhisper_at import' -F
 complete -c typewhisper -n '__typewhisper_cmd import' -l replace -d 'Overwrite workflows with the same name'
@@ -1424,6 +1540,8 @@ mod tests {
         assert!(!wanted(&["typewhisper", "--background"]));
         assert!(!wanted(&["typewhisper", "--version"]));
         assert!(wanted(&["typewhisper", "history"]));
+        assert!(wanted(&["typewhisper", "last"]));
+        assert!(wanted(&["typewhisper", "audio"]));
         assert!(wanted(&["typewhisper", "nonsense"]));
         // The app's options and files, as Open With passes them.
         for app in [
@@ -1461,7 +1579,9 @@ mod tests {
             .iter()
             .filter(|c| !matches!(**c, "help" | "__complete"));
         for command in commands {
-            assert!(usage.contains(&format!("\n  {command} ")), "{command}");
+            let named = usage.contains(&format!("\n  {command} "))
+                || usage.contains(&format!("| {command} "));
+            assert!(named, "{command}");
         }
         let background = tw_platform::autostart::BACKGROUND_OPTION.trim_start_matches('-');
         let options = crate::launch::option_names().chain([background]);
@@ -1554,7 +1674,12 @@ mod tests {
             &["transcribe", "--language", "de", "--language-hint", "en"],
             &["transcribe", "--task", "summarize"],
             &["transcribe", "--port", "x"],
-            &["history"],
+            &["history", "list"],
+            &["history", "search"],
+            &["history", "last", "--limit", "1"],
+            &["last", "--query", "a"],
+            &["last", "extra"],
+            &["audio"],
             &["nonsense"],
             &["transcribe", "--unknown"],
             &["export", "a.json", "--replace"],
@@ -1571,6 +1696,79 @@ mod tests {
             parse(&["import", "--replace"]),
             Err("import requires exactly one input file.".into())
         );
+    }
+
+    #[test]
+    fn reads_the_history_commands_of_the_windows_tool() {
+        let o = options(&["history", "search", "team meeting", "--limit", "5"]);
+        assert_eq!(o.positionals, ["search", "team meeting"]);
+        assert_eq!(o.limit, Some(5));
+        let o = options(&["history", "--query=notes", "--offset", "10", "--limit=0"]);
+        assert_eq!(o.query.as_deref(), Some("notes"));
+        assert_eq!((o.limit, o.offset), (Some(0), Some(10)));
+        assert!(parse(&["history", "last", "--json"]).is_ok());
+        assert!(parse(&["last", "--port", "8978"]).is_ok());
+        for (args, message) in [
+            (
+                &["history", "list"][..],
+                "Invalid command or arguments for 'history'. Run typewhisper --help for usage.",
+            ),
+            (
+                &["history", "--limit", "201"],
+                "--limit requires a number between 0 and 200.",
+            ),
+            (
+                &["history", "--limit", "-1"],
+                "--limit requires a number between 0 and 200.",
+            ),
+            (
+                &["history", "--limit"],
+                "--limit requires a number between 0 and 200.",
+            ),
+            (
+                &["history", "--offset", "-1"],
+                "--offset requires a nonnegative integer.",
+            ),
+            (
+                &["history", "--offset", "x"],
+                "--offset requires a nonnegative integer.",
+            ),
+            (&["history", "--query"], "--query requires a value."),
+            (
+                &["history", "last", "--offset", "1"],
+                "--offset is not valid for this command.",
+            ),
+            (
+                &["last", "--limit", "3"],
+                "--limit is not valid for this command.",
+            ),
+            (
+                &["history", "search", "a", "--query", "b"],
+                "Use either history search <query> or --query.",
+            ),
+        ] {
+            assert_eq!(parse(args), Err(message.into()), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn prints_history_as_the_windows_tool_does() {
+        let answer = json!({
+            "entries": [
+                {"id": "B", "text": "Hello there.", "timestamp": "2026-12-08T09:30:00Z"},
+                {"id": "A", "text": "$5", "timestamp": "2026-12-07T18:00:05Z"},
+            ],
+            "total": 2, "limit": 50, "offset": 0,
+        });
+        assert_eq!(
+            format_history(&answer, false, false),
+            "2026-12-08T09:30:00Z  Hello there.\n2026-12-07T18:00:05Z  $5"
+        );
+        assert_eq!(format_history(&answer, false, true), "Hello there.\n$5");
+        assert!(format_history(&answer, true, false).starts_with("{\n  \"entries\""));
+        let empty = json!({"entries": [], "total": 0, "limit": 50, "offset": 0});
+        assert_eq!(format_history(&empty, false, false), "No history entries.");
+        assert_eq!(format_history(&empty, false, true), "No history entries.");
     }
 
     #[test]
@@ -1688,6 +1886,35 @@ mod tests {
         let request = server.join().unwrap();
         assert!(request.starts_with("GET /v1/dictation/status HTTP/1.1\r\n"));
         assert!(request.contains("Authorization: Bearer secret\r\n"));
+
+        // A search goes in the query, as on Windows.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).unwrap();
+                requests.push(String::from_utf8_lossy(&request[..read]).into_owned());
+                let body = br#"{"entries":[{"text":"Hi","timestamp":"2026-12-08T09:30:00Z"}]}"#;
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(body).unwrap();
+            }
+            requests
+        });
+        let client = Client { port, token: None };
+        let o = options(&["history", "search", "a&b c", "--offset", "3"]);
+        assert_eq!(history(&client, &o), Ok("2026-12-08T09:30:00Z  Hi".into()));
+        assert_eq!(history(&client, &options(&["last"])), Ok("Hi".into()));
+        let requests = server.join().unwrap();
+        assert!(
+            requests[0].starts_with("GET /v1/history?limit=50&offset=3&q=a%26b%20c HTTP/1.1\r\n"),
+            "{}",
+            requests[0]
+        );
+        assert!(requests[1].starts_with("GET /v1/history?limit=1&offset=0 HTTP/1.1\r\n"));
 
         // A backup goes as the app wrote it; an import as the file is.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -874,6 +874,30 @@ mod tests {
     }
 
     #[test]
+    fn deletes_several_and_keeps_the_fields_of_macos() {
+        let folder = Folder::new("several");
+        let mut history = History::load(&folder.0);
+        let mut mac = record("M", "2026-12-04T10:00:00Z", "five dollars");
+        mac.final_text = "$5".into();
+        mac.extra
+            .insert("pipelineSteps".into(), json!(["Recovered recording"]));
+        mac.extra
+            .insert("appURL".into(), json!("https://docs.example.com/page"));
+        mac.extra.insert("inboxStateRaw".into(), json!("open"));
+        history.add(mac.clone()).unwrap();
+        for (id, day) in [("A", "01"), ("B", "02"), ("C", "03")] {
+            history
+                .add(record(id, &format!("2026-12-{day}T10:00:00Z"), id))
+                .unwrap();
+        }
+        history.delete(&["A".into(), "C".into()]).unwrap();
+        let again = History::load(&folder.0);
+        let ids: Vec<&str> = again.records().iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["M", "B"]);
+        assert_eq!(again.get("M"), Some(&mac));
+    }
+
+    #[test]
     fn entries_begun_before_a_clear_stay_gone() {
         let folder = Folder::new("begun");
         let mut history = History::load(&folder.0);

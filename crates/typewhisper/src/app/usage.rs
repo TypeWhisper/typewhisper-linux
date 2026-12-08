@@ -6,15 +6,17 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use serde_json::json;
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::settings;
 use tw_plugin_host::InstalledPlugin;
 
 use super::{App, bind_setting, support};
+use crate::announce::Urgency;
 use crate::backup;
 use crate::diagnostics::error_log::Category;
 use crate::engine_setup::ModelInfo;
@@ -40,7 +42,8 @@ const ENGINE_NAMES: [(&str, &str); 4] = [
 
 /// History, the statistics, and the History window once it was opened.
 pub struct Usage {
-    history: RefCell<History>,
+    /// Also read and changed by the local API.
+    pub(super) history: RefCell<History>,
     statistics: RefCell<Statistics>,
     window: RefCell<Option<Rc<HistoryWindow>>>,
     /// The day the statistics shown end with.
@@ -85,6 +88,16 @@ impl Origin {
             app_name,
             engine: engine.map(|e| e.manifest.id.clone()).unwrap_or_default(),
             model: model.map(|m| m.name.clone()).filter(|n| !n.is_empty()),
+        }
+    }
+
+    /// A recovery recording transcribed again, which macOS keeps under its
+    /// own app, named "Dictation Recovery".
+    pub fn recovered(engine: Option<&InstalledPlugin>, model: Option<&ModelInfo>) -> Self {
+        Self {
+            app_id: Some(crate::APP_ID.to_owned()),
+            app_name: Some(tr("Dictation Recovery")),
+            ..Self::new(&FocusedApp::default(), engine, model)
         }
     }
 }
@@ -138,7 +151,11 @@ fn name_from_id(id: &str) -> String {
 
 /// What a dictation gave, for History and the statistics.
 pub struct Dictated {
+    /// The text as it went out.
     pub text: String,
+    /// The engine's text before the steps after it, which macOS keeps as
+    /// the original; the text itself when nothing came after the engine.
+    pub raw: Option<String>,
     /// The spoken language, as the user chose it or the engine found it.
     pub language: Option<String>,
     pub seconds: f64,
@@ -235,10 +252,55 @@ fn retention(app: &App) -> Retention {
 /// Counts a dictation in the statistics, and keeps it in History while it
 /// is on. As on macOS, the statistics count it either way.
 pub fn record_dictation(app: &Rc<App>, dictated: Dictated) {
+    let Some(record) = count(app, &dictated) else {
+        return;
+    };
+    match dictated.audio {
+        None => {
+            add(app, record);
+        }
+        Some(samples) => {
+            let app = Rc::clone(app);
+            glib::spawn_future_local(async move {
+                add_with_audio(&app, record, samples).await;
+            });
+        }
+    }
+}
+
+/// Counts a recovery recording that was transcribed again, and keeps it in
+/// History while it is on, as macOS does with the step "Recovered
+/// recording". Recovery then says so, as on macOS, and opens the entry.
+/// `recorded_at` is when the recording ended.
+pub async fn record_recovered(app: &Rc<App>, mut dictated: Dictated, recorded_at: SystemTime) {
+    let Some(mut record) = count(app, &dictated) else {
+        return;
+    };
+    record
+        .extra
+        .insert(PIPELINE_STEPS.into(), json!([tr("Recovered recording")]));
+    let id = record.id.clone();
+    let added = match dictated.audio.take() {
+        None => add(app, record),
+        Some(samples) => add_with_audio(app, record, samples).await,
+    };
+    if added {
+        app.ui.recovery.show_saved(&id, recorded_at);
+        app.announce(&tr("Saved to History"), Urgency::Normal);
+    }
+}
+
+/// The field of an entry that names the steps after the engine, as macOS
+/// writes it.
+const PIPELINE_STEPS: &str = "pipelineSteps";
+
+/// Counts a dictation in the statistics and gives its History entry, while
+/// History is on and the dictation has text.
+fn count(app: &Rc<App>, dictated: &Dictated) -> Option<Record> {
     let time = Timestamp::now();
     let text = dictated.text.trim();
     if text.is_empty() {
-        return;
+        return None;
     }
     let origin = &dictated.origin;
     let counted = app.usage.statistics.borrow_mut().record(&Use {
@@ -255,45 +317,49 @@ pub fn record_dictation(app: &Rc<App>, dictated: Dictated) {
     }
     refresh_statistics(app);
     if !enabled(app) {
-        return;
+        return None;
     }
-    let mut record = Record::new(time, text, text, &origin.engine);
+    let raw = dictated.raw.as_deref().map_or(text, str::trim);
+    let mut record = Record::new(time, raw, text, &origin.engine);
     record.app_name = origin.app_name.clone();
     record.app_bundle_identifier = origin.app_id.clone();
     record.duration_seconds = dictated.seconds;
-    record.language = dictated.language;
+    record.language = dictated.language.clone();
     record.model_used = origin.model.clone();
-    let Some(samples) = dictated.audio else {
-        add(app, record);
-        return;
-    };
+    Some(record)
+}
+
+/// Writes the entry's recording off the main thread, then adds the entry.
+/// Gives whether History has it.
+async fn add_with_audio(app: &Rc<App>, mut record: Record, samples: Vec<f32>) -> bool {
     let (audio_dir, generation) = {
         let history = app.usage.history.borrow();
         (history.audio_dir().to_path_buf(), history.generation())
     };
-    let app = Rc::clone(app);
-    glib::spawn_future_local(async move {
-        let id = record.id.clone();
-        let written = gio::spawn_blocking(move || History::write_audio(&audio_dir, &id, &samples))
-            .await
-            .unwrap_or_else(|_| Err(std::io::Error::other("the audio writer stopped")));
-        match written {
-            Ok(name) => record.audio_file_name = Some(name),
-            // The text counts more than its recording.
-            Err(error) => eprintln!("typewhisper: saving a recording for History: {error}"),
-        }
-        // History may have been deleted while the recording was written.
-        let added = app.usage.history.borrow_mut().add_begun(record, generation);
-        added_to_history(&app, added);
-    });
+    let id = record.id.clone();
+    let written = gio::spawn_blocking(move || History::write_audio(&audio_dir, &id, &samples))
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the audio writer stopped")));
+    match written {
+        Ok(name) => record.audio_file_name = Some(name),
+        // The text counts more than its recording.
+        Err(error) => eprintln!("typewhisper: saving a recording for History: {error}"),
+    }
+    // History may have been deleted while the recording was written.
+    let added = app.usage.history.borrow_mut().add_begun(record, generation);
+    added_to_history(app, added)
 }
 
-fn add(app: &Rc<App>, record: Record) {
+/// Adds the entry. Gives whether History has it.
+fn add(app: &Rc<App>, record: Record) -> bool {
     let added = app.usage.history.borrow_mut().add(record).map(|()| true);
-    added_to_history(app, added);
+    added_to_history(app, added)
 }
 
-fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) {
+/// Says when History could not keep an entry, and shows History anew.
+/// Gives whether History has the entry.
+fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) -> bool {
+    let kept = matches!(added, Ok(true));
     if let Err(error) = &added {
         eprintln!("typewhisper: saving History: {error}");
     }
@@ -307,6 +373,7 @@ fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) {
     if !matches!(added, Ok(false)) {
         refresh_history(app);
     }
+    kept
 }
 
 /// What the toast and the Error Log say about a dictation that History
@@ -452,6 +519,15 @@ pub fn start(app: &Rc<App>) {
         }
     });
 
+    app.ui.recovery.open_saved.connect_clicked(glib::clone!(
+        #[weak]
+        app,
+        move |_| {
+            let id = app.ui.recovery.saved_entry();
+            open_window(&app, id.as_deref(), None);
+        }
+    ));
+
     let open = gio::SimpleAction::new("open-history", None);
     open.connect_activate(glib::clone!(
         #[weak]
@@ -514,11 +590,7 @@ fn handle(app: &Rc<App>, request: Request) -> bool {
             .borrow_mut()
             .set_text(id, text, Timestamp::now())
             .map(|_| ()),
-        Request::Delete(id) => app
-            .usage
-            .history
-            .borrow_mut()
-            .delete(std::slice::from_ref(id)),
+        Request::Delete(ids) => app.usage.history.borrow_mut().delete(ids),
     };
     let saved = match changed {
         Ok(()) => true,
@@ -625,6 +697,11 @@ pub fn refresh_history(app: &Rc<App>) {
         let history = app.usage.history.borrow();
         let recent: Vec<&Record> = history.records().iter().take(RECENT).collect();
         app.ui.home.show_recent(&recent);
+        // Recovery no longer points to an entry that went.
+        let saved = app.ui.recovery.saved_entry();
+        if saved.is_some_and(|id| history.get(&id).is_none()) {
+            app.ui.recovery.forget_saved();
+        }
     }
     let window = app.usage.window.borrow().clone();
     if let Some(window) = window {
