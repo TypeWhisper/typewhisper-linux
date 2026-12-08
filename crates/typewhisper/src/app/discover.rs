@@ -96,7 +96,7 @@ impl Discover {
         let downloads = cfg!(feature = "plugin-downloads");
         let installation = Installation::detect(&SystemFacts::read(downloads));
         let host = Host {
-            version: Version::parse(env!("CARGO_PKG_VERSION")).expect("a catalog version"),
+            version: host_version(env!("CARGO_PKG_VERSION")),
             protocol_version: tw_plugin_protocol::PROTOCOL_VERSION,
             architecture: tw_plugin_catalog::current_architecture().to_owned(),
             installation,
@@ -127,6 +127,18 @@ impl Discover {
             reread_repositories: true,
         }
     }
+}
+
+/// The app's version as the catalog compares it: the numbers before a
+/// suffix such as `-rc.1` or `+build.5`, which the catalog's versions do
+/// not have. A version without such numbers counts as the lowest, so the
+/// page offers no plugin that asks for a newer app than this may be.
+fn host_version(text: &str) -> Version {
+    let numbers = text.split(['-', '+']).next().unwrap_or(text);
+    Version::parse(numbers).unwrap_or_else(|error| {
+        eprintln!("typewhisper: the app's version: {error}");
+        Version::parse("0").expect("0 is a catalog version")
+    })
 }
 
 /// Where the catalog comes from.
@@ -1449,6 +1461,21 @@ mod tests {
         assert_eq!(kept_since(Some(copy), None, now), copy);
         // The date of a catalog read at startup is not known.
         assert_eq!(kept_since(None, None, now), now);
+    }
+
+    #[test]
+    fn reads_the_apps_version_without_its_suffix() {
+        let v = |text| Version::parse(text).unwrap();
+        assert_eq!(host_version("0.1.0").parts(), &[0, 1, 0]);
+        assert_eq!(host_version("0.2.0-rc.1").parts(), &[0, 2, 0]);
+        assert_eq!(host_version("0.2.0+build.5").parts(), &[0, 2, 0]);
+        assert_eq!(host_version("0.2.0-rc.1+build.5"), v("0.2.0"));
+        // Without numbers it is the lowest version, below every plugin's
+        // minimum.
+        for text in ["", "-rc.1", "next", "1.x"] {
+            assert_eq!(host_version(text), v("0"), "{text:?}");
+            assert!(host_version(text) < v("0.0.0.1"), "{text:?}");
+        }
     }
 
     #[test]

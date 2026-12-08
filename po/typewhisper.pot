@@ -4524,6 +4524,11 @@ msgstr ""
 msgid "Loading"
 msgstr ""
 
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr ""
+
 #: crates/typewhisper/src/pages/file_engine.rs
 msgid "Use the spoken language of Dictation"
 msgstr ""
@@ -4828,11 +4833,6 @@ msgstr ""
 
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
-msgstr ""
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
 msgstr ""
 
 #: crates/typewhisper/src/pages/license.rs

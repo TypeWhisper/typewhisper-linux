@@ -4524,6 +4524,11 @@ msgstr "Herunterladen"
 msgid "Loading"
 msgstr "Wird geladen"
 
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent} %"
+
 #: crates/typewhisper/src/pages/file_engine.rs
 msgid "Use the spoken language of Dictation"
 msgstr "Gesprochene Sprache von Diktat verwenden"
@@ -4829,11 +4834,6 @@ msgstr "Wird installiert …"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "Warte auf Authentifizierung …"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent} %"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"
