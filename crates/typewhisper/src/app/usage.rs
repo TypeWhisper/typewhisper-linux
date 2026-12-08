@@ -737,6 +737,11 @@ fn refresh_at_midnight(app: &Rc<App>) {
     glib::timeout_add_local_once(statistics::until_next_day(Timestamp::now()), move || {
         if let Some(app) = weak.upgrade() {
             refresh_on_new_day(&app);
+            // Today and Yesterday move in the History window too.
+            let window = app.usage.window.borrow().clone();
+            if let Some(window) = window {
+                window.refresh();
+            }
             refresh_at_midnight(&app);
         }
     });

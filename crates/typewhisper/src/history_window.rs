@@ -24,6 +24,7 @@ use crate::history::{self, Format, Record, Shown, Timestamp};
 use crate::history_diff::{self, Segment};
 use crate::history_list::{self, DateRange, Group, Mailbox, SortOrder, View};
 use crate::recovery;
+use crate::statistics::Day;
 
 /// Narrower windows show the list or an entry, not both.
 const NARROW: f64 = 600.0;
@@ -235,6 +236,10 @@ pub struct HistoryWindow {
     shown_text: RefCell<Option<String>>,
     /// The chosen entries, in the order of the list.
     chosen: RefCell<Vec<String>>,
+    /// The day the list was built on, whose groups say Today and Yesterday,
+    /// and how many entries it lists: fewer pass a date filter as time goes
+    /// on.
+    listed_for: Cell<Option<(Day, usize)>>,
     /// The entry whose diff Changes holds.
     diffed: RefCell<Option<String>>,
     diff_tickets: Tickets,
@@ -693,6 +698,7 @@ impl HistoryWindow {
             shown: RefCell::default(),
             shown_text: RefCell::default(),
             chosen: RefCell::default(),
+            listed_for: Cell::new(None),
             diffed: RefCell::default(),
             diff_tickets: Tickets::default(),
             filling: Cell::new(false),
@@ -1100,6 +1106,16 @@ impl HistoryWindow {
                 this.show_version(version);
             }
         ));
+        // The list may be out of date when the window comes back.
+        self.window.connect_is_active_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |window| {
+                if window.is_active() {
+                    this.refresh();
+                }
+            }
+        ));
         adw::StyleManager::default().connect_dark_notify(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -1201,6 +1217,7 @@ impl HistoryWindow {
     /// entry has, as one typed on the command line may be, leaves the
     /// window as it was and says so.
     pub fn present(&self, id: Option<&str>, token: Option<String>) {
+        self.refresh();
         let known = id.map(|id| self.stored_id(id));
         if let Some(Some(id)) = &known {
             if self.position_of(id).is_none() {
@@ -1275,9 +1292,8 @@ impl HistoryWindow {
 
     /// The entries the mailbox, the search and the filters let through, in
     /// their groups.
-    fn listed(&self) -> Vec<(Group, Vec<Entry>)> {
+    fn listed(&self, now: Timestamp) -> Vec<(Group, Vec<Entry>)> {
         let view = self.view.borrow();
-        let now = Timestamp::now();
         let cutoff = view.date.cutoff(now);
         let shown: Vec<Entry> = self
             .entries
@@ -1294,17 +1310,44 @@ impl HistoryWindow {
         )
     }
 
+    /// Builds the list again when time has changed it: on a new day, which
+    /// moves Today and Yesterday, or once an entry is past the date filter.
+    pub fn refresh(&self) {
+        let now = Timestamp::now();
+        let stale = self.listed_for.get().is_none_or(|(day, count)| {
+            if day != history_list::local_day(now) {
+                return true;
+            }
+            let view = self.view.borrow();
+            let cutoff = view.date.cutoff(now);
+            cutoff.is_some()
+                && self
+                    .entries
+                    .borrow()
+                    .iter()
+                    .filter(|e| view.shows(&e.record, e.audio.is_some(), cutoff))
+                    .count()
+                    != count
+        });
+        if stale {
+            self.fill_list();
+        }
+    }
+
     /// The entries of the list, in its order.
     fn listed_entries(&self) -> Vec<Entry> {
-        self.listed()
+        self.listed(Timestamp::now())
             .into_iter()
             .flat_map(|(_, entries)| entries)
             .collect()
     }
 
     fn fill_list(&self) {
-        let groups = self.listed();
+        let now = Timestamp::now();
+        let groups = self.listed(now);
         let count: usize = groups.iter().map(|(_, members)| members.len()).sum();
+        self.listed_for
+            .set(Some((history_list::local_day(now), count)));
         let folded = self.folded.borrow().clone();
         let mut rows = Vec::new();
         let mut positions = HashMap::with_capacity(count);
@@ -1350,14 +1393,16 @@ impl HistoryWindow {
             "empty"
         };
         self.list_stack.set_visible_child_name(name);
-        // The chosen entries that are still listed stay chosen, as on macOS.
-        let chosen: Vec<String> = self
+        // The chosen entries that are still listed stay chosen, as on macOS,
+        // in the order of the list, which a new sort order changes.
+        let mut chosen: Vec<(u32, String)> = self
             .chosen
             .borrow()
             .iter()
-            .filter(|id| self.position_of(id).is_some())
-            .cloned()
+            .filter_map(|id| Some((self.position_of(id)?, id.clone())))
             .collect();
+        chosen.sort_unstable_by_key(|(position, _)| *position);
+        let chosen: Vec<String> = chosen.into_iter().map(|(_, id)| id).collect();
         self.choose(&chosen);
         let before = self.chosen.replace(chosen.clone());
         // Several chosen entries may be fewer now.
@@ -2194,6 +2239,22 @@ mod tests {
         });
     }
 
+    /// The application of every window test: a second one could not
+    /// register on the session bus.
+    fn application() -> adw::Application {
+        thread_local! {
+            static APPLICATION: adw::Application = {
+                let application =
+                    adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+                application
+                    .register(None::<&gio::Cancellable>)
+                    .expect("the application registers");
+                application
+            };
+        }
+        APPLICATION.with(Clone::clone)
+    }
+
     fn entry(text: &str, minutes_ago: i64) -> Entry {
         let time = Timestamp(Timestamp::now().0 - minutes_ago * 60_000);
         Entry {
@@ -2206,12 +2267,7 @@ mod tests {
     #[test]
     fn entries_can_go_while_the_window_shows_them() {
         with_gtk(|| {
-            let application =
-                adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            application
-                .register(None::<&gio::Cancellable>)
-                .expect("the application registers");
-            let window = HistoryWindow::new(&application);
+            let window = HistoryWindow::new(&application());
             let [a, b, c] = [entry("first", 1), entry("second", 2), entry("third", 3)];
             let id = |e: &Entry| e.record.id.clone();
             window.update(vec![a.clone(), b.clone(), c.clone()]);
@@ -2252,6 +2308,47 @@ mod tests {
                 window.fold(group);
             }
             assert!(window.position_of(&id(&c)).is_some());
+            window.window.destroy();
+        });
+    }
+
+    #[test]
+    fn the_list_follows_the_order_and_the_time() {
+        with_gtk(|| {
+            let window = HistoryWindow::new(&application());
+            let [a, b, c] = [entry("first", 1), entry("second", 2), entry("third", 3)];
+            let id = |e: &Entry| e.record.id.clone();
+            window.update(vec![a.clone(), b.clone(), c.clone()]);
+
+            // Chosen entries keep the order of the list when it changes.
+            window.choose(&[id(&a), id(&c)]);
+            window.show_target(&Target::Several(vec![id(&a), id(&c)]));
+            window.view.borrow_mut().sort = SortOrder::OldestFirst;
+            window.fill_list();
+            assert_eq!(window.targets(), [id(&c), id(&a)]);
+            assert_eq!(window.selected_ids(), [id(&c), id(&a)]);
+
+            // Nothing changed: the list stays as it is.
+            let listed = window.listed_for.get();
+            window.refresh();
+            assert_eq!(window.listed_for.get(), listed);
+
+            // A new day builds it again.
+            let (today, count) = listed.expect("listed");
+            window.listed_for.set(Some((Day(today.0 - 1), count)));
+            window.refresh();
+            assert_eq!(window.listed_for.get(), listed);
+
+            // An entry past the date filter leaves the list.
+            window.view.borrow_mut().date = DateRange::Last7Days;
+            window.fill_list();
+            assert!(window.position_of(&id(&c)).is_some());
+            let index = *window.entry_index.borrow().get(&id(&c)).expect("an entry");
+            let eight_days_ago = Timestamp(Timestamp::now().0 - 8 * 86_400_000);
+            window.entries.borrow_mut()[index].record.timestamp = eight_days_ago;
+            window.refresh();
+            assert_eq!(window.position_of(&id(&c)), None);
+            assert_eq!(window.targets(), [id(&a)]);
             window.window.destroy();
         });
     }
