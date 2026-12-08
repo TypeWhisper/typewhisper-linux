@@ -40,6 +40,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/recorder/stop"),
     ("GET", "/v1/recorder/status"),
     ("GET", "/v1/recorder/session"),
+    ("GET", "/v1/history"),
+    ("DELETE", "/v1/history"),
     ("GET", "/v1/workflows"),
     ("POST", "/v1/workflows/run"),
     ("GET", "/v1/llm/models"),
@@ -434,6 +436,23 @@ mod tests {
             let wrong = if method == "GET" { "DELETE" } else { "GET" };
             assert_eq!(status(check(&head(wrong, path, &bearer), &auth)), 405);
         }
+    }
+
+    #[test]
+    fn knows_the_history_routes() {
+        let auth = required();
+        let bearer = [("authorization", "Bearer secret")];
+        for method in ["GET", "DELETE"] {
+            assert_eq!(
+                status(check(&head(method, "/v1/history", &bearer), &auth)),
+                0
+            );
+            assert_eq!(status(check(&head(method, "/v1/history", &[]), &auth)), 401);
+        }
+        assert_eq!(
+            status(check(&head("POST", "/v1/history", &bearer), &auth)),
+            405
+        );
     }
 
     #[test]

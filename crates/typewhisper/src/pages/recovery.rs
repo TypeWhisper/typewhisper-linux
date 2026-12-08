@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -49,6 +49,13 @@ pub struct RecoveryPage {
     pub page: adw::PreferencesPage,
     pub retention: adw::ComboRow,
     pub discard_all: gtk::Button,
+    /// Opens the History entry of the recording transcribed last.
+    pub open_saved: gtk::Button,
+    /// Says that the recording transcribed last is in History, as on macOS.
+    saved_group: adw::PreferencesGroup,
+    saved_row: adw::ActionRow,
+    /// That entry's ID.
+    saved: RefCell<Option<String>>,
     /// The recordings, newest first, or the empty row.
     list: gtk::ListBox,
     /// Says that there is nothing to recover, or that recovery is off.
@@ -96,6 +103,29 @@ impl RecoveryPage {
              retry an incomplete result. Immediately disables this retry buffer too.",
         )));
 
+        // As on macOS, between the storage and the recordings.
+        let open_saved = gtk::Button::builder()
+            .label(tr("Open History"))
+            .valign(gtk::Align::Center)
+            .build();
+        let saved_row = adw::ActionRow::builder()
+            .title(tr("Saved to History"))
+            .use_markup(false)
+            .build();
+        saved_row.add_prefix(
+            &gtk::Image::builder()
+                .icon_name("object-select-symbolic")
+                .css_classes(["success"])
+                .accessible_role(gtk::AccessibleRole::Presentation)
+                .build(),
+        );
+        saved_row.add_suffix(&open_saved);
+        let saved_group = adw::PreferencesGroup::builder()
+            .title(tr("History"))
+            .visible(false)
+            .build();
+        saved_group.add(&saved_row);
+
         let discard_all = gtk::Button::builder()
             .label(tr("Discard All"))
             .valign(gtk::Align::Center)
@@ -126,11 +156,16 @@ impl RecoveryPage {
 
         let page = adw::PreferencesPage::new();
         page.add(&storage);
+        page.add(&saved_group);
         page.add(&recordings);
         Self {
             page,
             retention,
             discard_all,
+            open_saved,
+            saved_group,
+            saved_row,
+            saved: RefCell::default(),
             list,
             empty,
             empty_icon,
@@ -199,6 +234,7 @@ impl RecoveryPage {
         }
         self.discard_all.set_visible(recordings.len() > 1);
         self.discard_all.set_sensitive(!busy);
+        self.open_saved.set_sensitive(!busy);
         self.retention.set_sensitive(!busy);
 
         self.empty.set_visible(recordings.is_empty());
@@ -211,6 +247,28 @@ impl RecoveryPage {
             self.empty_icon
                 .set_icon_name(Some("changes-prevent-symbolic"));
         }
+    }
+
+    /// Shows that the recording that ended at `recorded` is now the History
+    /// entry `id`.
+    pub fn show_saved(&self, id: &str, recorded: SystemTime) {
+        *self.saved.borrow_mut() = Some(id.to_owned());
+        self.saved_row.set_subtitle(&tr_with(
+            "Recording from {date}",
+            &[("date", &time_text(recorded))],
+        ));
+        self.saved_group.set_visible(true);
+    }
+
+    /// The History entry of the recording transcribed last.
+    pub fn saved_entry(&self) -> Option<String> {
+        self.saved.borrow().clone()
+    }
+
+    /// Hides that note, once History no longer has the entry.
+    pub fn forget_saved(&self) {
+        *self.saved.borrow_mut() = None;
+        self.saved_group.set_visible(false);
     }
 
     fn row(&self, recording: &Recording) -> Row {
@@ -290,10 +348,11 @@ impl RecoveryPage {
 
 /// When the recording ended, in the date and time format of the locale.
 fn date_text(recording: &Recording) -> String {
-    let seconds = recording
-        .time
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    time_text(recording.time)
+}
+
+fn time_text(time: SystemTime) -> String {
+    let seconds = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     glib::DateTime::from_unix_local(seconds as i64)
         .and_then(|time| time.format("%x %X"))
         .map(|text| text.to_string())
