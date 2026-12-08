@@ -33,17 +33,22 @@ use tw_platform::i18n::{self, n_, tr, tr_with};
 use tw_platform::secrets::LICENSE_OWNER;
 
 use super::{App, secret_store};
+use crate::managed;
 use crate::pages::license::{KeyStatus, Summary};
 use crate::pages::premium::Access;
+use crate::setup_wizard::UsageIntent;
 use crate::window;
 
 /// Polar's customer portal: subscriptions, invoices and keys.
 const CUSTOMER_PORTAL: &str = "https://polar.sh/typewhisper/portal";
 /// The macOS keys of Home's hint: whether it was dismissed, and what the
-/// user said they use TypeWhisper for. Linux does not ask yet; a missing
-/// answer counts as personal use, as on macOS.
+/// user said they use TypeWhisper for, which the setup wizard asks on
+/// Welcome; a missing answer counts as personal use, as on macOS. macOS
+/// also writes its older `userType` and that it asked, `welcomeSheetShown`.
 const WORK_USAGE_PROMPT_DISMISSED: &str = "workUsagePromptDismissed";
 const USAGE_INTENT: &str = "usageIntent";
+const USER_TYPE: &str = "userType";
+const WELCOME_SHEET_SHOWN: &str = "welcomeSheetShown";
 const PERSONAL_USE: &str = "personalOSS";
 /// The app runs for weeks; this often it looks whether a check is due.
 /// Passes over the activations to end have a timer of their own.
@@ -1748,11 +1753,41 @@ pub(super) fn show(app: &App) {
     });
 
     let settings = app.settings.borrow();
-    app.ui.home.license_hint.set_visible(shows_license_hint(
-        settings.value(USAGE_INTENT),
-        settings.bool(WORK_USAGE_PROMPT_DISMISSED, false),
-        licenses.has_commercial(),
-    ));
+    let suppressed = managed::suppresses_optional_prompts(&app.managed.borrow().snapshot);
+    app.ui.home.license_hint.set_visible(
+        !suppressed
+            && shows_license_hint(
+                settings.value(USAGE_INTENT),
+                settings.bool(WORK_USAGE_PROMPT_DISMISSED, false),
+                licenses.has_commercial(),
+            ),
+    );
+}
+
+/// What the user said they use TypeWhisper for, if they said it.
+pub(super) fn usage_intent(app: &App) -> Option<UsageIntent> {
+    app.settings
+        .borrow()
+        .value(USAGE_INTENT)
+        .and_then(Value::as_str)
+        .and_then(UsageIntent::parse)
+}
+
+/// Saves what the user uses TypeWhisper for with the keys macOS writes, and
+/// shows Home's hint for it.
+pub(super) fn set_usage_intent(app: &App, intent: UsageIntent) {
+    let saved = app.settings.borrow_mut().set_values(vec![
+        (USAGE_INTENT, Value::from(intent.raw())),
+        (USER_TYPE, Value::from(intent.user_type())),
+        (WELCOME_SHEET_SHOWN, Value::Bool(true)),
+    ]);
+    if let Err(error) = saved {
+        app.toast(&tr_with(
+            "The setting could not be saved: {error}",
+            &[("error", &error.to_string())],
+        ));
+    }
+    show(app);
 }
 
 /// Home's hint on commercial terms, as on macOS: for personal use without
@@ -2562,6 +2597,25 @@ mod tests {
         assert_eq!(timer_seconds(Duration::from_millis(59_500)), 60);
         assert_eq!(timer_seconds(Duration::from_secs(60 * 60)), 30 * 60 + 1);
         assert_eq!(timer_seconds(Duration::MAX), 30 * 60 + 1);
+    }
+
+    #[test]
+    fn the_wizard_keeps_the_answer_in_the_macos_values() {
+        for intent in UsageIntent::ALL {
+            assert_eq!(UsageIntent::parse(intent.raw()), Some(intent));
+        }
+        assert_eq!(UsageIntent::PersonalOss.raw(), PERSONAL_USE);
+        assert_eq!(UsageIntent::PersonalOss.user_type(), "private");
+        assert_eq!(UsageIntent::WorkSolo.user_type(), "business");
+        assert_eq!(UsageIntent::Team.user_type(), "business");
+        assert_eq!(UsageIntent::parse("enterprise"), Some(UsageIntent::Team));
+        assert_eq!(UsageIntent::parse("someday"), None);
+        // Home's hint follows the answer.
+        assert!(!shows_license_hint(
+            Some(&json!(UsageIntent::Team.raw())),
+            false,
+            false
+        ));
     }
 
     #[test]

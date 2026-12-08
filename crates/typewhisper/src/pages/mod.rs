@@ -33,16 +33,22 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 
+use crate::announce;
 use crate::dictionary::{LoadError, LoadProblem};
 
 /// A row with an icon. Titles and subtitles show text from the desktop, from
 /// errors and from dictations, none of which is markup.
+///
+/// A subtitle with "<" or "&" given to the builder makes GTK warn that it is
+/// no valid markup, even with `use_markup(false)`: the row hands it to its
+/// label before `use-markup` reaches that. Such subtitles are set once the
+/// row is built. A title before `use_markup` in the builder is fine.
 pub fn row(title: &str, subtitle: &str, icon: &str) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(title)
-        .subtitle(subtitle)
         .use_markup(false)
         .build();
+    row.set_subtitle(subtitle);
     row.add_prefix(&gtk::Image::from_icon_name(icon));
     row
 }
@@ -137,7 +143,7 @@ pub fn show_error(label: &gtk::Label, text: Option<&str>) {
     label.set_visible(text.is_some());
     if let Some(text) = text {
         label.set_label(text);
-        label.announce(text, gtk::AccessibleAnnouncementPriority::High);
+        announce::say(label, text, gtk::AccessibleAnnouncementPriority::High);
     }
 }
 

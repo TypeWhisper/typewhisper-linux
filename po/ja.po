@@ -4280,7 +4280,7 @@ msgstr "このエンジンは現在、辞書修正のみを使用しています
 msgid "Corrections only"
 msgstr "修正のみ"
 
-#: crates/typewhisper/src/pages/dictionary.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/plugin_settings.rs
 msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
 msgstr "辞書の用語によってこのエンジンが口述の一部を飛ばすことがあるため、既定ではオフです。文字起こし後の辞書修正はどちらの場合も適用されます。"
 
@@ -5918,6 +5918,10 @@ msgstr "{workflow} を有効にする"
 msgid "Edit"
 msgstr "編集"
 
+#: crates/typewhisper/src/plugin_settings.rs
+msgid "Send Dictionary Terms"
+msgstr "辞書の用語を送信"
+
 #: crates/typewhisper/src/recorder.rs
 msgid "Enter a name."
 msgstr "名前を入力してください。"
@@ -6236,6 +6240,30 @@ msgid "Press your hotkey and say something."
 msgstr "ホットキーを押して何か話してください。"
 
 #: crates/typewhisper/src/setup_wizard.rs
+msgid "GPLv3 / OSS"
+msgstr "GPLv3 / OSS"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Commercial license"
+msgstr "商用ライセンス"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "With a team"
+msgstr "チームでの利用"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Install and run the GPL version as-is, including personal or internal use."
+msgstr "個人利用や内部利用を含め、GPL版をそのままインストールして実行します。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Non-GPL terms, procurement, support, or proprietary distribution for one person."
+msgstr "1名向けの非GPL条項、調達、サポート、またはプロプライエタリ版の配布。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Procurement, support, managed seats, and multi-device rollout."
+msgstr "調達、サポート、シート管理、および複数デバイスへの展開。"
+
+#: crates/typewhisper/src/setup_wizard.rs
 msgid "Speak naturally"
 msgstr "自然に話す"
 
@@ -6250,6 +6278,10 @@ msgstr "瞬時に入力"
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Your words appear as text right away."
 msgstr "話した言葉がすぐにテキストとして表示されます。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose the scenario closest to you. You can change it when you run the setup again."
+msgstr "最も近いシナリオを選択してください。セットアップをもう一度実行すると変更できます。"
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "GNOME Shell Extension"

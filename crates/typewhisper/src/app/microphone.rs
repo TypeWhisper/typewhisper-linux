@@ -15,7 +15,7 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_platform::microphones::{self, Microphones};
 use tw_platform::settings::{self, Settings};
 
-use super::{App, Phase, discard_dictation, preroll};
+use super::{App, Phase, discard_dictation, preroll, workflows};
 use crate::diagnostics::error_log::Category;
 use crate::microphone_priority::{Edit, Priority};
 use crate::pages::microphone::Notice;
@@ -183,6 +183,52 @@ pub(super) fn input(app: &App) -> Input {
 /// The gain dictations apply, which they read as it changes.
 pub(super) fn gain(app: &App) -> SharedGain {
     app.microphone.borrow().gain.clone()
+}
+
+/// The gain of a dictation for `destination`, as macOS's
+/// `microphoneGain(for:)`: the mode of its workflow, when the workflow sets
+/// one, with the manual gain of the settings; otherwise the settings' gain,
+/// which a dictation reads as it changes. The microphone test keeps the
+/// settings' gain, as on macOS.
+pub(super) fn dictation_gain(app: &App, destination: &workflows::Destination) -> SharedGain {
+    let settings = gain(app);
+    let mode = {
+        let list = app.workflows.borrow();
+        workflows::for_dictation(&list, destination).and_then(|w| workflow_gain_mode(&w.behavior))
+    };
+    match mode {
+        Some(mode) if mode != settings.get().mode => {
+            let own = SharedGain::default();
+            own.set(GainSetting::new(mode, settings.get().manual_gain_db()));
+            own
+        }
+        _ => settings,
+    }
+}
+
+/// The gain mode a workflow sets in place of the settings', as macOS's
+/// `microphoneGainOverride`: `microphoneGainModeRaw`, else the older
+/// `microphoneBoostOverride` as Whisper Mode or off. Both come with a
+/// workflow from macOS; the Linux editor does not offer them yet.
+fn workflow_gain_mode(behavior: &tw_workflows::Behavior) -> Option<GainMode> {
+    behavior
+        .extra
+        .get("microphoneGainModeRaw")
+        .and_then(Value::as_str)
+        .and_then(GainMode::from_raw)
+        .or_else(|| {
+            behavior
+                .extra
+                .get("microphoneBoostOverride")
+                .and_then(Value::as_bool)
+                .map(|on| {
+                    if on {
+                        GainMode::Automatic
+                    } else {
+                        GainMode::Off
+                    }
+                })
+        })
 }
 
 /// The microphone gain as saved, as on macOS: a saved mode, or Whisper Mode
@@ -562,6 +608,41 @@ fn follow_test(app: &Rc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workflow_sets_the_gain_mode_as_on_macos() {
+        let behavior = |extra: serde_json::Value| tw_workflows::Behavior {
+            extra: extra.as_object().cloned().unwrap_or_default(),
+            ..tw_workflows::Behavior::default()
+        };
+        assert_eq!(workflow_gain_mode(&behavior(serde_json::json!({}))), None);
+        assert_eq!(
+            workflow_gain_mode(&behavior(
+                serde_json::json!({"microphoneGainModeRaw": "manual"})
+            )),
+            Some(GainMode::Manual)
+        );
+        // The older switch, also beside a mode this version does not know.
+        assert_eq!(
+            workflow_gain_mode(&behavior(
+                serde_json::json!({"microphoneBoostOverride": true})
+            )),
+            Some(GainMode::Automatic)
+        );
+        assert_eq!(
+            workflow_gain_mode(&behavior(serde_json::json!({
+                "microphoneGainModeRaw": "studio", "microphoneBoostOverride": false
+            }))),
+            Some(GainMode::Off)
+        );
+        // The mode wins over the switch, as macOS reads it.
+        assert_eq!(
+            workflow_gain_mode(&behavior(serde_json::json!({
+                "microphoneGainModeRaw": "off", "microphoneBoostOverride": true
+            }))),
+            Some(GainMode::Off)
+        );
+    }
 
     #[test]
     fn only_an_uninterrupted_absence_counts() {

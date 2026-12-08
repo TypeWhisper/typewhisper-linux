@@ -717,6 +717,10 @@ async fn build_report(app: &Rc<App>) -> Value {
             "inputs": inputs,
         },
         "plugins": plugins,
+        "workflows": report::workflows(
+            &app.workflows.borrow(),
+            super::workflows::default_model(app).as_ref(),
+        ),
         "settings": report::settings(&settings),
         "policy": policy,
         "counts": {

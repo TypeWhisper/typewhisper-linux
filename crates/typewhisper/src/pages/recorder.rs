@@ -13,6 +13,7 @@ use gtk::{gio, glib};
 use tw_platform::i18n::{tr, tr_with};
 use tw_platform::recorder::{EchoHandling, Tracks};
 
+use crate::announce;
 use crate::recorder::{Entry, NameProblem, clock, name_taken, proposed_path};
 
 /// What the user asks of the Recorder.
@@ -560,8 +561,11 @@ impl RecorderPage {
             && self.message.label() != message
         {
             self.message.set_label(message);
-            self.message
-                .announce(message, gtk::AccessibleAnnouncementPriority::Medium);
+            announce::say(
+                &self.message,
+                message,
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
         }
         self.start.set_visible(matches!(
             live.phase,

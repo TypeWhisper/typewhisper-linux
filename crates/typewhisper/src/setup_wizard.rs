@@ -108,6 +108,70 @@ impl Step {
     }
 }
 
+/// What the user says they use TypeWhisper for, as macOS asks it when it
+/// first starts: the macOS key `usageIntent` and its values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageIntent {
+    PersonalOss,
+    WorkSolo,
+    Team,
+}
+
+impl UsageIntent {
+    pub const ALL: [UsageIntent; 3] = [
+        UsageIntent::PersonalOss,
+        UsageIntent::WorkSolo,
+        UsageIntent::Team,
+    ];
+
+    pub fn raw(self) -> &'static str {
+        match self {
+            UsageIntent::PersonalOss => "personalOSS",
+            UsageIntent::WorkSolo => "workSolo",
+            UsageIntent::Team => "team",
+        }
+    }
+
+    /// A stored value; macOS's `enterprise` counts as a team, as the choice
+    /// closest to it.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "enterprise" => Some(UsageIntent::Team),
+            _ => Self::ALL.into_iter().find(|intent| intent.raw() == raw),
+        }
+    }
+
+    /// macOS's older `userType`, which it writes with it.
+    pub fn user_type(self) -> &'static str {
+        match self {
+            UsageIntent::PersonalOss => "private",
+            UsageIntent::WorkSolo | UsageIntent::Team => "business",
+        }
+    }
+
+    fn title(self) -> String {
+        match self {
+            UsageIntent::PersonalOss => tr("GPLv3 / OSS"),
+            UsageIntent::WorkSolo => tr("Commercial license"),
+            UsageIntent::Team => tr("With a team"),
+        }
+    }
+
+    fn description(self) -> String {
+        match self {
+            UsageIntent::PersonalOss => {
+                tr("Install and run the GPL version as-is, including personal or internal use.")
+            }
+            UsageIntent::WorkSolo => tr(
+                "Non-GPL terms, procurement, support, or proprietary distribution for one person.",
+            ),
+            UsageIntent::Team => {
+                tr("Procurement, support, managed seats, and multi-device rollout.")
+            }
+        }
+    }
+}
+
 /// The GNOME Shell extension's state, as the Permissions step shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extension {
@@ -149,6 +213,9 @@ pub struct SetupWizard {
     step: Cell<Step>,
     /// Whether the app can dictate, for the primary button's label.
     ready: Cell<bool>,
+
+    /// The choices of [`UsageIntent`] on Welcome, in its order.
+    usage: Vec<(UsageIntent, gtk::CheckButton)>,
 
     microphone: adw::ActionRow,
     microphone_ready: gtk::Box,
@@ -205,9 +272,37 @@ impl SetupWizard {
             &tr("Your words appear as text right away."),
             "insert-text-symbolic",
         ));
+        // As macOS asks when it first starts, with its texts.
+        let usage_group = adw::PreferencesGroup::builder()
+            .description(tr(
+                "Choose the scenario closest to you. You can change it when you run the setup again.",
+            ))
+            .build();
+        let mut usage = Vec::new();
+        let mut first: Option<gtk::CheckButton> = None;
+        for intent in UsageIntent::ALL {
+            let check = gtk::CheckButton::builder()
+                .valign(gtk::Align::Center)
+                .active(intent == UsageIntent::PersonalOss)
+                .build();
+            if let Some(first) = &first {
+                check.set_group(Some(first));
+            } else {
+                first = Some(check.clone());
+            }
+            let choice = adw::ActionRow::builder()
+                .title(intent.title())
+                .subtitle(intent.description())
+                .activatable_widget(&check)
+                .build();
+            choice.add_prefix(&check);
+            usage_group.add(&choice);
+            usage.push((intent, check));
+        }
         let welcome = column();
         welcome.append(&logo);
         welcome.append(&features);
+        welcome.append(&usage_group);
         stack.add_named(&welcome, Some(Step::Welcome.name()));
 
         // Permissions.
@@ -520,6 +615,7 @@ impl SetupWizard {
             primary,
             step: Cell::new(Step::Welcome),
             ready: Cell::new(false),
+            usage,
             microphone,
             microphone_ready,
             access,
@@ -550,6 +646,25 @@ impl SetupWizard {
 
     pub fn step(&self) -> Step {
         self.step.get()
+    }
+
+    /// The choice on Welcome.
+    pub fn usage_intent(&self) -> UsageIntent {
+        self.usage
+            .iter()
+            .find(|(_, check)| check.is_active())
+            .map_or(UsageIntent::PersonalOss, |(intent, _)| *intent)
+    }
+
+    /// Shows the stored choice; without one, GPLv3 / OSS, as a missing
+    /// answer counts on macOS.
+    pub fn show_usage_intent(&self, intent: Option<UsageIntent>) {
+        let intent = intent.unwrap_or(UsageIntent::PersonalOss);
+        for (choice, check) in &self.usage {
+            if *choice == intent {
+                check.set_active(true);
+            }
+        }
     }
 
     /// Opens `step`: its page, its title, the progress line and the buttons.

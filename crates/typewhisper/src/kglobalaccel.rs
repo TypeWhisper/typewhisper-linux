@@ -293,6 +293,90 @@ pub fn release_sync(connection: &gio::DBusConnection, grab: &Grab) {
     }
 }
 
+/// Removes the shortcuts of workflows that have none any more from the
+/// portal's `component`, the app ID: those whose names start with
+/// `prefix` and are not `kept`. Plasma up to 6.7.3 removes them itself when
+/// the app binds again without them; from 6.7.4 xdg-desktop-portal-kde
+/// leaves them, with their keys, in System Settings, where they do nothing.
+/// Nothing happens without kglobalacceld or before the portal made the
+/// component.
+pub async fn remove_stale(
+    connection: &gio::DBusConnection,
+    component: &str,
+    prefix: &str,
+    kept: &[String],
+) {
+    let path = connection
+        .call_future(
+            Some(SERVICE),
+            PATH,
+            INTERFACE,
+            "getComponent",
+            Some(&(component,).to_variant()),
+            Some(VariantTy::new("(o)").expect("valid type")),
+            FLAGS,
+            TIMEOUT_MS,
+        )
+        .await
+        .ok()
+        .and_then(|reply| reply.try_child_value(0))
+        .and_then(|path| path.str().map(str::to_owned));
+    let Some(path) = path else {
+        return;
+    };
+    let names = connection
+        .call_future(
+            Some(SERVICE),
+            &path,
+            COMPONENT_INTERFACE,
+            "shortcutNames",
+            None,
+            Some(VariantTy::new("(as)").expect("valid type")),
+            FLAGS,
+            TIMEOUT_MS,
+        )
+        .await;
+    let names = match names.map(|reply| reply.get::<(Vec<String>,)>()) {
+        Ok(Some((names,))) => names,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("typewhisper: the desktop's workflow shortcuts could not be listed: {error}");
+            return;
+        }
+    };
+    for name in stale(&names, prefix, kept) {
+        let removed = connection
+            .call_future(
+                Some(SERVICE),
+                PATH,
+                INTERFACE,
+                "unregister",
+                Some(&(component, name).to_variant()),
+                None,
+                FLAGS,
+                TIMEOUT_MS,
+            )
+            .await;
+        match removed {
+            Ok(_) => {
+                eprintln!("typewhisper: removed the shortcut {name} of a workflow without one")
+            }
+            Err(error) => {
+                eprintln!("typewhisper: the shortcut {name} could not be removed: {error}")
+            }
+        }
+    }
+}
+
+/// The `names` that start with `prefix` and are not `kept`.
+fn stale<'a>(names: &'a [String], prefix: &str, kept: &[String]) -> Vec<&'a str> {
+    names
+        .iter()
+        .filter(|name| name.starts_with(prefix) && !kept.contains(name))
+        .map(String::as_str)
+        .collect()
+}
+
 /// Sends the call right away, so calls reach kglobalacceld in the order made.
 fn call(
     connection: &gio::DBusConnection,
@@ -371,6 +455,20 @@ mod tests {
             answer(&SUBMIT, &reply(vec![(vec![KEY_ESCAPE, 0, 0, 0],)])),
             GrabAnswer::Refused
         );
+    }
+
+    #[test]
+    fn only_shortcuts_of_workflows_without_one_are_stale() {
+        let names: Vec<String> = ["hybrid", "workflow-A", "workflow-B", "workflow-C", "toggle"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let kept = ["workflow-B".to_owned()];
+        assert_eq!(
+            stale(&names, "workflow-", &kept),
+            ["workflow-A", "workflow-C"]
+        );
+        assert!(stale(&names, "workflow-", &names).is_empty());
     }
 
     #[test]

@@ -115,6 +115,8 @@ Settings.
 | `AllowPluginDownloads` | boolean | `false`: Discover Plugins installs nothing, and plugins update only with the system or the software center. |
 | `AllowModelDownloads` | boolean | `false`: models that are not downloaded yet cannot be downloaded. |
 | `LaunchAtLogin` | boolean | Enforced: set and locked; once the key is gone, the user's setting from before comes back. In the Flatpak, the desktop may refuse that, and TypeWhisper does not ask again. Recommended: set once, at the start or when the file changes, for a user who has neither chosen nor completed the setup wizard, as on macOS. |
+| `SkipOnboardingWhenReady` | boolean | Enforced `true`: the setup wizard does not open by itself while TypeWhisper can dictate, that is the portals are there, the desktop lets it paste, a hotkey has a key and the model is ready. At the start TypeWhisper waits up to 20 seconds for that, and opens the settings instead of the wizard. Nothing is saved as done, so the wizard opens at a later start when something is missing then, or once the key is gone. When something is missing, a wizard the user has not begun opens at the first step that is missing. Not recommendable, as on macOS and Windows. |
+| `SuppressOptionalPrompts` | boolean | `true`, enforced or recommended: the hint on commercial license terms on Home does not show. An enforced value that is invalid hides it as well, as on Windows. The other prompts this key hides on macOS, such as the offer of the iOS app and What's New, do not exist on Linux. |
 
 Engines and plugins are named by plugin ID: `com.typewhisper.parakeet`,
 `com.typewhisper.whisper-cpp`, `com.typewhisper.groq` and
@@ -171,10 +173,8 @@ pick, or the settings come from a Mac with its own default, Apple
 Intelligence. It is saved as the default language model once its provider
 is set up, for example with its API key, and the user can change it then.
 
-These keys are accepted, and Managed Settings says that they have no effect
-yet: `SkipOnboardingWhenReady`, `SuppressOptionalPrompts` and
-`AllowAPIKeySync`, as TypeWhisper for Linux does not have the features they
-control.
+`AllowAPIKeySync` is accepted, and Managed Settings says that it has no
+effect yet, as TypeWhisper for Linux does not have the feature it controls.
 
 These keys do not apply on Linux and are ignored: `UpdateMode`,
 `UpdateChannel` and `AllowedUpdateChannels` (updates come from the package

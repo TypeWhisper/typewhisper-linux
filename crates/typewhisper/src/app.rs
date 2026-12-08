@@ -1432,9 +1432,7 @@ impl App {
             return;
         };
         if speaker.is::<gtk::Window>() {
-            speaker
-                .upcast_ref::<gtk::Widget>()
-                .announce(&message, urgency.priority());
+            announce::say(speaker, &message, urgency.priority());
             return;
         }
         let burst = self.state.borrow().announcement_burst.clone();
@@ -1442,7 +1440,7 @@ impl App {
             let speaker = speaker.clone().upcast::<gtk::Widget>();
             glib::timeout_add_local_once(announce::BURST, move || {
                 if let Some((message, urgency)) = burst.take() {
-                    speaker.announce(&message, urgency.priority());
+                    announce::say(&speaker, &message, urgency.priority());
                 }
             });
         }
@@ -3356,14 +3354,21 @@ fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::Preferenc
 fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::PreferencesGroup> {
     let id = plugin.manifest.id.clone();
     let values = app.settings.borrow().plugin_values(&id);
+    let weak = Rc::downgrade(app);
+    let read = id.clone();
     plugin_settings::groups(
-        &plugin.manifest.settings(),
+        &plugin_settings::shown(&plugin.manifest),
         &values,
         glib::clone!(
             #[weak]
             app,
             move |key: &str, value: Value| save_plugin_setting(&app, &id, key, value)
         ),
+        move |key: &str| {
+            let app = weak.upgrade()?;
+            let values = app.settings.borrow().plugin_values(&read);
+            values.get(key).cloned()
+        },
     )
 }
 
@@ -4598,7 +4603,7 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
     // The test does not run while a dictation records.
     microphone::stop_test(app);
     let source = microphone::source(app);
-    let gain = microphone::gain(app);
+    let gain = microphone::dictation_gain(app, &destination);
     let cue = feedback::start_cue(app);
     let mut live = live::Live::start(app, &state);
     let (tap, phases, watched) = recording_tap(app, cue);

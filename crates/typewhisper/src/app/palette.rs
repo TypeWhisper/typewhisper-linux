@@ -252,10 +252,11 @@ impl Palette {
         for (workflow, subtitle) in workflows.iter().zip(subtitles) {
             let row = adw::ActionRow::builder()
                 .title(&workflow.name)
-                .subtitle(subtitle)
                 .use_markup(false)
                 .activatable(true)
                 .build();
+            // Plain text once built, see `pages::row`.
+            row.set_subtitle(subtitle);
             row.add_prefix(&gtk::Image::from_icon_name(workflows::template_icon(
                 workflow.template(),
             )));

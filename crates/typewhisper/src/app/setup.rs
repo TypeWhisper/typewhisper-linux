@@ -3,6 +3,7 @@
 //! as it changes. `crate::setup_wizard` builds its window.
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -11,10 +12,11 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_platform::settings::{self, Settings};
 
 use super::{App, Phase, choose_language, configure_hotkeys};
-use super::{is_gnome, microphone, support};
+use super::{is_gnome, license, microphone, support};
 use crate::engine_setup::ModelState;
 use crate::hotkeys::Notice;
 use crate::languages;
+use crate::managed;
 use crate::pages::home::Hero;
 use crate::sandbox;
 use crate::setup_wizard::{Extension, Readiness, Step};
@@ -23,6 +25,10 @@ use crate::window;
 /// The TypeWhisper extension for GNOME Shell.
 const EXTENSION_UUID: &str = "typewhisper@typewhisper.com";
 const SHELL_TIMEOUT_MS: i32 = 3000;
+/// How long a start under `SkipOnboardingWhenReady` waits for the portals,
+/// the hotkeys and the model to be ready, as on Windows.
+const READY_WAIT: Duration = Duration::from_secs(20);
+const READY_CHECK: Duration = Duration::from_millis(250);
 
 pub(super) struct Wizard {
     /// The wizard opens with the first activation instead of the settings.
@@ -79,6 +85,12 @@ pub(super) fn start(app: &Rc<App>, application: &adw::Application) {
         app,
         move |_| {
             let step = app.ui.setup.step();
+            // A stored answer the user leaves as it is stays, such as
+            // macOS's `enterprise`, which shows as a team.
+            let intent = app.ui.setup.usage_intent();
+            if step == Step::Welcome && license::usage_intent(&app) != Some(intent) {
+                license::set_usage_intent(&app, intent);
+            }
             if step == Step::TryItOut {
                 leave(&app);
             } else {
@@ -157,13 +169,47 @@ pub(super) fn start(app: &Rc<App>, application: &adw::Application) {
 }
 
 /// Opens the wizard where the last start left it, at the first start.
+/// Under `SkipOnboardingWhenReady`, see [`resume_when_ready`].
 pub(super) fn resume(app: &Rc<App>) {
     let stored = app
         .settings
         .borrow()
         .integer(settings::SETUP_WIZARD_CURRENT_STEP)
         .unwrap_or_default();
-    open(app, Step::from_index(stored));
+    let stored = Step::from_index(stored);
+    if managed::skips_onboarding_when_ready(&app.managed.borrow().snapshot) {
+        glib::spawn_future_local(resume_when_ready(Rc::clone(app), stored));
+    } else {
+        open(app, stored);
+    }
+}
+
+/// `SkipOnboardingWhenReady`, as on macOS: the settings open in place of
+/// the wizard when the app can dictate. The portals, the hotkeys and the
+/// model need a moment after the start, so the app waits for them up to
+/// [`READY_WAIT`], as Windows does, and less once none of them is still on
+/// its way. Nothing is saved as done: the wizard comes back
+/// at a later start when something is missing then, or once the policy is
+/// gone. A wizard that was not begun opens at the first step that is
+/// missing, past Welcome.
+async fn resume_when_ready(app: Rc<App>, stored: Step) {
+    let deadline = Instant::now() + READY_WAIT;
+    let parts = loop {
+        let parts = parts(&app);
+        if parts.settled() || Instant::now() >= deadline {
+            break parts;
+        }
+        glib::timeout_future(READY_CHECK).await;
+    };
+    match parts.first_missing() {
+        None => {
+            save(&app, false, stored);
+            support::event(&app, "setup.skipped", &[]);
+            app.present(Some(window::HOME), None);
+        }
+        Some(missing) if stored == Step::Welcome => open(&app, missing),
+        Some(_) => open(&app, stored),
+    }
 }
 
 /// Opens the wizard on `step`; one that is open stays where it is.
@@ -172,6 +218,7 @@ pub(super) fn open(app: &Rc<App>, step: Step) {
     if !wizard.window.is_visible() {
         app.wizard.borrow_mut().succeeded = false;
         wizard.clear_trial();
+        wizard.show_usage_intent(license::usage_intent(app));
         wizard.show_step(step);
         save(app, false, step);
         support::event(app, "setup.shown", &[("step", &step.index().to_string())]);
@@ -244,23 +291,57 @@ pub(super) fn trial(app: &App, text: &str) {
 
 /// Whether a dictation can run now and paste its text, as Home sees it.
 fn can_dictate(app: &App) -> bool {
+    parts(app).first_missing().is_none()
+}
+
+/// What a dictation needs, as Home sees it.
+struct Parts {
+    /// The portals are there and the desktop lets the app paste.
+    access: bool,
+    /// The portals and the hotkeys are still starting, as Home sees it: a
+    /// dialog of the desktop for the hotkeys waits for the user instead.
+    starting: bool,
+    /// A hotkey has a key.
+    hotkey: bool,
+    model: ModelState,
+}
+
+impl Parts {
+    /// The first step whose part is missing, in the wizard's order, as
+    /// macOS's `ManagedOnboardingPolicy.initialStep`; `None` when the app
+    /// can dictate. The model is ready, or loads again when needed. The
+    /// test field takes a dictation without the desktop's paste, so a test
+    /// alone does not show that access is missing.
+    fn first_missing(&self) -> Option<Step> {
+        if !self.access {
+            Some(Step::Permissions)
+        } else if !self.hotkey {
+            Some(Step::Hotkey)
+        } else if !matches!(self.model, ModelState::Ready | ModelState::Unloaded) {
+            Some(Step::Engine)
+        } else {
+            None
+        }
+    }
+
+    /// The app can dictate, or will not without the user: the portals and
+    /// the hotkeys are done starting and the model is not on its way. A
+    /// missing access or hotkey then waits for the user.
+    fn settled(&self) -> bool {
+        self.first_missing().is_none() || (!self.starting && self.model.is_settled())
+    }
+}
+
+fn parts(app: &App) -> Parts {
     let typing = app.typing_approved();
     let state = app.state.borrow();
     let hotkeys = app.hotkeys.borrow();
-    is_ready(
-        state.connection.is_some() && state.portal_error.is_none(),
-        typing,
-        !hotkeys.is_paused() && !hotkeys.blocks_dictation(),
-        app.setup.borrow().state(),
-    )
-}
-
-/// The portals are there, the desktop lets the app paste, a hotkey has a
-/// key and the model is ready, or loads again when needed. The test field
-/// takes a dictation without the desktop's paste, so a test alone does not
-/// show that access is missing.
-fn is_ready(desktop: bool, typing: bool, hotkey: bool, model: &ModelState) -> bool {
-    desktop && typing && hotkey && matches!(model, ModelState::Ready | ModelState::Unloaded)
+    Parts {
+        access: state.connection.is_some() && state.portal_error.is_none() && typing,
+        starting: state.starting && hotkeys.notice() != Notice::Waiting,
+        hotkey: !hotkeys.is_paused() && !hotkeys.blocks_dictation(),
+        model: app.setup.borrow().state().clone(),
+    }
 }
 
 /// Shows the app's state in the open wizard; Home's card stands for what
@@ -495,7 +576,16 @@ fn enable_extension(app: &Rc<App>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Card, ModelState, Phase, is_due, is_ready};
+    use super::{Card, ModelState, Parts, Phase, Step, is_due};
+
+    fn parts(access: bool, hotkey: bool, model: ModelState) -> Parts {
+        Parts {
+            access,
+            starting: false,
+            hotkey,
+            model,
+        }
+    }
 
     #[test]
     fn opens_at_the_first_start_and_until_it_is_done() {
@@ -513,12 +603,49 @@ mod tests {
 
     #[test]
     fn setup_is_not_done_without_access_to_paste() {
-        assert!(is_ready(true, true, true, &ModelState::Ready));
-        assert!(is_ready(true, true, true, &ModelState::Unloaded));
-        assert!(!is_ready(true, false, true, &ModelState::Ready));
-        assert!(!is_ready(false, true, true, &ModelState::Ready));
-        assert!(!is_ready(true, true, false, &ModelState::Ready));
-        assert!(!is_ready(true, true, true, &ModelState::Loading));
+        assert_eq!(parts(true, true, ModelState::Ready).first_missing(), None);
+        assert_eq!(
+            parts(true, true, ModelState::Unloaded).first_missing(),
+            None
+        );
+        // In the order of the wizard's steps, as macOS's initial step under
+        // `SkipOnboardingWhenReady`.
+        assert_eq!(
+            parts(false, false, ModelState::Loading).first_missing(),
+            Some(Step::Permissions)
+        );
+        assert_eq!(
+            parts(true, false, ModelState::Loading).first_missing(),
+            Some(Step::Hotkey)
+        );
+        assert_eq!(
+            parts(true, true, ModelState::Loading).first_missing(),
+            Some(Step::Engine)
+        );
+    }
+
+    #[test]
+    fn a_start_under_the_policy_waits_only_while_the_app_may_get_ready() {
+        let starting = |parts: Parts| Parts {
+            starting: true,
+            ..parts
+        };
+        // Ready, also before the start is over.
+        assert!(parts(true, true, ModelState::Ready).settled());
+        assert!(starting(parts(true, true, ModelState::Unloaded)).settled());
+        // The model is on its way.
+        assert!(!parts(true, true, ModelState::Searching).settled());
+        assert!(!parts(false, false, ModelState::Loading).settled());
+        assert!(!parts(true, true, ModelState::Downloading(None)).settled());
+        // The portals or the hotkeys are still starting.
+        assert!(!starting(parts(false, true, ModelState::Ready)).settled());
+        assert!(!starting(parts(true, false, ModelState::NeedsKey)).settled());
+        // Done starting: what is missing waits for the user, as access to
+        // paste, a hotkey or a model to download.
+        assert!(parts(false, true, ModelState::Ready).settled());
+        assert!(parts(true, false, ModelState::Ready).settled());
+        assert!(parts(true, true, ModelState::NotDownloaded).settled());
+        assert!(parts(false, false, ModelState::NeedsKey).settled());
     }
 
     #[test]

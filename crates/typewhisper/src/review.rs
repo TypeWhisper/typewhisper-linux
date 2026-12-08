@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::glib;
 use tw_platform::i18n::tr;
 
+use crate::announce;
 use crate::output::ReviewReason;
 
 /// Opens a window with `text`, and returns it.
@@ -102,7 +103,11 @@ pub fn show(
                 tr("Copied. Switch to the field you want to use and paste the text.");
             copied.set_label(&confirmation);
             copied.set_visible(true);
-            button.announce(&confirmation, gtk::AccessibleAnnouncementPriority::Medium);
+            announce::say(
+                button,
+                &confirmation,
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
         }
     ));
     close.connect_clicked(glib::clone!(

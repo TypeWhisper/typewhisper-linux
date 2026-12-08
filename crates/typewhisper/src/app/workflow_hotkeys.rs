@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
+use adw::prelude::*;
 use gtk::glib;
 use tw_platform::i18n::tr_with;
 use tw_platform::shortcuts::{Command, ShortcutEvent, Trigger};
@@ -18,11 +19,16 @@ use super::{
     App, NOTHING_TO_PASTE_FEEDBACK, Phase, bind_hotkeys, palette, start_recording, stop_recording,
     workflow_editor, workflows,
 };
-use crate::hotkeys::{Id, Row, WorkflowShortcut};
+use crate::APP_ID;
+use crate::hotkeys::{Id, Row, WORKFLOW_PREFIX, WorkflowShortcut};
+use crate::kglobalaccel;
 
 thread_local! {
     /// The workflows were read, so that their hotkeys count.
     static LOADED: Cell<bool> = const { Cell::new(false) };
+    /// The workflows' shortcuts the desktop's were last cleaned up for, see
+    /// [`remove_stale`]; `None` again once the hotkeys bind again.
+    static CLEANED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     /// The workflows' hotkeys as Hotkeys and Workflows show them, so that
     /// they are drawn again only when they change.
     static SHOWN: RefCell<Option<Vec<(String, String, Row)>>> = const { RefCell::new(None) };
@@ -70,9 +76,49 @@ pub(super) fn sync(app: &Rc<App>) {
     }
     if rebind && !app.rebind_would_cut_recording() {
         let list = app.hotkeys.borrow().target_list();
+        CLEANED.set(None);
         glib::spawn_future_local(bind_hotkeys(Rc::clone(app), list));
+    } else if !rebind {
+        remove_stale(app);
     }
     refresh(app);
+}
+
+/// On KDE Plasma from 6.7.4, the shortcut of a workflow that was deleted or
+/// lost its own stays in the desktop's settings after the hotkeys bound
+/// without it; this removes it, see [`kglobalaccel::remove_stale`]. Once
+/// for each list of the workflows' shortcuts, and not while the workflows
+/// could not be read, whose shortcuts would all look stale.
+fn remove_stale(app: &App) {
+    if app.state.borrow().kglobalaccel.is_none()
+        || app.workflows_file.borrow().load_error().is_some()
+    {
+        return;
+    }
+    let kept: Vec<String> = app
+        .hotkeys
+        .borrow()
+        .workflows()
+        .iter()
+        .filter_map(|w| Id::workflow(&w.id))
+        .map(|id| id.portal_id())
+        .collect();
+    if CLEANED.with_borrow(|cleaned| cleaned.as_ref() == Some(&kept)) {
+        return;
+    }
+    let Some(connection) = app
+        .ui
+        .window
+        .window
+        .application()
+        .and_then(|a| a.dbus_connection())
+    else {
+        return;
+    };
+    CLEANED.set(Some(kept.clone()));
+    glib::spawn_future_local(async move {
+        kglobalaccel::remove_stale(&connection, APP_ID, WORKFLOW_PREFIX, &kept).await;
+    });
 }
 
 /// The hotkey of the workflow with the ID `workflow` went down or up. Like

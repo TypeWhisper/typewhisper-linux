@@ -74,7 +74,7 @@ impl SnippetsPage {
         empty_actions.append(&empty_add);
         empty_actions.append(&empty_import);
         let empty = adw::StatusPage::builder()
-            .icon_name("insert-text-symbolic")
+            .icon_name("accessories-text-editor-symbolic")
             .title(tr("No snippets yet"))
             .description(&description)
             .css_classes(["compact"])

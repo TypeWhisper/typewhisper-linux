@@ -186,10 +186,11 @@ impl ServerProfiles {
             };
             let row = adw::ActionRow::builder()
                 .title(profile.display_name())
-                .subtitle(subtitle)
                 .use_markup(false)
                 .activatable(true)
                 .build();
+            // Plain text once built, see `pages::row`.
+            row.set_subtitle(&subtitle);
             row.add_prefix(&gtk::Image::from_icon_name("network-server-symbolic"));
             row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
             let id = profile.id.clone();

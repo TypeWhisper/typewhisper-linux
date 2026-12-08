@@ -564,9 +564,10 @@ impl AdvancedPage {
 fn example(label: &str, command: &str) -> (adw::ActionRow, gtk::Button) {
     let row = adw::ActionRow::builder()
         .title(label)
-        .subtitle(command)
         .use_markup(false)
         .build();
+    // The command may hold "<", see `super::row`.
+    row.set_subtitle(command);
     row.set_title_lines(0);
     row.add_css_class("property");
     row.add_css_class("tw-command");
@@ -647,10 +648,14 @@ pub fn punctuation_test(summary: &str, scenarios: &[Scenario]) -> adw::AlertDial
         for scenario in scenarios {
             let row = adw::ActionRow::builder()
                 .title(&scenario.spoken)
-                .subtitle(tr_with("Expected: {text}", &[("text", &scenario.expected)]))
                 .title_selectable(true)
                 .use_markup(false)
                 .build();
+            // Plain text once built, see `super::row`.
+            row.set_subtitle(&tr_with(
+                "Expected: {text}",
+                &[("text", &scenario.expected)],
+            ));
             list.append(&row);
         }
         dialog.set_extra_child(Some(&list));
@@ -723,10 +728,11 @@ impl ManagedGroup {
         for row in rows {
             let line = adw::ActionRow::builder()
                 .title(row.name)
-                .subtitle(format!("{} · {}", row.scope, row.value))
                 .use_markup(false)
                 .subtitle_selectable(true)
                 .build();
+            // Plain text once built, see `super::row`.
+            line.set_subtitle(&format!("{} · {}", row.scope, row.value));
             if row.invalid {
                 line.add_css_class("tw-failed");
             }

@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use tw_platform::files;
 use tw_platform::policy::{self, OnLinux, Scope, Snapshot, Status};
 use tw_platform::settings::{self, Settings};
+use tw_workflows::{ModelChoice, Workflow, Workflows};
 
 use super::log::is_token;
 
@@ -17,8 +18,8 @@ use super::log::is_token;
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The settings the report includes, with their values when they are flags,
-/// numbers or identifiers. Lists and texts, such as terminal apps or
-/// microphone names, are left out.
+/// numbers or identifiers. Lists, texts and folders, such as terminal apps,
+/// microphone names or the Watch Folder, are left out.
 const SETTINGS: &[&str] = &[
     settings::SELECTED_ENGINE,
     settings::SELECTED_MODEL,
@@ -43,6 +44,17 @@ const SETTINGS: &[&str] = &[
     settings::DICTATION_RECOVERY_RETENTION_DAYS,
     settings::FILE_TRANSCRIPTION_AUTO_SAVE,
     settings::FILE_TRANSCRIPTION_AUTO_SAVE_FORMAT,
+    settings::FILE_TRANSCRIPTION_ENGINE,
+    settings::FILE_TRANSCRIPTION_MODEL,
+    settings::FILE_TRANSCRIPTION_LANGUAGE,
+    settings::WATCH_FOLDER_OUTPUT_FORMAT,
+    settings::WATCH_FOLDER_DELETE_SOURCE,
+    settings::WATCH_FOLDER_AUTO_START,
+    settings::RECORDER_MIC_ENABLED,
+    settings::RECORDER_SYSTEM_AUDIO_ENABLED,
+    settings::RECORDER_TRACK_MODE,
+    settings::RECORDER_MIC_DUCKING_MODE,
+    settings::RECORDER_TRANSCRIPTION_ENABLED,
     settings::MODEL_AUTO_UNLOAD_SECONDS,
     settings::TRANSCRIBE_SHORT_QUIET_CLIPS_AGGRESSIVELY,
     settings::MICROPHONE_PREROLL_ENABLED,
@@ -57,6 +69,10 @@ const SETTINGS: &[&str] = &[
     settings::INDICATOR_STYLE,
     settings::INDICATOR_VISIBLE_IN_SCREEN_CAPTURES,
     settings::INDICATOR_TRANSCRIPT_PREVIEW_ENABLED,
+    settings::INDICATOR_TRANSCRIPT_PREVIEW_FONT_SIZE_OFFSET,
+    settings::LIVE_PREVIEW_ENGINE_ID,
+    settings::LIVE_TEXT_PLACEMENT,
+    settings::LIVE_TEXT_FLOATING_POSITION,
     settings::INDICATOR_VISIBILITY,
     settings::INDICATOR_DISPLAY,
     settings::OVERLAY_POSITION,
@@ -87,6 +103,79 @@ pub fn settings(settings: &Settings) -> Value {
         known.insert((*key).to_owned(), value);
     }
     Value::Object(known)
+}
+
+/// The workflows, as macOS's `DiagnosticWorkflowSnapshot`: how many there
+/// are and are on, the language model of those that choose none (`default`,
+/// `None` for Automatic), and what each one that is on does. Names are left
+/// out, as on Windows, since the user wrote them; identifiers that are not
+/// technical are `[omitted]`, see [`identifier`].
+pub fn workflows(workflows: &Workflows, default: Option<&ModelChoice>) -> Value {
+    let enabled: Vec<Value> = workflows
+        .all()
+        .iter()
+        .filter(|w| w.is_enabled)
+        .map(|w| workflow(w, default))
+        .collect();
+    json!({
+        "totalCount": workflows.all().len(),
+        "enabledCount": enabled.len(),
+        "defaultLLMProviderId": default.and_then(|d| known(Some(&d.provider_id))),
+        "defaultLLMCloudModel": default.and_then(|d| known(d.model_id.as_deref())),
+        "enabledWorkflows": enabled,
+    })
+}
+
+/// One workflow that is on, with macOS's field names. The counts are those
+/// of a trigger that can start it, as macOS counts. A workflow without a
+/// language model of its own names the default one.
+fn workflow(w: &Workflow, default: Option<&ModelChoice>) -> Value {
+    let trigger = w.active_trigger();
+    let count = |list: fn(&tw_workflows::Trigger) -> usize| trigger.map_or(0, list);
+    let (provider, model) = match w.language_model() {
+        (Some(provider), model, _) => (Some(provider), model),
+        (None, ..) => (
+            default.map(|d| d.provider_id.as_str()),
+            default.and_then(|d| d.model_id.as_deref()),
+        ),
+    };
+    json!({
+        "template": identifier(&w.template),
+        "triggerKind": identifier(&w.trigger.kind),
+        "triggerAppBundleIdentifierCount": count(|t| t.app_bundle_identifiers.len()),
+        "triggerWebsitePatternCount": count(|t| t.website_patterns.len()),
+        "triggerHotkeyCount": count(|t| t.hotkeys.len()),
+        "triggerExcludedAppBundleIdentifierCount":
+            count(|t| t.excluded_app_bundle_identifiers.len()),
+        "triggerExcludedWebsitePatternCount": count(|t| t.excluded_website_patterns.len()),
+        "hotkeyBehavior": trigger.map(|t| identifier(&t.hotkey_behavior)),
+        "outputFormat": known(w.output.format.as_deref()),
+        "outputAutoEnter": w.output.auto_enter,
+        "outputAutoEnterMode": w.output.auto_enter_mode().raw(),
+        "targetActionPluginId": field(&w.output.extra, "targetActionPluginId"),
+        "llmProviderId": known(provider),
+        "llmCloudModel": known(model),
+        "transcriptionEngineId": field(&w.behavior.extra, "transcriptionEngineId"),
+        "transcriptionModelId": field(&w.behavior.extra, "transcriptionModelId"),
+        "hasCustomInstruction": w.instruction().is_some(),
+        "hasFineTuning": !w.behavior.fine_tuning.trim().is_empty(),
+        // Linux translates with the language model.
+        "usesAppleTranslate": false,
+    })
+}
+
+/// A field macOS keeps that Linux passes on unread, see [`known`].
+fn field<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    known(fields.get(key).and_then(Value::as_str))
+}
+
+/// A trimmed identifier, or `None` when it is missing or blank, as macOS's
+/// `trimmedOrNil`.
+fn known(value: Option<&str>) -> Option<&str> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(identifier)
 }
 
 /// The managed settings, as macOS's `ManagedPolicyDiagnostics` and the
@@ -449,6 +538,7 @@ mod tests {
             "AllowedPlugins": ["com.typewhisper.whisper-cpp", "https://example.com/plugin"],
             "AllowCloudTranscription": false,
             "AllowModelDownloads": "no",
+            "AllowAPIKeySync": true,
             "UpdateMode": 1,
             "Private Note For Alice": "text",
             "Recommended": {"UpdateChannel": 2, "SuppressOptionalPrompts": true},
@@ -462,6 +552,7 @@ mod tests {
                 "readAt": "2026-12-04T10:00:00Z",
                 "watching": true,
                 "enforced": [
+                    {"name": "AllowAPIKeySync", "value": "true", "onLinux": "notYet"},
                     {"name": "AllowCloudTranscription", "value": "false", "onLinux": "applies"},
                     {
                         "name": "AllowedPlugins",
@@ -478,7 +569,7 @@ mod tests {
                     {"name": "UpdateMode", "value": "1", "onLinux": "ignored"},
                 ],
                 "recommended": [
-                    {"name": "SuppressOptionalPrompts", "value": "true", "onLinux": "notYet"},
+                    {"name": "SuppressOptionalPrompts", "value": "true", "onLinux": "applies"},
                     {"name": "UpdateChannel", "value": "2", "onLinux": "ignored"},
                 ],
                 "invalidEnforced": ["AllowModelDownloads"],
@@ -675,6 +766,111 @@ mod tests {
             "development"
         );
         assert_eq!(packaging(None), "development");
+    }
+
+    #[test]
+    fn reports_workflows_without_their_names_or_texts() {
+        let file = json!({
+            "schemaVersion": 1,
+            "workflows": [
+                {
+                    "id": "6F1C3D3E-0E4B-4D0B-9A51-0D6B1E2A3C4D",
+                    "name": "Mail to Anna",
+                    "isEnabled": true,
+                    "sortOrder": 0,
+                    "template": "custom",
+                    "trigger": {
+                        "kind": "app",
+                        "appBundleIdentifiers": ["org.gnome.Evolution", "thunderbird"],
+                        "websitePatterns": [],
+                        "hotkeys": [],
+                        "hotkeyBehavior": "startDictation",
+                        "excludedWebsitePatterns": ["mail.example.com"]
+                    },
+                    "behavior": {
+                        "settings": {"instruction": "Answer politely."},
+                        "fineTuning": "Sign as Marco.",
+                        "providerId": "com.typewhisper.groq",
+                        "cloudModel": "/home/marco/model",
+                        "transcriptionEngineId": "parakeet"
+                    },
+                    "output": {
+                        "format": "html",
+                        "autoEnter": false,
+                        "autoEnterModeRaw": "duringDictation",
+                        "targetActionPluginId": "com.typewhisper.linear"
+                    }
+                },
+                {
+                    "id": "B", "name": "Polish", "isEnabled": true, "sortOrder": 1,
+                    "template": "cleanedText",
+                    "trigger": {"kind": "hotkey", "hotkeys": [], "hotkeyBehavior": "startDictation"},
+                    "behavior": {"settings": {}, "fineTuning": " "},
+                    "output": {"autoEnter": true}
+                },
+                {
+                    "id": "C", "name": "Off", "isEnabled": false, "sortOrder": 2,
+                    "template": "translation",
+                    "trigger": {"kind": "global"},
+                    "behavior": {"settings": {}, "fineTuning": ""},
+                    "output": {"autoEnter": false}
+                }
+            ]
+        });
+        let workflows = Workflows::from_json(file.to_string().as_bytes()).unwrap();
+        let default = ModelChoice {
+            id: "1".to_owned(),
+            provider_id: "com.typewhisper.openai".to_owned(),
+            model_id: Some("gpt-4.1".to_owned()),
+            effort_id: None,
+        };
+        let report = super::workflows(&workflows, Some(&default));
+        assert_eq!(report["totalCount"], 3);
+        assert_eq!(report["enabledCount"], 2);
+        assert_eq!(report["defaultLLMProviderId"], "com.typewhisper.openai");
+        assert_eq!(report["defaultLLMCloudModel"], "gpt-4.1");
+        let all = report["enabledWorkflows"].as_array().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            all[0],
+            json!({
+                "template": "custom",
+                "triggerKind": "app",
+                "triggerAppBundleIdentifierCount": 2,
+                "triggerWebsitePatternCount": 0,
+                "triggerHotkeyCount": 0,
+                "triggerExcludedAppBundleIdentifierCount": 0,
+                "triggerExcludedWebsitePatternCount": 1,
+                "hotkeyBehavior": "startDictation",
+                "outputFormat": "html",
+                "outputAutoEnter": false,
+                "outputAutoEnterMode": "duringDictation",
+                "targetActionPluginId": "com.typewhisper.linear",
+                "llmProviderId": "com.typewhisper.groq",
+                "llmCloudModel": "[omitted]",
+                "transcriptionEngineId": "parakeet",
+                "transcriptionModelId": null,
+                "hasCustomInstruction": true,
+                "hasFineTuning": true,
+                "usesAppleTranslate": false,
+            })
+        );
+        // A hotkey trigger without keys cannot start the workflow: no counts
+        // and no behavior, as on macOS. Without a model of its own, the
+        // workflow names the default one.
+        assert_eq!(all[1]["triggerKind"], "hotkey");
+        assert_eq!(all[1]["hotkeyBehavior"], Value::Null);
+        assert_eq!(all[1]["outputAutoEnterMode"], "always");
+        assert_eq!(all[1]["llmProviderId"], "com.typewhisper.openai");
+        assert_eq!(all[1]["llmCloudModel"], "gpt-4.1");
+        assert_eq!(all[1]["hasFineTuning"], false);
+        assert_eq!(all[1]["outputFormat"], Value::Null);
+        assert!(!report.to_string().contains("Anna"));
+        assert!(!report.to_string().contains("politely"));
+        // Automatic names no default.
+        let report = super::workflows(&workflows, None);
+        assert_eq!(report["defaultLLMProviderId"], Value::Null);
+        assert_eq!(report["enabledWorkflows"][1]["llmProviderId"], Value::Null);
     }
 
     #[test]

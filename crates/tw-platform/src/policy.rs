@@ -220,11 +220,11 @@ pub const DEFINITIONS: &[Definition] = &[
     recommendable(key(UPDATE_CHANNEL, Kind::Enumeration(2), OnLinux::Never)),
     key(ALLOWED_UPDATE_CHANNELS, Kind::List, OnLinux::Never),
     recommendable(key(LAUNCH_AT_LOGIN, Kind::Boolean, OnLinux::Applies)),
-    key(SKIP_ONBOARDING_WHEN_READY, Kind::Boolean, OnLinux::NotYet),
+    key(SKIP_ONBOARDING_WHEN_READY, Kind::Boolean, OnLinux::Applies),
     recommendable(key(
         SUPPRESS_OPTIONAL_PROMPTS,
         Kind::Boolean,
-        OnLinux::NotYet,
+        OnLinux::Applies,
     )),
     key(ALLOW_HISTORY_ASK, Kind::Boolean, OnLinux::Never),
     key(ALLOW_API_KEY_SYNC, Kind::Boolean, OnLinux::NotYet),

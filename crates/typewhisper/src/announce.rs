@@ -13,6 +13,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gtk::glib::translate::{FromGlibPtrFull, ToGlibPtr};
+use gtk::prelude::*;
 use tw_platform::i18n::{tr, tr_plural, tr_with};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -45,6 +47,38 @@ impl Urgency {
             Urgency::Error => gtk::AccessibleAnnouncementPriority::High,
         }
     }
+}
+
+/// Says `message` through `widget`, unless no screen reader can hear it.
+/// Without an accessibility bus, GTK gives each widget a test context
+/// that cannot announce, and GTK 4.22 calls it anyway and crashes; with
+/// `GTK_A11Y=none` the widget has no context at all. All of the app's
+/// announcements go through here.
+pub fn say(
+    widget: &impl IsA<gtk::Widget>,
+    message: &str,
+    priority: gtk::AccessibleAnnouncementPriority,
+) {
+    if can_say(widget.upcast_ref()) {
+        widget
+            .upcast_ref::<gtk::Widget>()
+            .announce(message, priority);
+    }
+}
+
+/// `widget` has a context that reaches a screen reader. GTK names its test
+/// context `GtkTestATContext`; its type is private, so only the name tells.
+fn can_say(widget: &gtk::Widget) -> bool {
+    let accessible: &gtk::Accessible = widget.upcast_ref();
+    // SAFETY: `gtk_accessible_get_at_context` takes a valid accessible and
+    // returns a new reference or NULL, which `Option` takes in.
+    // `AccessibleExt::at_context` cannot, it expects one.
+    let context: Option<gtk::ATContext> = unsafe {
+        FromGlibPtrFull::from_glib_full(gtk::ffi::gtk_accessible_get_at_context(
+            accessible.to_glib_none().0,
+        ))
+    };
+    context.is_some_and(|context| context.type_().name() != "GtkTestATContext")
 }
 
 /// The last announcement, for the duplicate filter.
