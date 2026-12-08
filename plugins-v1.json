@@ -798,6 +798,56 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.claude",
+      "name": "Claude",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Anthropic's Claude models for workflows",
+      "descriptions": {
+        "de": "Die Claude-Modelle von Anthropic für Workflows",
+        "es": "Los modelos Claude de Anthropic para flujos de trabajo",
+        "ja": "ワークフロー向けの Anthropic の Claude モデル",
+        "zh-Hans": "用于工作流的 Anthropic Claude 模型"
+      },
+      "categories": [
+        "llm"
+      ],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/claude-ai/logo.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/claude/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-claude-v0.1.0/com.typewhisper.claude-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "742b8f2e5aef8a945fb56e48ef5b1cc8b23e66c29d90b632311e09ee7b15bd7f",
+            "size": 1570038
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-claude-v0.1.0/com.typewhisper.claude-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "2f2c3b475748c94953007d71f3e716b2ad72146bdbc43f2c3be334a3229ea1f2",
+            "size": 1571483
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-claude",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
