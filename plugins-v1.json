@@ -748,6 +748,56 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.gladia",
+      "name": "Gladia",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition with Gladia",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung mit Gladia",
+        "es": "Reconocimiento de voz en la nube con Gladia",
+        "ja": "Gladia によるクラウド音声認識",
+        "zh-Hans": "通过 Gladia 进行云端语音识别"
+      },
+      "categories": [
+        "transcription"
+      ],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/gladia/logo.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/gladia/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gladia-v0.1.0/com.typewhisper.gladia-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "fc3df89d129ba0634c5b4861acc331891205036b433490cbbfc5210ed2ca0032",
+            "size": 1545257
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gladia-v0.1.0/com.typewhisper.gladia-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "9bb281608823ebd4c6fe013fb9e7789c4b4fd1e962d5c91c8b5955929a7d2400",
+            "size": 1550907
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-gladia",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
