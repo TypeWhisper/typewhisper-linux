@@ -55,8 +55,8 @@
     {
       "id": "com.typewhisper.openai-compatible",
       "name": "OpenAI Compatible",
-      "version": "0.1.0",
-      "minHostVersion": "0.1.0",
+      "version": "0.2.0",
+      "minHostVersion": "0.2.0",
       "protocolVersion": 1,
       "author": "TypeWhisper",
       "description": "Speech recognition and language models from OpenAI-compatible servers",
@@ -83,14 +83,14 @@
         "runtime": "org.gnome.Platform//51",
         "downloads": {
           "x64": {
-            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.1.0/com.typewhisper.openai-compatible-0.1.0-flatpak-gnome51-x64.zip",
-            "sha256": "3d8f7d7b7353826ef26a04ac71e74cf6b6055755c3e7ba61cebf42c1737c2eac",
-            "size": 1906642
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.2.0/com.typewhisper.openai-compatible-0.2.0-flatpak-gnome51-x64.zip",
+            "sha256": "47782b4876650154ec56c174a16043f5e79f6313f42d0e42ff97201ad074d684",
+            "size": 2015629
           },
           "arm64": {
-            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.1.0/com.typewhisper.openai-compatible-0.1.0-flatpak-gnome51-arm64.zip",
-            "sha256": "f1266d26790fdec3a9f8c93e92b4d5207cb70bb70f125c9cff0848c0ac62f692",
-            "size": 1898673
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-compatible-v0.2.0/com.typewhisper.openai-compatible-0.2.0-flatpak-gnome51-arm64.zip",
+            "sha256": "8e14cc3f3e751e2c878c6c8a87a16f955e75e7bcf3ecb37e97a2821f8a805f1b",
+            "size": 2020337
           }
         }
       },
