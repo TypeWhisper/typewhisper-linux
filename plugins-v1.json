@@ -400,6 +400,56 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.xai",
+      "name": "xAI / Grok",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition and language models with xAI",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit xAI",
+        "es": "Reconocimiento de voz en la nube y modelos de lenguaje con xAI",
+        "ja": "xAI によるクラウド音声認識と言語モデル",
+        "zh-Hans": "通过 xAI 提供的云端语音识别和语言模型"
+      },
+      "categories": [
+        "transcription",
+        "llm"
+      ],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/xai-grok/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-xai-v0.1.0/com.typewhisper.xai-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "3328fdbf2dd08a757571a8958cdd4e9c351fd445ceef69cfa2c308e8295307d0",
+            "size": 1637376
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-xai-v0.1.0/com.typewhisper.xai-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "c9f3714ac4b625311126aedf9dbda905ff7c8777c11c942370098466ef40d3c8",
+            "size": 1641549
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-xai",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
