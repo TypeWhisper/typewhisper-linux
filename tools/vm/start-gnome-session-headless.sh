@@ -7,7 +7,7 @@ XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export XDG_RUNTIME_DIR
 export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
 
-# Stop the minimal shell from start-gnome-headless.sh, if it runs.
+# Stop the minimal shell of an earlier setup, if it runs.
 systemctl --user stop tw-session.target tw-gnome-shell tw-gsd-media-keys tw-gsd-keyboard 2>/dev/null || true
 
 dropin="${HOME}/.config/systemd/user/org.gnome.Shell@.service.d"
