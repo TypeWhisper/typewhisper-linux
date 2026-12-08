@@ -36,6 +36,13 @@ A release by hand creates its tag with the workflow token, which starts no
 workflow, so its publish job starts Package repositories on the tag.
 [native-packages.md](native-packages.md#publishing) describes it.
 
+With a tag, approve Package repositories first, and Plugin release only after
+that run's publish job succeeded. Once the plugin is released, the feed's
+`package` object tells the app to install it from the repository. A release by
+hand pushes the feed before it starts Package repositories, so until that run
+has published, the feed names a package that the repository does not have yet.
+Release a plugin's first native package with a tag.
+
 ## What the workflow does
 
 | Job | Does |
