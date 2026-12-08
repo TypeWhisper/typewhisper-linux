@@ -299,8 +299,8 @@ pub async fn record_recovered(
         app.ui.recovery.show_saved(&id, recorded_at);
         app.announce(&tr("Saved to History"), Urgency::Normal);
     }
-    // The recording stays when History lacks the text or the recording it
-    // was to keep.
+    // The recording stays when History could not save the text or the
+    // recording it was to keep; History deleted meanwhile lets it go.
     matches!(added, Added::Kept | Added::Dropped)
 }
 

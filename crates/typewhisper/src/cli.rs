@@ -889,7 +889,11 @@ fn format_history(answer: &Value, json: bool, last: bool) -> String {
                 text(entry, "text")
             } else {
                 // One line per entry: the text's line breaks become spaces.
-                let line = text(entry, "text").lines().collect::<Vec<_>>().join(" ");
+                let line = text(entry, "text")
+                    .split(['\r', '\n'])
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 format!("{}  {line}", text(entry, "timestamp"))
             }
         })
@@ -1769,15 +1773,15 @@ mod tests {
         assert_eq!(format_history(&answer, false, true), "Hello there.\n$5");
         assert!(format_history(&answer, true, false).starts_with("{\n  \"entries\""));
         let lines = json!({"entries": [
-            {"timestamp": "2026-12-08T09:30:00Z", "text": "First\nSecond\r\nThird"},
+            {"timestamp": "2026-12-08T09:30:00Z", "text": "First\nSecond\r\nThird\rFourth\n\nFifth"},
         ], "total": 1, "limit": 50, "offset": 0});
         assert_eq!(
             format_history(&lines, false, false),
-            "2026-12-08T09:30:00Z  First Second Third"
+            "2026-12-08T09:30:00Z  First Second Third Fourth Fifth"
         );
         assert_eq!(
             format_history(&lines, false, true),
-            "First\nSecond\r\nThird"
+            "First\nSecond\r\nThird\rFourth\n\nFifth"
         );
         let empty = json!({"entries": [], "total": 0, "limit": 50, "offset": 0});
         assert_eq!(format_history(&empty, false, false), "No history entries.");
