@@ -4,7 +4,7 @@
 #
 #   packaging/native/build.sh [plugins] [deb] [rpm] [repo]   (default: plugins deb rpm)
 #
-#   plugins  the four plugins as .deb and .rpm, built once in manylinux_2_28
+#   plugins  all plugins as .deb and .rpm, built once in manylinux_2_28
 #   deb      the app as .deb, built in Debian 13
 #   rpm      the app as .rpm, built in openSUSE Leap 16.0
 #   repo     typewhisper-archive-keyring.deb and typewhisper-repo.rpm; needs

@@ -101,7 +101,7 @@ tools/catalog/test-plugin-zip.sh zips/com.typewhisper.groq-0.1.0-flatpak-gnome51
 ```
 
 The second command needs flatpak with the GNOME 51 runtime. CI packs and tests
-all four plugins this way in its Flatpak job, and runs
+every plugin this way in its Flatpak job, and runs
 `tools/catalog/test_plugin_release.py` with `check_feed` against the test feed.
 
 ## Before the first release
