@@ -202,6 +202,12 @@ pub(super) fn resume(app: &Rc<App>) {
         .unwrap_or_default();
     let stored = Step::from_index(stored);
     if managed::skips_onboarding_when_ready(&app.managed.borrow().snapshot) {
+        // `typewhisper --setup` opened the wizard before the first
+        // activation: the user goes through it, so nothing waits to decide,
+        // and its end saves what the user did.
+        if app.ui.setup.window.is_visible() {
+            return;
+        }
         app.wizard.borrow_mut().waiting = true;
         // The activations while it waits come here, see [`activated`].
         super::SETUP_DUE.set(Some(Rc::downgrade(app)));
