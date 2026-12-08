@@ -499,6 +499,55 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.cerebras",
+      "name": "Cerebras",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cerebras' fast language models for workflows",
+      "descriptions": {
+        "de": "Die schnellen Sprachmodelle von Cerebras für Workflows",
+        "es": "Los modelos de lenguaje rápidos de Cerebras para flujos de trabajo",
+        "ja": "ワークフロー向けの Cerebras の高速な言語モデル",
+        "zh-Hans": "用于工作流的 Cerebras 快速语言模型"
+      },
+      "categories": [
+        "llm"
+      ],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/cerebras/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-cerebras-v0.1.0/com.typewhisper.cerebras-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "f7332ba3958ca9b2ca6c0c8ef5e200e5fc36e28aaac9b90d2bb162e6b974a872",
+            "size": 1555348
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-cerebras-v0.1.0/com.typewhisper.cerebras-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "b12abab89e52ad48dc6aa1e5f774fc0c4e844febd54ad0e3a6f292ae9ec15e4e",
+            "size": 1559111
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-cerebras",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
