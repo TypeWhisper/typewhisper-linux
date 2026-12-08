@@ -249,6 +249,57 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.gemini",
+      "name": "Gemini",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition and language models with Gemini",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit Gemini",
+        "es": "Reconocimiento de voz en la nube y modelos de lenguaje con Gemini",
+        "ja": "Gemini によるクラウド音声認識と言語モデル",
+        "zh-Hans": "通过 Gemini 提供的云端语音识别和语言模型"
+      },
+      "categories": [
+        "transcription",
+        "llm"
+      ],
+      "locality": "cloud",
+      "iconURL": "https://www.typewhisper.com/brand-logos/gemini/logo.svg",
+      "detailsURL": "https://www.typewhisper.com/addons/gemini/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gemini-v0.1.0/com.typewhisper.gemini-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "bf9d7d594ed5580297483a7767e3a49c1f76d3f404fdd1ba461fd0c3d65df97a",
+            "size": 1657660
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-gemini-v0.1.0/com.typewhisper.gemini-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "c5eb7425876a5415fba1a283519e975268266780cd59398c14fe18c6077279b9",
+            "size": 1662814
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-gemini",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
