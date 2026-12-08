@@ -298,12 +298,12 @@ pub fn release_sync(connection: &gio::DBusConnection, grab: &Grab) {
 /// `prefix` and are not `kept`. Plasma up to 6.7.3 removes them itself when
 /// the app binds again without them; from 6.7.4 xdg-desktop-portal-kde
 /// leaves them, with their keys, in System Settings, where they do nothing.
-/// Nothing happens without kglobalacceld or before the portal made the
-/// component. Before each removal, `current` says whether `kept` still holds:
-/// a bind that began meanwhile may have brought a shortcut back.
+/// Nothing happens before the portal made the component. Before each
+/// further call, `current` says whether `kept` still holds: a bind that
+/// began meanwhile may bring a shortcut back.
 ///
-/// Whether the cleanup is done: false when the names could not be listed,
-/// a removal failed or `current` stopped it, so that it runs again.
+/// Whether the cleanup is done: false when kglobalacceld did not answer, a
+/// removal failed or `current` stopped it, so that it runs again.
 pub async fn remove_stale(
     connection: &gio::DBusConnection,
     component: &str,
@@ -322,13 +322,23 @@ pub async fn remove_stale(
             FLAGS,
             TIMEOUT_MS,
         )
-        .await
-        .ok()
-        .and_then(|reply| reply.try_child_value(0))
-        .and_then(|path| path.str().map(str::to_owned));
+        .await;
+    let path = match path {
+        Ok(reply) => reply
+            .try_child_value(0)
+            .and_then(|path| path.str().map(str::to_owned)),
+        Err(error) if no_such_component(&error) => return true,
+        Err(error) => {
+            eprintln!("typewhisper: the desktop's shortcuts could not be read: {error}");
+            return false;
+        }
+    };
     let Some(path) = path else {
         return true;
     };
+    if !current() {
+        return false;
+    }
     let names = connection
         .call_future(
             Some(SERVICE),
@@ -377,6 +387,11 @@ pub async fn remove_stale(
         }
     }
     done
+}
+
+/// kglobalacceld's answer for a component it does not know.
+fn no_such_component(error: &glib::Error) -> bool {
+    gio::DBusError::remote_error(error).is_some_and(|name| name.ends_with(".NoSuchComponent"))
 }
 
 /// The `names` that start with `prefix` and are not `kept`.
@@ -480,6 +495,20 @@ mod tests {
             ["workflow-A", "workflow-C"]
         );
         assert!(stale(&names, "workflow-", &names).is_empty());
+    }
+
+    #[test]
+    fn only_an_unknown_component_means_nothing_to_clean_up() {
+        let unknown = gio::DBusError::new_for_dbus_error(
+            "org.kde.kglobalaccel.NoSuchComponent",
+            "com.typewhisper.TypeWhisper",
+        );
+        assert!(no_such_component(&unknown));
+        let gone =
+            gio::DBusError::new_for_dbus_error("org.freedesktop.DBus.Error.ServiceUnknown", "");
+        assert!(!no_such_component(&gone));
+        let late = glib::Error::new(gio::IOErrorEnum::TimedOut, "Timeout was reached");
+        assert!(!no_such_component(&late));
     }
 
     #[test]

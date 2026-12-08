@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -27,11 +27,13 @@ thread_local! {
     /// The workflows were read, so that their hotkeys count.
     static LOADED: Cell<bool> = const { Cell::new(false) };
     /// The workflows' shortcuts the desktop's were last cleaned up for, see
-    /// [`remove_stale`]; `None` again once the hotkeys bind again or the
-    /// cleanup did not finish.
-    static CLEANED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    /// [`remove_stale`], with the count of [`BINDS`] then; `None` again once
+    /// the hotkeys bind again or that cleanup did not finish.
+    static CLEANED: RefCell<Option<(u64, Vec<String>)>> = const { RefCell::new(None) };
     /// Counts the binds that began, so that a cleanup stops at a new one.
     static BINDS: Cell<u64> = const { Cell::new(0) };
+    /// The cleanups that run, which a bind waits for.
+    static CLEANUPS: Cell<u32> = const { Cell::new(0) };
     /// The workflows' hotkeys as Hotkeys and Workflows show them, so that
     /// they are drawn again only when they change.
     static SHOWN: RefCell<Option<Vec<(String, String, Row)>>> = const { RefCell::new(None) };
@@ -107,7 +109,7 @@ fn remove_stale(app: &App) {
         .filter_map(|w| Id::workflow(&w.id))
         .map(|id| id.portal_id())
         .collect();
-    if CLEANED.with_borrow(|cleaned| cleaned.as_ref() == Some(&kept)) {
+    if CLEANED.with_borrow(|cleaned| cleaned.as_ref().is_some_and(|(_, list)| *list == kept)) {
         return;
     }
     let Some(connection) = app
@@ -119,15 +121,21 @@ fn remove_stale(app: &App) {
     else {
         return;
     };
-    CLEANED.set(Some(kept.clone()));
     let binds = BINDS.get();
+    CLEANED.set(Some((binds, kept.clone())));
+    let running = Cleanup::begin();
     glib::spawn_future_local(async move {
+        let _running = running;
         let current = || BINDS.get() == binds;
         let done =
             kglobalaccel::remove_stale(&connection, APP_ID, WORKFLOW_PREFIX, &kept, current).await;
         if !done {
+            // Unless a later cleanup took its place.
             CLEANED.with_borrow_mut(|cleaned| {
-                if cleaned.as_ref() == Some(&kept) {
+                if cleaned
+                    .as_ref()
+                    .is_some_and(|(run, list)| *run == binds && *list == kept)
+                {
                     *cleaned = None;
                 }
             });
@@ -135,12 +143,37 @@ fn remove_stale(app: &App) {
     });
 }
 
-/// A bind begins. A cleanup that runs stops before its next removal, since
-/// the bind may bring back a shortcut it found stale, and the sync at the
+/// A cleanup that runs, counted in [`CLEANUPS`] until it ends.
+struct Cleanup;
+
+impl Cleanup {
+    fn begin() -> Self {
+        CLEANUPS.set(CLEANUPS.get() + 1);
+        Cleanup
+    }
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        CLEANUPS.set(CLEANUPS.get().saturating_sub(1));
+    }
+}
+
+/// How often a bind looks whether the cleanups ended.
+const CLEANUP_CHECK: Duration = Duration::from_millis(20);
+
+/// A bind begins. The bind may bring back a shortcut that a running cleanup
+/// found stale, so the cleanup stops before its next call to the desktop,
+/// and the bind waits until it has: a removal on its way gets its answer
+/// before the portal binds, which talks to kglobalacceld over another
+/// connection. That is one call at most, which times out. The sync at the
 /// end of the bind cleans up again.
-pub(super) fn binding() {
+pub(super) async fn binding() {
     BINDS.set(BINDS.get().wrapping_add(1));
     CLEANED.set(None);
+    while CLEANUPS.get() > 0 {
+        glib::timeout_future(CLEANUP_CHECK).await;
+    }
 }
 
 /// The hotkey of the workflow with the ID `workflow` went down or up. Like

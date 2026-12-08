@@ -3589,7 +3589,6 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
         return;
     }
     let bind = app.hotkeys.borrow_mut().begin_bind(&list);
-    workflow_hotkeys::binding();
     app.refresh_hotkeys();
     let waiting = Rc::downgrade(&app);
     glib::spawn_future_local(async move {
@@ -3600,6 +3599,7 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
             app.refresh_hotkeys();
         }
     });
+    workflow_hotkeys::binding().await;
     if let Some(session) = close_session(&app) {
         let _ = session.close().await;
     }
