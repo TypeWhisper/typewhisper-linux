@@ -134,6 +134,12 @@ fn remove_stale(app: &App) {
         let current = || BINDS.get() == binds;
         let done =
             kglobalaccel::remove_stale(&connection, APP_ID, WORKFLOW_PREFIX, &kept, current).await;
+        // A removal without an answer in time may still sit in the
+        // connection's queue; out on the bus, it reaches kglobalacceld
+        // before a bind that waits for this cleanup.
+        if let Err(error) = connection.flush_future().await {
+            eprintln!("typewhisper: the shortcut cleanup's calls could not be sent: {error}");
+        }
         if !done {
             // Unless a later cleanup took its place.
             CLEANED.with_borrow_mut(|cleaned| {
@@ -175,11 +181,12 @@ pub(super) fn bind_waits() -> bool {
 
 /// A bind is about to begin. The bind may bring back a shortcut that a
 /// running cleanup found stale, so the cleanup stops before its next call
-/// to the desktop, and the bind waits until it has: a removal on its way
-/// gets its answer before the portal binds, which talks to kglobalacceld
-/// over another connection. That is one call at most, which times out. No
-/// cleanup begins meanwhile; the sync at the end of the bind cleans up
-/// again. Without a cleanup that runs, this returns without waiting.
+/// to the desktop, and the bind waits until it has. A removal on its way
+/// has its answer by then, or after a timeout is at least out on the bus,
+/// before the portal, which talks to kglobalacceld over another
+/// connection, binds. That is one call at most. No cleanup begins
+/// meanwhile; the sync at the end of the bind cleans up again. Without a
+/// cleanup that runs, this returns without waiting.
 pub(super) async fn binding() {
     BINDS.set(BINDS.get().wrapping_add(1));
     CLEANED.set(None);
