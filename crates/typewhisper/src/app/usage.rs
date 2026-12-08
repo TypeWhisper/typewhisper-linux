@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
@@ -260,9 +260,11 @@ pub fn record_dictation(app: &Rc<App>, dictated: Dictated) {
             add(app, record);
         }
         Some(samples) => {
+            // Before the work waits: History deleted meanwhile drops it.
+            let begun = begin(app);
             let app = Rc::clone(app);
             glib::spawn_future_local(async move {
-                add_with_audio(&app, record, samples).await;
+                add_with_audio(&app, record, samples, begun).await;
             });
         }
     }
@@ -271,10 +273,16 @@ pub fn record_dictation(app: &Rc<App>, dictated: Dictated) {
 /// Counts a recovery recording that was transcribed again, and keeps it in
 /// History while it is on, as macOS does with the step "Recovered
 /// recording". Recovery then says so, as on macOS, and opens the entry.
-/// `recorded_at` is when the recording ended.
-pub async fn record_recovered(app: &Rc<App>, mut dictated: Dictated, recorded_at: SystemTime) {
+/// `recorded_at` is when the recording ended. False when History could
+/// not save the entry, so the recording stays for another try.
+pub async fn record_recovered(
+    app: &Rc<App>,
+    mut dictated: Dictated,
+    recorded_at: SystemTime,
+) -> bool {
+    // History is off: as on macOS, the recording has served its purpose.
     let Some(mut record) = count(app, &dictated) else {
-        return;
+        return true;
     };
     record
         .extra
@@ -282,12 +290,18 @@ pub async fn record_recovered(app: &Rc<App>, mut dictated: Dictated, recorded_at
     let id = record.id.clone();
     let added = match dictated.audio.take() {
         None => add(app, record),
-        Some(samples) => add_with_audio(app, record, samples).await,
+        Some(samples) => {
+            let begun = begin(app);
+            add_with_audio(app, record, samples, begun).await
+        }
     };
-    if added {
+    if matches!(added, Added::Kept | Added::WithoutAudio) {
         app.ui.recovery.show_saved(&id, recorded_at);
         app.announce(&tr("Saved to History"), Urgency::Normal);
     }
+    // The recording stays when History lacks the text or the recording it
+    // was to keep.
+    matches!(added, Added::Kept | Added::Dropped)
 }
 
 /// The field of an entry that names the steps after the engine, as macOS
@@ -329,37 +343,69 @@ fn count(app: &Rc<App>, dictated: &Dictated) -> Option<Record> {
     Some(record)
 }
 
-/// Writes the entry's recording off the main thread, then adds the entry.
-/// Gives whether History has it.
-async fn add_with_audio(app: &Rc<App>, mut record: Record, samples: Vec<f32>) -> bool {
-    let (audio_dir, generation) = {
-        let history = app.usage.history.borrow();
-        (history.audio_dir().to_path_buf(), history.generation())
-    };
+/// Where History keeps recordings, and its generation: an entry begun now
+/// is dropped when History is deleted before it is added.
+fn begin(app: &App) -> (PathBuf, u64) {
+    let history = app.usage.history.borrow();
+    (history.audio_dir().to_path_buf(), history.generation())
+}
+
+/// Writes the entry's recording off the main thread, then adds the entry,
+/// unless History was deleted since `begun`.
+async fn add_with_audio(
+    app: &Rc<App>,
+    mut record: Record,
+    samples: Vec<f32>,
+    (audio_dir, generation): (PathBuf, u64),
+) -> Added {
     let id = record.id.clone();
     let written = gio::spawn_blocking(move || History::write_audio(&audio_dir, &id, &samples))
         .await
         .unwrap_or_else(|_| Err(std::io::Error::other("the audio writer stopped")));
-    match written {
-        Ok(name) => record.audio_file_name = Some(name),
+    let with_audio = match written {
+        Ok(name) => {
+            record.audio_file_name = Some(name);
+            true
+        }
         // The text counts more than its recording.
-        Err(error) => eprintln!("typewhisper: saving a recording for History: {error}"),
-    }
+        Err(error) => {
+            eprintln!("typewhisper: saving a recording for History: {error}");
+            false
+        }
+    };
     // History may have been deleted while the recording was written.
     let added = app.usage.history.borrow_mut().add_begun(record, generation);
-    added_to_history(app, added)
+    match added_to_history(app, added) {
+        Added::Kept if !with_audio => Added::WithoutAudio,
+        added => added,
+    }
 }
 
-/// Adds the entry. Gives whether History has it.
-fn add(app: &Rc<App>, record: Record) -> bool {
+/// Adds the entry.
+fn add(app: &Rc<App>, record: Record) -> Added {
     let added = app.usage.history.borrow_mut().add(record).map(|()| true);
     added_to_history(app, added)
 }
 
+/// What became of an entry for History.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Added {
+    Kept,
+    /// Kept without the recording, which could not be written.
+    WithoutAudio,
+    /// History was deleted while the recording was written.
+    Dropped,
+    /// History could not be saved.
+    Failed,
+}
+
 /// Says when History could not keep an entry, and shows History anew.
-/// Gives whether History has the entry.
-fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) -> bool {
-    let kept = matches!(added, Ok(true));
+fn added_to_history(app: &Rc<App>, added: std::io::Result<bool>) -> Added {
+    let kept = match &added {
+        Ok(true) => Added::Kept,
+        Ok(false) => Added::Dropped,
+        Err(_) => Added::Failed,
+    };
     if let Err(error) = &added {
         eprintln!("typewhisper: saving History: {error}");
     }

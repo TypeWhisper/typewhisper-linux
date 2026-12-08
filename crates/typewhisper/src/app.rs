@@ -5844,8 +5844,8 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
-        app.state.borrow_mut().recovering = None;
-        app.request(Request::DictationEnded(ending));
+        // Recovery stays busy until History has the text, so the recording
+        // cannot be transcribed a second time while its audio is written.
         let error = match transcribed {
             Ok((text, raw, detected)) if !text.trim().is_empty() => {
                 review::show(
@@ -5864,9 +5864,10 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                     audio,
                     origin,
                 };
-                usage::record_recovered(&app, dictated, recorded_at).await;
-                // As on macOS, once History has the text and the recording.
-                if kind == Kind::Failed {
+                let kept = usage::record_recovered(&app, dictated, recorded_at).await;
+                // As on macOS, once History has the text and the recording;
+                // one History could not save stays for another try.
+                if kind == Kind::Failed && kept {
                     discard_recoveries(&app, std::slice::from_ref(&path));
                 }
                 None
@@ -5876,6 +5877,8 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             Err(CallError::NeedsKey) => Some(tr("An API key is required for transcription.")),
             Err(CallError::Lost) => Some(tr("The speech model stopped unexpectedly.")),
         };
+        app.state.borrow_mut().recovering = None;
+        app.request(Request::DictationEnded(ending));
         if let Some(error) = error {
             app.notice(&error);
             app.state.borrow_mut().recovery_errors.insert(path, error);

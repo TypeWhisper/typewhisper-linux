@@ -69,7 +69,7 @@ the codes of the macOS app as well, listed under
 | `GET /v1/recorder/status` | `recording`: whether a recording runs, also while it is paused, and from the moment it starts, as on macOS |
 | `GET /v1/recorder/session?id=…` | The session's `status` (`recording`, `finalizing`, `completed`, `failed`), `output_file` and, when something went wrong, `error`; the last 32 sessions are kept |
 | `GET /v1/history?q=…&limit=…&offset=…` | History's entries, newest first, in the format of the macOS app: `entries`, `total`, `limit` and `offset`. An entry has `id`, `text`, `raw_text`, `timestamp`, `app_name`, `app_bundle_id`, `app_url`, `duration`, `language`, `engine`, `model` and `words_count`, without those it has no value for. `limit` is 0 to 200 (default 50). `q` is one text, found whatever its case in the original and the final text, the app's name and the web page's domain |
-| `DELETE /v1/history?id=…` | Deletes the entry with this ID and its recording, and returns `{"deleted": true}`; 404 when no entry has the ID |
+| `DELETE /v1/history?id=…` | Deletes the entry with this ID and returns `{"deleted": true}`; 404 when no entry has the ID. Its recording is removed as well when possible: a recording that cannot be removed stays on disk and is only logged |
 | `GET /v1/workflows` | The enabled workflows that process text: `id`, `name`, `template` |
 | `POST /v1/workflows/run` | Runs a workflow on a text: `{"workflow_id": "…", "text": "…"}`, optionally with `language`. Returns `text`, `workflow_id`, `workflow_name` |
 | `GET /v1/llm/models` | The language models of the enabled plugins that the managed settings offer: `provider_id`, `provider_name`, `model_id`, `name`, `ready` |

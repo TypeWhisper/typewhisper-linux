@@ -9,6 +9,7 @@
 //! cannot read stays in the file as it is. Only the user can read the folder
 //! and its files.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -437,10 +438,11 @@ impl History {
 
     /// Removes entries and their recordings.
     pub fn delete(&mut self, ids: &[String]) -> io::Result<()> {
+        let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let before = self.records.clone();
         let (gone, kept): (Vec<Record>, Vec<Record>) = std::mem::take(&mut self.records)
             .into_iter()
-            .partition(|r| ids.contains(&r.id));
+            .partition(|r| ids.contains(r.id.as_str()));
         self.records = kept;
         if let Err(error) = self.save() {
             self.records = before;

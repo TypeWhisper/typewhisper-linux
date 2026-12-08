@@ -906,30 +906,6 @@ impl HistoryWindow {
             }
         ));
         entry.add_controller(long_press);
-        // When the list fills the window, a click opens the entry, after
-        // the list has chosen it. GTK's single-click-activate would also
-        // choose the rows the pointer passes over.
-        let click = gtk::GestureClick::builder()
-            .button(gdk::BUTTON_PRIMARY)
-            .build();
-        click.connect_released(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |gesture, presses, x, y| {
-                let choosing = gesture
-                    .current_event_state()
-                    .intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK);
-                let inside = gesture.widget().is_some_and(|w| w.contains(x, y));
-                if presses == 1 && inside && !choosing && this.split.is_collapsed() {
-                    glib::idle_add_local_once(glib::clone!(
-                        #[weak]
-                        this,
-                        move || this.split.set_show_content(true)
-                    ));
-                }
-            }
-        ));
-        entry.add_controller(click);
 
         let stack = gtk::Stack::builder().vhomogeneous(false).build();
         stack.add_named(&group, Some("group"));
@@ -1046,6 +1022,33 @@ impl HistoryWindow {
             }),
         );
         self.window.insert_action_group("history", Some(actions));
+
+        // When the list fills the window, a click anywhere on an entry's
+        // row opens it, after the list has chosen it. GTK's
+        // single-click-activate would also choose the rows the pointer
+        // passes over. The list sees the click before the row, which
+        // claims it.
+        let click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        click.connect_released(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |gesture, presses, x, y| {
+                let choosing = gesture
+                    .current_event_state()
+                    .intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK);
+                if presses == 1 && !choosing && this.split.is_collapsed() && this.entry_at(x, y) {
+                    glib::idle_add_local_once(glib::clone!(
+                        #[weak]
+                        this,
+                        move || this.split.set_show_content(true)
+                    ));
+                }
+            }
+        ));
+        self.list.add_controller(click);
 
         // The keys of the list: Delete deletes the chosen entries, Ctrl+C
         // copies them, Ctrl+A chooses every entry but no heading.
@@ -1513,6 +1516,24 @@ impl HistoryWindow {
         }
     }
 
+    /// Whether the row at `x`, `y` of the list is an entry, not a heading,
+    /// including the row's padding around its content.
+    fn entry_at(&self, x: f64, y: f64) -> bool {
+        let list = self.list.upcast_ref::<gtk::Widget>();
+        let mut widget = self.list.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(current) = widget {
+            let parent = current.parent();
+            if parent.as_ref() == Some(list) {
+                return current
+                    .first_child()
+                    .and_downcast::<gtk::Stack>()
+                    .is_some_and(|stack| stack.visible_child_name().as_deref() == Some("entry"));
+            }
+            widget = parent;
+        }
+        false
+    }
+
     fn position_of(&self, id: &str) -> Option<u32> {
         self.positions.borrow().get(id).copied()
     }
@@ -1712,7 +1733,6 @@ impl HistoryWindow {
         }
         self.changes_stack.set_visible_child_name("loading");
         let ticket = self.diff_tickets.issue();
-        let changes = self.changes.clone();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let diff = gio::spawn_blocking(move || {
@@ -1720,11 +1740,12 @@ impl HistoryWindow {
             })
             .await
             .unwrap_or(None);
-            // The window went, or shows another entry now.
+            // The window went, or shows another entry now. A hidden window
+            // keeps the diff for when it opens again.
             let Some(this) = weak.upgrade() else {
                 return;
             };
-            if this.diff_tickets.valid(ticket) && changes.is_visible() {
+            if this.diff_tickets.valid(ticket) {
                 this.show_diff(&id, diff);
             }
         });
@@ -1841,7 +1862,11 @@ impl HistoryWindow {
             if self.ask_unsaved().await == Unsaved::Keep {
                 return;
             }
+            // Entries may have gone while the dialog asked: those that are
+            // still listed, in the list's order.
             self.choose(&target.ids());
+            self.show_target(&Target::of(self.selected_ids()));
+            return;
         }
         self.show_target(&target);
     }
@@ -1904,7 +1929,11 @@ impl HistoryWindow {
     async fn export(self: Rc<Self>, ids: Option<Vec<String>>, format: Format) {
         let entries = match &ids {
             Some(ids) => ids.iter().filter_map(|id| self.entry(id)).collect(),
-            None => self.listed_entries(),
+            // The list as it is now, which time may have changed.
+            None => {
+                self.refresh();
+                self.listed_entries()
+            }
         };
         if entries.is_empty() {
             return;
