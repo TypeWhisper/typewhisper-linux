@@ -4702,6 +4702,11 @@ msgstr "Motor predeterminado"
 msgid "Download"
 msgstr "Descargar"
 
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent} %"
+
 #: crates/typewhisper/src/pages/file_engine.rs
 msgid "Use the spoken language of Dictation"
 msgstr "Usar el idioma hablado de Dictado"
@@ -5007,11 +5012,6 @@ msgstr "Instalando…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "Esperando la autenticación…"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent} %"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"

@@ -4694,6 +4694,11 @@ msgstr "デフォルトエンジン"
 msgid "Download"
 msgstr "ダウンロード"
 
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent}%"
+
 #: crates/typewhisper/src/pages/file_engine.rs
 msgid "Use the spoken language of Dictation"
 msgstr "ディクテーションの話す言語を使用"
@@ -4999,11 +5004,6 @@ msgstr "インストール中…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "認証を待っています…"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent}%"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"
