@@ -398,8 +398,8 @@ every entry on every kind of installation.
 
 | Entry | Shows |
 | --- | --- |
-| NVIDIA Parakeet, AssemblyAI, Cerebras, Claude, Cohere, ElevenLabs, Gemini, Gladia, Groq, Mistral, OpenAI, OpenAI Compatible, OpenRouter, Speechmatics, xAI / Grok | The plugins of this repository at the version of their manifests, installable everywhere |
-| Whisper | Version 0.2.0, one newer than its manifest: an update |
+| NVIDIA Parakeet, AssemblyAI, Cerebras, Claude, Cohere, ElevenLabs, Gemini, Gladia, Groq, Mistral, OpenAI, OpenAI Compatible, OpenRouter, Speechmatics, xAI / Grok | The plugins of this repository at version 0.1.0, installable everywhere |
+| Whisper | Version 0.2.0, one newer than the 0.1.0 that the tests install: an update |
 | Filler Words | Installable everywhere |
 | Deepgram | The plugin of this repository, but only a download in `flatpak`: downloads switched off in the Flathub build |
 | File Memory | No `package`: not for native installs |

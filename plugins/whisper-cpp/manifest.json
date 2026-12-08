@@ -1,7 +1,7 @@
 {
   "id": "com.typewhisper.whisper-cpp",
   "name": "Whisper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "protocolVersion": 1,
   "minHostVersion": "0.1.0",
   "executable": "bin/tw-plugin-whisper-cpp",

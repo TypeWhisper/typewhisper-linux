@@ -3,7 +3,7 @@
   "name": "xAI / Grok",
   "version": "0.1.0",
   "protocolVersion": 1,
-  "minHostVersion": "0.1.0",
+  "minHostVersion": "0.2.0",
   "executable": "bin/tw-plugin-xai",
   "categories": ["transcription", "llm"],
   "locality": "cloud",
