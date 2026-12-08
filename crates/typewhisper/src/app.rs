@@ -161,7 +161,8 @@ thread_local! {
     /// no window.
     static IN_BACKGROUND: Cell<bool> = const { Cell::new(false) };
     /// Set at a first start until the first activation, which then opens
-    /// the setup wizard instead of the settings.
+    /// the setup wizard instead of the settings, and while that start waits
+    /// for the app to be ready, see `setup::activated`.
     static SETUP_DUE: RefCell<Option<Weak<App>>> = const { RefCell::new(None) };
     /// Set when a start opened a window of its own, History or the setup
     /// wizard, until the first activation, which then leaves the settings
@@ -407,6 +408,8 @@ struct Recording {
     destination: workflows::Destination,
     /// Its stream, for a model that takes the audio while the user speaks.
     live: Option<live::Live>,
+    /// The microphone gain it applies, which follows the settings.
+    gain: microphone::DictationGain,
 }
 
 /// What a dictation asks of the engine, and the languages of the text it
@@ -1086,7 +1089,7 @@ pub fn activate(application: &adw::Application) {
     }
     // At the first start the wizard opens first, as on macOS.
     if let Some(app) = SETUP_DUE.take().and_then(|app| app.upgrade()) {
-        setup::resume(&app);
+        setup::activated(&app);
         return;
     }
     // The start opened History or the setup wizard, which the settings
@@ -1432,9 +1435,7 @@ impl App {
             return;
         };
         if speaker.is::<gtk::Window>() {
-            speaker
-                .upcast_ref::<gtk::Widget>()
-                .announce(&message, urgency.priority());
+            announce::say(speaker, &message, urgency.priority());
             return;
         }
         let burst = self.state.borrow().announcement_burst.clone();
@@ -1442,7 +1443,7 @@ impl App {
             let speaker = speaker.clone().upcast::<gtk::Widget>();
             glib::timeout_add_local_once(announce::BURST, move || {
                 if let Some((message, urgency)) = burst.take() {
-                    speaker.announce(&message, urgency.priority());
+                    announce::say(&speaker, &message, urgency.priority());
                 }
             });
         }
@@ -2338,7 +2339,8 @@ impl App {
             has_last_transcription: state.last_transcription.is_some(),
             hotkeys_paused: hotkeys.is_paused(),
             can_pause: state.connection.is_some()
-                && hotkeys.can_pause(state.phase == Phase::Recording),
+                && hotkeys.can_pause(state.phase == Phase::Recording)
+                && !workflow_hotkeys::bind_waits(),
         }
     }
 
@@ -2375,6 +2377,7 @@ impl App {
     /// click in a menu or on the tray icon and lets the window take the
     /// focus, which Wayland refuses an app in the background otherwise.
     fn present(&self, page: Option<&str>, token: Option<String>) {
+        setup::window_opened(self);
         if let Some(page) = page {
             discover::forget_pending_page(self);
             self.ui.window.show(page);
@@ -2541,7 +2544,8 @@ fn toggle_pause(app: &Rc<App>) {
     let recording = app.state.borrow().phase == Phase::Recording;
     let (paused, list) = {
         let hotkeys = app.hotkeys.borrow();
-        if !hotkeys.can_pause(recording) {
+        // A bind that waits would end the pause.
+        if !hotkeys.can_pause(recording) || workflow_hotkeys::bind_waits() {
             return;
         }
         (hotkeys.is_paused(), hotkeys.resume_list())
@@ -3356,14 +3360,21 @@ fn show_api_key_group(app: &Rc<App>, plugin: &InstalledPlugin) -> adw::Preferenc
 fn show_plugin_settings(app: &Rc<App>, plugin: &InstalledPlugin) -> Vec<adw::PreferencesGroup> {
     let id = plugin.manifest.id.clone();
     let values = app.settings.borrow().plugin_values(&id);
+    let weak = Rc::downgrade(app);
+    let read = id.clone();
     plugin_settings::groups(
-        &plugin.manifest.settings(),
+        &plugin_settings::shown(&plugin.manifest),
         &values,
         glib::clone!(
             #[weak]
             app,
             move |key: &str, value: Value| save_plugin_setting(&app, &id, key, value)
         ),
+        move |key: &str| {
+            let app = weak.upgrade()?;
+            let values = app.settings.borrow().plugin_values(&read);
+            values.get(key).cloned()
+        },
     )
 }
 
@@ -3576,6 +3587,16 @@ async fn bind_hotkeys(app: Rc<App>, list: Vec<hotkeys::Id>) {
     let Some(connection) = app.state.borrow().connection.clone() else {
         return;
     };
+    // A bind that waits goes first, as one that runs does.
+    if app.hotkeys.borrow().is_binding()
+        || workflow_hotkeys::bind_waits()
+        || app.rebind_would_cut_recording()
+    {
+        return;
+    }
+    workflow_hotkeys::binding().await;
+    // A recording or another bind may have begun meanwhile. From here on
+    // nothing waits until the session that runs is closed.
     if app.hotkeys.borrow().is_binding() || app.rebind_would_cut_recording() {
         return;
     }
@@ -4598,16 +4619,16 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
     // The test does not run while a dictation records.
     microphone::stop_test(app);
     let source = microphone::source(app);
-    let gain = microphone::gain(app);
+    let gain = microphone::dictation_gain(app, &destination);
     let cue = feedback::start_cue(app);
     let mut live = live::Live::start(app, &state);
     let (tap, phases, watched) = recording_tap(app, cue);
     let tap = live::with_feed(live.as_ref(), tap);
     // The microphone kept open between dictations, with the last half
     // second before the hotkey, or a stream of its own.
-    let started = match preroll::record(app, &source, gain.clone(), tap) {
+    let started = match preroll::record(app, &source, gain.shared(), tap) {
         Ok(recorder) => Ok(recorder),
-        Err(tap) => Recorder::start_with(source.as_deref(), gain, tap),
+        Err(tap) => Recorder::start_with(source.as_deref(), gain.shared(), tap),
     };
     match started {
         Ok(recorder) => {
@@ -4662,6 +4683,7 @@ fn start_recording(app: &Rc<App>, workflow: Option<String>) -> Result<u64, Strin
                 ),
                 destination,
                 live,
+                gain,
             });
             drop(state);
             // No setup step starts until the dictation has ended, apart from

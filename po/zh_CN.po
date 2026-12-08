@@ -4458,7 +4458,7 @@ msgstr "此引擎当前仅使用“词典纠正”功能。"
 msgid "Corrections only"
 msgstr "仅修正"
 
-#: crates/typewhisper/src/pages/dictionary.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/plugin_settings.rs
 msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
 msgstr "默认关闭，因为词典词条可能导致此引擎跳过部分听写内容。转录后的词典修正在任何情况下都会生效。"
 
@@ -6089,6 +6089,10 @@ msgstr "启用 {workflow}"
 msgid "Edit"
 msgstr "编辑"
 
+#: crates/typewhisper/src/plugin_settings.rs
+msgid "Send Dictionary Terms"
+msgstr "发送词典术语"
+
 #: crates/typewhisper/src/recorder.rs
 msgid "Enter a name."
 msgstr "请输入名称。"
@@ -6407,6 +6411,30 @@ msgid "Press your hotkey and say something."
 msgstr "按下快捷键，说点什么试试。"
 
 #: crates/typewhisper/src/setup_wizard.rs
+msgid "GPLv3 / OSS"
+msgstr "GPLv3 / OSS"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Commercial license"
+msgstr "商业许可证"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "With a team"
+msgstr "团队使用"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Install and run the GPL version as-is, including personal or internal use."
+msgstr "可直接安装和运行 GPL 版本，包括个人或内部使用。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Non-GPL terms, procurement, support, or proprietary distribution for one person."
+msgstr "面向个人的非 GPL 条款、采购、技术支持或专有分发。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Procurement, support, managed seats, and multi-device rollout."
+msgstr "采购、支持、席位管理和多设备部署。"
+
+#: crates/typewhisper/src/setup_wizard.rs
 msgid "Speak naturally"
 msgstr "自然说话"
 
@@ -6421,6 +6449,10 @@ msgstr "即时输入"
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Your words appear as text right away."
 msgstr "说完即刻转换为文字。"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose the scenario closest to you. You can change it when you run the setup again."
+msgstr "选择最贴近你的场景。再次运行设置时可以更改。"
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "GNOME Shell Extension"

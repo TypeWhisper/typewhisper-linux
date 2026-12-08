@@ -57,7 +57,7 @@ pub enum ModelState {
 
 impl ModelState {
     /// Nothing is under way; the state waits for the user or a dictation.
-    fn is_settled(&self) -> bool {
+    pub(crate) fn is_settled(&self) -> bool {
         !matches!(
             self,
             ModelState::Searching | ModelState::Downloading(_) | ModelState::Loading

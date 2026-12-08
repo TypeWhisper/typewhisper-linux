@@ -4466,7 +4466,7 @@ msgstr "Por ahora, este motor solo usa las correcciones del diccionario."
 msgid "Corrections only"
 msgstr "Solo correcciones"
 
-#: crates/typewhisper/src/pages/dictionary.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/plugin_settings.rs
 msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
 msgstr "Desactivado de forma predeterminada porque los términos del diccionario pueden hacer que este motor omita partes de un dictado. Las correcciones del diccionario después de la transcripción se aplican en cualquier caso."
 
@@ -6097,6 +6097,10 @@ msgstr "Activar {workflow}"
 msgid "Edit"
 msgstr "Editar"
 
+#: crates/typewhisper/src/plugin_settings.rs
+msgid "Send Dictionary Terms"
+msgstr "Enviar los términos del diccionario"
+
 #: crates/typewhisper/src/recorder.rs
 msgid "Enter a name."
 msgstr "Introduce un nombre."
@@ -6415,6 +6419,30 @@ msgid "Press your hotkey and say something."
 msgstr "Presiona tu atajo de teclado y di algo."
 
 #: crates/typewhisper/src/setup_wizard.rs
+msgid "GPLv3 / OSS"
+msgstr "GPLv3 / OSS"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Commercial license"
+msgstr "Licencia comercial"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "With a team"
+msgstr "Con un equipo"
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Install and run the GPL version as-is, including personal or internal use."
+msgstr "Instala y usa la versión GPL tal cual, también para uso personal o interno."
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Non-GPL terms, procurement, support, or proprietary distribution for one person."
+msgstr "Condiciones no GPL, compras corporativas, soporte o distribución propietaria para una persona."
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Procurement, support, managed seats, and multi-device rollout."
+msgstr "Compras corporativas, soporte, puestos gestionados y despliegue en varios dispositivos."
+
+#: crates/typewhisper/src/setup_wizard.rs
 msgid "Speak naturally"
 msgstr "Habla con naturalidad"
 
@@ -6429,6 +6457,10 @@ msgstr "Escribe al instante"
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Your words appear as text right away."
 msgstr "Tus palabras aparecen como texto enseguida."
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose the scenario closest to you. You can change it when you run the setup again."
+msgstr "Elige el caso que más se parezca al tuyo. Puedes cambiarlo cuando vuelvas a ejecutar la configuración."
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "GNOME Shell Extension"

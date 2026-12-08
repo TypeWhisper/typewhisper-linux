@@ -4466,7 +4466,7 @@ msgstr ""
 msgid "Corrections only"
 msgstr ""
 
-#: crates/typewhisper/src/pages/dictionary.rs
+#: crates/typewhisper/src/pages/dictionary.rs crates/typewhisper/src/plugin_settings.rs
 msgid "Off by default because dictionary terms can make this engine skip parts of a dictation. Dictionary corrections after transcription apply either way."
 msgstr ""
 
@@ -6097,6 +6097,10 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
+#: crates/typewhisper/src/plugin_settings.rs
+msgid "Send Dictionary Terms"
+msgstr ""
+
 #: crates/typewhisper/src/recorder.rs
 msgid "Enter a name."
 msgstr ""
@@ -6415,6 +6419,30 @@ msgid "Press your hotkey and say something."
 msgstr ""
 
 #: crates/typewhisper/src/setup_wizard.rs
+msgid "GPLv3 / OSS"
+msgstr ""
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Commercial license"
+msgstr ""
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "With a team"
+msgstr ""
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Install and run the GPL version as-is, including personal or internal use."
+msgstr ""
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Non-GPL terms, procurement, support, or proprietary distribution for one person."
+msgstr ""
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Procurement, support, managed seats, and multi-device rollout."
+msgstr ""
+
+#: crates/typewhisper/src/setup_wizard.rs
 msgid "Speak naturally"
 msgstr ""
 
@@ -6428,6 +6456,10 @@ msgstr ""
 
 #: crates/typewhisper/src/setup_wizard.rs
 msgid "Your words appear as text right away."
+msgstr ""
+
+#: crates/typewhisper/src/setup_wizard.rs
+msgid "Choose the scenario closest to you. You can change it when you run the setup again."
 msgstr ""
 
 #: crates/typewhisper/src/setup_wizard.rs

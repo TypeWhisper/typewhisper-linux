@@ -81,20 +81,21 @@ pub fn shown(app: &Rc<App>) {
         .map(|plugin| Engine {
             id: plugin.manifest.id.clone(),
             name: plugin.manifest.name.clone(),
-            support: support(plugin, |name| {
-                settings
-                    .plugin_values(&plugin.manifest.id)
-                    .get(name)
-                    .and_then(Value::as_bool)
-                    == Some(true)
-            }),
+            support: support(
+                plugin,
+                plugin
+                    .manifest
+                    .terms_on(&settings.plugin_values(&plugin.manifest.id)),
+            ),
         })
         .collect();
     drop(settings);
     app.ui.dictionary.show_engines(&list);
 }
 
-fn support(plugin: &InstalledPlugin, on: impl Fn(&str) -> bool) -> Support {
+/// `on` whether the user's switch sends the terms, for an engine that has
+/// one.
+fn support(plugin: &InstalledPlugin, on: bool) -> Support {
     let Some(terms) = &plugin.manifest.dictionary_terms else {
         return Support::CorrectionsOnly;
     };
@@ -102,7 +103,7 @@ fn support(plugin: &InstalledPlugin, on: impl Fn(&str) -> bool) -> Support {
         (TermsSupport::Supported, _) => Support::Terms,
         (TermsSupport::Setting, Some(name)) => Support::Setting {
             name: name.clone(),
-            on: on(name),
+            on,
         },
         _ => Support::CorrectionsOnly,
     }

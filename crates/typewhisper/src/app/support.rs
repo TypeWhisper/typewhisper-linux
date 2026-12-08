@@ -218,6 +218,7 @@ pub(super) fn model_changed(app: &App, model: &ModelState) {
 /// Opens the Error Log window. `token` comes with a click in the status
 /// menu and lets the window take the focus.
 pub(super) fn show_error_log(app: &App, token: Option<String>) {
+    super::setup::window_opened(app);
     app.ui.error_log.show(app.support.borrow().errors.entries());
     let window = &app.ui.error_log.window;
     if let Some(token) = token {
@@ -717,6 +718,10 @@ async fn build_report(app: &Rc<App>) -> Value {
             "inputs": inputs,
         },
         "plugins": plugins,
+        "workflows": report::workflows(
+            &app.workflows.borrow(),
+            super::workflows::default_model(app).as_ref(),
+        ),
         "settings": report::settings(&settings),
         "policy": policy,
         "counts": {

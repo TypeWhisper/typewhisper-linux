@@ -124,7 +124,7 @@ pub enum Id {
     Workflow(String),
 }
 
-const WORKFLOW_PREFIX: &str = "workflow-";
+pub const WORKFLOW_PREFIX: &str = "workflow-";
 
 impl Id {
     /// The shortcut of the workflow with this ID, if the ID can name one:

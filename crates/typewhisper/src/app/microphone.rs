@@ -15,7 +15,7 @@ use tw_platform::i18n::{tr, tr_with};
 use tw_platform::microphones::{self, Microphones};
 use tw_platform::settings::{self, Settings};
 
-use super::{App, Phase, discard_dictation, preroll};
+use super::{App, Phase, discard_dictation, preroll, workflows};
 use crate::diagnostics::error_log::Category;
 use crate::microphone_priority::{Edit, Priority};
 use crate::pages::microphone::Notice;
@@ -185,6 +185,84 @@ pub(super) fn gain(app: &App) -> SharedGain {
     app.microphone.borrow().gain.clone()
 }
 
+/// The gain of a dictation for `destination`, as macOS's
+/// `microphoneGain(for:)`: the mode of its workflow, when the workflow sets
+/// one, with the manual gain of the settings; otherwise the settings' gain.
+/// The microphone test keeps the settings' gain, as on macOS.
+pub(super) fn dictation_gain(app: &App, destination: &workflows::Destination) -> DictationGain {
+    let mode = {
+        let list = app.workflows.borrow();
+        workflows::for_dictation(&list, destination).and_then(|w| workflow_gain_mode(&w.behavior))
+    };
+    DictationGain::new(&gain(app), mode)
+}
+
+/// The gain a dictation applies, which its recorder reads as it changes. As
+/// on macOS, a change in the settings reaches it at once, apart from the
+/// mode of a workflow that sets its own.
+pub(super) struct DictationGain {
+    shared: SharedGain,
+    /// The mode of its workflow; `None` while it applies the settings' gain.
+    mode: Option<GainMode>,
+}
+
+impl DictationGain {
+    /// A workflow's mode gets a gain of its own, also when it is the mode
+    /// the settings have now, so that changing those leaves it.
+    fn new(settings: &SharedGain, mode: Option<GainMode>) -> Self {
+        let shared = match mode {
+            Some(mode) => {
+                let own = SharedGain::default();
+                own.set(GainSetting::new(mode, settings.get().manual_gain_db()));
+                own
+            }
+            None => settings.clone(),
+        };
+        Self { shared, mode }
+    }
+
+    /// What the recorder reads.
+    pub(super) fn shared(&self) -> SharedGain {
+        self.shared.clone()
+    }
+
+    /// The settings' gain became `setting`: a workflow's mode stays, with
+    /// the new manual gain, as macOS's
+    /// `applyEffectiveMicrophoneGainToAudioServices()`. Without one the
+    /// dictation reads the settings' gain itself.
+    fn follow(&self, setting: GainSetting) {
+        if let Some(mode) = self.mode {
+            self.shared
+                .set(GainSetting::new(mode, setting.manual_gain_db()));
+        }
+    }
+}
+
+/// The gain mode a workflow sets in place of the settings', as macOS's
+/// `microphoneGainOverride`: `microphoneGainModeRaw`, else the older
+/// `microphoneBoostOverride` as Whisper Mode or off. Both come with a
+/// workflow from macOS; the Linux editor does not offer them yet.
+fn workflow_gain_mode(behavior: &tw_workflows::Behavior) -> Option<GainMode> {
+    behavior
+        .extra
+        .get("microphoneGainModeRaw")
+        .and_then(Value::as_str)
+        .and_then(GainMode::from_raw)
+        .or_else(|| {
+            behavior
+                .extra
+                .get("microphoneBoostOverride")
+                .and_then(Value::as_bool)
+                .map(|on| {
+                    if on {
+                        GainMode::Automatic
+                    } else {
+                        GainMode::Off
+                    }
+                })
+        })
+}
+
 /// The microphone gain as saved, as on macOS: a saved mode, or Whisper Mode
 /// from the former switch while none is saved.
 fn load_gain(settings: &Settings) -> GainSetting {
@@ -225,13 +303,26 @@ fn stored_gain(setting: GainSetting) -> Vec<(&'static str, Value)> {
 
 /// A new gain applies at once, also to a dictation and a test that run.
 fn set_gain(app: &Rc<App>, setting: GainSetting) {
-    app.microphone.borrow().gain.set(setting);
+    {
+        let state = app.state.borrow();
+        let dictation = state.recorder.as_ref().map(|r| &r.gain);
+        apply_gain(&app.microphone.borrow().gain, dictation, setting);
+    }
     let saved = app.settings.borrow_mut().set_values(stored_gain(setting));
     if let Err(error) = saved {
         app.notice(&tr_with(
             "The setting could not be saved: {error}",
             &[("error", &error.to_string())],
         ));
+    }
+}
+
+/// `setting` becomes the settings' gain, and reaches the dictation that
+/// records.
+fn apply_gain(settings: &SharedGain, dictation: Option<&DictationGain>, setting: GainSetting) {
+    settings.set(setting);
+    if let Some(dictation) = dictation {
+        dictation.follow(setting);
     }
 }
 
@@ -562,6 +653,79 @@ fn follow_test(app: &Rc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workflow_sets_the_gain_mode_as_on_macos() {
+        let behavior = |extra: serde_json::Value| tw_workflows::Behavior {
+            extra: extra.as_object().cloned().unwrap_or_default(),
+            ..tw_workflows::Behavior::default()
+        };
+        assert_eq!(workflow_gain_mode(&behavior(serde_json::json!({}))), None);
+        assert_eq!(
+            workflow_gain_mode(&behavior(
+                serde_json::json!({"microphoneGainModeRaw": "manual"})
+            )),
+            Some(GainMode::Manual)
+        );
+        // The older switch, also beside a mode this version does not know.
+        assert_eq!(
+            workflow_gain_mode(&behavior(
+                serde_json::json!({"microphoneBoostOverride": true})
+            )),
+            Some(GainMode::Automatic)
+        );
+        assert_eq!(
+            workflow_gain_mode(&behavior(serde_json::json!({
+                "microphoneGainModeRaw": "studio", "microphoneBoostOverride": false
+            }))),
+            Some(GainMode::Off)
+        );
+        // The mode wins over the switch, as macOS reads it.
+        assert_eq!(
+            workflow_gain_mode(&behavior(serde_json::json!({
+                "microphoneGainModeRaw": "off", "microphoneBoostOverride": true
+            }))),
+            Some(GainMode::Off)
+        );
+    }
+
+    #[test]
+    fn a_workflow_keeps_its_mode_and_takes_the_manual_gain_of_the_settings() {
+        let settings = SharedGain::default();
+        settings.set(GainSetting::new(GainMode::Manual, 6.0));
+        // A workflow that sets the mode the settings have when it begins.
+        let same = DictationGain::new(&settings, Some(GainMode::Manual));
+        let plain = DictationGain::new(&settings, None);
+        // The mode changes in the settings while it records.
+        let off = GainSetting::new(GainMode::Off, 6.0);
+        apply_gain(&settings, Some(&same), off);
+        assert_eq!(same.shared().get(), GainSetting::new(GainMode::Manual, 6.0));
+        apply_gain(&settings, Some(&plain), off);
+        assert_eq!(plain.shared().get(), off);
+        // A workflow whose mode differs from the settings' takes a new
+        // manual gain.
+        let other = DictationGain::new(&settings, Some(GainMode::Manual));
+        assert_eq!(
+            other.shared().get(),
+            GainSetting::new(GainMode::Manual, 6.0)
+        );
+        let louder = GainSetting::new(GainMode::Off, 12.0);
+        apply_gain(&settings, Some(&other), louder);
+        assert_eq!(
+            other.shared().get(),
+            GainSetting::new(GainMode::Manual, 12.0)
+        );
+        assert_eq!(settings.get(), louder);
+        // Without a workflow mode the dictation reads the settings' gain.
+        assert_eq!(plain.shared().get(), louder);
+        // The microphone test, with no dictation, takes the settings' gain.
+        apply_gain(&settings, None, off);
+        assert_eq!(settings.get(), off);
+        assert_eq!(
+            other.shared().get(),
+            GainSetting::new(GainMode::Manual, 12.0)
+        );
+    }
 
     #[test]
     fn only_an_uninterrupted_absence_counts() {

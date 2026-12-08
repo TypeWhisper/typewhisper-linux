@@ -805,6 +805,28 @@ pub fn launch_plan(snapshot: &Snapshot, state: LaunchState) -> LaunchPlan {
     plan
 }
 
+/// `SkipOnboardingWhenReady`, as on macOS: only an enforced `true` that can
+/// be read keeps the setup wizard closed while the app can dictate.
+pub fn skips_onboarding_when_ready(snapshot: &Snapshot) -> bool {
+    let key = policy::SKIP_ONBOARDING_WHEN_READY;
+    !snapshot.is_blocked(key) && snapshot.enforced(key).and_then(Value::boolean) == Some(true)
+}
+
+/// `SuppressOptionalPrompts`, as on macOS and Windows: enforced or
+/// recommended, as no setting of the user's competes with it, it hides
+/// prompts the app does not need, such as Home's hint on commercial terms.
+/// An enforced value that is invalid hides them as well, as on Windows.
+/// While the file cannot be read, the values read before it apply.
+pub fn suppresses_optional_prompts(snapshot: &Snapshot) -> bool {
+    let key = policy::SUPPRESS_OPTIONAL_PROMPTS;
+    snapshot.invalid_enforced.contains(key)
+        || snapshot
+            .enforced(key)
+            .or_else(|| snapshot.recommended(key))
+            .and_then(Value::boolean)
+            == Some(true)
+}
+
 /// One line of Managed Settings: a key, where it is set and its value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -1698,6 +1720,7 @@ mod tests {
             "ManagedLicenseKey": "secret",
             "AllowModelDownloads": "no",
             "AllowedPlugins": [],
+            "AllowAPIKeySync": false,
             "Recommended": {"LaunchAtLogin": true, "SuppressOptionalPrompts": true},
         }));
         let rows = rows(&s);
@@ -1718,6 +1741,7 @@ mod tests {
                 ("UpdateMode", "Enforced", "External"),
                 ("LaunchAtLogin", "Recommended", "On"),
                 ("SuppressOptionalPrompts", "Recommended", "On"),
+                ("AllowAPIKeySync", "Enforced", "Off"),
                 ("ManagedLicenseKey", "Enforced", "••••••"),
             ]
         );
@@ -1727,7 +1751,7 @@ mod tests {
             [
                 "AllowModelDownloads must be a Boolean (true or false).",
                 "UpdateMode does not apply to TypeWhisper for Linux and is ignored.",
-                "SuppressOptionalPrompts has no effect yet: TypeWhisper for Linux does not have the feature it controls.",
+                "AllowAPIKeySync has no effect yet: TypeWhisper for Linux does not have the feature it controls.",
                 "ManagedLicenseKey does not apply to TypeWhisper for Linux and is ignored.",
             ]
         );
@@ -1737,6 +1761,31 @@ mod tests {
             summary(&Snapshot::default()),
             "No settings are managed on this computer."
         );
+    }
+
+    #[test]
+    fn the_wizard_and_optional_prompts_follow_their_keys_as_on_macos() {
+        let skips = |value| skips_onboarding_when_ready(&snapshot(value));
+        assert!(skips(json!({"SkipOnboardingWhenReady": true})));
+        assert!(!skips(json!({"SkipOnboardingWhenReady": false})));
+        assert!(!skips(json!({"SkipOnboardingWhenReady": "yes"})));
+        assert!(!skips(json!({})));
+        // Only enforced, as on macOS and Windows.
+        assert!(!skips(
+            json!({"Recommended": {"SkipOnboardingWhenReady": true}})
+        ));
+        let suppresses = |value| suppresses_optional_prompts(&snapshot(value));
+        assert!(suppresses(json!({"SuppressOptionalPrompts": true})));
+        assert!(suppresses(
+            json!({"Recommended": {"SuppressOptionalPrompts": true}})
+        ));
+        assert!(!suppresses(json!({
+            "SuppressOptionalPrompts": false,
+            "Recommended": {"SuppressOptionalPrompts": true},
+        })));
+        // An invalid enforced value hides them, as on Windows.
+        assert!(suppresses(json!({"SuppressOptionalPrompts": "yes"})));
+        assert!(!suppresses(json!({})));
     }
 
     #[test]
