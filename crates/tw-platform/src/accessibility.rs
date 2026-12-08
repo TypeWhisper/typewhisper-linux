@@ -103,6 +103,9 @@ fn field_id(object: &Object) -> FieldId {
 
 pub struct FocusedField {
     connection: zbus::Connection,
+    /// TypeWhisper's process ID as the accessibility bus reports it. Inside
+    /// Flatpak it differs from the one the app sees in its own namespace.
+    own_pid: u32,
 }
 
 impl FocusedField {
@@ -110,14 +113,23 @@ impl FocusedField {
     pub async fn connect(session: &zbus::Connection) -> zbus::Result<Self> {
         let address = bus_address(session).await?;
         let connection = crate::bus::connect(&address).await?;
-        Ok(Self { connection })
+        let own_pid = match connection.unique_name() {
+            Some(name) => process_id(&connection, name.as_str()).await,
+            None => None,
+        }
+        .unwrap_or_else(std::process::id);
+        Ok(Self {
+            connection,
+            own_pid,
+        })
     }
 
     /// Finds the focused field or terminal. With `with_context`, also reads a
     /// field's selection and the text around it.
     pub async fn focus(&self, with_context: bool) -> Focus {
         let deadline = Instant::now() + READ_TIMEOUT;
-        let Some((object, terminal)) = within(READ_TIMEOUT, focused_object(&self.connection)).await
+        let Some((object, terminal)) =
+            within(READ_TIMEOUT, focused_object(&self.connection, self.own_pid)).await
         else {
             return Focus::Unknown;
         };
@@ -167,13 +179,12 @@ async fn bus_address(session: &zbus::Connection) -> zbus::Result<String> {
 /// The focused editable object or terminal in the active window, and whether
 /// it is a terminal. `None` while one of TypeWhisper's own windows is active,
 /// since the paste then goes there.
-async fn focused_object(connection: &zbus::Connection) -> Option<(Object, bool)> {
+async fn focused_object(connection: &zbus::Connection, own: u32) -> Option<(Object, bool)> {
     let desktop = (DESKTOP.to_owned(), DESKTOP_PATH.try_into().ok()?);
     let apps: Vec<Object> = call(connection, &desktop, ACCESSIBLE, "GetChildren", &())
         .await
         .ok()?;
     let windows = future::join_all(apps.iter().map(|app| active_windows(connection, app))).await;
-    let own = std::process::id();
     // Should several windows claim to be active, the first with a focused field wins.
     for window in windows.into_iter().flatten() {
         if process_id(connection, &window.0).await == Some(own) {
