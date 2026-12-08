@@ -4964,6 +4964,7 @@ fn stop_recording(app: Rc<App>, after_silence: bool) {
                     &app,
                     usage::Dictated {
                         text: text.clone(),
+                        raw: raw.clone(),
                         language,
                         seconds,
                         audio,
@@ -5734,14 +5735,14 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     if !app.can_transcribe_recovery() {
         return;
     }
-    let kind = app
+    let found = app
         .state
         .borrow()
         .recordings
         .iter()
         .find(|r| r.path == path)
-        .map(|r| r.kind);
-    let Some(kind) = kind else {
+        .map(|r| (r.kind, r.time));
+    let Some((kind, recorded_at)) = found else {
         return;
     };
     let source = app.source();
@@ -5760,6 +5761,8 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
     glib::spawn_future_local(async move {
         // An unloaded model loads again first.
         let plugin = plugin_for_dictation(&app, None, false).await;
+        let origin = usage::Origin::recovered(app.engine().as_ref(), app.current_model().as_ref());
+        let chosen_language = options.language.clone();
         let processing = text_processing::options(&app);
         let file = path.clone();
         let translate = options.translate;
@@ -5774,6 +5777,12 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
         })
         .await
         .unwrap_or(Err(CallError::Lost));
+        // How long it is, and the recording itself while History keeps
+        // recordings.
+        let recorded = samples.as_ref().ok().map(|samples| {
+            let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
+            (seconds, usage::keeps_audio(&app).then(|| samples.clone()))
+        });
         // The managed settings may have changed while the model loaded or
         // the file was read. As for a dictation, they are checked right
         // before the audio goes to the engine, once it is read.
@@ -5824,27 +5833,43 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
                     app: &app,
                     previewed: &[],
                 };
-                Ok(postprocessing::apply_vocabulary(&text, &origin, steps).await)
+                let processed = postprocessing::apply_vocabulary(&text, &origin, steps).await;
+                // The engine's text stays as the original, as for a dictation.
+                Ok((processed, text, detected))
             }
-            other => other.map(|(text, _)| text),
+            other => other.map(|(text, detected)| (text.clone(), text, detected)),
         };
         let ending = match &transcribed {
             Err(CallError::NeedsKey) => Ending::NeedsKey,
             Err(CallError::Lost) => Ending::Lost,
             _ => Ending::Done,
         };
-        app.state.borrow_mut().recovering = None;
-        app.request(Request::DictationEnded(ending));
+        // Recovery stays busy until History has the text, so the recording
+        // cannot be transcribed a second time while its audio is written.
         let error = match transcribed {
-            Ok(text) if !text.trim().is_empty() => {
-                if kind == Kind::Failed {
-                    discard_recoveries(&app, std::slice::from_ref(&path));
-                }
+            Ok((text, raw, detected)) if !text.trim().is_empty() => {
                 review::show(
                     app.ui.window.window.application().as_ref(),
                     &text,
                     ReviewReason::Recovered,
                 );
+                let (seconds, audio) = recorded.unwrap_or_default();
+                let language =
+                    chosen_language.or_else(|| detected.as_deref().and_then(usage::language_code));
+                let dictated = usage::Dictated {
+                    text,
+                    raw: Some(raw),
+                    language,
+                    seconds,
+                    audio,
+                    origin,
+                };
+                let kept = usage::record_recovered(&app, dictated, recorded_at).await;
+                // As on macOS, once History has the text and the recording;
+                // one History could not save stays for another try.
+                if kind == Kind::Failed && kept {
+                    discard_recoveries(&app, std::slice::from_ref(&path));
+                }
                 None
             }
             Ok(_) => Some(tr("No speech detected")),
@@ -5852,6 +5877,8 @@ fn transcribe_recovery(app: &Rc<App>, path: PathBuf) {
             Err(CallError::NeedsKey) => Some(tr("An API key is required for transcription.")),
             Err(CallError::Lost) => Some(tr("The speech model stopped unexpectedly.")),
         };
+        app.state.borrow_mut().recovering = None;
+        app.request(Request::DictationEnded(ending));
         if let Some(error) = error {
             app.notice(&error);
             app.state.borrow_mut().recovery_errors.insert(path, error);

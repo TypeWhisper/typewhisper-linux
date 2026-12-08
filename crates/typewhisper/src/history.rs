@@ -9,6 +9,7 @@
 //! cannot read stays in the file as it is. Only the user can read the folder
 //! and its files.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -437,10 +438,11 @@ impl History {
 
     /// Removes entries and their recordings.
     pub fn delete(&mut self, ids: &[String]) -> io::Result<()> {
+        let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let before = self.records.clone();
         let (gone, kept): (Vec<Record>, Vec<Record>) = std::mem::take(&mut self.records)
             .into_iter()
-            .partition(|r| ids.contains(&r.id));
+            .partition(|r| ids.contains(r.id.as_str()));
         self.records = kept;
         if let Err(error) = self.save() {
             self.records = before;
@@ -871,6 +873,30 @@ mod tests {
         assert!(history.get("A").is_none());
         history.clear().unwrap();
         assert!(History::load(&folder.0).records().is_empty());
+    }
+
+    #[test]
+    fn deletes_several_and_keeps_the_fields_of_macos() {
+        let folder = Folder::new("several");
+        let mut history = History::load(&folder.0);
+        let mut mac = record("M", "2026-12-04T10:00:00Z", "five dollars");
+        mac.final_text = "$5".into();
+        mac.extra
+            .insert("pipelineSteps".into(), json!(["Recovered recording"]));
+        mac.extra
+            .insert("appURL".into(), json!("https://docs.example.com/page"));
+        mac.extra.insert("inboxStateRaw".into(), json!("open"));
+        history.add(mac.clone()).unwrap();
+        for (id, day) in [("A", "01"), ("B", "02"), ("C", "03")] {
+            history
+                .add(record(id, &format!("2026-12-{day}T10:00:00Z"), id))
+                .unwrap();
+        }
+        history.delete(&["A".into(), "C".into()]).unwrap();
+        let again = History::load(&folder.0);
+        let ids: Vec<&str> = again.records().iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["M", "B"]);
+        assert_eq!(again.get("M"), Some(&mac));
     }
 
     #[test]
