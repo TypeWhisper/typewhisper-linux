@@ -299,13 +299,18 @@ pub fn release_sync(connection: &gio::DBusConnection, grab: &Grab) {
 /// the app binds again without them; from 6.7.4 xdg-desktop-portal-kde
 /// leaves them, with their keys, in System Settings, where they do nothing.
 /// Nothing happens without kglobalacceld or before the portal made the
-/// component.
+/// component. Before each removal, `current` says whether `kept` still holds:
+/// a bind that began meanwhile may have brought a shortcut back.
+///
+/// Whether the cleanup is done: false when the names could not be listed,
+/// a removal failed or `current` stopped it, so that it runs again.
 pub async fn remove_stale(
     connection: &gio::DBusConnection,
     component: &str,
     prefix: &str,
     kept: &[String],
-) {
+    current: impl Fn() -> bool,
+) -> bool {
     let path = connection
         .call_future(
             Some(SERVICE),
@@ -322,7 +327,7 @@ pub async fn remove_stale(
         .and_then(|reply| reply.try_child_value(0))
         .and_then(|path| path.str().map(str::to_owned));
     let Some(path) = path else {
-        return;
+        return true;
     };
     let names = connection
         .call_future(
@@ -338,13 +343,17 @@ pub async fn remove_stale(
         .await;
     let names = match names.map(|reply| reply.get::<(Vec<String>,)>()) {
         Ok(Some((names,))) => names,
-        Ok(None) => return,
+        Ok(None) => return true,
         Err(error) => {
             eprintln!("typewhisper: the desktop's workflow shortcuts could not be listed: {error}");
-            return;
+            return false;
         }
     };
+    let mut done = true;
     for name in stale(&names, prefix, kept) {
+        if !current() {
+            return false;
+        }
         let removed = connection
             .call_future(
                 Some(SERVICE),
@@ -362,10 +371,12 @@ pub async fn remove_stale(
                 eprintln!("typewhisper: removed the shortcut {name} of a workflow without one")
             }
             Err(error) => {
-                eprintln!("typewhisper: the shortcut {name} could not be removed: {error}")
+                eprintln!("typewhisper: the shortcut {name} could not be removed: {error}");
+                done = false;
             }
         }
     }
+    done
 }
 
 /// The `names` that start with `prefix` and are not `kept`.

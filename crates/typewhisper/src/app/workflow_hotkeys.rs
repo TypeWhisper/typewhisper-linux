@@ -27,8 +27,11 @@ thread_local! {
     /// The workflows were read, so that their hotkeys count.
     static LOADED: Cell<bool> = const { Cell::new(false) };
     /// The workflows' shortcuts the desktop's were last cleaned up for, see
-    /// [`remove_stale`]; `None` again once the hotkeys bind again.
+    /// [`remove_stale`]; `None` again once the hotkeys bind again or the
+    /// cleanup did not finish.
     static CLEANED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    /// Counts the binds that began, so that a cleanup stops at a new one.
+    static BINDS: Cell<u64> = const { Cell::new(0) };
     /// The workflows' hotkeys as Hotkeys and Workflows show them, so that
     /// they are drawn again only when they change.
     static SHOWN: RefCell<Option<Vec<(String, String, Row)>>> = const { RefCell::new(None) };
@@ -76,7 +79,6 @@ pub(super) fn sync(app: &Rc<App>) {
     }
     if rebind && !app.rebind_would_cut_recording() {
         let list = app.hotkeys.borrow().target_list();
-        CLEANED.set(None);
         glib::spawn_future_local(bind_hotkeys(Rc::clone(app), list));
     } else if !rebind {
         remove_stale(app);
@@ -88,10 +90,12 @@ pub(super) fn sync(app: &Rc<App>) {
 /// lost its own stays in the desktop's settings after the hotkeys bound
 /// without it; this removes it, see [`kglobalaccel::remove_stale`]. Once
 /// for each list of the workflows' shortcuts, and not while the workflows
-/// could not be read, whose shortcuts would all look stale.
+/// could not be read, whose shortcuts would all look stale. Not while the
+/// hotkeys bind either: the sync at the end of the bind cleans up.
 fn remove_stale(app: &App) {
     if app.state.borrow().kglobalaccel.is_none()
         || app.workflows_file.borrow().load_error().is_some()
+        || app.hotkeys.borrow().is_binding()
     {
         return;
     }
@@ -116,9 +120,27 @@ fn remove_stale(app: &App) {
         return;
     };
     CLEANED.set(Some(kept.clone()));
+    let binds = BINDS.get();
     glib::spawn_future_local(async move {
-        kglobalaccel::remove_stale(&connection, APP_ID, WORKFLOW_PREFIX, &kept).await;
+        let current = || BINDS.get() == binds;
+        let done =
+            kglobalaccel::remove_stale(&connection, APP_ID, WORKFLOW_PREFIX, &kept, current).await;
+        if !done {
+            CLEANED.with_borrow_mut(|cleaned| {
+                if cleaned.as_ref() == Some(&kept) {
+                    *cleaned = None;
+                }
+            });
+        }
     });
+}
+
+/// A bind begins. A cleanup that runs stops before its next removal, since
+/// the bind may bring back a shortcut it found stale, and the sync at the
+/// end of the bind cleans up again.
+pub(super) fn binding() {
+    BINDS.set(BINDS.get().wrapping_add(1));
+    CLEANED.set(None);
 }
 
 /// The hotkey of the workflow with the ID `workflow` went down or up. Like
