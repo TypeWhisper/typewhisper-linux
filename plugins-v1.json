@@ -647,6 +647,56 @@
           "rpm"
         ]
       }
+    },
+    {
+      "id": "com.typewhisper.openai",
+      "name": "OpenAI",
+      "version": "0.1.0",
+      "minHostVersion": "0.2.0",
+      "protocolVersion": 1,
+      "author": "TypeWhisper",
+      "description": "Cloud speech recognition and language models with OpenAI",
+      "descriptions": {
+        "de": "Cloud-Spracherkennung und Sprachmodelle mit OpenAI",
+        "es": "Reconocimiento de voz en la nube y modelos de lenguaje con OpenAI",
+        "ja": "OpenAI によるクラウド音声認識と言語モデル",
+        "zh-Hans": "通过 OpenAI 提供的云端语音识别和语言模型"
+      },
+      "categories": [
+        "transcription",
+        "llm"
+      ],
+      "locality": "cloud",
+      "detailsURL": "https://www.typewhisper.com/addons/openai/",
+      "platforms": [
+        "linux"
+      ],
+      "supportedArchitectures": [
+        "x64",
+        "arm64"
+      ],
+      "flatpak": {
+        "runtime": "org.gnome.Platform//51",
+        "downloads": {
+          "x64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-v0.1.0/com.typewhisper.openai-0.1.0-flatpak-gnome51-x64.zip",
+            "sha256": "d273fc7f70f39de416707fd7c8283fbe4c13ed03ea3b8205e8bc12024433335b",
+            "size": 1673738
+          },
+          "arm64": {
+            "url": "https://github.com/TypeWhisper/typewhisper-linux/releases/download/plugin-openai-v0.1.0/com.typewhisper.openai-0.1.0-flatpak-gnome51-arm64.zip",
+            "sha256": "82c9a3aafaa1d1aa23593a6da366994ab8d84ea14db8eb3f50f0e61fddaaf83f",
+            "size": 1677384
+          }
+        }
+      },
+      "package": {
+        "name": "typewhisper-plugin-openai",
+        "formats": [
+          "deb",
+          "rpm"
+        ]
+      }
     }
   ]
 }
