@@ -197,6 +197,12 @@ fn icon(event: Event) -> &'static str {
     }
 }
 
+/// The slider's value as the language writes a percentage: "20%", or "20 %"
+/// in German.
+fn percent_text(value: f64) -> String {
+    tr_with("{percent}%", &[("percent", &format!("{value:.0}"))])
+}
+
 /// "Audio Ducking": the switch, and the volume the other apps keep while a
 /// dictation records, which shows only while it is on.
 pub struct DuckingGroup {
@@ -225,7 +231,7 @@ impl DuckingGroup {
         level.set_digits(0);
         level.set_draw_value(true);
         level.set_value_pos(gtk::PositionType::Right);
-        level.set_format_value_func(|_, value| format!("{value:.0}%"));
+        level.set_format_value_func(|_, value| percent_text(value));
         level.set_width_request(180);
         level.set_valign(gtk::Align::Center);
         level.update_property(&[gtk::accessible::Property::Label(&tr(
@@ -238,9 +244,7 @@ impl DuckingGroup {
                 scale.set_value(snapped);
                 return;
             }
-            scale.update_property(&[gtk::accessible::Property::ValueText(&format!(
-                "{snapped:.0}%"
-            ))]);
+            scale.update_property(&[gtk::accessible::Property::ValueText(&percent_text(snapped))]);
         });
         // The speakers at both ends, as on macOS.
         let slider = gtk::Box::builder()

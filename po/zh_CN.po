@@ -4520,6 +4520,11 @@ msgstr "下载"
 msgid "Loading"
 msgstr "加载中"
 
+#. Leave {percent} as it is.
+#: crates/typewhisper/src/pages/engine.rs crates/typewhisper/src/pages/job.rs crates/typewhisper/src/pages/sound.rs
+msgid "{percent}%"
+msgstr "{percent}%"
+
 #: crates/typewhisper/src/pages/file_engine.rs
 msgid "Use the spoken language of Dictation"
 msgstr "使用听写的口语语言"
@@ -4825,11 +4830,6 @@ msgstr "正在安装…"
 #: crates/typewhisper/src/pages/job.rs
 msgid "Waiting for authentication…"
 msgstr "正在等待身份验证…"
-
-#. Leave {percent} as it is.
-#: crates/typewhisper/src/pages/job.rs
-msgid "{percent}%"
-msgstr "{percent}%"
 
 #: crates/typewhisper/src/pages/license.rs
 msgid "Refresh Status"
