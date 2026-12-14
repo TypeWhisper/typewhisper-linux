@@ -2794,9 +2794,19 @@ struct PasteTarget {
     focus: Focus,
 }
 
+/// GTK knows about all our windows, including the review window. In
+/// Flatpak the accessibility bus can report the proxy's PID for them.
+fn own_window_active(app: &App) -> bool {
+    let window = &app.ui.window.window;
+    window.application().map_or_else(
+        || window.is_active(),
+        |application| application.windows().iter().any(|w| w.is_active()),
+    )
+}
+
 async fn paste_target(app: &App) -> PasteTarget {
     let app_formatting = app.settings.borrow().bool(settings::APP_FORMATTING, true);
-    let own_window = app.ui.window.window.is_active();
+    let own_window = own_window_active(app);
     let field = app.state.borrow().focused_field.clone();
     let focus = match field {
         Some(field) if !own_window => field.focus(app_formatting).await,
@@ -2810,7 +2820,7 @@ async fn current_target(app: &App) -> Target {
     let window = app.focused_window();
     let field = app.state.borrow().focused_field.clone();
     let field = match field {
-        Some(field) if !app.ui.window.window.is_active() => field.focus(false).await.id().cloned(),
+        Some(field) if !own_window_active(app) => field.focus(false).await.id().cloned(),
         _ => None,
     };
     Target::observed(field, window, &app.focused_window())
