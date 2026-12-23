@@ -155,14 +155,14 @@
       "sources": [
         {
           "type": "archive",
-          "url": "https://github.com/k2-fsa/sherpa-onnx/archive/refs/tags/v2.0.3.tar.gz",
-          "sha256": "40e2ded061e16eda9750a49d1dee78ba308d5c37fc544108d8a660611d3b4c8d"
+          "url": "https://github.com/k2-fsa/sherpa-onnx/archive/refs/tags/v2.0.4.tar.gz",
+          "sha256": "f3688e5c97c6f2bf8cfd2bcfb4740005373a281054663162c52b026eebca2de1"
         },
         {
           "type": "file",
-          "url": "https://github.com/csukuangfj/kaldi-native-fbank/archive/refs/tags/v1.23.1.tar.gz",
-          "dest-filename": "kaldi-native-fbank-1.23.1.tar.gz",
-          "sha256": "c9722d55bf791d591baf6f79c8db8c66b7eeacf3bec59a4ac37864eacf2e8f37"
+          "url": "https://github.com/csukuangfj/kaldi-native-fbank/archive/refs/tags/v1.23.3.tar.gz",
+          "dest-filename": "kaldi-native-fbank-1.23.3.tar.gz",
+          "sha256": "1f14b426da8701b6e14acf6c72e7517f42710d7239dc2868e6610b8fc46ae4b0"
         },
         {
           "type": "file",
@@ -178,9 +178,9 @@
         },
         {
           "type": "file",
-          "url": "https://github.com/csukuangfj/openfst/archive/refs/tags/v1.8.5-2026-07-09.tar.gz",
-          "dest-filename": "openfst-1.8.5-2026-07-09.tar.gz",
-          "sha256": "2ff712a32952fcb01d351121a6bc8ccf4fdc6b2aa06ce8df2b3095dedd518c0e"
+          "url": "https://github.com/csukuangfj/openfst/archive/refs/tags/v1.8.5-2026-11-21.tar.gz",
+          "dest-filename": "openfst-1.8.5-2026-11-21.tar.gz",
+          "sha256": "9ea090fd9b17cf4edfbc47ab49f0645d1b70eb48cd21047c1897509c379a9ef1"
         },
         {
           "type": "file",
@@ -190,21 +190,21 @@
         },
         {
           "type": "file",
-          "url": "https://github.com/k2-fsa/kaldifst/archive/refs/tags/v1.9.0.tar.gz",
-          "dest-filename": "kaldifst-1.9.0.tar.gz",
-          "sha256": "225d8377d1d262e3aedab23558fead106b4cbc83462fb29f1c5e7d9e3b0c14dd"
+          "url": "https://github.com/k2-fsa/kaldifst/archive/refs/tags/v1.9.2.tar.gz",
+          "dest-filename": "kaldifst-1.9.2.tar.gz",
+          "sha256": "8007cfde794f6c5e287d0e5e22753c1cf3503c9b02512fbcd6dc5d75e5b41fa2"
         },
         {
           "type": "file",
-          "url": "https://github.com/k2-fsa/kaldi-decoder/archive/refs/tags/v0.4.0.tar.gz",
-          "dest-filename": "kaldi-decoder-0.4.0.tar.gz",
-          "sha256": "078f2ebb9927c19445096549f880b4ac6db14b7eeb263062f50697873901c955"
+          "url": "https://github.com/k2-fsa/kaldi-decoder/archive/refs/tags/v0.6.5.tar.gz",
+          "dest-filename": "kaldi-decoder-0.6.5.tar.gz",
+          "sha256": "05ff4b0350eb6e18f670d0c78903b3c5dab436e4321dffd90ef14f26ea6d7c85"
         },
         {
           "type": "file",
-          "url": "https://github.com/csukuangfj/kaldi-hmm-gmm/archive/refs/tags/v1.2.1.tar.gz",
-          "dest-filename": "kaldi-hmm-gmm-1.2.1.tar.gz",
-          "sha256": "8344681ef464373bab54d548877ffa1cc82c16097e4f0975ce7b497c2e5b6e33"
+          "url": "https://github.com/csukuangfj/kaldi-hmm-gmm/archive/refs/tags/v1.4.0.tar.gz",
+          "dest-filename": "kaldi-hmm-gmm-1.4.0.tar.gz",
+          "sha256": "8bf0e2e13fe9f2a8d24ac6cc8ec74baba2e7d97dbe75da6b2733b0733b02d59b"
         },
         {
           "type": "file",
