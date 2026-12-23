@@ -2841,11 +2841,9 @@ dependencies = [
 name = "tw-plugin-parakeet"
 version = "0.2.0"
 dependencies = [
- "bzip2 0.6.1",
  "serde_json",
  "sha2",
  "sherpa-onnx",
- "tar",
  "tw-plugin-protocol",
  "ureq 3.5.2",
 ]
