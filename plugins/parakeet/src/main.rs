@@ -260,11 +260,19 @@ fn staging_path(models: &Path) -> PathBuf {
     models.join(format!(".{MODEL_ID}.part"))
 }
 
+/// Removes what earlier downloads left in the models folder. A plugin the host
+/// stopped during a download could not remove its own files. Up to version 0.2.0
+/// they were an archive and the folder it was unpacked into.
+fn remove_leftovers(models: &Path) {
+    let _ = fs::remove_dir_all(staging_path(models));
+    let _ = fs::remove_file(models.join(format!(".{MODEL_ID}.tar.bz2.part")));
+    let _ = fs::remove_dir_all(models.join(format!(".{MODEL_ID}.unpack")));
+}
+
 fn download_model(data_dir: &Path, out: &mut impl Write) -> Result<(), String> {
     let models = data_dir.join("models");
     let staging = staging_path(&models);
-    // A plugin the host stopped during a download could not remove its files.
-    let _ = fs::remove_dir_all(&staging);
+    remove_leftovers(&models);
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
 
     let result = fetch_model(&staging, &models.join(MODEL_ID), out);
@@ -465,5 +473,33 @@ mod tests {
             assert_eq!(error, "tokens.txt does not match the expected checksum");
         }
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn removes_only_its_own_leftovers() {
+        let models =
+            std::env::temp_dir().join(format!("tw-parakeet-leftovers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&models);
+        let archive = models.join(".parakeet-tdt-0.6b-v3-int8.tar.bz2.part");
+        let unpacked = models.join(".parakeet-tdt-0.6b-v3-int8.unpack");
+        for folder in [
+            &staging_path(&models),
+            &unpacked,
+            &models.join(MODEL_ID),
+            &models.join(".other.part"),
+        ] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("tokens.txt"), b"x").unwrap();
+        }
+        fs::write(&archive, b"x").unwrap();
+
+        remove_leftovers(&models);
+
+        assert!(!staging_path(&models).exists() && !archive.exists() && !unpacked.exists());
+        assert!(models.join(MODEL_ID).join("tokens.txt").is_file());
+        assert!(models.join(".other.part").join("tokens.txt").is_file());
+        // A folder that does not exist is no error.
+        remove_leftovers(&models.join("missing"));
+        let _ = fs::remove_dir_all(&models);
     }
 }
