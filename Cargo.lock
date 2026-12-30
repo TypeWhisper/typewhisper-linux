@@ -2111,15 +2111,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags",
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2644,7 +2644,7 @@ version = "0.2.0"
 dependencies = [
  "serde_json",
  "tw-plugin-protocol",
- "ureq 3.6.0",
+ "ureq 3.6.1",
 ]
 
 [[package]]
@@ -2675,7 +2675,7 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
- "ureq 3.6.0",
+ "ureq 3.6.1",
 ]
 
 [[package]]
@@ -2692,7 +2692,7 @@ version = "0.2.0"
 dependencies = [
  "serde_json",
  "tw-plugin-protocol",
- "ureq 3.6.0",
+ "ureq 3.6.1",
 ]
 
 [[package]]
@@ -2852,7 +2852,7 @@ dependencies = [
  "tw-openai-compatible",
  "tw-openai-transcription",
  "tw-plugin-protocol",
- "ureq 3.6.0",
+ "ureq 3.6.1",
 ]
 
 [[package]]
@@ -2875,7 +2875,7 @@ dependencies = [
  "sha2",
  "sherpa-onnx",
  "tw-plugin-protocol",
- "ureq 3.6.0",
+ "ureq 3.6.1",
 ]
 
 [[package]]
@@ -2904,7 +2904,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tw-plugin-protocol",
- "ureq 3.6.0",
+ "ureq 3.6.1",
  "whisper-rs",
 ]
 
@@ -2965,7 +2965,7 @@ dependencies = [
  "tw-plugin-protocol",
  "tw-workflows",
  "unicode-segmentation",
- "ureq 3.6.0",
+ "ureq 3.6.1",
  "wayland-backend",
  "wayland-client",
  "wayland-scanner",
@@ -3028,9 +3028,9 @@ dependencies = [
 
 [[package]]
 name = "ureq"
-version = "3.6.0"
+version = "3.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
+checksum = "b019e091c7f0b7d69ff216293c10bfaffc2073516b55ee4bb38e897fbed17559"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -3045,9 +3045,9 @@ dependencies = [
 
 [[package]]
 name = "ureq-proto"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
+checksum = "c52bf72dd94070b2931265ffa590a5a6db92a6878e1795ce0c5591196edb0704"
 dependencies = [
  "base64 0.23.1",
  "http",
@@ -3681,9 +3681,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.10.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "aes",
  "bzip2 0.6.1",
