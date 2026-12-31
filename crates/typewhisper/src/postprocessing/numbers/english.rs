@@ -338,7 +338,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             // "one thousand two thousand": the group after the last scale
             // counts this one, so the number ends before that group. The
             // macOS app adds both and writes 3000.
-            if let Some(after_scale) = after_scale {
+            if let Some(after_scale) = scales.end_after_largest().or(after_scale) {
                 current = 0;
                 index = after_scale;
             }
@@ -348,6 +348,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         consumed_scale = true;
         index += 1;
         after_scale = Some(index);
+        scales.mark(index);
         // "and" belongs to the number only before its next group, so in
         // "one thousand and growing" it stays.
         let group_start = index + usize::from(is_and_before_group(words, index));

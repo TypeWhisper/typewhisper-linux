@@ -143,7 +143,7 @@ fn parse_integer(
             if !scales.push(current, scale, true) {
                 // "mil dos mil": the group after the last scale counts this
                 // one, so the number ends before that group.
-                if let Some(after_scale) = after_scale {
+                if let Some(after_scale) = scales.end_after_largest().or(after_scale) {
                     current = 0;
                     index = after_scale;
                 }
@@ -152,6 +152,7 @@ fn parse_integer(
             current = 0;
             index += 1;
             after_scale = Some(index);
+            scales.mark(index);
             consumed = true;
             last_was_plain_small_number = false;
             after_cien = false;

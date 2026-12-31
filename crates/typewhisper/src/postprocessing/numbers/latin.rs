@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use super::context::{self, Surroundings};
 use super::{
-    Kind, LatinParser, MAX_NUMBER_WORDS, ParsedWords, Token, Words, english, is_scale_after_digits,
-    parse_number, push_tokens,
+    Kind, LatinParser, MAX_NUMBER_WORDS, ParsedWords, Token, TokenKind, Words, english,
+    is_scale_after_digits, is_word_connector, parse_number, push_tokens,
 };
 
 /// One number in a run of numbers that stand side by side, such as "twenty
@@ -163,7 +163,7 @@ impl<'a> LatinNumbers<'a> {
                 }
             } else if self.code == "en"
                 && self.previous(word) == Some("between")
-                && !(after < end && self.words.normalized[after] == "and")
+                && !self.ends_range(after, end)
             {
                 // "between one hundred and one thousand": the "and" separates
                 // two numbers.
@@ -209,6 +209,26 @@ impl<'a> LatinNumbers<'a> {
         })
     }
 
+    /// The value of a single word, such as 2 for "two" and for "2".
+    fn value_of(&self, word: &str) -> Option<u64> {
+        word.parse().ok().or_else(|| {
+            (self.parser.parse)(&[word.to_owned()]).and_then(|parsed| parsed.magnitude())
+        })
+    }
+
+    /// Whether the "and" of "between … and …" is still to come behind the
+    /// number that ends at `after`, as in "between one hundred and fifty
+    /// dollars and …".
+    fn ends_range(&self, after: usize, end: usize) -> bool {
+        (after..end.min(after + 4)).any(|word| {
+            self.words.normalized[word] == "and"
+                && (word == after
+                    || self
+                        .text_after(self.words.tokens[word])
+                        .is_some_and(|next| self.value_of(next).is_some()))
+        })
+    }
+
     /// Whether numbers side by side still make sense as separate digits. Two
     /// of them are ambiguous: "nineteen eighty four" is a year, "two ten
     /// minute calls" are two calls. Longer runs are codes and phone numbers.
@@ -236,9 +256,7 @@ impl<'a> LatinNumbers<'a> {
 
     /// Whether a number on its own stays spelled out.
     fn keeps_words(&self, number: &RunNumber, around: &Surroundings) -> bool {
-        let value_of = |word: &str| {
-            (self.parser.parse)(&[word.to_owned()]).and_then(|parsed| parsed.magnitude())
-        };
+        let value_of = |word: &str| self.value_of(word);
         let normalized = &self.words.normalized;
         if number.words.is_ordinal() {
             return context::keeps_ordinal(
@@ -273,33 +291,56 @@ impl<'a> LatinNumbers<'a> {
             .then(|| self.words.normalized[previous].as_str())
     }
 
-    /// The word after `word` that only a space or hyphen separates from it.
-    fn next(&self, word: usize) -> Option<&'a str> {
-        self.words
-            .joins_next(word)
-            .then(|| self.words.normalized[word + 1].as_str())
+    /// The word, or the digits, at `token`.
+    fn text(&self, token: usize) -> Option<&'a str> {
+        match self.words.of_token.get(token)? {
+            Some(word) => Some(self.words.normalized[*word].as_str()),
+            None => (self.tokens[token].kind == TokenKind::Digit)
+                .then(|| self.tokens[token].text.as_str()),
+        }
+    }
+
+    fn is_connector(&self, token: usize) -> bool {
+        self.tokens
+            .get(token)
+            .is_some_and(|token| is_word_connector(&token.text))
+    }
+
+    /// The text before `token` that only a space or hyphen separates from it.
+    fn text_before(&self, token: usize) -> Option<&'a str> {
+        let previous = token.checked_sub(2)?;
+        self.is_connector(token - 1)
+            .then(|| self.text(previous))
+            .flatten()
+    }
+
+    /// The text after `token` that only a space or hyphen separates from it.
+    fn text_after(&self, token: usize) -> Option<&'a str> {
+        self.is_connector(token + 1)
+            .then(|| self.text(token + 2))
+            .flatten()
     }
 
     /// The word at `token` when the token at `comma` between it and the
     /// number is one.
     fn across_comma(&self, comma: Option<usize>, token: Option<usize>) -> Option<&'a str> {
         let separator = self.tokens.get(comma?)?;
-        let word = (*self.words.of_token.get(token?)?)?;
-        (separator.text.trim() == ",").then(|| self.words.normalized[word].as_str())
+        let text = self.text(token?)?;
+        (separator.text.trim() == ",").then_some(text)
     }
 
     /// The words around the ones from `start` to `end`.
     fn surroundings(&self, start: usize, end: usize) -> Surroundings<'a> {
         let first = self.words.tokens[start];
         let last = self.words.tokens[end - 1];
-        let previous = self.previous(start);
-        let next = self.next(end - 1);
+        let previous = self.text_before(first);
+        let next = self.text_after(last);
         let mut letters = self.tokens[first].text.chars();
         Surroundings {
-            before_previous: previous.and_then(|_| self.previous(start - 1)),
+            before_previous: previous.and_then(|_| self.text_before(first - 2)),
             previous,
             next,
-            after_next: next.and_then(|_| self.next(end)),
+            after_next: next.and_then(|_| self.text_after(last + 2)),
             previous_across_comma: self.across_comma(first.checked_sub(1), first.checked_sub(2)),
             next_across_comma: self.across_comma(Some(last + 1), Some(last + 2)),
             is_capitalized_inside_sentence: end == start + 1

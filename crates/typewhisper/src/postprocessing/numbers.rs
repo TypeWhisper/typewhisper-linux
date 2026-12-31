@@ -809,6 +809,9 @@ struct Scales {
     total: i64,
     last: i64,
     largest: i64,
+    /// The total and the index behind the largest scale word.
+    after_largest: Option<(i64, usize)>,
+    ended_after_largest: bool,
 }
 
 impl Scales {
@@ -828,11 +831,34 @@ impl Scales {
         } else if scale > self.largest {
             self.total = self.total.saturating_add(current).saturating_mul(scale);
         } else {
+            // "cinco mil millones seis mil millones": everything behind the
+            // first "millones" is the next number.
+            if scale > self.last
+                && let Some((total, _)) = self.after_largest
+            {
+                self.total = total;
+                self.ended_after_largest = true;
+            }
             return false;
         }
         self.last = scale;
         self.largest = self.largest.max(scale);
         true
+    }
+
+    /// Records where the words behind the scale just applied start.
+    fn mark(&mut self, index: usize) {
+        if self.last == self.largest {
+            self.after_largest = Some((self.total, index));
+        }
+    }
+
+    /// Where the number ends when the scale that `push` refused also counts
+    /// a smaller one before it.
+    fn end_after_largest(&self) -> Option<usize> {
+        self.after_largest
+            .filter(|_| self.ended_after_largest)
+            .map(|(_, index)| index)
     }
 
     /// A word that holds a thousand, as German "zweitausenddrei" or Dutch

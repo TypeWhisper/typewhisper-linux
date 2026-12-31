@@ -150,7 +150,11 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
                 // counts this one, so the number ends before that group.
                 // In "zweitausenddreihundert tausend" the first word keeps its
                 // hundreds, so the number ends after it with 2300.
-                if let Some((after, group)) = after_scale {
+                if let Some((after, group)) = scales
+                    .end_after_largest()
+                    .map(|after| (after, 0))
+                    .or(after_scale)
+                {
                     current = group;
                     index = after;
                 }
@@ -159,6 +163,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             current = 0;
             index += 1;
             after_scale = Some((index, 0));
+            scales.mark(index);
             consumed = true;
             last_was_plain_small_number = false;
             unit_before_und = false;

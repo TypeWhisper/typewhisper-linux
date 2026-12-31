@@ -131,6 +131,10 @@ pub(super) fn counts_one(around: &Surroundings, code: &str, value_of: ValueOf) -
     if is_any(around.next, ENGLISH_UNITS) {
         return true;
     }
+    // "one am", but not "I for one am" or "which one am I"
+    if around.next == Some("am") {
+        return around.previous != Some("for") && around.after_next != Some("i");
+    }
     if is_any(around.previous, ENGLISH_LABELS) {
         // "the version one would expect"
         return !is_any(around.next, VERBS_AFTER_PRONOUN_ONE);
