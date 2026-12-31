@@ -20,7 +20,7 @@ async-channel = "2"
 async-io = "2"
 # Typing, the clipboard and hotkeys in X11 sessions, which lack the portals (x11.rs).
 x11rb = { version = "0.14.0", features = ["xtest", "xkb"] }
-# Sockets for the D-Bus connections in bus.rs; zbus links the same version.
+# Sockets for the D-Bus connections in bus.rs.
 rustix = { version = "1.1.2", default-features = false, features = ["std", "net"] }
 futures-util = "0.3"
 wl-clipboard-rs = "0.9.5"
