@@ -37,6 +37,14 @@ impl RunNumber {
     }
 }
 
+/// Words that are written as a clock time or year, or that stay as a whole.
+struct Spoken {
+    text: String,
+    /// The word after the last.
+    end: usize,
+    is_clock_time: bool,
+}
+
 pub(super) struct LatinNumbers<'a> {
     tokens: &'a [Token],
     words: &'a Words<'a>,
@@ -46,6 +54,8 @@ pub(super) struct LatinNumbers<'a> {
     preserved_standalone_words: &'a HashSet<String>,
     /// The word after the last number.
     last_number_end: Option<usize>,
+    /// The word after the last clock time.
+    last_clock_time_end: Option<usize>,
 }
 
 impl<'a> LatinNumbers<'a> {
@@ -65,12 +75,22 @@ impl<'a> LatinNumbers<'a> {
             minimum_value,
             preserved_standalone_words,
             last_number_end: None,
+            last_clock_time_end: None,
         }
     }
 
     /// Appends `word`, or the whole run of numbers that starts there, and
     /// returns the token after it.
     pub fn append(&mut self, word: usize, result: &mut String) -> usize {
+        let spoken = match self.code {
+            "de" => self.german_clock_time(word),
+            "en" => self.spoken_zero_pair(word),
+            _ => None,
+        };
+        if let Some(spoken) = spoken {
+            return self.append_spoken(&spoken, result);
+        }
+
         let run = self.run(word);
         let (Some(first), Some(last)) = (run.first(), run.last()) else {
             let index = self.words.tokens[word];
@@ -79,12 +99,16 @@ impl<'a> LatinNumbers<'a> {
         };
 
         let around = self.surroundings(first.start, last.end);
+        if let Some(spoken) = self.clock_time_or_year(&run, &around) {
+            return self.append_spoken(&spoken, result);
+        }
+
         let converts = |number: &RunNumber| number.words.should_normalize(self.minimum_value);
         let converts_all = if run.len() == 1 {
             converts(first) && !self.keeps_words(first, &around)
         } else {
             // Numbers side by side are written in one way, never as "two 30".
-            run.iter().any(converts) && self.is_readable_run(&run, &around)
+            run.iter().any(converts) && self.is_readable_run(&run)
         };
 
         let end = self.words.tokens[last.end - 1] + 1;
@@ -102,6 +126,15 @@ impl<'a> LatinNumbers<'a> {
         }
         self.last_number_end = Some(last.end);
         end
+    }
+
+    fn append_spoken(&mut self, spoken: &Spoken, result: &mut String) -> usize {
+        result.push_str(&spoken.text);
+        self.last_number_end = Some(spoken.end);
+        if spoken.is_clock_time {
+            self.last_clock_time_end = Some(spoken.end);
+        }
+        self.words.tokens[spoken.end - 1] + 1
     }
 
     /// The numbers side by side from `word` that are written in one way.
@@ -131,10 +164,14 @@ impl<'a> LatinNumbers<'a> {
         if !is_spelled_digits && let Some(article) = run.iter().position(|n| n.is_article) {
             run.truncate(article);
         }
-        // "no one two days ago": the pronoun is not part of the run.
+        // "no one two days ago": the pronoun is not part of the run, unlike
+        // in "the one thirty pm train".
         if run.len() > 1
             && run[0].is_one()
             && context::is_pronoun_one(self.previous(run[0].start), self.code)
+            && !context::is_before_half_of_day(
+                &self.surroundings(run[0].start, run[run.len() - 1].end),
+            )
         {
             run.truncate(1);
         }
@@ -230,9 +267,9 @@ impl<'a> LatinNumbers<'a> {
     }
 
     /// Whether numbers side by side still make sense as separate digits. Two
-    /// of them are ambiguous: "nineteen eighty four" is a year, "two ten
+    /// of them are ambiguous: "nineteen eighty four" may be a year, "two ten
     /// minute calls" are two calls. Longer runs are codes and phone numbers.
-    fn is_readable_run(&self, run: &[RunNumber], around: &Surroundings) -> bool {
+    fn is_readable_run(&self, run: &[RunNumber]) -> bool {
         if run.len() > 2 || run.iter().any(|n| n.words.kind == Kind::DigitSequence) {
             return true;
         }
@@ -248,10 +285,177 @@ impl<'a> LatinNumbers<'a> {
         }
         // "zehn-zwanzig Euro" is a range. In English a hyphen also joins
         // years and times, as "nineteen-eighty".
-        let is_range = self.is_hyphen(self.words.tokens[run[1].start] - 1)
+        self.is_hyphen(self.words.tokens[run[1].start] - 1)
             && first < second
-            && (self.code != "en" || first >= 100);
-        is_range || context::is_clock_time(first, second, around, self.code)
+            && (self.code != "en" || first >= 100)
+    }
+
+    /// "at one thirty" as 1:30 and "in nineteen eighty four" as 1984, where
+    /// the sentence makes that clear.
+    fn clock_time_or_year(&self, run: &[RunNumber], around: &Surroundings) -> Option<Spoken> {
+        let [first, second] = run else { return None };
+        if self.code != "en" || second.words.is_ordinal() || first.words.value.starts_with('-') {
+            return None;
+        }
+        let end = second.end;
+        let (first, second) = (first.words.magnitude()?, second.words.magnitude()?);
+        let value_of = |word: &str| self.value_of(word);
+        if context::is_year(first, second, false, around, &value_of) {
+            return Some(Spoken {
+                text: format!("{first}{second}"),
+                end,
+                is_clock_time: false,
+            });
+        }
+        let is_clock_time = second >= self.minimum_value
+            && context::is_hour_and_minute(first, second, false, around, &value_of)
+            && self.is_clock_time(end, around);
+        is_clock_time.then(|| Spoken {
+            text: format!("{first}:{second}"),
+            end,
+            is_clock_time,
+        })
+    }
+
+    /// Whether the sentence around an hour and minutes that end at `end` makes
+    /// them a clock time.
+    fn is_clock_time(&self, end: usize, around: &Surroundings) -> bool {
+        // "from one thirty to three", but not "from one thirty to three
+        // hundred"
+        context::is_clock_time(around)
+            || (context::starts_clock_range(around)
+                && self.words.joins_next(end)
+                && self.ends_clock_range(end + 1))
+    }
+
+    /// Whether an hour, or an hour and minutes, starts at `word` and nothing
+    /// is counted with it.
+    fn ends_clock_range(&self, word: usize) -> bool {
+        let is_in = |number: &RunNumber, from: u64, to: u64| {
+            !number.words.is_ordinal()
+                && number
+                    .words
+                    .magnitude()
+                    .is_some_and(|value| (from..=to).contains(&value))
+        };
+        let Some(hour) = self.number(word).filter(|hour| is_in(hour, 1, 12)) else {
+            return false;
+        };
+        let mut end = hour.end;
+        if let Some((_, digit_end)) = self.digit_after_spoken_zero(end) {
+            end = digit_end;
+        } else if self.words.joins_next(end - 1)
+            && let Some(minute) = self.number(end)
+        {
+            if !is_in(&minute, 10, 59) {
+                return false;
+            }
+            end = minute.end;
+        }
+        context::stands_alone(&self.surroundings(word, end))
+    }
+
+    /// "at eleven oh five" as 11:05 and "in nineteen oh five" as 1905.
+    /// Elsewhere, as in "room eleven oh five", all words stay, because "11 oh
+    /// 5" is never right.
+    fn spoken_zero_pair(&self, word: usize) -> Option<Spoken> {
+        let (digit, end) = self.digit_after_spoken_zero(word + 1)?;
+        let number = self.number(word)?;
+        if number.end != word + 1 || number.words.is_ordinal() {
+            return None;
+        }
+        let first = number.words.magnitude()?;
+        let around = self.surroundings(word, end);
+        let value_of = |word: &str| self.value_of(word);
+        if context::is_year(first, digit, true, &around, &value_of) {
+            return Some(Spoken {
+                text: format!("{first}0{digit}"),
+                end,
+                is_clock_time: false,
+            });
+        }
+        // The smallest such time is 1:01, so only "100 and above" keeps it in
+        // words.
+        if self.minimum_value < 60
+            && context::is_hour_and_minute(first, digit, true, &around, &value_of)
+            && self.is_clock_time(end, &around)
+        {
+            return Some(Spoken {
+                text: format!("{first}:0{digit}"),
+                end,
+                is_clock_time: true,
+            });
+        }
+        // "twelve oh five six" is a code.
+        if around.next.and_then(value_of).is_some() {
+            return None;
+        }
+        let mut text = String::new();
+        push_tokens(
+            &self.tokens[self.words.tokens[word]..=self.words.tokens[end - 1]],
+            &mut text,
+        );
+        Some(Spoken {
+            text,
+            end,
+            is_clock_time: false,
+        })
+    }
+
+    /// The digit of "oh five" when "oh" is the `word` right behind another
+    /// one, and the word after it.
+    fn digit_after_spoken_zero(&self, word: usize) -> Option<(u64, usize)> {
+        let is_spoken_zero = self
+            .words
+            .normalized
+            .get(word)
+            .is_some_and(|text| context::is_spoken_zero(text))
+            && self.words.joins_next(word - 1)
+            && self.words.joins_next(word);
+        if !is_spoken_zero {
+            return None;
+        }
+        self.value_of(&self.words.normalized[word + 1])
+            .filter(|digit| (1..=9).contains(digit))
+            .map(|digit| (digit, word + 2))
+    }
+
+    /// "acht Uhr dreißig" as "8:30 Uhr".
+    fn german_clock_time(&self, word: usize) -> Option<Spoken> {
+        let normalized = &self.words.normalized;
+        if normalized.get(word + 1)? != "uhr"
+            || !self.words.joins_next(word)
+            || !self.words.joins_next(word + 1)
+        {
+            return None;
+        }
+        let hour = match normalized[word].as_str() {
+            "ein" => 1,
+            hour => self.value_of(hour).filter(|&hour| hour < 24)?,
+        };
+        let minute = self
+            .value_of(&normalized[word + 2])
+            .filter(|minute| (1..=59).contains(minute))?;
+        if hour.max(minute) < self.minimum_value {
+            return None;
+        }
+        // "acht Uhr dreißig Leute", "acht Uhr zwanzig hungrige Gäste"
+        let last = self.words.tokens[word + 2];
+        if let Some(next) = self.text_after(last) {
+            let next_token = &self.tokens[last + 2];
+            if next_token.kind == TokenKind::Digit
+                || !context::follows_german_clock_time(next, &next_token.text)
+            {
+                return None;
+            }
+        }
+        let clock = &self.tokens[self.words.tokens[word + 1]].text;
+        Some(Spoken {
+            text: format!("{hour}:{minute:02} {clock}"),
+            end: word + 3,
+            // Only English goes on from one clock time to the next.
+            is_clock_time: false,
+        })
     }
 
     /// Whether a number on its own stays spelled out.
@@ -329,14 +533,64 @@ impl<'a> LatinNumbers<'a> {
         (separator.text.trim() == ",").then_some(text)
     }
 
+    /// Whether a month stands in front of the number at `token`, as in "June
+    /// nineteen eighty four" and "June twenty-first, nineteen eighty four".
+    fn follows_month(&self, token: usize) -> bool {
+        let Some(gap) = token.checked_sub(1) else {
+            return false;
+        };
+        let is_comma = self.tokens[gap].text.trim() == ",";
+        if !is_comma && !self.is_connector(gap) {
+            return false;
+        }
+        let mut current = token.checked_sub(2);
+        for _ in 0..3 {
+            let Some((index, word)) = current.and_then(|index| Some((index, self.text(index)?)))
+            else {
+                return false;
+            };
+            if context::is_month(word, &self.tokens[index].text) {
+                return !is_comma || index + 2 != token;
+            }
+            if !context::is_day_of_month(word) || index < 2 || !self.is_connector(index - 1) {
+                return false;
+            }
+            current = Some(index - 2);
+        }
+        false
+    }
+
+    /// "from nine to five thirty", but not "prices from two to two fifty"
+    fn ends_range_from_hour(&self, token: usize, around: &Surroundings) -> bool {
+        let text = |distance| {
+            token
+                .checked_sub(distance)
+                .and_then(|token| self.text(token))
+        };
+        matches!(around.previous, Some("to" | "until" | "till"))
+            && text(6) == Some("from")
+            && around
+                .before_previous
+                .and_then(|hour| self.value_of(hour))
+                .is_some_and(|hour| (1..=12).contains(&hour))
+            && !context::precedes_amount(text(8))
+    }
+
     /// The words around the ones from `start` to `end`.
     fn surroundings(&self, start: usize, end: usize) -> Surroundings<'a> {
         let first = self.words.tokens[start];
         let last = self.words.tokens[end - 1];
         let previous = self.text_before(first);
-        let next = self.text_after(last);
+        // "p.m."
+        let is_abbreviated = self.tokens.get(last + 3).is_some_and(|t| t.text == ".")
+            && self.text(last + 4) == Some("m");
+        let next = match self.text_after(last) {
+            Some("a") if is_abbreviated => Some("am"),
+            Some("p") if is_abbreviated => Some("pm"),
+            next => next,
+        };
         let mut letters = self.tokens[first].text.chars();
-        Surroundings {
+        let mut around = Surroundings {
             before_previous: previous.and_then(|_| self.text_before(first - 2)),
             previous,
             next,
@@ -348,6 +602,13 @@ impl<'a> LatinNumbers<'a> {
                 && letters.next().is_some_and(char::is_uppercase)
                 && !letters.any(char::is_uppercase),
             follows_number: start > 0 && self.last_number_end == Some(start - 1),
+            follows_clock_time: start > 0 && self.last_clock_time_end == Some(start - 1),
+            ..Default::default()
+        };
+        if self.code == "en" {
+            around.follows_month = self.follows_month(first);
+            around.ends_range_from_hour = self.ends_range_from_hour(first, &around);
         }
+        around
     }
 }

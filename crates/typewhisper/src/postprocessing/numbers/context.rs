@@ -25,6 +25,14 @@ pub(super) struct Surroundings<'a> {
     /// Whether `before_previous` ends a number, as in "one hundred and two
     /// hundred" but not in "a hundred and twenty".
     pub follows_number: bool,
+    /// Whether `before_previous` ends a clock time, as in "at one thirty or
+    /// two fifteen".
+    pub follows_clock_time: bool,
+    /// Whether "from" and an hour stand in front, as in "from nine to five
+    /// thirty".
+    pub ends_range_from_hour: bool,
+    /// Whether a month stands in front, as in "June nineteen eighty four".
+    pub follows_month: bool,
 }
 
 /// The value of a single word, such as 2 for "two".
@@ -291,14 +299,563 @@ pub(super) fn keeps_decimal(value: &str, around: &Surroundings, code: &str) -> b
         && !is_any(around.next, &["million", "times", "x"])
 }
 
-/// "at one thirty", "five fifteen pm": hour and minutes.
-pub(super) fn is_clock_time(hour: u64, minute: u64, around: &Surroundings, code: &str) -> bool {
-    code == "en"
-        && (1..=12).contains(&hour)
-        && (10..60).contains(&minute)
-        && (is_any(around.previous, &["at", "by", "until", "till", "around"])
-            || is_any(around.next, &["am", "pm"]))
+/// The "oh" in "eleven oh five" and "nineteen oh five".
+pub(super) fn is_spoken_zero(word: &str) -> bool {
+    matches!(word, "oh" | "o")
 }
+
+/// Whether two numbers can be an hour and minutes. `has_spoken_zero` tells
+/// that "oh" stands in front of the minute, as in "eleven oh five".
+pub(super) fn is_hour_and_minute(
+    hour: u64,
+    minute: u64,
+    has_spoken_zero: bool,
+    around: &Surroundings,
+    value_of: ValueOf,
+) -> bool {
+    let minutes = if has_spoken_zero { 1..=9 } else { 10..=59 };
+    if !(1..=12).contains(&hour) || !minutes.contains(&minute) {
+        return false;
+    }
+    if is_before_half_of_day(around) {
+        return true;
+    }
+    let number_after_next = around.after_next.and_then(value_of);
+    match around.next {
+        // "at two ten by twelve inches"
+        Some("by") => number_after_next.is_none(),
+        // "at seven thirty for eight people", but not "at two fifty for two
+        // bottles" or "at two fifty for a coffee"
+        Some("for") => match number_after_next {
+            Some(number) if minute == 30 => number > 1,
+            _ => {
+                matches!(minute, 15 | 30 | 45)
+                    && is_any(
+                        around.after_next,
+                        &["breakfast", "brunch", "lunch", "dinner"],
+                    )
+            }
+        },
+        _ => stands_alone(around),
+    }
+}
+
+/// "at one thirty", "five fifteen pm", but not "at two fifty a share" or
+/// "priced at five fifty".
+pub(super) fn is_clock_time(around: &Surroundings) -> bool {
+    if is_before_half_of_day(around) {
+        return true;
+    }
+    if is_amount(around) {
+        return false;
+    }
+    if around.ends_range_from_hour {
+        return true;
+    }
+    match around.previous {
+        Some("at" | "by" | "until" | "till") => !around.follows_number,
+        // "we arrived around nine twenty", but not "he weighs around two
+        // thirty"
+        Some("around") => is_any(around.before_previous, VERBS_BEFORE_CLOCK_TIME),
+        // "at one thirty or two fifteen"
+        Some("and" | "or" | "to") => around.follows_clock_time,
+        _ => false,
+    }
+}
+
+/// "from one thirty to …"
+pub(super) fn starts_clock_range(around: &Surroundings) -> bool {
+    around.previous == Some("from")
+        && !is_amount(around)
+        && is_any(around.next, &["to", "until", "till"])
+}
+
+const VERBS_BEFORE_CLOCK_TIME: &[&str] = &[
+    "arrive", "arrives", "arrived", "arriving", "meet", "meets", "met", "wake", "woke",
+];
+
+/// "in nineteen eighty four", "June twenty twenty six", but not "in twenty
+/// twenty minute sessions". `has_spoken_zero` tells that "oh" stands in front
+/// of the year, as in "nineteen oh five".
+pub(super) fn is_year(
+    century: u64,
+    year: u64,
+    has_spoken_zero: bool,
+    around: &Surroundings,
+    value_of: ValueOf,
+) -> bool {
+    let years = if has_spoken_zero { 1..=9 } else { 10..=99 };
+    (17..=20).contains(&century)
+        && years.contains(&year)
+        && (stands_alone(around) || is_any(around.next, &["for", "during", "under"]))
+        && is_before_year(year, around)
+        // "in twenty thirty or forty minutes"
+        && (!is_any(around.next, &["and", "or", "to", "by", "for"])
+            || around.after_next.and_then(value_of).is_none())
+}
+
+fn is_before_year(year: u64, around: &Surroundings) -> bool {
+    if around.follows_month {
+        return true;
+    }
+    match around.previous {
+        Some("in" | "since" | "year") => true,
+        // "the summer of nineteen sixty nine", "the end of twenty twenty six"
+        Some("of") => is_any(around.before_previous, WORDS_BEFORE_OF_YEAR),
+        // "by twenty thirty" is also an amount or a time, "by nineteen eighty
+        // four" is not.
+        Some("by") => year >= 60 && !is_amount(around) && !around.follows_number,
+        _ => false,
+    }
+}
+
+const WORDS_BEFORE_OF_YEAR: &[&str] = &[
+    "spring",
+    "summer",
+    "autumn",
+    "winter",
+    "beginning",
+    "start",
+    "middle",
+    "end",
+    "january",
+    "february",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+/// Whether nothing is counted: the sentence ends or goes on with a word that
+/// no number stands in front of.
+pub(super) fn stands_alone(around: &Surroundings) -> bool {
+    around.next.is_none() || is_any(around.next, WORDS_AFTER_CLOCK_TIME_OR_YEAR)
+}
+
+pub(super) fn is_before_half_of_day(around: &Surroundings) -> bool {
+    is_any(around.next, &["am", "pm"])
+}
+
+/// "sold at two fifty", "up by one fifty", "prices from two fifty"
+fn is_amount(around: &Surroundings) -> bool {
+    precedes_amount(around.before_previous)
+}
+
+pub(super) fn precedes_amount(word: Option<&str>) -> bool {
+    is_any(word, WORDS_BEFORE_AMOUNT)
+}
+
+const WORDS_BEFORE_AMOUNT: &[&str] = &[
+    "price",
+    "prices",
+    "priced",
+    "cost",
+    "costs",
+    "sell",
+    "sells",
+    "sold",
+    "selling",
+    "buy",
+    "bought",
+    "buying",
+    "trade",
+    "trades",
+    "traded",
+    "trading",
+    "valued",
+    "listed",
+    "look",
+    "looks",
+    "looking",
+    "looked",
+    "fares",
+    "fees",
+    "rates",
+    "up",
+    "down",
+    "off",
+    "over",
+    "under",
+    "increase",
+    "increased",
+    "increases",
+    "rise",
+    "rises",
+    "rose",
+    "grew",
+    "fell",
+    "falls",
+    "drop",
+    "dropped",
+    "drops",
+    "raise",
+    "raised",
+    "reduced",
+    "lowered",
+    "went",
+    "goes",
+    "jumped",
+    "range",
+    "ranges",
+    "ranging",
+    "anywhere",
+    "multiplied",
+    "divided",
+    "weight",
+    "weighed",
+    "capped",
+];
+
+const WORDS_AFTER_CLOCK_TIME_OR_YEAR: &[&str] = &[
+    "and",
+    "or",
+    "but",
+    "to",
+    "until",
+    "till",
+    "on",
+    "in",
+    "at",
+    "by",
+    "with",
+    "without",
+    "because",
+    "so",
+    "if",
+    "when",
+    "while",
+    "where",
+    "which",
+    "who",
+    "that",
+    "then",
+    "before",
+    "after",
+    "since",
+    "as",
+    "instead",
+    "please",
+    "i",
+    "we",
+    "you",
+    "he",
+    "she",
+    "it",
+    "they",
+    "there",
+    "the",
+    "this",
+    "my",
+    "our",
+    "your",
+    "his",
+    "her",
+    "their",
+    "is",
+    "was",
+    "are",
+    "were",
+    "will",
+    "would",
+    "can",
+    "could",
+    "should",
+    "had",
+    "has",
+    "have",
+    "not",
+    "just",
+    "today",
+    "tomorrow",
+    "tonight",
+    "yesterday",
+    "every",
+    "sharp",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
+
+/// "acht Uhr dreißig" is a time in front of these words and at the end, "acht
+/// Uhr dreißig Leute" is not. `text` is the word as it is written.
+pub(super) fn follows_german_clock_time(word: &str, text: &str) -> bool {
+    // "klingelt", "gibt", "fällt": a counted noun is capitalized, and an
+    // adjective in front of it does not end in t.
+    WORDS_AFTER_GERMAN_CLOCK_TIME.contains(&word)
+        || (word.ends_with('t')
+            && text.starts_with(char::is_lowercase)
+            && !WORDS_IN_COUNTS_ENDING_IN_T.contains(&word))
+}
+
+/// Units and the adverbs of "dreißig gut gelaunte Gäste".
+const WORDS_IN_COUNTS_ENDING_IN_T: &[&str] = &[
+    "prozent",
+    "watt",
+    "kilowatt",
+    "megawatt",
+    "gigawatt",
+    "volt",
+    "kilovolt",
+    "cent",
+    "punkt",
+    "blatt",
+    "bit",
+    "kilobit",
+    "megabit",
+    "gigabit",
+    "gut",
+    "leicht",
+    "schlecht",
+    "schlicht",
+    "echt",
+    "recht",
+    "fast",
+    "meist",
+    "weit",
+    "direkt",
+    "absolut",
+    "komplett",
+    "hochst",
+    "ausserst",
+    "bekannt",
+    "insgesamt",
+    "privat",
+    "selbst",
+];
+
+const WORDS_AFTER_GERMAN_CLOCK_TIME: &[&str] = &[
+    "und",
+    "oder",
+    "aber",
+    "bis",
+    "am",
+    "an",
+    "ab",
+    "auf",
+    "in",
+    "im",
+    "bei",
+    "beim",
+    "mit",
+    "zu",
+    "zum",
+    "zur",
+    "vor",
+    "nach",
+    "von",
+    "vom",
+    "los",
+    "statt",
+    "da",
+    "dann",
+    "wenn",
+    "weil",
+    "dass",
+    "sondern",
+    "als",
+    "ich",
+    "du",
+    "er",
+    "sie",
+    "es",
+    "wir",
+    "ihr",
+    "man",
+    "der",
+    "die",
+    "das",
+    "den",
+    "dem",
+    "fur",
+    "gegen",
+    "ohne",
+    "durch",
+    "um",
+    "wegen",
+    "trotz",
+    "seit",
+    "wahrend",
+    "bevor",
+    "nachdem",
+    "sobald",
+    "falls",
+    "ob",
+    "obwohl",
+    "denn",
+    "doch",
+    "also",
+    "damit",
+    "hier",
+    "dort",
+    "schon",
+    "wieder",
+    "immer",
+    "wo",
+    "was",
+    "wer",
+    "ein",
+    "eine",
+    "einen",
+    "einem",
+    "einer",
+    "kein",
+    "keine",
+    "keinen",
+    "jeden",
+    "jede",
+    "jedes",
+    "mein",
+    "meine",
+    "meinen",
+    "dein",
+    "deine",
+    "deinen",
+    "seine",
+    "seinen",
+    "unser",
+    "unsere",
+    "unseren",
+    "mich",
+    "mir",
+    "dich",
+    "dir",
+    "uns",
+    "euch",
+    "sich",
+    "ihn",
+    "ihm",
+    "ihnen",
+    "alle",
+    "alles",
+    "wurde",
+    "wurden",
+    "hatte",
+    "hatten",
+    "konnte",
+    "konnten",
+    "wollte",
+    "wollten",
+    "sollte",
+    "sollten",
+    "musste",
+    "mussten",
+    "darf",
+    "durfen",
+    "will",
+    "wollen",
+    "gab",
+    "ging",
+    "gingen",
+    "gehen",
+    "kam",
+    "kamen",
+    "kommen",
+    "fing",
+    "fangen",
+    "begann",
+    "beginnen",
+    "fuhr",
+    "fuhren",
+    "fahren",
+    "starten",
+    "startete",
+    "endete",
+    "fiel",
+    "klingelte",
+    "stand",
+    "stehen",
+    "rief",
+    "traf",
+    "trafen",
+    "ist",
+    "war",
+    "sind",
+    "waren",
+    "wird",
+    "werden",
+    "hat",
+    "habe",
+    "haben",
+    "kann",
+    "konnen",
+    "muss",
+    "mussen",
+    "soll",
+    "sollen",
+    "geht",
+    "kommt",
+    "beginnt",
+    "startet",
+    "fahrt",
+    "treffen",
+    "sein",
+    "nicht",
+    "noch",
+    "heute",
+    "morgen",
+    "ubermorgen",
+    "gestern",
+    "morgens",
+    "vormittags",
+    "mittags",
+    "nachmittags",
+    "abends",
+    "nachts",
+    "fruh",
+    "montags",
+    "dienstags",
+    "mittwochs",
+    "donnerstags",
+    "freitags",
+    "samstags",
+    "sonntags",
+];
+
+/// "May" and "March" are also verbs, so only the capitalized form counts.
+/// `text` is the word as it is written.
+pub(super) fn is_month(word: &str, text: &str) -> bool {
+    ENGLISH_MONTHS.contains(&word)
+        && (!matches!(word, "may" | "march") || text.starts_with(char::is_uppercase))
+}
+
+/// A word of a day, such as "first" or both words of "twenty-first".
+pub(super) fn is_day_of_month(word: &str) -> bool {
+    DAYS_OF_MONTH.contains(&word)
+}
+
+const DAYS_OF_MONTH: &[&str] = &[
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "eleventh",
+    "twelfth",
+    "thirteenth",
+    "fourteenth",
+    "fifteenth",
+    "sixteenth",
+    "seventeenth",
+    "eighteenth",
+    "nineteenth",
+    "twentieth",
+    "thirtieth",
+    "twenty",
+    "thirty",
+];
 
 /// Whether an English ordinal stays spelled out in this sentence.
 pub(super) fn keeps_ordinal(last_word: &str, is_single_word: bool, around: &Surroundings) -> bool {
