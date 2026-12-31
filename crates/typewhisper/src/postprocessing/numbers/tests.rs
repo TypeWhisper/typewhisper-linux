@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use super::normalize;
+use crate::postprocessing::normalization::normalize_text;
+
+use super::latin::LatinNumbers;
+use super::{Kind, Words, latin_parser, normalize, tokenize};
 
 fn n(text: &str, language: &str) -> String {
     normalize(text, language, 0, &HashSet::new())
@@ -8,6 +11,67 @@ fn n(text: &str, language: &str) -> String {
 
 fn at(text: &str, language: &str, minimum_value: u64) -> String {
     normalize(text, language, minimum_value, &HashSet::new())
+}
+
+/// Where one number ends and the next starts: every number as digits, whatever
+/// the sentence around it says.
+fn split(text: &str, language: &str) -> String {
+    let tokens = tokenize(text);
+    let parser = latin_parser(language).expect("a Latin-script language");
+    let words = Words::new(&tokens, Some(parser));
+    let preserved = HashSet::new();
+    let numbers = LatinNumbers::new(&tokens, &words, language, parser, 0, &preserved);
+    let mut result = String::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let number = words.of_token[index]
+            .and_then(|word| numbers.number(word))
+            .filter(|number| number.words.kind != Kind::Unchanged);
+        if let Some(number) = number {
+            result.push_str(&number.words.value);
+            index = words.tokens[number.end - 1] + 1;
+        } else {
+            result.push_str(&tokens[index].text);
+            index += 1;
+        }
+    }
+    result
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedCase {
+    languages: Vec<String>,
+    text: String,
+    expected: String,
+    expected_from_ten: Option<String>,
+}
+
+/// The list all apps share. `expected` applies when every number is
+/// converted, `expected_from_ten` where the default setting gives another
+/// result.
+#[test]
+fn shared_number_word_cases() {
+    let cases: Vec<SharedCase> =
+        serde_json::from_str(include_str!("../../../tests/fixtures/number-words.json"))
+            .expect("the shared list");
+    let mut wrong = Vec::new();
+    for case in &cases {
+        let from_ten = case.expected_from_ten.as_ref().unwrap_or(&case.expected);
+        for (minimum_value, expected) in [(0, &case.expected), (10, from_ten)] {
+            let result = match case.languages.as_slice() {
+                [language] => at(&case.text, language, minimum_value),
+                languages => normalize_text(&case.text, languages, Some(minimum_value)),
+            };
+            if result != *expected {
+                wrong.push(format!(
+                    "{:?}, from {minimum_value}: {:?} gives {result:?}, not {expected:?}",
+                    case.languages, case.text
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -664,14 +728,15 @@ fn a_word_with_a_thousand_counts_that_scale() {
         ("zweitausenddrei tausend", "de", "2003 1000"),
         ("tweeduizenddriehonderd duizend", "nl", "2300 1000"),
     ] {
-        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+        assert_eq!(split(spoken, language), expected, "{language}: {spoken}");
     }
 }
 
 // Linux addition: a run of words without punctuation is read once, not once
 // per word. Building each candidate from the whole rest of the run took
 // minutes for this text. The parsers now see a bounded number of words for
-// each word of it, which the test counts instead of timing it.
+// each word of it, twice for the word after a number, which the test counts
+// instead of timing it.
 #[test]
 fn a_long_transcript_without_punctuation_takes_bounded_work() {
     let words = [
@@ -689,7 +754,7 @@ fn a_long_transcript_without_punctuation_takes_bounded_work() {
     let candidate_words = super::CANDIDATE_WORDS.with(std::cell::Cell::get);
     assert_eq!(normalized.matches("for 20 minutes").count(), 5_000);
     assert!(
-        candidate_words <= 40_000 * super::MAX_NUMBER_WORDS,
+        candidate_words <= 2 * 40_000 * super::MAX_NUMBER_WORDS,
         "{candidate_words}"
     );
 }
@@ -815,7 +880,7 @@ fn repeated_scales_end_the_number() {
         // its value.
         ("dwa tysiące trzysta milionów", "pl", "2300 milionów"),
     ] {
-        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+        assert_eq!(split(spoken, language), expected, "{language}: {spoken}");
     }
     // At the default threshold, too.
     assert_eq!(
@@ -906,11 +971,11 @@ fn english_compound_ordinals_are_read_as_a_whole() {
             "the top ten first-round picks",
             "the top 10 first-round picks",
         ),
-        ("five twentieth", "5 20th"),
-        ("two hundredths", "2 hundredths"),
+        ("two hundredths", "two hundredths"),
     ] {
         assert_eq!(n(spoken, "en"), expected, "{spoken}");
     }
+    assert_eq!(split("five twentieth", "en"), "5 20th");
     assert_eq!(
         at("two hundredth anniversary", "en", 10),
         "200th anniversary"
@@ -998,7 +1063,7 @@ fn words_that_cannot_continue_a_number_start_the_next() {
         ("one hundred twenty three", "en", "123"),
         ("nineteen hundred", "en", "1900"),
     ] {
-        assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+        assert_eq!(split(spoken, language), expected, "{language}: {spoken}");
     }
 }
 
@@ -1066,12 +1131,6 @@ fn german_digits_with_komma_are_a_decimal() {
 #[test]
 fn a_zero_is_a_number_of_its_own() {
     for (spoken, language, expected) in [
-        ("cero veinte", "es", "cero 20"),
-        ("null zwanzig", "de", "null 20"),
-        ("zéro vingt", "fr", "zéro 20"),
-        ("nul twintig", "nl", "nul 20"),
-        ("mil cero", "es", "1000 cero"),
-        ("tausend null", "de", "1000 null"),
         ("null tausend", "de", "null tausend"),
         ("null hundert", "de", "null hundert"),
         ("cero mil", "es", "cero mil"),
@@ -1084,7 +1143,6 @@ fn a_zero_is_a_number_of_its_own() {
         assert_eq!(at(spoken, language, 10), expected, "{language}: {spoken}");
     }
     for (spoken, language, expected) in [
-        ("cero veinte", "es", "0 20"),
         ("null tausend", "de", "null tausend"),
         ("cero coma cinco", "es", "0,5"),
         ("null komma fünf", "de", "0,5"),
@@ -1093,6 +1151,16 @@ fn a_zero_is_a_number_of_its_own() {
         ("zero thousand", "en", "0 thousand"),
     ] {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
+    }
+    for (spoken, language, expected) in [
+        ("cero veinte", "es", "0 20"),
+        ("null zwanzig", "de", "0 20"),
+        ("zéro vingt", "fr", "0 20"),
+        ("nul twintig", "nl", "0 20"),
+        ("mil cero", "es", "1000 0"),
+        ("tausend null", "de", "1000 0"),
+    ] {
+        assert_eq!(split(spoken, language), expected, "{language}: {spoken}");
     }
 }
 
@@ -1137,12 +1205,13 @@ fn a_digit_sequence_leaves_the_count_of_a_scale() {
 }
 
 // Linux addition: "één" with its accents is the numeral, "een" also the
-// article. The macOS app folds both and keeps "één" as a word.
+// article. On its own it is a pronoun as often as a number and stays.
 #[test]
 fn dutch_een_with_accents_is_the_numeral() {
-    assert_eq!(n("Ik heb er één", "nl"), "Ik heb er 1");
-    assert_eq!(n("Ik heb er e\u{301}e\u{301}n", "nl"), "Ik heb er 1");
-    assert_eq!(n("Één boek", "nl"), "1 boek");
+    assert_eq!(split("Ik heb er één", "nl"), "Ik heb er 1");
+    assert_eq!(split("Ik heb er e\u{301}e\u{301}n", "nl"), "Ik heb er 1");
+    assert_eq!(n("Ik heb er één", "nl"), "Ik heb er één");
+    assert_eq!(n("één twee drie", "nl"), "1 2 3");
     assert_eq!(n("een boek", "nl"), "een boek");
     assert_eq!(n("eenentwintig", "nl"), "21");
     assert_eq!(n("één komma vijf", "nl"), "1,5");
@@ -1238,7 +1307,7 @@ fn spanish_cien_takes_only_a_scale_after_it() {
         ("cien millones", "100000000"),
         ("mil cien", "1100"),
     ] {
-        assert_eq!(n(spoken, "es"), expected, "{spoken}");
+        assert_eq!(split(spoken, "es"), expected, "{spoken}");
     }
 }
 

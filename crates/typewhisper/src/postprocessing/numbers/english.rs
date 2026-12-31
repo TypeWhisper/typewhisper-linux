@@ -197,6 +197,21 @@ fn standalone_ordinal_value(word: &str) -> Option<i64> {
 
 /// Parses words that went through `normalize_word`.
 pub(super) fn parse(words: &[String]) -> Option<ParsedWords> {
+    parse_joining(words, true)
+}
+
+/// Like `parse`, but an "and" ends the number, as in "between one hundred and
+/// one thousand".
+pub(super) fn parse_before_and(words: &[String]) -> Option<ParsedWords> {
+    parse_joining(words, false)
+}
+
+fn parse_joining(words: &[String], joins_and: bool) -> Option<ParsedWords> {
+    let end = words
+        .iter()
+        .position(|word| !joins_and && word == "and")
+        .unwrap_or(words.len());
+    let words = &words[..end];
     if words.is_empty() {
         return None;
     }

@@ -282,8 +282,8 @@ fn direct_value(word: &str, allow_article_one: bool) -> Option<i64> {
         .or_else(|| tens_value(word))
 }
 
-/// "ein", "eine" and the like count as 1 only before a scale word; "eins"
-/// always does.
+/// "ein", "eine" and the like count as 1 only where `allows_article_one`
+/// says so; "eins" always does.
 fn direct_unit_value(word: &str, allow_article_one: bool) -> Option<i64> {
     let value = unit_value(word)?;
     if value == 1 && word != "eins" && !allow_article_one {
@@ -293,12 +293,21 @@ fn direct_unit_value(word: &str, allow_article_one: bool) -> Option<i64> {
 }
 
 fn allows_article_one(index: usize, words: &[String]) -> bool {
-    words.get(index + 1).is_some_and(|next| {
-        matches!(
-            next.as_str(),
-            "hundert" | "tausend" | "million" | "millionen"
-        )
-    })
+    let Some(next) = words.get(index + 1) else {
+        return false;
+    };
+    match next.as_str() {
+        "hundert" | "tausend" | "million" | "millionen" => true,
+        // "ein Komma fünf" and "ein und zwanzig", but not "ein Komma setzen".
+        "komma" => words[index] == "ein" && !parse_decimal_digits(words, index + 2).0.is_empty(),
+        "und" => {
+            words[index] == "ein"
+                && words
+                    .get(index + 2)
+                    .is_some_and(|word| tens_value(word).is_some())
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn normalize_word(word: &str) -> String {
