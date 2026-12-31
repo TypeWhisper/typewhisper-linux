@@ -2090,7 +2090,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-  ureq-proto 0.7.2 (https://github.com/algesten/ureq-proto)
+  ureq-proto 0.7.3 (https://github.com/algesten/ureq-proto)
 
 Copyright 2022 Martin Algesten
 
@@ -2134,7 +2134,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-  ureq 3.6.0 (https://github.com/algesten/ureq)
+  ureq 3.6.1 (https://github.com/algesten/ureq)
 
 MIT License
 
