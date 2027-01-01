@@ -1,7 +1,7 @@
 //! Keeps Parakeet from leaving speech out of a recording, ported from the
 //! Windows app's sherpa-onnx plugin (`CompleteDecoding.cs` and
-//! `AppendTranscript` in `SherpaOnnxPlugin.cs`), with the
-//! differences noted at `decode_again`, `parts` and `speech`.
+//! `AppendTranscript` in `SherpaOnnxPlugin.cs`), with
+//! one difference, noted at `certain`.
 //!
 //! After a pause or a change of speaker or language the decoder can stay silent
 //! for whole sentences, the more so the longer one pass is. So a recording is
@@ -10,6 +10,7 @@
 //! audio, so no words repeat. Short passes also take less memory and time, as
 //! the cost of a pass grows faster than its length.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use tw_plugin_protocol::Segment;
@@ -22,6 +23,10 @@ const LONGEST_PART: usize = 30 * SAMPLE_RATE;
 /// The longest part for a stretch that left no text, and for one that left none
 /// again. In even shorter parts the model hears words in plain noise.
 const LONGEST_AGAIN: [usize; 2] = [LONGEST_PART / 2, LONGEST_PART / 4];
+/// How much earlier the pass begins that has to hear the same words, 400 ms.
+const SHIFT: usize = SAMPLE_RATE * 2 / 5;
+/// Different words that make a sentence rather than a noise.
+const SENTENCE_WORDS: usize = 4;
 /// 20 ms, for which the recording is either speech or quiet.
 const FRAME: usize = SAMPLE_RATE / 50;
 const FRAME_SECONDS: f64 = 1.0 / 50.0;
@@ -144,32 +149,62 @@ impl<F: FnMut(&[f32]) -> Recognized> Recording<'_, F> {
     }
 
     /// Decodes a range that left no text. A part that stays silent although
-    /// somebody speaks is decoded in shorter ones: Windows repeats the range as
-    /// it was, which often stays silent again.
+    /// somebody speaks is decoded in shorter ones, as the same samples would
+    /// only give the same silence.
     fn decode_again(&mut self, range: Range<usize>) -> Vec<Token> {
         let [longest, shorter] = LONGEST_AGAIN;
         let mut tokens = Vec::new();
         for part in self.parts(range, longest) {
-            let heard = self.decode(part.clone()).tokens;
-            if !heard.is_empty() || part.len() <= shorter {
+            if let Some(heard) = self.certain(part.clone()) {
                 tokens.extend(heard);
-                continue;
-            }
-            for part in self.parts(part, shorter) {
-                let spoken = self.spoken(part.start / FRAME..part.end / FRAME);
-                if spoken < MINIMUM_SPEECH_FRAMES {
-                    continue;
-                }
-                let heard = self.decode(part).tokens;
-                // A "yeah" for seconds of sound is noise. People say two or
-                // three words a second.
-                let words = heard.iter().filter(|token| token.starts_word()).count();
-                if words * FRAMES_PER_SECOND >= spoken {
-                    tokens.extend(heard);
+            } else if part.len() > shorter {
+                for part in self.parts(part, shorter) {
+                    tokens.extend(self.certain(part).unwrap_or_default());
                 }
             }
         }
         tokens
+    }
+
+    /// What the decoder hears in a part that left no text before, or nothing
+    /// when it may have made that up: in knocks, barks or hiss it finds words
+    /// as well. Those are few for the length of the sound, or others once the
+    /// part begins earlier.
+    fn certain(&mut self, part: Range<usize>) -> Option<Vec<Token>> {
+        let spoken = self.spoken(part.start / FRAME..part.end / FRAME);
+        if spoken < MINIMUM_SPEECH_FRAMES {
+            return None;
+        }
+        let heard = self.decode(part.clone()).tokens;
+        // People say two or three words a second. One word more leaves room for
+        // a long one. The first word may come without a mark.
+        let more = heard.iter().skip(1).filter(|token| token.starts_word());
+        let said = more.count() + usize::from(!heard.is_empty());
+        if (said + 1) * FRAMES_PER_SECOND < spoken {
+            return None;
+        }
+        let words = words(&heard);
+        if words.is_empty() {
+            return None;
+        }
+        let mut others = self.words_around(&part, SHIFT);
+        // The decoder may have stayed silent for speech this time. Other than
+        // on Windows, a sentence gets one more try, but no "ha ha ha".
+        if others.is_empty() && words.iter().collect::<HashSet<_>>().len() >= SENTENCE_WORDS {
+            others = self.words_around(&part, SHIFT * 2);
+        }
+        (in_common(&words, &others) * 2 >= words.len()).then_some(heard)
+    }
+
+    /// The words the decoder hears when a part begins `shift` samples earlier,
+    /// or ends later at the beginning of the recording.
+    fn words_around(&mut self, part: &Range<usize>, shift: usize) -> Vec<String> {
+        let around = if part.start == 0 {
+            0..(part.end + shift).min(self.samples.len())
+        } else {
+            part.start.saturating_sub(shift)..part.end
+        };
+        words(&self.decode(around).tokens)
     }
 
     /// Cuts a range of the samples into parts of at most `longest`.
@@ -222,6 +257,34 @@ impl<F: FnMut(&[f32]) -> Recognized> Recording<'_, F> {
     }
 }
 
+/// The words of tokens, without case and punctuation.
+fn words(tokens: &[Token]) -> Vec<String> {
+    piece(tokens.to_vec())
+        .text
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// How many words two texts have in common, in the same order.
+fn in_common(words: &[String], others: &[String]) -> usize {
+    let mut common = vec![0; others.len() + 1];
+    for word in words {
+        let mut diagonal = 0;
+        for (at, other) in others.iter().enumerate() {
+            let above = common[at + 1];
+            common[at + 1] = if word == other {
+                diagonal + 1
+            } else {
+                above.max(common[at])
+            };
+            diagonal = above;
+        }
+    }
+    common[others.len()]
+}
+
 /// Tokens with the text they make.
 fn piece(tokens: Vec<Token>) -> Recognized {
     let text: String = tokens.iter().map(|t| t.text.replace('▁', " ")).collect();
@@ -237,7 +300,7 @@ fn seconds(samples: usize) -> f64 {
 
 /// Cuts samples in the middle of their longest pauses, so that no part is
 /// longer than `longest`. Without a pause the quietest moment is taken.
-/// Unlike on Windows, the last part is not left with a second or two.
+/// The last part is not left with a second or two either.
 fn parts(samples: &[f32], speech: &[bool], longest: usize) -> Vec<Range<usize>> {
     let mut parts = Vec::new();
     let mut start = 0;
@@ -279,7 +342,7 @@ fn quietest(samples: &[f32], range: Range<usize>) -> usize {
 }
 
 /// Whether each frame is speech: what reaches a tenth of the recording's loud
-/// level. Unlike on Windows, a quiet stretch is also measured by the seconds
+/// level. A quiet stretch is also measured by the seconds
 /// around it, as somebody far from the microphone stays below that.
 fn speech(samples: &[f32]) -> Vec<bool> {
     let levels: Vec<f64> = samples
@@ -531,7 +594,8 @@ mod tests {
         let mut recording = Spoken::skipping(10..16);
         let (text, tokens) = recording.transcribe();
         assert_eq!(text, words(&[0..28]));
-        assert_eq!(recording.passes.len(), 2);
+        // The whole, the gap, and the gap with an earlier beginning.
+        assert_eq!(recording.passes.len(), 3);
         let starts: Vec<usize> = tokens.iter().map(|t| t.start.round() as usize).collect();
         assert_eq!(starts, (0..28).collect::<Vec<_>>());
         for edge in [0..6, 20..28] {
@@ -544,8 +608,8 @@ mod tests {
         let mut recording = Spoken::skipping(0..28);
         assert_eq!(recording.transcribe().0, words(&[0..28]));
         // The whole, two halves of at most 15 s, and five parts of at most
-        // 7.5 s, which the decoder hears.
-        assert_eq!(recording.passes.len(), 8);
+        // 7.5 s, which the decoder hears, with a second pass for each.
+        assert_eq!(recording.passes.len(), 13);
     }
 
     #[test]
@@ -559,6 +623,40 @@ mod tests {
             }
         });
         assert_eq!(text, "");
+    }
+
+    #[test]
+    fn words_only_one_pass_hears_are_not_taken() {
+        // (what the repeated pass hears, what the next two do, whether it stays)
+        let sentence = "▁one ▁two ▁three ▁four";
+        for (first, again, taken) in [
+            (sentence, ["▁Two ▁three ▁four", ""], true),
+            (sentence, ["▁one, ▁TWO ▁five", ""], true),
+            (sentence, ["▁four ▁three ▁two ▁one", sentence], false),
+            (sentence, ["▁Pikachu.", sentence], false),
+            (sentence, ["", sentence], true),
+            (sentence, ["", ""], false),
+            ("▁ha ▁ha ▁ha ▁ha", ["", "▁ha ▁ha ▁ha ▁ha"], false),
+        ] {
+            let hear = |text: &str| {
+                let tokens = text.split(' ').filter(|t| !t.is_empty()).enumerate();
+                piece(
+                    tokens
+                        .map(|(at, t)| token(t, at as f64 + 1.0, at as f64 + 1.4))
+                        .collect(),
+                )
+            };
+            let [second, third] = again.map(hear);
+            let mut passes = [Recognized::default(), hear(first), second, third].into_iter();
+            let (text, _) = complete(&vec![0.5; 5 * SAMPLE_RATE], |_| {
+                passes.next().unwrap_or_default()
+            });
+            assert_eq!(
+                text,
+                if taken { "one two three four" } else { "" },
+                "{first}, {again:?}"
+            );
+        }
     }
 
     #[test]
@@ -578,13 +676,16 @@ mod tests {
                         .collect(),
                 )
             } else {
-                heard("quiet", &[("▁quiet", 2.0, 2.4)])
+                let quiet = (1..6).map(|s| token("▁quiet", s as f64, s as f64 + 0.4));
+                piece(quiet.collect())
             }
         });
-        assert_eq!(passes, 2);
+        assert_eq!(passes, 3);
         assert_eq!(
             text,
-            format!("{}quiet{}", "loud ".repeat(10), " loud".repeat(12))
+            ["loud ".repeat(10), "quiet ".repeat(5), "loud ".repeat(12)]
+                .concat()
+                .trim_end()
         );
     }
 
@@ -649,12 +750,21 @@ mod tests {
         assert_eq!(recording.transcribe().0, words(&[0..28]));
     }
 
-    /// Transcribes 6 s of sound: `first` is what the first pass hears, and
-    /// `gap` what the second one does between the tokens.
+    /// Transcribes 6 s with sound at the beginning, in the middle and at the
+    /// end: `first` is what the first pass hears, and `gap` what the next two do
+    /// between the tokens.
     fn with_gap(first: Recognized, gap: Recognized) -> (String, Vec<Token>) {
-        let mut results = [first, gap].into_iter();
-        complete(&vec![0.5; 6 * SAMPLE_RATE], |_| {
-            results.next().unwrap_or_default()
+        let sound = |at: usize| match at * 10 / SAMPLE_RATE {
+            0..3 | 10..25 | 46..50 => 0.5,
+            _ => 0.0,
+        };
+        let samples: Vec<f32> = (0..6 * SAMPLE_RATE).map(sound).collect();
+        let mut first = Some(first);
+        complete(&samples, |_| {
+            first.take().unwrap_or_else(|| Recognized {
+                text: gap.text.clone(),
+                tokens: gap.tokens.clone(),
+            })
         })
     }
 
