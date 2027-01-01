@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::context::{self, Surroundings};
 use super::{
     Kind, LatinParser, MAX_NUMBER_WORDS, ParsedWords, Token, TokenKind, Words, english,
-    is_scale_after_digits, is_word_connector, parse_number, push_tokens,
+    is_word_connector, parse_number, push_tokens,
 };
 
 /// One number in a run of numbers that stand side by side, such as "twenty
@@ -99,6 +99,12 @@ impl<'a> LatinNumbers<'a> {
         };
 
         let around = self.surroundings(first.start, last.end);
+        if self.is_beside_digits(&run, &around) {
+            let end = self.words.tokens[last.end - 1] + 1;
+            push_tokens(&self.tokens[self.words.tokens[first.start]..end], result);
+            self.last_number_end = Some(last.end);
+            return end;
+        }
         if let Some(spoken) = self.clock_time_or_year(&run, &around) {
             return self.append_spoken(&spoken, result);
         }
@@ -224,13 +230,6 @@ impl<'a> LatinNumbers<'a> {
             {
                 return None;
             }
-            let parser = Some(self.parser);
-            let words =
-                if is_scale_after_digits(index, word, self.words, self.tokens, self.code, parser) {
-                    ParsedWords::unchanged(words.consumed_words)
-                } else {
-                    words
-                };
             return Some(RunNumber {
                 start: word,
                 end: word + words.consumed_words,
@@ -326,6 +325,59 @@ impl<'a> LatinNumbers<'a> {
         self.is_hyphen(self.words.tokens[run[1].start] - 1)
             && first < second
             && (self.code != "en" || first >= 100)
+    }
+
+    /// Whether the run belongs to digits beside it, as in "17 tausend", "3
+    /// hundred fifty" and "two 10 minute calls". Then it stays spelled out,
+    /// because "17 1000" is two numbers.
+    fn is_beside_digits(&self, run: &[RunNumber], around: &Surroundings) -> bool {
+        let (Some(first), Some(last)) = (run.first(), run.last()) else {
+            return false;
+        };
+        let start = self.words.tokens[first.start];
+        let end = self.words.tokens[last.end - 1] + 1;
+        let is_digit = |token: usize| {
+            self.tokens
+                .get(token)
+                .is_some_and(|token| token.kind == TokenKind::Digit)
+        };
+        let first_word = self.words.normalized[first.start].as_str();
+        let is_scale = context::is_scale(first_word, self.value_of(first_word));
+
+        if is_scale && start > 0 {
+            // "17Tausend", "die 17. Million" and "17.Million"
+            let follows_period = self.tokens[start - 1]
+                .text
+                .strip_prefix('.')
+                .is_some_and(|rest| rest.is_empty() || is_word_connector(rest));
+            if is_digit(start - 1) || (follows_period && start > 1 && is_digit(start - 2)) {
+                return true;
+            }
+        } else if run.len() > 2 || run.iter().any(|n| n.words.kind == Kind::DigitSequence) {
+            // "555 one two three four" is a phone number.
+            return false;
+        }
+
+        // "10-zwanzig Euro" is a range, "17-tausend" is not.
+        let is_gap = |token: usize| {
+            self.is_connector(token)
+                && (is_scale || !self.tokens[token].text.contains(['-', '\u{2011}']))
+        };
+        let mut current = start;
+        while current > 1 && is_gap(current - 1) {
+            if is_digit(current - 2) {
+                return true;
+            }
+            if !self
+                .text(current - 2)
+                .is_some_and(context::continues_digits)
+            {
+                break;
+            }
+            current -= 2;
+        }
+        // "December twenty 2026" and "the fifth 10 minute call"
+        !around.follows_month && !last.words.is_ordinal() && is_gap(end) && is_digit(end + 1)
     }
 
     /// "at one thirty" as 1:30 and "in nineteen eighty four" as 1984, where

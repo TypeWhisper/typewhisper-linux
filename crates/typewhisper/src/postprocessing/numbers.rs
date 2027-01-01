@@ -164,7 +164,10 @@ pub fn normalize(
         {
             let preserved = parsed.end_index == index + 1
                 && preserved_standalone_words.contains(&tokens[index].text.to_lowercase());
-            if !preserved && parsed.words.should_normalize(minimum_value) {
+            if !preserved
+                && !is_spaced_from_digits(&tokens, index, parsed.end_index)
+                && parsed.words.should_normalize(minimum_value)
+            {
                 result.push_str(&parsed.words.value);
             } else {
                 // The whole expression is consumed, also where it keeps its words.
@@ -483,27 +486,24 @@ fn parse_words(
     }
 }
 
-/// A scale word right after digits, as in "20 mil euros" or "20 tausend":
-/// the speech model wrote its count as digits, so the word on its own is no
-/// number, and the expression it starts stays as it is. The macOS app writes
-/// "20 1000 euros".
-fn is_scale_after_digits(
-    index: usize,
-    word: usize,
-    words: &Words,
-    tokens: &[Token],
-    code: &str,
-    parser: Option<LatinParser>,
-) -> bool {
-    let before = match index.checked_sub(1).map(|previous| &tokens[previous]) {
-        Some(previous) if is_word_connector(&previous.text) => {
-            index.checked_sub(2).map(|previous| &tokens[previous])
-        }
-        previous => previous,
+/// Whether only a space separates the Han number in `tokens[start..end]` from
+/// digits, as in "17 百万". Without it, "17百万" is one number.
+fn is_spaced_from_digits(tokens: &[Token], start: usize, end: usize) -> bool {
+    let is_digit = |index: usize| {
+        tokens
+            .get(index)
+            .is_some_and(|token| token.kind == TokenKind::Digit)
     };
-    before.is_some_and(|token| token.kind == TokenKind::Digit)
-        && parse_words(words, word..word + 1, code, parser)
-            .is_some_and(|alone| is_scale_value(&alone))
+    let is_space = |index: usize| {
+        tokens.get(index).is_some_and(|token| {
+            token
+                .text
+                .chars()
+                .all(|c| c.is_whitespace() && !is_line_break(c))
+        })
+    };
+    (start > 1 && is_space(start - 1) && is_digit(start - 2))
+        || (is_space(end) && is_digit(end + 1))
 }
 
 /// The digits of a decimal part from `start`: zeros, then a number from ten
