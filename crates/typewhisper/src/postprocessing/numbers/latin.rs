@@ -270,37 +270,38 @@ impl<'a> LatinNumbers<'a> {
         // number behind a later "and" does. "One thousand" can, and "between
         // one hundred and one thousand people came and two left" has no other.
         let can_end_range = self
-            .value_at(word + first.consumed_words + 1)
-            .is_some_and(|second| second > first_value);
+            .number_behind(word + first.consumed_words)
+            .is_some_and(|(second, _)| second > first_value);
+        // A smaller number ends the range if it counts the same: "between one
+        // hundred and fifty thousand dollars and twenty thousand dollars".
+        let noun = self
+            .words
+            .joins_next(after - 1)
+            .then(|| self.words.normalized[after].as_str());
         (after..self.words.run_ends[word]).any(|index| {
             self.words.normalized[index] == "and"
-                && self
-                    .value_behind(index)
-                    .is_some_and(|last| !can_end_range || last > value)
+                && self.number_behind(index).is_some_and(|(last, last_noun)| {
+                    !can_end_range || last > value || (noun.is_some() && last_noun == noun)
+                })
         })
     }
 
-    /// The value of the number that starts at `word`.
-    fn value_at(&self, word: usize) -> Option<u64> {
-        let end = self.words.end(word);
-        parse_number(
-            word,
-            end,
-            self.words,
-            self.tokens,
-            self.code,
-            Some(self.parser),
-        )?
-        .words
-        .magnitude()
-    }
-
-    /// The value of the number, in words or digits, right behind `word`.
-    fn value_behind(&self, word: usize) -> Option<u64> {
-        if self.words.joins_next(word) {
-            return self.value_at(word + 1);
+    /// The value of the number, in words or digits, right behind `word`, and
+    /// what it counts.
+    fn number_behind(&self, word: usize) -> Option<(u64, Option<&'a str>)> {
+        if !self.words.joins_next(word) {
+            let token = self.words.tokens[word];
+            let value = self.text_after(token)?.parse().ok()?;
+            return Some((value, self.text_after(token + 2)));
         }
-        self.text_after(self.words.tokens[word])?.parse().ok()
+        let start = word + 1;
+        let end = self.words.end(start);
+        let parser = Some(self.parser);
+        let number = parse_number(start, end, self.words, self.tokens, self.code, parser)?;
+        Some((
+            number.words.magnitude()?,
+            self.text_after(number.end_index - 1),
+        ))
     }
 
     /// Whether numbers side by side still make sense as separate digits. Two
@@ -384,7 +385,8 @@ impl<'a> LatinNumbers<'a> {
     /// the sentence makes that clear.
     fn clock_time_or_year(&self, run: &[RunNumber], around: &Surroundings) -> Option<Spoken> {
         let [first, second] = run else { return None };
-        if self.code != "en" || second.words.is_ordinal() || first.words.value.starts_with('-') {
+        let is_negative = |number: &RunNumber| number.words.value.starts_with('-');
+        if self.code != "en" || second.words.is_ordinal() || run.iter().any(is_negative) {
             return None;
         }
         let end = second.end;
@@ -523,14 +525,23 @@ impl<'a> LatinNumbers<'a> {
             "ein" => 1,
             hour => self.value_of(hour).filter(|&hour| hour < 24)?,
         };
-        let minute = self
-            .value_of(&normalized[word + 2])
-            .filter(|minute| (1..=59).contains(minute))?;
+        let mut minute = self.value_of(&normalized[word + 2]);
+        let mut end = word + 3;
+        // "acht Uhr fünf und zwanzig"
+        if self.words.end(word) >= end + 2
+            && normalized[end] == "und"
+            && let Some(number) = (self.parser.parse)(&normalized[word + 2..end + 2])
+            && number.consumed_words == 3
+        {
+            minute = number.magnitude();
+            end += 2;
+        }
+        let minute = minute.filter(|minute| (1..=59).contains(minute))?;
         if hour.max(minute) < self.minimum_value {
             return None;
         }
         // "acht Uhr dreißig Leute", "acht Uhr zwanzig hungrige Gäste"
-        let last = self.words.tokens[word + 2];
+        let last = self.words.tokens[end - 1];
         if let Some(next) = self.text_after(last) {
             let next_token = &self.tokens[last + 2];
             if next_token.kind == TokenKind::Digit
@@ -542,7 +553,7 @@ impl<'a> LatinNumbers<'a> {
         let clock = &self.tokens[self.words.tokens[word + 1]].text;
         Some(Spoken {
             text: format!("{hour}:{minute:02} {clock}"),
-            end: word + 3,
+            end,
             // Only English goes on from one clock time to the next.
             is_clock_time: false,
         })

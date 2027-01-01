@@ -411,7 +411,10 @@ pub(super) fn is_clock_time(around: &Surroundings) -> bool {
     if is_amount(around) {
         return false;
     }
-    if around.ends_range_from_hour {
+    // "at one thirty or two fifteen", "from nine thirty until eleven fifteen"
+    let continues_clock_time =
+        around.follows_clock_time && is_any(around.previous, &["and", "or", "to", "until", "till"]);
+    if around.ends_range_from_hour || continues_clock_time {
         return true;
     }
     match around.previous {
@@ -419,8 +422,6 @@ pub(super) fn is_clock_time(around: &Surroundings) -> bool {
         // "we arrived around nine twenty", but not "he weighs around two
         // thirty"
         Some("around") => is_any(around.before_previous, VERBS_BEFORE_CLOCK_TIME),
-        // "at one thirty or two fifteen"
-        Some("and" | "or" | "to") => around.follows_clock_time,
         _ => false,
     }
 }
