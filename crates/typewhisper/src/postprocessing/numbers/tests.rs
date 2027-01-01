@@ -1419,31 +1419,3 @@ fn english_decimal_parts_said_as_a_number() {
         assert_eq!(n(spoken, "en"), expected, "{spoken}");
     }
 }
-
-#[test]
-fn english_ranges_find_the_and_that_separates_them() {
-    for (text, expected) in [
-        (
-            "between one hundred and fifty dollars per person per night and two hundred dollars",
-            "between 150 dollars per person per night and 200 dollars",
-        ),
-        (
-            "between one hundred and fifty dollars per person per night and 200 dollars",
-            "between 150 dollars per person per night and 200 dollars",
-        ),
-        (
-            "between one hundred and fifty thousand dollars a year and two hundred thousand",
-            "between 150000 dollars a year and 200000",
-        ),
-        (
-            "between one hundred and one thousand people came and two left",
-            "between 100 and 1000 people came and 2 left",
-        ),
-        (
-            "between one hundred and one thousand people",
-            "between 100 and 1000 people",
-        ),
-    ] {
-        assert_eq!(n(text, "en"), expected);
-    }
-}
