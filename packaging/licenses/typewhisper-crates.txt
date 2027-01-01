@@ -3506,9 +3506,9 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-  zbus 6.11.1 (https://github.com/z-galaxy/zbus/)
-  zbus_macros 6.11.1 (https://github.com/z-galaxy/zbus/)
-  zbus_utils 6.2.2 (https://github.com/z-galaxy/zbus/)
+  zbus 6.12.0 (https://github.com/z-galaxy/zbus/)
+  zbus_macros 6.12.0 (https://github.com/z-galaxy/zbus/)
+  zbus_utils 6.3.0 (https://github.com/z-galaxy/zbus/)
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 
@@ -3607,8 +3607,8 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-  zgvariant 2.0.0 (https://github.com/z-galaxy/zgvariant/)
-  zgvariant_derive 2.0.0 (https://github.com/z-galaxy/zgvariant/)
+  zgvariant 2.1.0 (https://github.com/z-galaxy/zgvariant/)
+  zgvariant_derive 2.1.0 (https://github.com/z-galaxy/zgvariant/)
 
 Copyright (c) 2026 Zeeshan Ali Khan & zgvariant contributors
 
