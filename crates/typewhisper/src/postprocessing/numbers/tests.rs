@@ -954,8 +954,7 @@ fn leading_one_with_a_decimal_part_is_a_number() {
 }
 
 // Linux addition: a scale word after digits keeps the expression it starts,
-// as the speech model wrote its count already. The macOS app writes "20
-// 1000 euros".
+// as the speech model wrote its count already.
 #[test]
 fn scale_words_after_digits_stay_words() {
     for (spoken, language, expected) in [
@@ -970,7 +969,7 @@ fn scale_words_after_digits_stay_words() {
         ("20 y mil euros", "es", "20 y 1000 euros"),
         ("veinte mil euros", "es", "20000 euros"),
         ("mil euros", "es", "1000 euros"),
-        ("20 zwanzig", "de", "20 20"),
+        ("20 und zwanzig", "de", "20 und 20"),
     ] {
         assert_eq!(n(spoken, language), expected, "{language}: {spoken}");
     }

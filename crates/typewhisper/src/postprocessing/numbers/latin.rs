@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::context::{self, Surroundings};
 use super::{
     Kind, LatinParser, MAX_NUMBER_WORDS, ParsedWords, Token, TokenKind, Words, english,
-    is_scale_after_digits, is_word_connector, parse_number, push_tokens,
+    is_word_connector, parse_number, push_tokens,
 };
 
 /// One number in a run of numbers that stand side by side, such as "twenty
@@ -99,6 +99,12 @@ impl<'a> LatinNumbers<'a> {
         };
 
         let around = self.surroundings(first.start, last.end);
+        if self.is_beside_digits(&run, &around) {
+            let end = self.words.tokens[last.end - 1] + 1;
+            push_tokens(&self.tokens[self.words.tokens[first.start]..end], result);
+            self.last_number_end = Some(last.end);
+            return end;
+        }
         if let Some(spoken) = self.clock_time_or_year(&run, &around) {
             return self.append_spoken(&spoken, result);
         }
@@ -224,13 +230,6 @@ impl<'a> LatinNumbers<'a> {
             {
                 return None;
             }
-            let parser = Some(self.parser);
-            let words =
-                if is_scale_after_digits(index, word, self.words, self.tokens, self.code, parser) {
-                    ParsedWords::unchanged(words.consumed_words)
-                } else {
-                    words
-                };
             return Some(RunNumber {
                 start: word,
                 end: word + words.consumed_words,
@@ -271,37 +270,49 @@ impl<'a> LatinNumbers<'a> {
         // number behind a later "and" does. "One thousand" can, and "between
         // one hundred and one thousand people came and two left" has no other.
         let can_end_range = self
-            .value_at(word + first.consumed_words + 1)
-            .is_some_and(|second| second > first_value);
+            .number_behind(word + first.consumed_words)
+            .is_some_and(|(second, _)| second > first_value);
+        // A smaller number ends the range if it counts the same: "between one
+        // hundred and fifty thousand dollars a year and twenty thousand
+        // dollars". "One thousand people applied and twenty people were
+        // accepted" goes on with a new clause.
+        let noun = self
+            .words
+            .joins_next(after - 1)
+            .then(|| self.words.normalized[after].as_str());
+        let continues_noun = |and: usize| {
+            and == after + 1
+                || matches!(
+                    self.words.normalized[after + 1].as_str(),
+                    "a" | "an" | "per" | "each" | "every"
+                )
+        };
         (after..self.words.run_ends[word]).any(|index| {
             self.words.normalized[index] == "and"
-                && self
-                    .value_behind(index)
-                    .is_some_and(|last| !can_end_range || last > value)
+                && self.number_behind(index).is_some_and(|(last, last_noun)| {
+                    !can_end_range
+                        || last > value
+                        || (noun.is_some() && last_noun == noun && continues_noun(index))
+                })
         })
     }
 
-    /// The value of the number that starts at `word`.
-    fn value_at(&self, word: usize) -> Option<u64> {
-        let end = self.words.end(word);
-        parse_number(
-            word,
-            end,
-            self.words,
-            self.tokens,
-            self.code,
-            Some(self.parser),
-        )?
-        .words
-        .magnitude()
-    }
-
-    /// The value of the number, in words or digits, right behind `word`.
-    fn value_behind(&self, word: usize) -> Option<u64> {
-        if self.words.joins_next(word) {
-            return self.value_at(word + 1);
+    /// The value of the number, in words or digits, right behind `word`, and
+    /// what it counts.
+    fn number_behind(&self, word: usize) -> Option<(u64, Option<&'a str>)> {
+        if !self.words.joins_next(word) {
+            let token = self.words.tokens[word];
+            let value = self.text_after(token)?.parse().ok()?;
+            return Some((value, self.text_after(token + 2)));
         }
-        self.text_after(self.words.tokens[word])?.parse().ok()
+        let start = word + 1;
+        let end = self.words.end(start);
+        let parser = Some(self.parser);
+        let number = parse_number(start, end, self.words, self.tokens, self.code, parser)?;
+        Some((
+            number.words.magnitude()?,
+            self.text_after(number.end_index - 1),
+        ))
     }
 
     /// Whether numbers side by side still make sense as separate digits. Two
@@ -328,11 +339,70 @@ impl<'a> LatinNumbers<'a> {
             && (self.code != "en" || first >= 100)
     }
 
+    /// Whether the run belongs to digits beside it, as in "17 tausend", "3
+    /// hundred fifty" and "two 10 minute calls". Then it stays spelled out,
+    /// because "17 1000" is two numbers.
+    fn is_beside_digits(&self, run: &[RunNumber], around: &Surroundings) -> bool {
+        let (Some(first), Some(last)) = (run.first(), run.last()) else {
+            return false;
+        };
+        let start = self.words.tokens[first.start];
+        let end = self.words.tokens[last.end - 1] + 1;
+        let is_digit = |token: usize| {
+            self.tokens
+                .get(token)
+                .is_some_and(|token| token.kind == TokenKind::Digit)
+        };
+        let first_word = self.words.normalized[first.start].as_str();
+        let is_scale = context::is_scale(first_word, self.value_of(first_word));
+
+        // "555 one two three four" is a phone number.
+        let is_code = run.len() > 2 || run.iter().any(|n| n.words.kind == Kind::DigitSequence);
+        if is_scale && start > 0 {
+            // "17Tausend", "die 17. Million" and "17.Million"
+            let follows_period = self.tokens[start - 1]
+                .text
+                .strip_prefix('.')
+                .is_some_and(|rest| rest.is_empty() || is_word_connector(rest));
+            if is_digit(start - 1) || (follows_period && start > 1 && is_digit(start - 2)) {
+                return true;
+            }
+        } else if is_code {
+            return false;
+        }
+
+        // "10-zwanzig Euro" is a range, "17-tausend" is not.
+        let is_gap = |token: usize| {
+            self.is_connector(token)
+                && (is_scale || !self.tokens[token].text.contains(['-', '\u{2011}']))
+        };
+        let mut current = start;
+        while current > 1 && is_gap(current - 1) {
+            if is_digit(current - 2) {
+                return true;
+            }
+            if !self
+                .text(current - 2)
+                .is_some_and(context::continues_digits)
+            {
+                break;
+            }
+            current -= 2;
+        }
+        // "December twenty 2026" and "the fifth 10 minute call"
+        !is_code
+            && !around.follows_month
+            && !last.words.is_ordinal()
+            && is_gap(end)
+            && is_digit(end + 1)
+    }
+
     /// "at one thirty" as 1:30 and "in nineteen eighty four" as 1984, where
     /// the sentence makes that clear.
     fn clock_time_or_year(&self, run: &[RunNumber], around: &Surroundings) -> Option<Spoken> {
         let [first, second] = run else { return None };
-        if self.code != "en" || second.words.is_ordinal() || first.words.value.starts_with('-') {
+        let is_negative = |number: &RunNumber| number.words.value.starts_with('-');
+        if self.code != "en" || second.words.is_ordinal() || run.iter().any(is_negative) {
             return None;
         }
         let end = second.end;
@@ -471,14 +541,23 @@ impl<'a> LatinNumbers<'a> {
             "ein" => 1,
             hour => self.value_of(hour).filter(|&hour| hour < 24)?,
         };
-        let minute = self
-            .value_of(&normalized[word + 2])
-            .filter(|minute| (1..=59).contains(minute))?;
+        let mut minute = self.value_of(&normalized[word + 2]);
+        let mut end = word + 3;
+        // "acht Uhr fünf und zwanzig"
+        if self.words.end(word) >= end + 2
+            && normalized[end] == "und"
+            && let Some(number) = (self.parser.parse)(&normalized[word + 2..end + 2])
+            && number.consumed_words == 3
+        {
+            minute = number.magnitude();
+            end += 2;
+        }
+        let minute = minute.filter(|minute| (1..=59).contains(minute))?;
         if hour.max(minute) < self.minimum_value {
             return None;
         }
         // "acht Uhr dreißig Leute", "acht Uhr zwanzig hungrige Gäste"
-        let last = self.words.tokens[word + 2];
+        let last = self.words.tokens[end - 1];
         if let Some(next) = self.text_after(last) {
             let next_token = &self.tokens[last + 2];
             if next_token.kind == TokenKind::Digit
@@ -490,7 +569,7 @@ impl<'a> LatinNumbers<'a> {
         let clock = &self.tokens[self.words.tokens[word + 1]].text;
         Some(Spoken {
             text: format!("{hour}:{minute:02} {clock}"),
-            end: word + 3,
+            end,
             // Only English goes on from one clock time to the next.
             is_clock_time: false,
         })

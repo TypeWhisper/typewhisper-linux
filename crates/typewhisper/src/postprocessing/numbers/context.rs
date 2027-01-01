@@ -299,6 +299,68 @@ pub(super) fn keeps_decimal(value: &str, around: &Surroundings, code: &str) -> b
         && !is_any(around.next, &["million", "times", "x"])
 }
 
+/// Whether a word counts hundreds, thousands or more, as "tausend" in "17
+/// tausend".
+pub(super) fn is_scale(word: &str, value: Option<u64>) -> bool {
+    let is_power_of_ten =
+        |value: u64| value >= 100 && value.checked_ilog10().map(|n| 10u64.pow(n)) == Some(value);
+    SCALES.contains(&word) || value.is_some_and(is_power_of_ten)
+}
+
+/// Whether a number behind this word belongs to the digits in front of it, as
+/// in "3 hundred fifty" and "3 virgule cinq".
+pub(super) fn continues_digits(word: &str) -> bool {
+    SCALES.contains(&word)
+        || matches!(
+            word,
+            "point" | "komma" | "virgule" | "coma" | "punto" | "przecinek"
+        )
+}
+
+const SCALES: &[&str] = &[
+    "hundred",
+    "thousand",
+    "million",
+    "billion",
+    "trillion",
+    "hundert",
+    "tausend",
+    "millionen",
+    "milliarde",
+    "milliarden",
+    "billionen",
+    "cent",
+    "cents",
+    "mille",
+    "millions",
+    "milliard",
+    "milliards",
+    "billions",
+    "cien",
+    "ciento",
+    "cientos",
+    "mil",
+    "millon",
+    "millones",
+    "billon",
+    "billones",
+    "honderd",
+    "duizend",
+    "miljoen",
+    "miljard",
+    "biljoen",
+    "sto",
+    "tysiąc",
+    "tysiące",
+    "tysięcy",
+    "milion",
+    "miliony",
+    "milionów",
+    "miliard",
+    "miliardy",
+    "miliardów",
+];
+
 /// The "oh" in "eleven oh five" and "nineteen oh five".
 pub(super) fn is_spoken_zero(word: &str) -> bool {
     matches!(word, "oh" | "o")
@@ -349,7 +411,10 @@ pub(super) fn is_clock_time(around: &Surroundings) -> bool {
     if is_amount(around) {
         return false;
     }
-    if around.ends_range_from_hour {
+    // "at one thirty or two fifteen", "from nine thirty until eleven fifteen"
+    let continues_clock_time =
+        around.follows_clock_time && is_any(around.previous, &["and", "or", "to", "until", "till"]);
+    if around.ends_range_from_hour || continues_clock_time {
         return true;
     }
     match around.previous {
@@ -357,8 +422,6 @@ pub(super) fn is_clock_time(around: &Surroundings) -> bool {
         // "we arrived around nine twenty", but not "he weighs around two
         // thirty"
         Some("around") => is_any(around.before_previous, VERBS_BEFORE_CLOCK_TIME),
-        // "at one thirty or two fifteen"
-        Some("and" | "or" | "to") => around.follows_clock_time,
         _ => false,
     }
 }
