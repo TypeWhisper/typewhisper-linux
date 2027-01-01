@@ -9,8 +9,9 @@ runs on GNOME and KDE Plasma under Wayland and inside Flatpak.
 
 **Status: early development.** The app dictates: hold or tap a global shortcut,
 speak, and a local speech engine transcribes on the CPU and pastes the text into
-the focused app. The engines are NVIDIA Parakeet, the default, and OpenAI Whisper
-through whisper.cpp, with the model sizes of the Windows app. Workflows can rework
+the focused app. The engines are NVIDIA Parakeet, the default, with Parakeet Ultra
+and TDT v3, and OpenAI Whisper through whisper.cpp, with the model sizes of the
+Windows app. Workflows can rework
 the text with a language model from a plugin, such as a local server through the
 OpenAI Compatible plugin. The groundwork comes from a [platform spike](docs/spike-2026-11.md) on GNOME 51 and
 Plasma 6.8.

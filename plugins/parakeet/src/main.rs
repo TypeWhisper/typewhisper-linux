@@ -48,6 +48,19 @@ impl Plugin {
         model.files.iter().all(|f| dir.join(f.name).is_file())
     }
 
+    fn recommended(&self) -> &'static Model {
+        models::recommended(|model| self.installed(model))
+    }
+
+    /// The model named in `modelId`, or the recommended one when the host names
+    /// none.
+    fn requested_model(&self, params: &Value) -> Result<&'static Model, (i64, String)> {
+        match params["modelId"].as_str() {
+            Some(id) => models::find(id).ok_or((-32602, format!("unknown model {id}"))),
+            None => Ok(self.recommended()),
+        }
+    }
+
     fn handle(&mut self, method: &str, params: &Value, out: &mut impl Write) -> RpcResult {
         match method {
             "initialize" => {
@@ -57,13 +70,14 @@ impl Plugin {
                 if let Some(dir) = params["dataDir"].as_str() {
                     self.data_dir = PathBuf::from(dir);
                 }
+                let recommended = self.recommended().id;
                 let models: Vec<Value> = MODELS
                     .iter()
                     .map(|m| {
                         json!({
                             "id": m.id,
                             "name": m.name,
-                            "recommended": m.recommended(),
+                            "recommended": m.id == recommended,
                             "sizeBytes": m.size_bytes(),
                             "installed": self.installed(m)
                         })
@@ -79,7 +93,7 @@ impl Plugin {
                 }))
             }
             "models.download" => {
-                let model = requested_model(params)?;
+                let model = self.requested_model(params)?;
                 // `force` replaces files that exist but do not load. The old files stay
                 // until the new download has passed its checksums.
                 let force = params["force"].as_bool().unwrap_or(false);
@@ -91,7 +105,7 @@ impl Plugin {
             }
             "transcription.loadModel" => {
                 let started = Instant::now();
-                let model = requested_model(params)?;
+                let model = self.requested_model(params)?;
                 let dir = params["path"]
                     .as_str()
                     .map(PathBuf::from)
@@ -154,14 +168,6 @@ impl Plugin {
             "shutdown" => Ok(json!({})),
             other => Err((-32601, format!("unknown method {other}"))),
         }
-    }
-}
-
-/// The model named in `modelId`, or the recommended one when the host names none.
-fn requested_model(params: &Value) -> Result<&'static Model, (i64, String)> {
-    match params["modelId"].as_str() {
-        Some(id) => models::find(id).ok_or((-32602, format!("unknown model {id}"))),
-        None => Ok(models::recommended()),
     }
 }
 
@@ -395,12 +401,17 @@ mod tests {
 
     #[test]
     fn a_request_names_its_model_or_gets_the_default() {
-        let id = |params| requested_model(&params).map(|m| m.id);
+        let plugin = Plugin {
+            data_dir: PathBuf::from("/nonexistent"),
+            recognizer: None,
+            pending: None,
+        };
+        let id = |params| plugin.requested_model(&params).map(|m| m.id);
         assert_eq!(
-            id(json!({"modelId": "parakeet-ultra-int8"})),
-            Ok("parakeet-ultra-int8")
+            id(json!({"modelId": "parakeet-tdt-0.6b-v3-int8"})),
+            Ok("parakeet-tdt-0.6b-v3-int8")
         );
-        assert_eq!(id(json!({})), Ok("parakeet-tdt-0.6b-v3-int8"));
+        assert_eq!(id(json!({})), Ok("parakeet-ultra-int8"));
         assert_eq!(
             id(json!({"modelId": "gone"})),
             Err((-32602, "unknown model gone".to_owned()))
@@ -408,22 +419,47 @@ mod tests {
     }
 
     #[test]
-    fn each_model_is_installed_on_its_own() {
+    fn who_has_downloaded_v3_keeps_it() {
         let data_dir =
             std::env::temp_dir().join(format!("tw-parakeet-installed-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data_dir);
-        let plugin = Plugin {
+        let mut plugin = Plugin {
             data_dir: data_dir.clone(),
             recognizer: None,
             pending: None,
         };
-        let [v3, ultra] = &MODELS;
-        fs::create_dir_all(plugin.model_dir(ultra)).unwrap();
-        for file in &ultra.files {
-            assert!(!plugin.installed(ultra));
-            fs::write(plugin.model_dir(ultra).join(file.name), b"x").unwrap();
-        }
-        assert!(plugin.installed(ultra) && !plugin.installed(v3));
+        // The IDs of the recommended model and of the downloaded ones.
+        let listed = |plugin: &mut Plugin| {
+            let params = json!({"protocolVersion": PROTOCOL_VERSION});
+            let info = plugin
+                .handle("initialize", &params, &mut Vec::new())
+                .unwrap();
+            let ids = |flag: &str| -> Vec<String> {
+                let models = info["models"].as_array().unwrap().iter();
+                models
+                    .filter(|m| m[flag] == true)
+                    .map(|m| m["id"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            (ids("recommended"), ids("installed"))
+        };
+        let download = |plugin: &Plugin, model: &Model| {
+            fs::create_dir_all(plugin.model_dir(model)).unwrap();
+            for file in &model.files {
+                assert!(!plugin.installed(model));
+                fs::write(plugin.model_dir(model).join(file.name), b"x").unwrap();
+            }
+        };
+        let [ultra, v3] = &MODELS;
+        let ids = |models: &[&Model]| models.iter().map(|m| m.id.to_owned()).collect::<Vec<_>>();
+
+        assert_eq!(listed(&mut plugin), (ids(&[ultra]), ids(&[])));
+        download(&plugin, v3);
+        assert_eq!(listed(&mut plugin), (ids(&[v3]), ids(&[v3])));
+        download(&plugin, ultra);
+        assert_eq!(listed(&mut plugin), (ids(&[v3]), ids(&[ultra, v3])));
+        fs::remove_dir_all(plugin.model_dir(v3)).unwrap();
+        assert_eq!(listed(&mut plugin), (ids(&[ultra]), ids(&[ultra])));
         fs::remove_dir_all(&data_dir).unwrap();
     }
 
@@ -470,7 +506,7 @@ mod tests {
         };
         let mut progress = Progress::default();
         let mut save = |mut body: &[u8]| {
-            let model = models::recommended();
+            let model = &MODELS[0];
             save_file(
                 model,
                 &file,
@@ -493,7 +529,7 @@ mod tests {
 
     #[test]
     fn removes_only_its_own_leftovers() {
-        let model = models::recommended();
+        let model = models::find("parakeet-tdt-0.6b-v3-int8").unwrap();
         let ultra = models::find("parakeet-ultra-int8").unwrap();
         let models =
             std::env::temp_dir().join(format!("tw-parakeet-leftovers-{}", std::process::id()));

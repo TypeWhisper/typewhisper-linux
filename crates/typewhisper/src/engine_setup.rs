@@ -3255,6 +3255,34 @@ mod tests {
     }
 
     #[test]
+    fn a_new_default_model_leaves_users_with_theirs() {
+        // Parakeet recommends Ultra, or v3 once that is downloaded.
+        let parakeet = |ultra: bool, v3: bool| {
+            [
+                ModelInfo {
+                    recommended: !v3,
+                    ..model("ultra", ultra)
+                },
+                ModelInfo {
+                    recommended: v3,
+                    ..model("v3", v3)
+                },
+            ]
+        };
+        let (ultra, v3) = (Some(0), Some(1));
+        // A new user gets Ultra.
+        assert_eq!(pick_model(&parakeet(false, false), None), ultra);
+        assert_eq!(pick_model(&parakeet(true, false), None), ultra);
+        // Who has downloaded or chosen v3 keeps it.
+        assert_eq!(pick_model(&parakeet(false, true), None), v3);
+        assert_eq!(pick_model(&parakeet(true, true), None), v3);
+        assert_eq!(pick_model(&parakeet(false, false), Some("v3")), v3);
+        assert_eq!(pick_model(&parakeet(true, false), Some("v3")), v3);
+        // And who has chosen Ultra keeps that.
+        assert_eq!(pick_model(&parakeet(true, true), Some("ultra")), ultra);
+    }
+
+    #[test]
     fn a_title_names_the_engine_once() {
         let title = |engine: &str, name: &str| {
             ModelInfo {

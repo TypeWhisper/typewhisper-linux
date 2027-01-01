@@ -1,7 +1,11 @@
 //! The models the plugin offers. The files of one model belong together: an
 //! encoder does not fit the decoder and joiner of another one.
 
-/// NVIDIA's model, the default.
+/// The default. It knows the same 25 languages as NVIDIA's model and makes fewer
+/// errors in each of them, by its model card.
+/// <https://huggingface.co/moondream/parakeet-ultra>
+const MODEL_ULTRA: &str = "parakeet-ultra-int8";
+/// NVIDIA's model, the only one up to version 0.2.1.
 const MODEL_V3: &str = "parakeet-tdt-0.6b-v3-int8";
 
 /// The files of NVIDIA's model come from this fixed commit of its repository, so
@@ -38,12 +42,6 @@ impl Model {
         self.files.iter().map(|f| f.size_bytes).sum()
     }
 
-    /// The model a host gets that names none, and the one it picks for a user
-    /// who has chosen and downloaded none.
-    pub fn recommended(&self) -> bool {
-        self.id == MODEL_V3
-    }
-
     pub fn url(&self, file: &ModelFile) -> String {
         format!("{}/{}", self.source, file.name)
     }
@@ -53,14 +51,42 @@ pub fn find(id: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.id == id)
 }
 
-pub fn recommended() -> &'static Model {
-    MODELS
-        .iter()
-        .find(|m| m.recommended())
-        .expect("a recommended model")
+/// The model the host picks for a user who has chosen none, and the one for a
+/// request that names none. Who has downloaded NVIDIA's model keeps it, even once
+/// Ultra is there too, such as for files only.
+pub fn recommended(installed: impl Fn(&Model) -> bool) -> &'static Model {
+    let [ultra, v3] = &MODELS;
+    if installed(v3) { v3 } else { ultra }
 }
 
 pub static MODELS: [Model; 2] = [
+    Model {
+        id: MODEL_ULTRA,
+        name: "Parakeet Ultra 0.6B",
+        source: ULTRA_FILES,
+        files: [
+            ModelFile {
+                name: "encoder.int8.onnx",
+                size_bytes: 652_512_405,
+                sha256: "56e6e925decd84d1363d6a1495e17d86cea1b29bbafa720e1c24332fed96b8ca",
+            },
+            ModelFile {
+                name: "decoder.int8.onnx",
+                size_bytes: 11_845_274,
+                sha256: "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922",
+            },
+            ModelFile {
+                name: "joiner.int8.onnx",
+                size_bytes: 6_355_277,
+                sha256: "8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2",
+            },
+            ModelFile {
+                name: "tokens.txt",
+                size_bytes: 93_939,
+                sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            },
+        ],
+    },
     Model {
         id: MODEL_V3,
         name: "NVIDIA Parakeet TDT 0.6B v3",
@@ -88,33 +114,6 @@ pub static MODELS: [Model; 2] = [
             },
         ],
     },
-    Model {
-        id: "parakeet-ultra-int8",
-        name: "Parakeet Ultra 0.6B",
-        source: ULTRA_FILES,
-        files: [
-            ModelFile {
-                name: "encoder.int8.onnx",
-                size_bytes: 652_512_405,
-                sha256: "56e6e925decd84d1363d6a1495e17d86cea1b29bbafa720e1c24332fed96b8ca",
-            },
-            ModelFile {
-                name: "decoder.int8.onnx",
-                size_bytes: 11_845_274,
-                sha256: "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922",
-            },
-            ModelFile {
-                name: "joiner.int8.onnx",
-                size_bytes: 6_355_277,
-                sha256: "8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2",
-            },
-            ModelFile {
-                name: "tokens.txt",
-                size_bytes: 93_939,
-                sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-            },
-        ],
-    },
 ];
 
 #[cfg(test)]
@@ -123,7 +122,7 @@ mod tests {
 
     #[test]
     fn downloads_the_pinned_files() {
-        let [v3, ultra] = &MODELS;
+        let [ultra, v3] = &MODELS;
         assert_eq!(
             v3.url(&v3.files[0]),
             "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx"
@@ -140,9 +139,19 @@ mod tests {
     }
 
     #[test]
-    fn nvidias_model_stays_the_default() {
-        assert_eq!(recommended().id, "parakeet-tdt-0.6b-v3-int8");
-        assert_eq!(MODELS.iter().filter(|m| m.recommended()).count(), 1);
+    fn ultra_is_the_default_unless_v3_is_downloaded() {
+        let default = |downloaded: &[&str]| recommended(|m| downloaded.contains(&m.id)).id;
+        assert_eq!(default(&[]), "parakeet-ultra-int8");
+        assert_eq!(default(&[MODEL_ULTRA]), "parakeet-ultra-int8");
+        assert_eq!(default(&[MODEL_V3]), "parakeet-tdt-0.6b-v3-int8");
+        assert_eq!(
+            default(&[MODEL_V3, MODEL_ULTRA]),
+            "parakeet-tdt-0.6b-v3-int8"
+        );
+    }
+
+    #[test]
+    fn finds_a_model_by_its_id() {
         assert_eq!(
             find("parakeet-ultra-int8").unwrap().name,
             "Parakeet Ultra 0.6B"
