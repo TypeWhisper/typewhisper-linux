@@ -78,7 +78,7 @@ pub fn resolve(text: String) -> String {
 
 /// Replaces or drops the tokens that are a marker, so that the segments have
 /// the words of [`resolve`]'s text.
-pub fn resolve_tokens(mut tokens: Vec<Token>) -> Vec<Token> {
+pub fn resolve_tokens(tokens: Vec<Token>) -> Vec<Token> {
     let marks = |token: &Token| token.text.contains(MARKER);
     if !tokens.iter().any(marks) {
         return tokens;
@@ -111,15 +111,23 @@ pub fn resolve_tokens(mut tokens: Vec<Token>) -> Vec<Token> {
             keep.then_some(text)
         })
         .collect();
-    let mut resolved = resolved.into_iter();
-    tokens.retain_mut(|token| match resolved.next().flatten() {
-        Some(text) => {
-            token.text = text;
-            true
+    let mut kept: Vec<Token> = Vec::with_capacity(tokens.len());
+    for (token, text) in tokens.into_iter().zip(resolved) {
+        let Some(text) = text else { continue };
+        if text.starts_with(closes) {
+            // As in the text, no space stays before closing punctuation.
+            while let Some(last) = kept.last_mut() {
+                let length = last.text.trim_end_matches([' ', '▁']).len();
+                last.text.truncate(length);
+                if length > 0 {
+                    break;
+                }
+                kept.pop();
+            }
         }
-        None => false,
-    });
-    tokens
+        kept.push(Token { text, ..token });
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -228,8 +236,7 @@ mod tests {
         for (raw, expected) in CASES {
             let segments = group(&resolve_tokens(tokens(raw)));
             let text: Vec<&str> = segments.iter().map(|s| s.text.as_str()).collect();
-            let squeezed = |s: &str| s.replace(" …", "…").replace(" }", "}");
-            assert_eq!(squeezed(&text.join(" ")), *expected, "{raw}");
+            assert_eq!(text.join(" "), *expected, "{raw}");
         }
     }
 
