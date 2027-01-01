@@ -273,15 +273,26 @@ impl<'a> LatinNumbers<'a> {
             .number_behind(word + first.consumed_words)
             .is_some_and(|(second, _)| second > first_value);
         // A smaller number ends the range if it counts the same: "between one
-        // hundred and fifty thousand dollars and twenty thousand dollars".
+        // hundred and fifty thousand dollars a year and twenty thousand
+        // dollars". "One thousand people applied and twenty people were
+        // accepted" goes on with a new clause.
         let noun = self
             .words
             .joins_next(after - 1)
             .then(|| self.words.normalized[after].as_str());
+        let continues_noun = |and: usize| {
+            and == after + 1
+                || matches!(
+                    self.words.normalized[after + 1].as_str(),
+                    "a" | "an" | "per" | "each" | "every"
+                )
+        };
         (after..self.words.run_ends[word]).any(|index| {
             self.words.normalized[index] == "and"
                 && self.number_behind(index).is_some_and(|(last, last_noun)| {
-                    !can_end_range || last > value || (noun.is_some() && last_noun == noun)
+                    !can_end_range
+                        || last > value
+                        || (noun.is_some() && last_noun == noun && continues_noun(index))
                 })
         })
     }
