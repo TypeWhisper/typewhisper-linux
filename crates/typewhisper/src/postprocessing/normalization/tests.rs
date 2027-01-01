@@ -118,7 +118,7 @@ fn detected_english_normalizes_with_polish_candidate() {
 
 #[test]
 fn always_restores_small_number_normalization() {
-    assert_eq!(text("one of my clients", "en", Some(0)), "1 of my clients");
+    assert_eq!(text("two of my clients", "en", Some(0)), "2 of my clients");
 }
 
 #[test]

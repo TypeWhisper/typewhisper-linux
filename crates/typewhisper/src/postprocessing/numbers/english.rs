@@ -197,6 +197,21 @@ fn standalone_ordinal_value(word: &str) -> Option<i64> {
 
 /// Parses words that went through `normalize_word`.
 pub(super) fn parse(words: &[String]) -> Option<ParsedWords> {
+    parse_joining(words, true)
+}
+
+/// Like `parse`, but an "and" ends the number, as in "between one hundred and
+/// one thousand".
+pub(super) fn parse_before_and(words: &[String]) -> Option<ParsedWords> {
+    parse_joining(words, false)
+}
+
+fn parse_joining(words: &[String], joins_and: bool) -> Option<ParsedWords> {
+    let end = words
+        .iter()
+        .position(|word| !joins_and && word == "and")
+        .unwrap_or(words.len());
+    let words = &words[..end];
     if words.is_empty() {
         return None;
     }
@@ -323,7 +338,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
             // "one thousand two thousand": the group after the last scale
             // counts this one, so the number ends before that group. The
             // macOS app adds both and writes 3000.
-            if let Some(after_scale) = after_scale {
+            if let Some(after_scale) = scales.end_after_largest().or(after_scale) {
                 current = 0;
                 index = after_scale;
             }
@@ -333,6 +348,7 @@ fn parse_integer(words: &[String], start: usize) -> Option<(i64, usize)> {
         consumed_scale = true;
         index += 1;
         after_scale = Some(index);
+        scales.mark(index);
         // "and" belongs to the number only before its next group, so in
         // "one thousand and growing" it stays.
         let group_start = index + usize::from(is_and_before_group(words, index));

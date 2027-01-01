@@ -128,7 +128,11 @@ fn parse_integer(
                 // counts this one, so the number ends before that group.
                 // In "tweeduizenddriehonderd duizend" the first word keeps its
                 // hundreds, so the number ends after it with 2300.
-                if let Some((after, group)) = after_scale {
+                if let Some((after, group)) = scales
+                    .end_after_largest()
+                    .map(|after| (after, 0))
+                    .or(after_scale)
+                {
                     current = group;
                     index = after;
                 }
@@ -137,6 +141,7 @@ fn parse_integer(
             current = 0;
             index += 1;
             after_scale = Some((index, 0));
+            scales.mark(index);
             consumed = true;
             last_was_plain_small_number = false;
             count = None;
@@ -380,10 +385,10 @@ fn is_decimal_part(index: usize, words: &[String]) -> bool {
 }
 
 /// "één", the numeral one, as `normalize_word` gives it.
-const NUMERAL_ONE: &str = "\u{e9}\u{e9}n";
+pub(super) const NUMERAL_ONE: &str = "\u{e9}\u{e9}n";
 
 /// Folds accents, except those of "één", which tell the numeral from the
-/// article "een". The macOS app folds both, so "Ik heb er één" stays.
+/// article "een". The macOS app folds both.
 pub(super) fn normalize_word(word: &str) -> String {
     let folded = fold_latin(word);
     if folded == "een" && word.to_lowercase() != "een" {

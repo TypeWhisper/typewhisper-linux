@@ -4,11 +4,13 @@
 //!
 //! As with Swift's `Character`, a character here is a grapheme cluster.
 
+mod context;
 mod dutch;
 mod english;
 mod french;
 mod german;
 mod han;
+mod latin;
 mod polish;
 mod spanish;
 
@@ -20,6 +22,7 @@ use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::language_code;
+use latin::LatinNumbers;
 
 const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "nl", "pl", "zh", "ja"];
 
@@ -109,10 +112,7 @@ pub fn supports(language: &str) -> bool {
 /// Ordinary words in `language` that another language's parser reads as a
 /// number, such as Polish `ten` ("this") and `one` ("they") for English.
 pub fn ordinary_words(language: &str) -> &'static [&'static str] {
-    match language_code(language).as_deref() {
-        Some("pl") => &["ten", "one"],
-        _ => &[],
-    }
+    language_code(language).map_or(&[], |code| context::ordinary_words(&code))
 }
 
 /// Writes the number words of `language` in `text` as digits. A whole number
@@ -139,6 +139,16 @@ pub fn normalize(
 
     let parser = latin_parser(&code);
     let words = Words::new(&tokens, parser);
+    let mut latin = parser.map(|parser| {
+        LatinNumbers::new(
+            &tokens,
+            &words,
+            &code,
+            parser,
+            minimum_value,
+            preserved_standalone_words,
+        )
+    });
     let mut result = String::with_capacity(text.len());
     let mut index = 0;
     while index < tokens.len() {
@@ -146,18 +156,19 @@ pub fn normalize(
             result.push_str(&decimal.words.value);
             index = decimal.end_index;
         } else if let Some(word) = words.of_token[index]
-            && let Some(parsed) = parse_number(word, &words, &tokens, &code, parser)
+            && let Some(latin) = &mut latin
         {
-            let preserved = (parsed.end_index == index + 1
-                && preserved_standalone_words.contains(&tokens[index].text.to_lowercase()))
-                || is_scale_after_digits(index, word, &words, &tokens, &code, parser);
+            index = latin.append(word, &mut result);
+        } else if let Some(word) = words.of_token[index]
+            && let Some(parsed) = parse_number(word, words.end(word), &words, &tokens, &code, None)
+        {
+            let preserved = parsed.end_index == index + 1
+                && preserved_standalone_words.contains(&tokens[index].text.to_lowercase());
             if !preserved && parsed.words.should_normalize(minimum_value) {
                 result.push_str(&parsed.words.value);
             } else {
                 // The whole expression is consumed, also where it keeps its words.
-                for token in &tokens[index..parsed.end_index] {
-                    result.push_str(&token.text);
-                }
+                push_tokens(&tokens[index..parsed.end_index], &mut result);
             }
             index = parsed.end_index;
         } else {
@@ -166,6 +177,12 @@ pub fn normalize(
         }
     }
     result
+}
+
+fn push_tokens(tokens: &[Token], result: &mut String) {
+    for token in tokens {
+        result.push_str(&token.text);
+    }
 }
 
 /// What a parser made of the words at the start of a candidate.
@@ -210,16 +227,25 @@ impl ParsedWords {
         if minimum_value == 0 || self.kind != Kind::Number {
             return true;
         }
+        self.magnitude()
+            .is_some_and(|number| number >= minimum_value)
+    }
+
+    /// The number without its sign, or `None` for decimals and digit
+    /// sequences.
+    fn magnitude(&self) -> Option<u64> {
+        if self.kind != Kind::Number {
+            return None;
+        }
         // Parsers emit ASCII digits, optionally signed and with an ordinal suffix.
-        let magnitude: String = self
-            .value
-            .trim_start_matches('-')
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
-        magnitude
-            .parse::<u64>()
-            .is_ok_and(|number| number >= minimum_value)
+        let value = self.value.trim_start_matches('-');
+        let digits = value.bytes().take_while(u8::is_ascii_digit).count();
+        value[..digits].parse().ok()
+    }
+
+    /// Whether the value has an ordinal suffix, as "21st".
+    fn is_ordinal(&self) -> bool {
+        self.kind == Kind::Number && self.value.ends_with(|c: char| c.is_ascii_alphabetic())
     }
 }
 
@@ -371,17 +397,29 @@ impl<'a> Words<'a> {
             texts,
         }
     }
+
+    /// The end of the longest candidate that starts at `word`.
+    fn end(&self, word: usize) -> usize {
+        self.run_ends[word].min(word + MAX_NUMBER_WORDS)
+    }
+
+    /// Whether only a space or hyphen separates `word` from the one after it.
+    fn joins_next(&self, word: usize) -> bool {
+        self.run_ends[word] > word + 1
+    }
 }
 
+/// The number at the start of the words from `word` to `end`.
 fn parse_number(
     word: usize,
+    end: usize,
     words: &Words,
     tokens: &[Token],
     code: &str,
     parser: Option<LatinParser>,
 ) -> Option<ParsedNumber> {
     let index = words.tokens[word];
-    let run = word..words.run_ends[word].min(word + MAX_NUMBER_WORDS);
+    let run = word..end;
     #[cfg(test)]
     CANDIDATE_WORDS.with(|count| count.set(count.get() + run.len()));
 
@@ -771,6 +809,9 @@ struct Scales {
     total: i64,
     last: i64,
     largest: i64,
+    /// The total and the index behind the largest scale word.
+    after_largest: Option<(i64, usize)>,
+    ended_after_largest: bool,
 }
 
 impl Scales {
@@ -790,11 +831,34 @@ impl Scales {
         } else if scale > self.largest {
             self.total = self.total.saturating_add(current).saturating_mul(scale);
         } else {
+            // "cinco mil millones seis mil millones": everything behind the
+            // first "millones" is the next number.
+            if scale > self.last
+                && let Some((total, _)) = self.after_largest
+            {
+                self.total = total;
+                self.ended_after_largest = true;
+            }
             return false;
         }
         self.last = scale;
         self.largest = self.largest.max(scale);
         true
+    }
+
+    /// Records where the words behind the scale just applied start.
+    fn mark(&mut self, index: usize) {
+        if self.last == self.largest {
+            self.after_largest = Some((self.total, index));
+        }
+    }
+
+    /// Where the number ends when the scale that `push` refused also counts
+    /// a smaller one before it.
+    fn end_after_largest(&self) -> Option<usize> {
+        self.after_largest
+            .filter(|_| self.ended_after_largest)
+            .map(|(_, index)| index)
     }
 
     /// A word that holds a thousand, as German "zweitausenddrei" or Dutch
