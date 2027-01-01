@@ -320,9 +320,39 @@ fn english_digit_sequence_reads_oh_as_zero_when_flanked() {
 fn english_short_digit_runs_stay_split() {
     // Below the four-digit threshold, dictated counting must not collapse.
     assert_eq!(n("one two three", "en"), "1 2 3");
-    // "oh" is only zero when flanked by digits inside a qualifying run;
-    // a short run leaves it as an interjection.
-    assert_eq!(n("four oh two", "en"), "4 oh 2");
+    // "oh" is only zero when flanked by digits inside a qualifying run, in a
+    // clock time or in a year. Elsewhere the whole expression stays.
+    assert_eq!(n("four oh two", "en"), "four oh two");
+}
+
+#[test]
+fn clock_times_and_years_follow_the_threshold() {
+    // Clock times are below 100, years are not.
+    for (text, language, from_ten, from_hundred) in [
+        (
+            "at one thirty in nineteen eighty four",
+            "en",
+            "at 1:30 in 1984",
+            "at one thirty in 1984",
+        ),
+        ("at eleven oh five", "en", "at 11:05", "at eleven oh five"),
+        (
+            "um acht Uhr dreißig",
+            "de",
+            "um 8:30 Uhr",
+            "um acht Uhr dreißig",
+        ),
+    ] {
+        assert_eq!(at(text, language, 10), from_ten);
+        assert_eq!(at(text, language, 100), from_hundred);
+    }
+}
+
+#[test]
+fn clock_times_and_years_end_at_a_line_break() {
+    assert_eq!(n("at one\nthirty", "en"), "at one\n30");
+    assert_eq!(n("um acht Uhr\ndreißig", "de"), "um 8 Uhr\n30");
+    assert_eq!(n("in twenty\ntwenty six", "en"), "in 20\n26");
 }
 
 #[test]
