@@ -345,6 +345,8 @@ impl<'a> LatinNumbers<'a> {
         let first_word = self.words.normalized[first.start].as_str();
         let is_scale = context::is_scale(first_word, self.value_of(first_word));
 
+        // "555 one two three four" is a phone number.
+        let is_code = run.len() > 2 || run.iter().any(|n| n.words.kind == Kind::DigitSequence);
         if is_scale && start > 0 {
             // "17Tausend", "die 17. Million" and "17.Million"
             let follows_period = self.tokens[start - 1]
@@ -354,8 +356,7 @@ impl<'a> LatinNumbers<'a> {
             if is_digit(start - 1) || (follows_period && start > 1 && is_digit(start - 2)) {
                 return true;
             }
-        } else if run.len() > 2 || run.iter().any(|n| n.words.kind == Kind::DigitSequence) {
-            // "555 one two three four" is a phone number.
+        } else if is_code {
             return false;
         }
 
@@ -378,7 +379,11 @@ impl<'a> LatinNumbers<'a> {
             current -= 2;
         }
         // "December twenty 2026" and "the fifth 10 minute call"
-        !around.follows_month && !last.words.is_ordinal() && is_gap(end) && is_digit(end + 1)
+        !is_code
+            && !around.follows_month
+            && !last.words.is_ordinal()
+            && is_gap(end)
+            && is_digit(end + 1)
     }
 
     /// "at one thirty" as 1:30 and "in nineteen eighty four" as 1984, where
