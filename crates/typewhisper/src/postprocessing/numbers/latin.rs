@@ -198,17 +198,20 @@ impl<'a> LatinNumbers<'a> {
                 {
                     parsed = parse(after - 1, self.parser);
                 }
-            } else if self.code == "en"
-                && self.previous(word) == Some("between")
-                && !self.ends_range(after, end)
-            {
+            } else if self.code == "en" && self.previous(word) == Some("between") {
                 // "between one hundred and one thousand": the "and" separates
                 // two numbers.
                 let parser = LatinParser {
                     parse: english::parse_before_and,
                     ..self.parser
                 };
-                parsed = parse(end, parser);
+                let first = parse(end, parser);
+                if let Some(first) = first
+                    && first.consumed_words < number.consumed_words
+                    && !self.ends_range(word, number, &first)
+                {
+                    parsed = Some(first);
+                }
             }
         }
 
@@ -253,17 +256,52 @@ impl<'a> LatinNumbers<'a> {
         })
     }
 
-    /// Whether the "and" of "between … and …" is still to come behind the
-    /// number that ends at `after`, as in "between one hundred and fifty
-    /// dollars and …".
-    fn ends_range(&self, after: usize, end: usize) -> bool {
-        (after..end.min(after + 4)).any(|word| {
-            self.words.normalized[word] == "and"
-                && (word == after
-                    || self
-                        .text_after(self.words.tokens[word])
-                        .is_some_and(|next| self.value_of(next).is_some()))
+    /// Whether the "and" of "between … and …" is still to come behind
+    /// `number`, as in "between one hundred and fifty dollars per night and two
+    /// hundred dollars". `first` is the part of `number` before its own "and".
+    fn ends_range(&self, word: usize, number: &ParsedWords, first: &ParsedWords) -> bool {
+        let after = word + number.consumed_words;
+        if self.words.joins_next(after - 1) && self.words.normalized[after] == "and" {
+            return true;
+        }
+        let (Some(first_value), Some(value)) = (first.magnitude(), number.magnitude()) else {
+            return false;
+        };
+        // "fifty" cannot end a range that starts with "one hundred", so any
+        // number behind a later "and" does. "One thousand" can, and "between
+        // one hundred and one thousand people came and two left" has no other.
+        let can_end_range = self
+            .value_at(word + first.consumed_words + 1)
+            .is_some_and(|second| second > first_value);
+        (after..self.words.run_ends[word]).any(|index| {
+            self.words.normalized[index] == "and"
+                && self
+                    .value_behind(index)
+                    .is_some_and(|last| !can_end_range || last > value)
         })
+    }
+
+    /// The value of the number that starts at `word`.
+    fn value_at(&self, word: usize) -> Option<u64> {
+        let end = self.words.end(word);
+        parse_number(
+            word,
+            end,
+            self.words,
+            self.tokens,
+            self.code,
+            Some(self.parser),
+        )?
+        .words
+        .magnitude()
+    }
+
+    /// The value of the number, in words or digits, right behind `word`.
+    fn value_behind(&self, word: usize) -> Option<u64> {
+        if self.words.joins_next(word) {
+            return self.value_at(word + 1);
+        }
+        self.text_after(self.words.tokens[word])?.parse().ok()
     }
 
     /// Whether numbers side by side still make sense as separate digits. Two
