@@ -103,7 +103,7 @@ MATE use Ctrl+Alt+D to show the desktop. Free it, then click Try Again on Home:
 | `crates/tw-cloud-plugin` | The plugin process of the cloud transcription plugins: settings, recording, long recordings in parts, and the language models of those that also offer them |
 | `crates/tw-cloud-llm` | The language models of the cloud plugins: requests to their services, model lists and the plugin process of a plugin that has only language models |
 | `crates/tw-openai-compatible` | Server profiles of the OpenAI-compatible engine and the rules its requests follow, shared by the app and the plugin |
-| `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |
+| `plugins/parakeet` | NVIDIA Parakeet and Parakeet Ultra through sherpa-onnx, as a plugin process |
 | `plugins/whisper-cpp` | OpenAI Whisper through whisper.cpp, as a plugin process |
 | `plugins/assemblyai` | AssemblyAI's speech to text, as a plugin process |
 | `plugins/cerebras` | Cerebras' language models for workflows, as a plugin process |

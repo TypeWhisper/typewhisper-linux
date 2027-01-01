@@ -138,8 +138,8 @@ by the ID its provider lists, in any letter case; a server profile that lists
 no models takes the model as named.
 
 A model is named by the ID its engine gives it, in any letter case.
-Parakeet's model is `parakeet-tdt-0.6b-v3-int8` on Linux; the macOS ID
-`parakeet-tdt-0.6b-v3` names it too. For OpenAI Compatible, the model is the
+Parakeet's models are `parakeet-tdt-0.6b-v3-int8` and `parakeet-ultra-int8` on
+Linux; the macOS IDs `parakeet-tdt-0.6b-v3` and `parakeet-ultra` name them too. For OpenAI Compatible, the model is the
 ID of a server profile.
 
 The restrictions apply where audio leaves for the engine and where text

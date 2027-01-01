@@ -1415,6 +1415,7 @@ mod tests {
         assert!(pair.names_model("parakeet-tdt-0.6b-v3-int8"));
         assert!(pair.names_model("parakeet-tdt-0.6b-v3"));
         assert!(!pair.names_model("parakeet-tdt-0.6b-v2-int8"));
+        assert!(!pair.names_model("parakeet-ultra-int8"));
         // Letter case does not count, also in the suffix.
         assert!(pair.names_model("Parakeet-TDT-0.6b-v3-INT8"));
         assert!(pair.names_model("PARAKEET-TDT-0.6B-V3"));

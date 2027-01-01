@@ -106,6 +106,23 @@ impl ModelInfo {
             self.name.clone()
         }
     }
+
+    /// The name next to those of other engines: "Base" becomes "OpenAI Whisper
+    /// Base" and "Parakeet Ultra 0.6B" stays, as it names its engine, NVIDIA
+    /// Parakeet, already.
+    pub fn title(&self, engine: &str) -> String {
+        let label = self.label();
+        let names = |name: &str| {
+            label
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        };
+        if names(engine) || engine.split_whitespace().next_back().is_some_and(names) {
+            label
+        } else {
+            format!("{engine} {label}")
+        }
+    }
 }
 
 /// The model to use: the saved one if the engine has it, else the recommended
@@ -3235,6 +3252,27 @@ mod tests {
         assert_eq!(pick_model(&ready, None), Some(1));
         assert_eq!(pick_model(&[model("only", false)], None), Some(0));
         assert_eq!(pick_model(&[], Some("base")), None);
+    }
+
+    #[test]
+    fn a_title_names_the_engine_once() {
+        let title = |engine: &str, name: &str| {
+            ModelInfo {
+                name: name.to_owned(),
+                ..model("id", true)
+            }
+            .title(engine)
+        };
+        assert_eq!(title("OpenAI Whisper", "Base"), "OpenAI Whisper Base");
+        assert_eq!(
+            title("NVIDIA Parakeet", "NVIDIA Parakeet TDT 0.6B v3"),
+            "NVIDIA Parakeet TDT 0.6B v3"
+        );
+        assert_eq!(
+            title("NVIDIA Parakeet", "Parakeet Ultra 0.6B"),
+            "Parakeet Ultra 0.6B"
+        );
+        assert_eq!(title("Groq", "Groqish"), "Groq Groqish");
     }
 
     #[test]

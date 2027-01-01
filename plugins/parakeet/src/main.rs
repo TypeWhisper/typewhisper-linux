@@ -1,76 +1,34 @@
-//! NVIDIA Parakeet TDT 0.6B v3 (int8, sherpa-onnx export) as a TypeWhisper plugin process.
+//! NVIDIA Parakeet TDT 0.6B v3 and Moondream's Parakeet Ultra (int8, for
+//! sherpa-onnx) as a TypeWhisper plugin process.
 //!
-//! The plugin keeps its model in the data folder the host passes to `initialize`.
-//! `models.download` fetches the model's files, checks their sizes and SHA-256,
-//! and reports progress as `models.progress` notifications.
+//! The plugin keeps its models in the data folder the host passes to `initialize`.
+//! `models.download` fetches a model's files, checks their sizes and SHA-256,
+//! and reports progress as `models.progress` notifications. Only one model is
+//! loaded at a time.
 
 mod chunks;
+mod models;
 mod segments;
+mod unknown;
 
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use models::{MODELS, Model, ModelFile};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 use tw_plugin_protocol::{Frame, PROTOCOL_VERSION, read_frame, write_frame};
 
 const PLUGIN_ID: &str = "com.typewhisper.parakeet";
-const MODEL_ID: &str = "parakeet-tdt-0.6b-v3-int8";
-/// Downloads use this fixed commit of the model repository, so the sizes and
-/// SHA-256 values below describe the served files. The archive of the same name in
-/// the sherpa-onnx releases is replaced in place when the export changes.
-/// <https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tree/ed5d745623472f97cfc2e6c2916ee248798fc5a8>
-const MODEL_REPOSITORY: &str =
-    "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
-const MODEL_REVISION: &str = "ed5d745623472f97cfc2e6c2916ee248798fc5a8";
-/// The 25 European languages of Parakeet TDT v3, as the Mac plugin lists them.
-/// The model detects which one it hears and takes no language.
+/// The 25 European languages of both models, as the Mac plugin lists them.
+/// The models detect which one they hear and take no language.
 const LANGUAGES: &[&str] = &[
     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
     "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
 ];
-const MODEL_FILES: &[ModelFile] = &[
-    ModelFile {
-        name: "encoder.int8.onnx",
-        size_bytes: 652_282_294,
-        sha256: "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
-    },
-    ModelFile {
-        name: "decoder.int8.onnx",
-        size_bytes: 11_845_274,
-        sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
-    },
-    ModelFile {
-        name: "joiner.int8.onnx",
-        size_bytes: 6_355_277,
-        sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
-    },
-    ModelFile {
-        name: "tokens.txt",
-        size_bytes: 93_939,
-        sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-    },
-];
-
-struct ModelFile {
-    name: &'static str,
-    size_bytes: u64,
-    sha256: &'static str,
-}
-
-impl ModelFile {
-    fn url(&self) -> String {
-        format!("{MODEL_REPOSITORY}/resolve/{MODEL_REVISION}/{}", self.name)
-    }
-}
-
-/// The size of the whole download.
-fn model_bytes() -> u64 {
-    MODEL_FILES.iter().map(|f| f.size_bytes).sum()
-}
 
 type RpcResult = Result<Value, (i64, String)>;
 
@@ -81,14 +39,13 @@ struct Plugin {
 }
 
 impl Plugin {
-    fn model_dir(&self) -> PathBuf {
-        self.data_dir.join("models").join(MODEL_ID)
+    fn model_dir(&self, model: &Model) -> PathBuf {
+        self.data_dir.join("models").join(model.id)
     }
 
-    fn model_installed(&self) -> bool {
-        MODEL_FILES
-            .iter()
-            .all(|f| self.model_dir().join(f.name).is_file())
+    fn installed(&self, model: &Model) -> bool {
+        let dir = self.model_dir(model);
+        model.files.iter().all(|f| dir.join(f.name).is_file())
     }
 
     fn handle(&mut self, method: &str, params: &Value, out: &mut impl Write) -> RpcResult {
@@ -100,42 +57,53 @@ impl Plugin {
                 if let Some(dir) = params["dataDir"].as_str() {
                     self.data_dir = PathBuf::from(dir);
                 }
+                let models: Vec<Value> = MODELS
+                    .iter()
+                    .map(|m| {
+                        json!({
+                            "id": m.id,
+                            "name": m.name,
+                            "recommended": m.recommended(),
+                            "sizeBytes": m.size_bytes(),
+                            "installed": self.installed(m)
+                        })
+                    })
+                    .collect();
                 Ok(json!({
                     "protocolVersion": PROTOCOL_VERSION,
                     "pluginId": PLUGIN_ID,
                     "capabilities": ["transcription"],
                     "supportedLanguages": LANGUAGES,
                     "acceptsLanguage": false,
-                    "models": [{
-                        "id": MODEL_ID,
-                        "name": "NVIDIA Parakeet TDT 0.6B v3",
-                        "sizeBytes": model_bytes(),
-                        "installed": self.model_installed()
-                    }]
+                    "models": models
                 }))
             }
             "models.download" => {
+                let model = requested_model(params)?;
                 // `force` replaces files that exist but do not load. The old files stay
                 // until the new download has passed its checksums.
                 let force = params["force"].as_bool().unwrap_or(false);
-                if force || !self.model_installed() {
-                    download_model(&self.data_dir, out)
+                if force || !self.installed(model) {
+                    download_model(model, &self.data_dir, out)
                         .map_err(|e| (-32010, format!("Download failed: {e}")))?;
                 }
-                Ok(json!({"installed": self.model_installed()}))
+                Ok(json!({"installed": self.installed(model)}))
             }
             "transcription.loadModel" => {
                 let started = Instant::now();
+                let model = requested_model(params)?;
                 let dir = params["path"]
                     .as_str()
                     .map(PathBuf::from)
-                    .unwrap_or_else(|| self.model_dir());
+                    .unwrap_or_else(|| self.model_dir(model));
                 let threads = params["threads"].as_i64().unwrap_or(4).clamp(1, 64) as i32;
                 let options = session_options(&self.data_dir)
                     .inspect_err(|e| {
                         eprintln!("ONNX Runtime keeps its default memory options: {e}");
                     })
                     .ok();
+                // Frees the memory of the previous model before the next one loads.
+                self.recognizer = None;
                 self.recognizer = load(&dir, options.as_deref(), threads);
                 match self.recognizer {
                     Some(_) => Ok(json!({"loadMs": started.elapsed().as_millis() as u64})),
@@ -166,12 +134,12 @@ impl Plugin {
                     stream
                         .get_result()
                         .map(|result| chunks::Recognized {
-                            tokens: segments::Token::list(
+                            tokens: unknown::resolve_tokens(segments::Token::list(
                                 &result.tokens,
                                 result.timestamps.as_deref(),
                                 result.durations.as_deref(),
-                            ),
-                            text: result.text,
+                            )),
+                            text: unknown::resolve(result.text),
                         })
                         .unwrap_or_default()
                 });
@@ -186,6 +154,14 @@ impl Plugin {
             "shutdown" => Ok(json!({})),
             other => Err((-32601, format!("unknown method {other}"))),
         }
+    }
+}
+
+/// The model named in `modelId`, or the recommended one when the host names none.
+fn requested_model(params: &Value) -> Result<&'static Model, (i64, String)> {
+    match params["modelId"].as_str() {
+        Some(id) => models::find(id).ok_or((-32602, format!("unknown model {id}"))),
+        None => Ok(models::recommended()),
     }
 }
 
@@ -246,36 +222,36 @@ fn notify(out: &mut impl Write, method: &str, params: Value) -> io::Result<()> {
     )
 }
 
-fn report_progress(out: &mut impl Write, received: u64) {
+fn report_progress(model: &Model, out: &mut impl Write, received: u64) {
     let _ = notify(
         out,
         "models.progress",
-        json!({"modelId": MODEL_ID, "receivedBytes": received, "totalBytes": model_bytes()}),
+        json!({"modelId": model.id, "receivedBytes": received, "totalBytes": model.size_bytes()}),
     );
 }
 
 /// The hidden folder the files are downloaded to before the model moves to its
 /// place.
-fn staging_path(models: &Path) -> PathBuf {
-    models.join(format!(".{MODEL_ID}.part"))
+fn staging_path(model: &Model, models: &Path) -> PathBuf {
+    models.join(format!(".{}.part", model.id))
 }
 
-/// Removes what earlier downloads left in the models folder. A plugin the host
-/// stopped during a download could not remove its own files. Up to version 0.2.0
-/// they were an archive and the folder it was unpacked into.
-fn remove_leftovers(models: &Path) {
-    let _ = fs::remove_dir_all(staging_path(models));
-    let _ = fs::remove_file(models.join(format!(".{MODEL_ID}.tar.bz2.part")));
-    let _ = fs::remove_dir_all(models.join(format!(".{MODEL_ID}.unpack")));
+/// Removes what earlier downloads of the model left in the models folder. A
+/// plugin the host stopped during a download could not remove its own files. Up
+/// to version 0.2.0 they were an archive and the folder it was unpacked into.
+fn remove_leftovers(model: &Model, models: &Path) {
+    let _ = fs::remove_dir_all(staging_path(model, models));
+    let _ = fs::remove_file(models.join(format!(".{}.tar.bz2.part", model.id)));
+    let _ = fs::remove_dir_all(models.join(format!(".{}.unpack", model.id)));
 }
 
-fn download_model(data_dir: &Path, out: &mut impl Write) -> Result<(), String> {
+fn download_model(model: &Model, data_dir: &Path, out: &mut impl Write) -> Result<(), String> {
     let models = data_dir.join("models");
-    let staging = staging_path(&models);
-    remove_leftovers(&models);
+    let staging = staging_path(model, &models);
+    remove_leftovers(model, &models);
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
 
-    let result = fetch_model(&staging, &models.join(MODEL_ID), out);
+    let result = fetch_model(model, &staging, &models.join(model.id), out);
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
@@ -285,14 +261,21 @@ fn download_model(data_dir: &Path, out: &mut impl Write) -> Result<(), String> {
 /// Downloads the model's files into `staging` and moves the folder to `target`
 /// once all of them match. On an error `staging` may stay behind for the caller
 /// to remove.
-fn fetch_model(staging: &Path, target: &Path, out: &mut impl Write) -> Result<(), String> {
+fn fetch_model(
+    model: &Model,
+    staging: &Path,
+    target: &Path,
+    out: &mut impl Write,
+) -> Result<(), String> {
     let mut progress = Progress::default();
-    for file in MODEL_FILES {
-        let response = ureq::get(&file.url()).call().map_err(|e| e.to_string())?;
+    for file in &model.files {
+        let response = ureq::get(&model.url(file))
+            .call()
+            .map_err(|e| e.to_string())?;
         let mut body = response.into_body().into_reader();
-        save_file(file, &mut body, staging, &mut progress, out)?;
+        save_file(model, file, &mut body, staging, &mut progress, out)?;
     }
-    report_progress(out, progress.received);
+    report_progress(model, out, progress.received);
     let _ = fs::remove_dir_all(target);
     fs::rename(staging, target).map_err(|e| e.to_string())
 }
@@ -304,8 +287,10 @@ struct Progress {
     reported: u64,
 }
 
-/// Writes `body` to `file`'s name in `folder` and checks its size and checksum.
+/// Writes `body` to `folder` as `file`, one of the files of `model`, and checks
+/// its size and checksum.
 fn save_file(
+    model: &Model,
     file: &ModelFile,
     body: &mut impl Read,
     folder: &Path,
@@ -328,9 +313,9 @@ fn save_file(
         hasher.update(&buffer[..n]);
         target.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
         progress.received += n as u64;
-        if progress.received - progress.reported >= model_bytes() / 100 {
+        if progress.received - progress.reported >= model.size_bytes() / 100 {
             progress.reported = progress.received;
-            report_progress(out, progress.received);
+            report_progress(model, out, progress.received);
         }
     }
     target.sync_all().map_err(|e| e.to_string())?;
@@ -409,6 +394,40 @@ mod tests {
     }
 
     #[test]
+    fn a_request_names_its_model_or_gets_the_default() {
+        let id = |params| requested_model(&params).map(|m| m.id);
+        assert_eq!(
+            id(json!({"modelId": "parakeet-ultra-int8"})),
+            Ok("parakeet-ultra-int8")
+        );
+        assert_eq!(id(json!({})), Ok("parakeet-tdt-0.6b-v3-int8"));
+        assert_eq!(
+            id(json!({"modelId": "gone"})),
+            Err((-32602, "unknown model gone".to_owned()))
+        );
+    }
+
+    #[test]
+    fn each_model_is_installed_on_its_own() {
+        let data_dir =
+            std::env::temp_dir().join(format!("tw-parakeet-installed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data_dir);
+        let plugin = Plugin {
+            data_dir: data_dir.clone(),
+            recognizer: None,
+            pending: None,
+        };
+        let [v3, ultra] = &MODELS;
+        fs::create_dir_all(plugin.model_dir(ultra)).unwrap();
+        for file in &ultra.files {
+            assert!(!plugin.installed(ultra));
+            fs::write(plugin.model_dir(ultra).join(file.name), b"x").unwrap();
+        }
+        assert!(plugin.installed(ultra) && !plugin.installed(v3));
+        fs::remove_dir_all(&data_dir).unwrap();
+    }
+
+    #[test]
     fn session_options_turn_the_memory_arena_and_pattern_off() {
         let root = std::env::temp_dir().join(format!("tw-parakeet-options-{}", std::process::id()));
         let data_dir = root.join("plugin-data");
@@ -439,18 +458,6 @@ mod tests {
     }
 
     #[test]
-    fn downloads_the_pinned_files() {
-        assert_eq!(
-            MODEL_FILES[0].url(),
-            "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx"
-        );
-        for file in MODEL_FILES {
-            assert_eq!(file.sha256.len(), 64);
-            assert!(file.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
-        }
-    }
-
-    #[test]
     fn saves_only_a_file_with_the_expected_contents() {
         let folder = std::env::temp_dir().join(format!("tw-parakeet-save-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
@@ -462,8 +469,17 @@ mod tests {
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         };
         let mut progress = Progress::default();
-        let mut save =
-            |mut body: &[u8]| save_file(&file, &mut body, &folder, &mut progress, &mut Vec::new());
+        let mut save = |mut body: &[u8]| {
+            let model = models::recommended();
+            save_file(
+                model,
+                &file,
+                &mut body,
+                &folder,
+                &mut progress,
+                &mut Vec::new(),
+            )
+        };
 
         assert!(save(b"abc").is_ok());
         assert_eq!(fs::read(folder.join("tokens.txt")).unwrap(), b"abc");
@@ -477,29 +493,31 @@ mod tests {
 
     #[test]
     fn removes_only_its_own_leftovers() {
+        let model = models::recommended();
+        let ultra = models::find("parakeet-ultra-int8").unwrap();
         let models =
             std::env::temp_dir().join(format!("tw-parakeet-leftovers-{}", std::process::id()));
         let _ = fs::remove_dir_all(&models);
         let archive = models.join(".parakeet-tdt-0.6b-v3-int8.tar.bz2.part");
         let unpacked = models.join(".parakeet-tdt-0.6b-v3-int8.unpack");
         for folder in [
-            &staging_path(&models),
+            &staging_path(model, &models),
             &unpacked,
-            &models.join(MODEL_ID),
-            &models.join(".other.part"),
+            &models.join(model.id),
+            &staging_path(ultra, &models),
         ] {
             fs::create_dir_all(folder).unwrap();
             fs::write(folder.join("tokens.txt"), b"x").unwrap();
         }
         fs::write(&archive, b"x").unwrap();
 
-        remove_leftovers(&models);
+        remove_leftovers(model, &models);
 
-        assert!(!staging_path(&models).exists() && !archive.exists() && !unpacked.exists());
-        assert!(models.join(MODEL_ID).join("tokens.txt").is_file());
-        assert!(models.join(".other.part").join("tokens.txt").is_file());
+        assert!(!staging_path(model, &models).exists() && !archive.exists() && !unpacked.exists());
+        assert!(models.join(model.id).join("tokens.txt").is_file());
+        assert!(staging_path(ultra, &models).join("tokens.txt").is_file());
         // A folder that does not exist is no error.
-        remove_leftovers(&models.join("missing"));
+        remove_leftovers(model, &models.join("missing"));
         let _ = fs::remove_dir_all(&models);
     }
 }
