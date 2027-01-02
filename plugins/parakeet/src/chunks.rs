@@ -151,15 +151,15 @@ impl<F: FnMut(&[f32]) -> Recognized> Recording<'_, F> {
     /// Decodes a range that left no text. A part that stays silent although
     /// somebody speaks is decoded in shorter ones, as the same samples would
     /// only give the same silence.
-    fn decode_again(&mut self, range: Range<usize>) -> Vec<Token> {
+    fn decode_again(&mut self, range: Range<usize>, gap: &Gap) -> Vec<Token> {
         let [longest, shorter] = LONGEST_AGAIN;
         let mut tokens = Vec::new();
         for part in self.parts(range, longest) {
-            if let Some(heard) = self.certain(part.clone()) {
+            if let Some(heard) = self.certain(part.clone(), gap) {
                 tokens.extend(heard);
             } else if part.len() > shorter {
                 for part in self.parts(part, shorter) {
-                    tokens.extend(self.certain(part).unwrap_or_default());
+                    tokens.extend(self.certain(part, gap).unwrap_or_default());
                 }
             }
         }
@@ -170,12 +170,12 @@ impl<F: FnMut(&[f32]) -> Recognized> Recording<'_, F> {
     /// when it may have made that up: in knocks, barks or hiss it finds words
     /// as well. Those are few for the length of the sound, or others once the
     /// part begins earlier.
-    fn certain(&mut self, part: Range<usize>) -> Option<Vec<Token>> {
+    fn certain(&mut self, part: Range<usize>, gap: &Gap) -> Option<Vec<Token>> {
         let spoken = self.spoken(part.start / FRAME..part.end / FRAME);
         if spoken < MINIMUM_SPEECH_FRAMES {
             return None;
         }
-        let heard = self.decode(part.clone()).tokens;
+        let mut heard = self.decode(part.clone()).tokens;
         // People say two or three words a second. One word more leaves room for
         // a long one. The first word may come without a mark.
         let more = heard.iter().skip(1).filter(|token| token.starts_word());
@@ -183,28 +183,32 @@ impl<F: FnMut(&[f32]) -> Recognized> Recording<'_, F> {
         if (said + 1) * FRAMES_PER_SECOND < spoken {
             return None;
         }
+        // Words written already must not vouch for the new ones.
+        gap.keep_missing(&mut heard);
         let words = words(&heard);
         if words.is_empty() {
             return None;
         }
-        let mut others = self.words_around(&part, SHIFT);
+        let mut others = self.words_around(&part, SHIFT, gap);
         // The decoder may have stayed silent for speech this time. Other than
         // on Windows, a sentence gets one more try, but no "ha ha ha".
         if others.is_empty() && words.iter().collect::<HashSet<_>>().len() >= SENTENCE_WORDS {
-            others = self.words_around(&part, SHIFT * 2);
+            others = self.words_around(&part, SHIFT * 2, gap);
         }
         (in_common(&words, &others) * 2 >= words.len()).then_some(heard)
     }
 
-    /// The words the decoder hears when a part begins `shift` samples earlier,
+    /// The missing words the decoder hears when a part begins `shift` samples earlier,
     /// or ends later at the beginning of the recording.
-    fn words_around(&mut self, part: &Range<usize>, shift: usize) -> Vec<String> {
+    fn words_around(&mut self, part: &Range<usize>, shift: usize, gap: &Gap) -> Vec<String> {
         let around = if part.start == 0 {
             0..(part.end + shift).min(self.samples.len())
         } else {
             part.start.saturating_sub(shift)..part.end
         };
-        words(&self.decode(around).tokens)
+        let mut heard = self.decode(around).tokens;
+        gap.keep_missing(&mut heard);
+        words(&heard)
     }
 
     /// Cuts a range of the samples into parts of at most `longest`.
@@ -237,23 +241,37 @@ impl<F: FnMut(&[f32]) -> Recognized> Recording<'_, F> {
         let sample = |seconds: f64| (seconds.max(0.0) * SAMPLE_RATE as f64) as usize;
         let start = sample(begin - 0.2);
         let end = sample(before + 0.1).min(self.samples.len());
-        let mut tokens = self.decode_again(start..end);
+        let tokens = self.decode_again(start..end, &Gap { after, before });
+        tokens
+            .iter()
+            .any(|token| token.text.contains(char::is_alphanumeric))
+            .then(|| piece(tokens))
+    }
+}
+
+/// The time between the starts of two tokens, without a token before from the
+/// beginning.
+struct Gap {
+    after: Option<f64>,
+    before: f64,
+}
+
+impl Gap {
+    /// Drops what the passes before have written already.
+    fn keep_missing(&self, tokens: &mut Vec<Token>) {
         tokens.retain(|token| {
-            after.is_none_or(|after| token.start > after + 0.1) && token.start < before - 0.05
+            self.after.is_none_or(|after| token.start > after + 0.1)
+                && token.start < self.before - 0.05
         });
         // The rest of the word before the gap has been written already. Further
         // on, a first token without a word mark is a word of its own.
-        if let Some(after) = after {
+        if let Some(after) = self.after {
             let rest = tokens
                 .iter()
                 .take_while(|t| !t.starts_word() && t.start < after + TOKEN_SECONDS * 2.0)
                 .count();
             tokens.drain(..rest);
         }
-        tokens
-            .iter()
-            .any(|token| token.text.contains(char::is_alphanumeric))
-            .then(|| piece(tokens))
     }
 }
 
@@ -657,6 +675,31 @@ mod tests {
                 "{first}, {again:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_word_next_to_the_gap_does_not_confirm_a_new_one() {
+        // The word after the gap is heard again in both passes.
+        let gap = |confirmed: bool| {
+            let known = token("▁world", 3.52, 3.6);
+            let ghost = token("▁ghost", 1.0, 1.4);
+            let first = heard("Hello world", &[("▁Hello", 0.0, 0.3), ("▁world", 3.6, 4.0)]);
+            let again = piece(vec![ghost.clone(), known.clone()]);
+            let shifted = piece(if confirmed {
+                vec![ghost, known]
+            } else {
+                vec![known]
+            });
+            let mut passes = [first, again, shifted].into_iter();
+            let sound = |at: usize| match at * 10 / SAMPLE_RATE {
+                0..3 | 10..25 | 36..40 => 0.5,
+                _ => 0.0,
+            };
+            let samples: Vec<f32> = (0..4 * SAMPLE_RATE).map(sound).collect();
+            complete(&samples, |_| passes.next().unwrap_or_default()).0
+        };
+        assert_eq!(gap(true), "Hello ghost world");
+        assert_eq!(gap(false), "Hello world");
     }
 
     #[test]
