@@ -46,6 +46,7 @@ impl EngineGroup {
             .model(&model_names)
             .visible(false)
             .build();
+        super::show_full_choices(&model_picker);
         model_picker.add_prefix(&gtk::Image::from_icon_name("view-list-symbolic"));
         let model_row = row("", "", "package-x-generic-symbolic");
         let model_button = button(&tr("Download"));

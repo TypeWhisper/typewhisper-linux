@@ -703,7 +703,7 @@ fn model_view(engine: &InstalledPlugin, status: &models::Status) -> ModelView {
                 },
             };
             ModelView {
-                title: format!("{name} {}", model.label()),
+                title: model.title(&name),
                 subtitle,
                 control,
             }

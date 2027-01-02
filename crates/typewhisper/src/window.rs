@@ -705,7 +705,7 @@ fn show_about(window: &adw::ApplicationWindow) {
         &tr("Source Code"),
         "https://github.com/TypeWhisper/typewhisper-linux",
     );
-    // The speech model and the libraries the Parakeet plugin runs it with.
+    // The speech models and the libraries the Parakeet plugin runs them with.
     // CC BY asks for credit, a link to the license and a note on changes.
     dialog.add_legal_section(
         "NVIDIA Parakeet TDT 0.6B v3",
@@ -713,6 +713,18 @@ fn show_about(window: &adw::ApplicationWindow) {
         gtk::License::Custom,
         Some(&tr_with(
             "Licensed under {license}. TypeWhisper uses the int8 ONNX conversion from sherpa-onnx.",
+            &[(
+                "license",
+                "<a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>",
+            )],
+        )),
+    );
+    dialog.add_legal_section(
+        "Parakeet Ultra",
+        Some("© Moondream"),
+        gtk::License::Custom,
+        Some(&tr_with(
+            "Parakeet Ultra by Moondream, derived from parakeet-tdt-0.6b-v3 by NVIDIA. Converted to ONNX by csukuangfj, encoder quantized to int8 by TypeWhisper. Licensed under {license}.",
             &[(
                 "license",
                 "<a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>",
