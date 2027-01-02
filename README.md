@@ -9,8 +9,9 @@ runs on GNOME and KDE Plasma under Wayland and inside Flatpak.
 
 **Status: early development.** The app dictates: hold or tap a global shortcut,
 speak, and a local speech engine transcribes on the CPU and pastes the text into
-the focused app. The engines are NVIDIA Parakeet, the default, and OpenAI Whisper
-through whisper.cpp, with the model sizes of the Windows app. Workflows can rework
+the focused app. The engines are NVIDIA Parakeet, the default, with Parakeet Ultra
+and TDT v3, and OpenAI Whisper through whisper.cpp, with the model sizes of the
+Windows app. Workflows can rework
 the text with a language model from a plugin, such as a local server through the
 OpenAI Compatible plugin. The groundwork comes from a [platform spike](docs/spike-2026-11.md) on GNOME 51 and
 Plasma 6.8.
@@ -103,7 +104,7 @@ MATE use Ctrl+Alt+D to show the desktop. Free it, then click Try Again on Home:
 | `crates/tw-cloud-plugin` | The plugin process of the cloud transcription plugins: settings, recording, long recordings in parts, and the language models of those that also offer them |
 | `crates/tw-cloud-llm` | The language models of the cloud plugins: requests to their services, model lists and the plugin process of a plugin that has only language models |
 | `crates/tw-openai-compatible` | Server profiles of the OpenAI-compatible engine and the rules its requests follow, shared by the app and the plugin |
-| `plugins/parakeet` | NVIDIA Parakeet through sherpa-onnx, as a plugin process |
+| `plugins/parakeet` | NVIDIA Parakeet and Parakeet Ultra through sherpa-onnx, as a plugin process |
 | `plugins/whisper-cpp` | OpenAI Whisper through whisper.cpp, as a plugin process |
 | `plugins/assemblyai` | AssemblyAI's speech to text, as a plugin process |
 | `plugins/cerebras` | Cerebras' language models for workflows, as a plugin process |

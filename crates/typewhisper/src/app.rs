@@ -1911,9 +1911,7 @@ impl App {
         let title = match (&current, &engine) {
             // The picker lists the models by their own names, such as "Base";
             // the row names the engine too.
-            (Some(current), Some(engine)) if several => {
-                format!("{} {}", engine.manifest.name, current.label())
-            }
+            (Some(current), Some(engine)) if several => current.title(&engine.manifest.name),
             (Some(current), _) => current.label(),
             (None, Some(engine)) => engine.manifest.name.clone(),
             // The search found no engine; the subtitle says what to install.
